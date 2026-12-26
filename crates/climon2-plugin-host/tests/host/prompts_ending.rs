@@ -139,7 +139,7 @@ fn a_restarted_plugin_starts_with_no_prompt() {
         assert_eq!(kept.starts(), 2);
 
         assert_eq!(waiting(&mut kept), None);
-        let host = kept.plugin.host().unwrap();
+        let mut host = kept.plugin.host().unwrap();
         assert!(!host.answer(old, line("xyzzy-7c1")));
         assert!(!host.answer(old, Reply::Cancelled));
         assert_eq!(written(&kept), [""; 0]);
@@ -174,7 +174,9 @@ fn stopping_a_kept_plugin_withdraws_its_prompt() {
             kept.plugin.stop(kept.now);
         }
         assert_eq!(waiting(&mut kept), None);
+        assert!(!kept.plugin.finished());
         assert_eq!(kept.turn(), [Event::Unprompted(prompt)]);
+        assert!(kept.plugin.finished());
         assert_eq!(kept.turn(), []);
         assert_eq!(kept.standing(), Standing::Stopped);
         assert!(!kept.last().borrow().heard.concat().contains("\"id\":7"));

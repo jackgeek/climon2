@@ -9,9 +9,9 @@ use climon2_core::plugin::PluginName;
 use climon2_plugin_host::{
     AtHello, AtStart, Code, FIRST_DELAY, File, HELLO_WITHIN, HostPort, How, LONGEST_ANSWER,
     LONGEST_DELAY, LONGEST_DIAGNOSTIC, LONGEST_LINE, LONGEST_PROMPT_CODE, LONGEST_PROMPT_TEXT,
-    LONGEST_PROMPT_URL, MOST_ADDRESSES, MOST_CANDIDATES, MOST_DIAGNOSTICS, NotLoaded, Part,
-    RESOLVE_WITHIN, Refusal, Role, START_WITHIN, STEADY_AFTER, STOP_WITHIN, TransportAddress,
-    Unchecked, Violation,
+    LONGEST_PROMPT_URL, MOST_ADDRESSES, MOST_CANDIDATES, MOST_DIAGNOSTICS, MOST_UNWRITTEN,
+    NotLoaded, Part, RESOLVE_WITHIN, Refusal, Role, START_WITHIN, STEADY_AFTER, STOP_WITHIN,
+    TransportAddress, Unchecked, Violation,
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
@@ -175,6 +175,7 @@ fn docs_03_the_limits_are_the_hosts() {
     let named = longest(|text| PluginName::parse(text).is_some());
     for (heading, what, limit) in [
         ("## Messages", "One line", bytes(LONGEST_LINE)),
+        ("## Messages", "not yet read", bytes(MOST_UNWRITTEN)),
         ("## Messages", "Addresses", MOST_ADDRESSES.to_string()),
         ("## Messages", "Candidates", MOST_CANDIDATES.to_string()),
         (

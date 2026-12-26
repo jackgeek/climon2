@@ -159,7 +159,7 @@ fn a_plugin_that_refuses_start_is_not_loaded() {
         ("later", "", Code::Internal, "the plugin failed"),
     ] {
         let plugin = StandIn::exact().start(Start::Error(code, message));
-        let mut harness = Harness::start(plugin, Role::Web, EVERYTHING);
+        let mut harness = Harness::start(plugin, Role::Hub, EVERYTHING);
         harness.greet();
         assert!(harness.turn().is_empty());
         assert_eq!(harness.not_loaded(), sentence);
@@ -173,7 +173,8 @@ fn a_plugin_that_refuses_start_is_not_loaded() {
         harness.pass(DAY);
         assert_eq!(harness.heard().len(), 3);
         assert!(harness.heard()[2].contains("\"stop\""));
-        assert_eq!(harness.host.request("late", &Value::Null), None);
+        assert!(!harness.asks(7));
+        assert_eq!(harness.heard().len(), 3);
     }
 }
 
@@ -250,14 +251,15 @@ fn before_start_is_acknowledged_unknown_messages_are_not_violations() {
     );
     assert!(events.is_empty());
     assert_eq!(harness.host.state(), &State::Unacknowledged);
-    assert_eq!(harness.host.request("resolve", &json!({})), None);
+    assert!(!harness.asks(7));
     let heard = harness.heard();
     assert_eq!(heard.len(), 3);
     assert!(heard[2].contains("\"id\":4,\"error\":{\"code\":-32601"));
     harness.plugin.borrow_mut().acknowledge();
     harness.turn();
     assert_eq!(harness.host.state(), &LOADED);
-    assert_eq!(harness.host.request("resolve", &json!({})), Some(3));
+    assert!(harness.asks(7));
+    assert_eq!(harness.last_heard()["id"], json!(3));
 }
 
 /// WIRE-08: once `start` is acknowledged, the same messages break

@@ -10,7 +10,7 @@ use climon2_plugin_host::{
     AtHello, AtStart, Event, HELLO_WITHIN, RESOLVE_WITHIN, Role, START_WITHIN, STOP_WITHIN, State,
     Unresolved, Violation,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::time::Duration;
 
 const MILLISECOND: Duration = Duration::from_millis(1);
@@ -112,16 +112,17 @@ fn stopping_twice_is_stopping_once() {
 #[test]
 fn wire_11_a_kill_without_warning_leaves_nothing_behind() {
     let plugin = StandIn::exact().stop(Stop::Ignores).with_child();
-    let mut harness = Harness::loaded(plugin);
+    let mut harness = Harness::loaded_for(plugin, Role::Hub);
     harness.host.kill();
     assert!(harness.killed());
     assert!(!harness.child());
-    assert!(harness.host.finished());
     assert_eq!(harness.host.state(), &State::Stopped);
     assert_eq!(harness.heard().len(), 2);
     assert!(!harness.plugin.borrow().closed);
     assert!(harness.pass(DAY).is_empty());
-    assert_eq!(harness.host.request("late", &Value::Null), None);
+    assert!(harness.host.finished());
+    assert!(!harness.asks(7));
+    assert_eq!(harness.heard().len(), 2);
 }
 
 /// A plugin being stopped can be killed before its 5 seconds are up.
@@ -171,7 +172,7 @@ fn a_plugin_is_stopped_at_any_point_of_the_first_exchange() {
 /// unread: no event, no answer, and the plugin's time to exit unchanged.
 #[test]
 fn wire_08_after_stop_the_host_reads_nothing_more() {
-    let mut harness = Harness::loaded(StandIn::exact().stop(Stop::Ignores));
+    let mut harness = Harness::loaded_for(StandIn::exact().stop(Stop::Ignores), Role::Hub);
     harness.host.stop(harness.now);
     let ask = json!({"jsonrpc": "2.0", "id": 9, "method": "ask", "params": {"text": "?"}});
     let state = json!({"jsonrpc": "2.0", "method": "state", "params": {"state": "up"}});
@@ -188,21 +189,30 @@ fn wire_08_after_stop_the_host_reads_nothing_more() {
         assert_eq!(harness.heard().len(), 3);
         assert!(!harness.killed());
     }
-    assert_eq!(harness.host.request("late", &Value::Null), None);
+    assert!(!harness.asks(7));
+    assert_eq!(harness.heard().len(), 3);
     harness.pass(STOP_WITHIN - MILLISECOND);
     assert!(!harness.killed());
     harness.pass(MILLISECOND);
     assert!(harness.killed());
 }
 
-/// WIRE-08: a request the host had open when it stopped the plugin gets
-/// no event, even if the plugin answers it.
+/// WIRE-08: a request the host had open when it stopped the plugin ends
+/// without candidates, even if the plugin answers it.
 #[test]
 fn wire_08_an_answer_after_stop_is_not_read() {
-    let mut harness = Harness::loaded(StandIn::exact().holding().stop(Stop::Ignores));
-    let id = harness.host.request("resolve", &Value::Null).unwrap();
+    let plugin = StandIn::exact().resolving(Resolve::Silent);
+    let mut harness = Harness::loaded_for(plugin.stop(Stop::Ignores), Role::Hub);
+    assert!(harness.asks(7));
+    let id = &harness.last_heard()["id"];
     harness.host.stop(harness.now);
-    let answer = json!({"jsonrpc": "2.0", "id": id, "result": {}});
+    let offered = json!({"candidates": [{"host": "desk.example", "port": 7420}]});
+    let answer = json!({"jsonrpc": "2.0", "id": id, "result": offered});
+    let gone = Event::Resolved {
+        relay: 7,
+        answer: Err(Unresolved::Gone),
+    };
+    assert_eq!(harness.says(format!("{answer}\n").as_bytes()), [gone]);
     assert!(harness.says(format!("{answer}\n").as_bytes()).is_empty());
 }
 
@@ -274,15 +284,15 @@ fn hst_04_each_silence_is_given_up_on_at_its_deadline() {
 fn hst_04_a_silent_plugin_holds_nothing_else_up() {
     let silent = StandIn::exact().start(Start::Silent).stop(Stop::Ignores);
     let mut silent = Harness::start(silent, Role::Web, EVERYTHING);
-    let mut other = Harness::loaded(StandIn::exact());
+    let mut other = Harness::loaded_for(StandIn::exact(), Role::Hub);
     let mut answered = 0;
-    for _ in 0..40 {
+    for relay in 0..40 {
         silent.pass(Duration::from_millis(500));
-        let id = other.host.request("resolve", &Value::Null).unwrap();
+        assert!(other.asks(relay));
         let events = other.pass(Duration::from_millis(500));
         assert!(matches!(
             events[..],
-            [climon2_plugin_host::Event::Answered { id: got, .. }] if got == id
+            [Event::Resolved { relay: got, answer: Ok(_) }] if got == relay
         ));
         answered += 1;
     }
@@ -430,4 +440,121 @@ fn hst_04_an_unanswered_resolve_then_an_ignored_stop() {
     assert!(!harness.killed());
     assert!(harness.pass(MILLISECOND).is_empty());
     assert!(harness.killed());
+}
+
+/// A host that is dropped kills the plugin it had not killed yet, with
+/// what the plugin started, wherever it was with it, and writes it
+/// nothing.
+#[test]
+fn a_dropped_host_kills_its_plugin() {
+    let child = || StandIn::exact().stop(Stop::Ignores).with_child();
+    let greeting = Harness::start(child(), Role::Web, EVERYTHING);
+    let loaded = Harness::loaded(child());
+    let mut stopping = Harness::loaded(child());
+    stopping.host.stop(stopping.now);
+    stopping.pass(STOP_WITHIN - MILLISECOND);
+    for (harness, lines) in [(greeting, 1), (loaded, 2), (stopping, 3)] {
+        let plugin = harness.plugin.clone();
+        assert!(!harness.killed());
+        drop(harness);
+        assert!(plugin.borrow().killed);
+        assert!(!plugin.borrow().child);
+        assert_eq!(plugin.borrow().heard.len(), lines);
+    }
+}
+
+/// A plugin that was killed is not killed again when its host is dropped,
+/// however it came to its end: the pipes in memory fail a second kill.
+#[test]
+fn a_dropped_host_kills_no_plugin_twice() {
+    let mut stopped = Harness::loaded(StandIn::exact());
+    stopped.host.stop(stopped.now);
+    stopped.turn();
+    let mut crashed = Harness::loaded(StandIn::exact());
+    crashed.plugin.borrow_mut().exit();
+    crashed.turn();
+    let mut broke = Harness::loaded(StandIn::exact());
+    broke.says(b"\r\n");
+    let mut killed = Harness::loaded(StandIn::exact());
+    killed.host.kill();
+    let mut refused = Harness::start(StandIn::exact().hello(Hello::Exits), Role::Web, EVERYTHING);
+    refused.turn();
+    for harness in [stopped, crashed, broke, killed, refused] {
+        let plugin = harness.plugin.clone();
+        assert!(harness.killed());
+        drop(harness);
+        assert!(plugin.borrow().killed);
+    }
+}
+
+/// A loaded plugin at the hub end with a `resolve` open, a prompt open
+/// and a line on its standard error, and the events its end owes.
+fn owing() -> (Harness, [Event; 3]) {
+    let plugin = StandIn::exact().resolving(Resolve::Silent);
+    let mut harness = Harness::loaded_for(plugin, Role::Hub);
+    assert!(harness.asks(7));
+    let show = json!({"text": "Sign in"});
+    harness.plugin.borrow_mut().request(9, "show", &show);
+    let prompt = match harness.turn()[..] {
+        [Event::Prompted(prompt)] => prompt,
+        ref other => panic!("{other:?}"),
+    };
+    harness.plugin.borrow_mut().complain(b"last words");
+    let owed = [
+        Event::Resolved {
+            relay: 7,
+            answer: Err(Unresolved::Gone),
+        },
+        Event::Unprompted(prompt),
+        Event::Diagnostic("last words".to_owned()),
+    ];
+    (harness, owed)
+}
+
+/// What a kill ends is told by the turn after it. Until that turn the
+/// host is not finished, so a loop that takes turns until it is misses
+/// no event.
+#[test]
+fn a_killed_plugin_is_not_finished_until_a_turn_has_told_what_ended() {
+    let (mut harness, owed) = owing();
+    harness.host.kill();
+    assert!(harness.killed());
+    assert!(!harness.host.finished());
+    assert_eq!(harness.turn(), owed);
+    assert!(harness.host.finished());
+    assert!(harness.turn().is_empty());
+    assert!(harness.host.finished());
+}
+
+/// The same holds however the plugin ends between two turns: a `stop`
+/// that finds it gone, and a request that does.
+#[test]
+fn a_plugin_found_gone_between_turns_is_not_finished_until_a_turn() {
+    let (mut harness, owed) = owing();
+    harness.plugin.borrow_mut().exit();
+    harness.host.stop(harness.now);
+    assert!(harness.killed());
+    assert_eq!(harness.host.state(), &State::Stopped);
+    assert!(!harness.host.finished());
+    assert_eq!(harness.turn(), owed);
+    assert!(harness.host.finished());
+
+    let (mut harness, owed) = owing();
+    harness.plugin.borrow_mut().exit();
+    harness.host.release(7);
+    assert!(harness.killed());
+    assert_eq!(harness.host.state(), &State::Exited);
+    assert!(!harness.host.finished());
+    assert_eq!(harness.turn(), owed[1..]);
+    assert!(harness.host.finished());
+}
+
+/// A plugin that ends within a turn has told everything by the end of
+/// that turn.
+#[test]
+fn a_plugin_that_ends_within_a_turn_is_finished_after_it() {
+    let (mut harness, owed) = owing();
+    harness.plugin.borrow_mut().exit();
+    assert_eq!(harness.turn(), owed);
+    assert!(harness.host.finished());
 }

@@ -83,6 +83,15 @@ fn wire_13_control_characters_of_every_kind_are_stripped() {
     assert_eq!(complained(b"not \xff UTF-8\n"), ["not \u{fffd} UTF-8"]);
 }
 
+/// Characters that draw nothing or turn the direction of text go as
+/// control characters do, so a line in the log reads as it is written.
+#[test]
+fn wire_13_unseen_characters_are_stripped() {
+    let written = "file\u{202e}gpj.exe \u{200b}\u{200d}\u{2066}ok\u{2069}\u{feff}\u{2028}end\n";
+    assert_eq!(complained(written.as_bytes()), ["filegpj.exe okend"]);
+    assert!(complained("\u{200b}\u{202e}\n".as_bytes()).is_empty());
+}
+
 /// A line is kept up to its first 500 bytes, counted without the control
 /// bytes dropped on the way, and an empty line is not kept at all.
 #[test]

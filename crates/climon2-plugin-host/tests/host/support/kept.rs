@@ -83,10 +83,22 @@ impl Kept {
 
     /// `foo` loaded at the hub end of a link.
     pub fn hub(plugins: impl IntoIterator<Item = StandIn>) -> Self {
-        let home = Self::home(super::harness::EVERYTHING);
-        let mut kept = Self::serving(home, plugins, Launcher::default(), Serving::Hub);
+        let mut kept = Self::hub_starting(plugins);
         kept.load();
         kept
+    }
+
+    /// `foo` started for the hub end of a link, and not yet loaded.
+    pub fn hub_starting(plugins: impl IntoIterator<Item = StandIn>) -> Self {
+        let home = Self::home(super::harness::EVERYTHING);
+        Self::serving(home, plugins, Launcher::default(), Serving::Hub)
+    }
+
+    /// The host asks the process it talks to now where `relay` can be
+    /// dialled: whether an answer will come.
+    pub fn asks(&mut self, relay: u64) -> bool {
+        let host = self.plugin.host();
+        host.is_some_and(|mut host| host.resolve(self.now, relay, "desk.example:7420", "desk"))
     }
 
     fn serving(

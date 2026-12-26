@@ -29,6 +29,7 @@ to answer a [prompt](show.md#no-deadline).
 | What | Limit | Past it |
 |---|---|---|
 | One line, its line feed included | 65,536 [bytes](../TERMS.md#byte) | Protocol violation. |
+| What the host has written and the plugin has [not yet read](README.md#messages-on-the-wire) | 1,048,576 bytes | The host kills the plugin, as one that crashed. |
 | An `id` | A signed 64-bit integer | Protocol violation. |
 | `message` of an [error](errors.md#what-the-user-reads) or a `state` | 500 characters | The rest is cut. |
 | [Addresses](state.md#addresses) in one `state` | 4 | The rest are not read. |
@@ -67,6 +68,13 @@ for each plugin, and one `resolve` for each relay.
 |---|---|---|
 | One line of [stderr](starting-and-stopping.md#standard-error) | 500 bytes | The rest of the line is dropped. |
 | Lines kept from one plugin process | 65,536 bytes | Nothing more is kept. |
+
+A plugin that is [restarted after a crash](starting-and-stopping.md#standard-error)
+does not get the 65,536 bytes anew: its new process has what the last one
+left of them. It has all of them again once one of its processes has stayed
+up 60 seconds after a good start and has then crashed. So what is kept from
+a plugin that keeps crashing grows by at most 65,536 bytes for every 60
+seconds that one of its processes stayed up.
 
 ## Related
 

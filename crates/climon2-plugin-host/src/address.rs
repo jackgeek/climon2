@@ -14,7 +14,7 @@ const LONGEST_LABEL: usize = 63;
 /// The most characters a transport address may have.
 const LONGEST_TRANSPORT: usize = 255;
 
-const HTTPS: &str = "https://";
+pub(crate) const HTTPS: &str = "https://";
 const HTTPS_PORT: u16 = 443;
 
 /// A host and a port to dial: a candidate, or a relay's own address. The

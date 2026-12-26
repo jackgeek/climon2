@@ -2,7 +2,7 @@
 //! keeps the contract exactly, or breaks it in the one way a test names.
 //! It is written from the contract and uses none of the host's code but
 //! the [`Pipes`] it is reached through.
-use climon2_plugin_host::{Pipes, Read};
+use climon2_plugin_host::{MOST_UNWRITTEN, Pipes, Read};
 use serde_json::{Value, json};
 use std::{cell::RefCell, io, rc::Rc};
 
@@ -71,8 +71,6 @@ pub struct StandIn {
     start: Start,
     /// The id of a `start` it has not answered.
     unacknowledged: Option<Value>,
-    /// Whether it leaves the host's other requests unanswered until told.
-    holds: bool,
     resolve: Resolve,
     /// Each `resolve` it has not answered, oldest first.
     unresolved: Vec<Value>,
@@ -89,6 +87,8 @@ pub struct StandIn {
     pub closed: bool,
     /// What it wrote to its standard error and the host has not taken.
     errors: Vec<u8>,
+    /// Whether it has stopped reading its standard input.
+    stalled: bool,
 }
 
 impl StandIn {
@@ -101,7 +101,6 @@ impl StandIn {
             hello: Hello::Exact,
             start: Start::Exact,
             unacknowledged: None,
-            holds: false,
             resolve: Resolve::Exact,
             unresolved: Vec::new(),
             heard: Vec::new(),
@@ -113,6 +112,7 @@ impl StandIn {
             child: false,
             closed: false,
             errors: Vec::new(),
+            stalled: false,
         }
     }
 
@@ -136,11 +136,6 @@ impl StandIn {
         self
     }
 
-    pub fn holding(mut self) -> Self {
-        self.holds = true;
-        self
-    }
-
     pub fn stop(mut self, stop: Stop) -> Self {
         self.stop = stop;
         self
@@ -151,6 +146,17 @@ impl StandIn {
     pub fn with_child(mut self) -> Self {
         self.child = true;
         self
+    }
+
+    /// Stops reading its standard input, and goes on running. What its
+    /// host writes from now waits in the pipe.
+    pub fn stall(&mut self) {
+        self.stalled = true;
+    }
+
+    /// How many bytes its host has written that it has not read.
+    pub fn unread(&self) -> usize {
+        self.unread.len()
     }
 
     /// Writes `bytes` to its standard error, as they are.
@@ -247,7 +253,7 @@ impl StandIn {
                 self.resolves(id, &message["params"]);
             }
             Some("stop") if self.stop == Stop::Exact => self.leave(),
-            Some(_) if id.is_i64() && !self.holds => self.send(&json!({
+            Some(_) if id.is_i64() => self.send(&json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "error": {
@@ -287,7 +293,9 @@ impl StandIn {
 }
 
 /// Pipes in memory, in place of a process: one end of a [`StandIn`] the
-/// test holds the other end of.
+/// test holds the other end of. They keep the contract of [`Pipes`]: a
+/// write never waits, and one that would leave more than the bound unread
+/// gives an error.
 pub struct Memory(pub Rc<RefCell<StandIn>>);
 
 impl Pipes for Memory {
@@ -297,7 +305,13 @@ impl Pipes for Memory {
         if plugin.exited || plugin.killed {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
+        if plugin.stalled && plugin.unread.len() + line.len() > MOST_UNWRITTEN {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
         plugin.unread.extend_from_slice(line);
+        if plugin.stalled {
+            return Ok(());
+        }
         while let Some(end) = plugin.unread.iter().position(|&byte| byte == b'\n') {
             let line: Vec<u8> = plugin.unread.drain(..=end).collect();
             plugin.hears(std::str::from_utf8(&line).unwrap());

@@ -64,7 +64,8 @@ had one.
   process it started. It gets no `stop` and no time. The host then treats it
   as a plugin that crashed.
 - **A crash** is a plugin that closes its stdout, as a process that exits
-  does. The host kills whatever the plugin started and left behind.
+  does, or that [stops reading its stdin](README.md#messages-on-the-wire).
+  The host kills whatever the plugin started and left behind.
 - **After a good start** the host starts the plugin again. Meanwhile it shows
   the state `Restarting`, with `it exited unexpectedly` or
   `it broke the contract`, until the new process has acknowledged `start`.
@@ -98,13 +99,16 @@ A plugin writes diagnostics to stderr as lines of text. The host reads them
 from the first message until it kills the plugin, and keeps them only for its
 own log:
 
-- every [control character](../TERMS.md#c1-and-del) is removed, so a line
-  cannot move a cursor or change a colour where the log is read;
+- each line is made [plain](README.md#plain-text), so it cannot move a
+  cursor, change a colour or hide part of itself where the log is read;
 - a line feed ends a line, and an empty line is not kept;
 - the first 500 [bytes](../TERMS.md#byte) of a line are kept, and bytes that
   are not [UTF-8](../TERMS.md#unicode-and-utf-8) read as U+FFFD;
 - at most 65,536 bytes of lines are kept from one plugin process. A line is
-  kept whole or not at all, and the first that does not fit ends the keeping.
+  kept whole or not at all, and the first that does not fit ends the keeping;
+- a process started after a crash has only what the process before it left
+  of those 65,536 bytes. Once a process has stayed up 60 seconds after its
+  good start, the process that follows its crash has all of them again.
 
 No surface shows a plugin's stderr: not a state line, a notice or a prompt.
 Text for the user goes in an [error's message](errors.md#an-error) or a

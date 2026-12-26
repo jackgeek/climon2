@@ -119,9 +119,36 @@ records the trust rules and why a plugin is a separate program.
   notification. Ids are integers. Batches are not allowed.
 - Both sides send requests. Either may have several waiting for an answer, and
   answers may come in any order.
+- A plugin goes on reading its stdin. The host never waits for a plugin to
+  read: it holds at most 1,048,576 bytes that the plugin has not yet read,
+  and kills a plugin that leaves more unread, as one that
+  [crashed](starting-and-stopping.md#a-crash-and-the-restart).
 
 From a plugin, a line that breaks these rules is a protocol violation. So is
 a message out of order.
+
+## Plain text
+
+Some of what a plugin sends is text for a person: the `message` of an
+[error](errors.md) or a `state`, the `text` of a [prompt](show.md), and each
+line of its [stderr](starting-and-stopping.md#standard-error). The host makes
+such text **plain** before it shows or logs it. It removes:
+
+- every [control character](../TERMS.md#c1-and-del);
+- the characters that draw nothing, such as the soft hyphen, the zero-width
+  space and joiners, the Hangul fillers and the variation selectors;
+- the characters that change the direction of the text around them, such as
+  the [Unicode](../TERMS.md#unicode-and-utf-8) direction overrides, isolates
+  and marks;
+- the line and paragraph separators U+2028 and U+2029, where they are not
+  [turned into a space](show.md#text).
+
+The zero-width joiner and non-joiner, U+200D and U+200C, are removed with the
+rest, although some languages are written more correctly with them. They draw
+nothing themselves, and the rule has no exception so that no character a user
+cannot see reaches them from a plugin. Text without them stays readable.
+
+Each page says what else it does to its text, such as a limit on its length.
 
 ## The envelope
 

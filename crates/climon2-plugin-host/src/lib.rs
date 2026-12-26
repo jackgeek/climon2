@@ -29,6 +29,7 @@ mod metadata;
 mod options;
 mod pipes;
 mod places;
+mod plain;
 mod report;
 mod restart;
 mod sentence;
@@ -39,7 +40,7 @@ mod uses;
 pub use address::{Address, HostPort, TransportAddress, WebAddress};
 pub use diagnostics::{LONGEST_DIAGNOSTIC, MOST_DIAGNOSTICS};
 pub use envelope::{Code, Fault, Id};
-pub use hello::{HelloRefusal, Started};
+pub use hello::{Started, Unloaded};
 pub use host::{
     Answer, LONGEST_ANSWER, LONGEST_PROMPT_CODE, LONGEST_PROMPT_TEXT, LONGEST_PROMPT_URL, Prompt,
     PromptKind, PromptNumber, Reply,
@@ -49,16 +50,18 @@ pub use host::{Event, HELLO_WITHIN, Host, START_WITHIN, STOP_WITHIN, State};
 pub use line::{LONGEST_LINE, Lines, Violation};
 pub use metadata::{Metadata, Role};
 pub use options::{Options, Snapshot};
-pub use pipes::{Pipes, Read};
+pub use pipes::{MOST_UNWRITTEN, Pipes, Read};
 pub use places::{Files, Found, Listed, NeverRun, Origin, Places};
 pub use report::{MOST_ADDRESSES, Report, Up};
-pub use restart::{Crash, FIRST_DELAY, LONGEST_DELAY, Launch, Plugin, STEADY_AFTER, Standing};
+pub use restart::{
+    Crash, FIRST_DELAY, LONGEST_DELAY, Launch, Plugin, STEADY_AFTER, Standing, Talking,
+};
 pub use sentence::UNUSABLE_ADDRESS;
 pub use start::{AtStart, Serving};
 pub use uses::Uses;
 
 /// The platform seam's plugin file check and what it refuses a plugin for.
-pub use climon2_platform::plugin_file::{Check, File, How, Part, Refusal, Unchecked};
+pub use climon2_platform::plugin_file::{Check, Checked, File, How, Part, Refusal, Unchecked};
 
 use climon2_core::plugin::PluginName;
 
@@ -111,16 +114,17 @@ impl From<AtHello> for NotLoaded {
 
 /// The host's sentence for each [`AtHello`], in the order of its variants.
 const AT_HELLO: [&str; 5] = [
-    "it did not answer within 10 seconds",
+    sentence::NO_ANSWER,
     "it answered under another name",
     "it speaks no contract version this climon2 speaks",
     "the plugin failed",
-    "it exited unexpectedly",
+    sentence::EXITED,
 ];
 
 impl fmt::Display for AtHello {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(AT_HELLO[*self as usize])
+        let sentence = AT_HELLO[*self as usize];
+        formatter.write_str(&sentence::timed(sentence, HELLO_WITHIN))
     }
 }
 

@@ -70,9 +70,12 @@ quotes:
 its provider reported a fault; the plugin says "service returned 503"
 ```
 
-Before it shows a message the host removes its [control characters](../TERMS.md#c1-and-del), turns each
-`"` into `'` and keeps its first 500 characters. The message can so hold no `"`
-of its own, and never passes for climon2's words.
+Before it shows a message the host makes it [plain](README.md#plain-text),
+turns each quotation mark into `'` and keeps its first 500 characters. That
+holds for the quotation marks of every script, such as `“`, `»` and `「`, and
+for the marks drawn like `"`, not only for `"` itself. The message can so
+hold no quotation mark of its own and nothing that hides one, and never
+passes for climon2's words.
 
 Write the message for the user, as the end of that sentence: what is wrong, and
 what to do about it. The host's sentence already names the kind of fault.
@@ -86,7 +89,7 @@ sentences. A plugin that sent an error has its message in quotes after it.
 | The host's sentence | What is wrong |
 |---|---|
 | `not installed` | There is no program at the [one place](files.md#where-they-go) for the name. |
-| `not a regular executable file` | The program is a folder or another kind of file, or has no execute permission. |
+| `not a regular executable file` | The program is a folder or another kind of file, or the user has no permission to run it. |
 | `owned by another user` | The program belongs to neither the user nor root. |
 | `writable by group or others` | Someone else may change the program. |
 | `its metadata file is missing` | There is no [metadata file](metadata-file.md) beside the program. |
@@ -105,7 +108,7 @@ sentences. A plugin that sent an error has its message in quotes after it.
 | `it answered under another name` | Its reply to `hello` has no `name`, or not the one it was started under. |
 | `it speaks no contract version this climon2 speaks` | It answered `unsupported-version`, or picked a version the host did not offer. |
 | `the plugin failed` | It answered `hello` with any other error, or `start` with `internal`. |
-| `it exited unexpectedly` | It exited before it acknowledged `start`, or its process could not be started. |
+| `it exited unexpectedly` | It exited or stopped reading its stdin before it acknowledged `start`, or its process could not be started. |
 | `it broke the contract` | A protocol violation before it acknowledged `start`. |
 
 An answer to `start` with another code shows the sentence for that code.

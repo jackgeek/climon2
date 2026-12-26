@@ -5,7 +5,7 @@ use crate::support::{
     stand_in::{Hello, StandIn},
 };
 use climon2_plugin_host::{HELLO_WITHIN, Role, State, Violation};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::time::Duration;
 
 const MILLISECOND: Duration = Duration::from_millis(1);
@@ -86,7 +86,8 @@ fn refused(plugin: StandIn, role: Role, file: &str) -> String {
     let after = &harness.heard()[1..];
     assert!(after.len() <= 1, "{sentence}");
     assert!(after.iter().all(|line| line.contains("\"stop\"")));
-    assert_eq!(harness.host.request("resolve", &Value::Null), None);
+    assert!(!harness.asks(7));
+    assert_eq!(harness.heard().len(), after.len() + 1);
     sentence
 }
 

@@ -2,13 +2,13 @@
 //! calls [`Host::turn`] with the time it read from its own clock; nothing
 //! here reads a clock, waits or starts anything.
 use crate::{
-    AtHello, AtStart, HelloRefusal, Lines, Pipes, Read, Report, Started, Violation,
+    AtHello, AtStart, Lines, Pipes, Read, Report, Started, Unloaded, Violation,
     envelope::{self, Fault, Id, Message},
     hello, report, start,
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::{collections::BTreeSet, time::Duration};
+use std::time::Duration;
 
 mod resolve;
 pub use resolve::{Candidates, MOST_CANDIDATES, RESOLVE_WITHIN, RelayNumber, Unresolved};
@@ -48,7 +48,7 @@ pub enum State {
     Loaded(Report),
     /// Stopped at `hello` or at `start`: a warning, never retried by
     /// itself.
-    NotLoaded(HelloRefusal),
+    NotLoaded(Unloaded),
     /// It broke the contract, which the host treats as a crash.
     Broken(Violation),
     /// It went away after it was loaded.
@@ -60,11 +60,6 @@ pub enum State {
 /// What a turn tells the host's own code.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// The plugin answered the request the host sent as `id`.
-    Answered {
-        id: Id,
-        answer: Result<Value, Fault>,
-    },
     /// The plugin sent a `state` notice, which replaced what
     /// [`State::Loaded`] held.
     Reported,
@@ -88,7 +83,7 @@ pub enum Event {
     Diagnostic(String),
 }
 
-pub struct Host<P> {
+pub struct Host<P: Pipes> {
     pipes: P,
     started: Started,
     lines: Lines,
@@ -98,10 +93,9 @@ pub struct Host<P> {
     /// When the host stops waiting for the reply to `hello`, then for the
     /// acknowledgement of `start`.
     give_up: Duration,
-    /// The last id the host gave a request.
+    /// The last id the host gave a request. Until the plugin is loaded
+    /// that request is the host's only open one: `hello`, then `start`.
     last: Id,
-    /// The host's requests that have no answer yet.
-    open: BTreeSet<Id>,
     /// The relays the plugin holds a path for, at the hub end.
     paths: resolve::Paths,
     /// The prompt the plugin has open, if it has one.
@@ -120,7 +114,6 @@ impl<P: Pipes> Host<P> {
             now,
             give_up: now + HELLO_WITHIN,
             last: 0,
-            open: BTreeSet::new(),
             paths: resolve::Paths::default(),
             prompts: prompt::Prompts::default(),
             started,
@@ -170,13 +163,6 @@ impl<P: Pipes> Host<P> {
         }
     }
 
-    /// Asks the loaded plugin `method`, giving the id its answer will have.
-    /// A plugin that is not loaded is asked nothing: none is asked anything
-    /// before it has acknowledged `start`.
-    pub fn request(&mut self, method: &str, params: &Value) -> Option<Id> {
-        matches!(self.state, State::Loaded(_)).then(|| self.ask(method, params))
-    }
-
     fn ask<A: Serialize>(&mut self, method: &str, params: &A) -> Id {
         self.send(envelope::request(self.last + 1, method, params))
     }
@@ -184,7 +170,6 @@ impl<P: Pipes> Host<P> {
     /// Writes the request on `line`, which has the next id.
     fn send(&mut self, line: String) -> Id {
         self.last += 1;
-        self.open.insert(self.last);
         self.write(&line);
         self.last
     }
@@ -223,22 +208,22 @@ impl<P: Pipes> Host<P> {
     /// Before its reply to `hello` a plugin sends nothing else.
     fn reply(&mut self, message: Message) {
         match message {
-            Message::Answer { id, answer } if self.open.remove(&id) => self.greeted(answer),
+            Message::Answer { id, answer } if id == self.last => self.greeted(answer),
             _ => self.end(State::Broken(Violation::OutOfOrder)),
         }
     }
 
     /// An answer to one of the host's open requests. Any other is ignored.
-    /// While `start` is unacknowledged it is the host's one open request.
+    /// While `start` is unacknowledged it is the host's one open request;
+    /// once the plugin is loaded, only a `resolve` is open.
     fn settle(&mut self, id: Id, answer: Result<Value, Fault>) -> Option<Event> {
-        if !self.open.remove(&id) {
-            return None;
+        if self.state != State::Unacknowledged {
+            return self.answered(id, answer);
         }
-        if self.state == State::Unacknowledged {
+        if id == self.last {
             self.acknowledged(answer);
-            return None;
         }
-        Some(self.answered(id, answer))
+        None
     }
 
     /// Whether the plugin may send `method` now. If not, it has broken the
@@ -304,6 +289,12 @@ impl<P: Pipes> Host<P> {
             _ => State::Exited,
         };
         self.end(exited);
+    }
+
+    /// Whether the plugin has acknowledged `start` and has not ended: only
+    /// then is it asked anything, and only then does it prompt.
+    fn loaded(&self) -> bool {
+        matches!(self.state, State::Loaded(_))
     }
 
     fn ended(&self) -> bool {

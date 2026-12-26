@@ -55,10 +55,9 @@ Before it keeps the text, the host:
 
 - turns each run of white space and line breaks into one space, so the text
   is one paragraph, and drops white space at either end;
-- removes control characters;
-- removes characters that draw nothing or that change the direction of the
-  text around them, such as the [Unicode](../TERMS.md#unicode-and-utf-8)
-  direction overrides.
+- makes it [plain](README.md#plain-text): control characters go, and so do
+  the characters that draw nothing or that change the direction of the text
+  around them.
 
 What is left must be 1 to 1,000 characters. The host does not cut a longer
 text short: it refuses the prompt, so the user never reads half a question.

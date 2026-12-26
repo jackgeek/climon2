@@ -12,8 +12,8 @@ use crate::support::{
 };
 use climon2_platform::plugin_file::Kind;
 use climon2_plugin_host::{
-    AtHello, Crash, Event, FIRST_DELAY, HelloRefusal, LONGEST_DELAY, LONGEST_LINE, NotLoaded,
-    Report, Role, STEADY_AFTER, STOP_WITHIN, Standing, Unresolved, Violation,
+    AtHello, Crash, Event, FIRST_DELAY, LONGEST_DELAY, LONGEST_LINE, MOST_DIAGNOSTICS, NotLoaded,
+    Report, Role, STEADY_AFTER, STOP_WITHIN, Standing, State, Unloaded, Unresolved, Violation,
 };
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
@@ -29,7 +29,7 @@ fn seconds(seconds: u64) -> Duration {
 
 fn not_loaded(why: impl Into<NotLoaded>) -> Standing {
     let why = why.into();
-    Standing::NotLoaded(HelloRefusal { why, says: None })
+    Standing::NotLoaded(Unloaded { why, says: None })
 }
 
 /// The plugin is started again at `delay` after its crash and not a
@@ -223,7 +223,7 @@ fn wire_12_a_refused_version_at_a_restart_ends_the_restarts() {
         kept.pass(seconds(1));
         assert_eq!(kept.standing(), CRASHED);
         kept.turn();
-        let refusal = HelloRefusal {
+        let refusal = Unloaded {
             why: AtHello::NoVersion.into(),
             says: says.map(str::to_owned),
         };
@@ -420,8 +420,10 @@ fn a_stopped_plugin_is_not_restarted() {
     );
     kept.plugin.kill();
     assert_eq!(kept.standing(), Standing::Stopped);
-    assert!(kept.plugin.finished());
     assert!(kept.last().borrow().killed);
+    assert!(!kept.plugin.finished());
+    assert!(kept.turn().is_empty());
+    assert!(kept.plugin.finished());
     assert!(!kept.last().borrow().child);
     assert_eq!(kept.last().borrow().heard.len(), 2);
     kept.pass(DAY);
@@ -440,22 +442,20 @@ fn a_stopped_plugin_is_not_restarted() {
 /// running now, and after a restart the new one.
 #[test]
 fn the_running_process_is_the_one_asked() {
-    let mut kept = Kept::start(Kept::home(EVERYTHING), []);
-    assert!(
-        kept.plugin
-            .host()
-            .unwrap()
-            .request("early", &Value::Null)
-            .is_none()
-    );
+    let mut kept = Kept::hub_starting([]);
+    assert!(kept.plugin.host().is_some());
+    assert!(!kept.asks(7));
     kept.load();
     let state = json!({"state": "sign-in-needed"});
     kept.last().borrow_mut().notify("state", &state);
     assert_eq!(kept.turn(), [Event::Reported]);
     assert_eq!(kept.standing(), Standing::Running(Report::SignInNeeded));
-    let id = kept.plugin.host().unwrap().request("resolve", &Value::Null);
-    assert_eq!(id, Some(3));
-    assert!(matches!(kept.turn()[..], [Event::Answered { id: 3, .. }]));
+    assert!(kept.asks(7));
+    let events = kept.turn();
+    let [Event::Resolved { relay: 7, answer }] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert!(answer.is_ok());
     assert_eq!(kept.nth(0).borrow().heard.len(), 3);
 
     kept.crash();
@@ -464,10 +464,7 @@ fn the_running_process_is_the_one_asked() {
     kept.load();
     // What the old process last said went with it.
     assert_eq!(kept.standing(), STARTING);
-    assert_eq!(
-        kept.plugin.host().unwrap().request("resolve", &Value::Null),
-        Some(3)
-    );
+    assert!(kept.asks(7));
     assert_eq!(kept.nth(1).borrow().heard.len(), 3);
     assert_eq!(kept.nth(0).borrow().heard.len(), 3);
 }
@@ -493,11 +490,7 @@ fn diagnostics_come_through_a_restart() {
 fn a_restarted_plugin_holds_no_path() {
     let silent = || StandIn::exact().resolving(Resolve::Silent);
     let mut kept = Kept::hub([silent(), silent()]);
-    let ask = |kept: &mut Kept, relay| {
-        let now = kept.now;
-        let host = kept.plugin.host().unwrap();
-        host.resolve(now, relay, "desk.example:7420", "desk")
-    };
+    let ask = |kept: &mut Kept, relay| kept.asks(relay);
     assert!(ask(&mut kept, 7));
     assert!(ask(&mut kept, 8));
     let gone = [7, 8].map(|relay| Event::Resolved {
@@ -525,4 +518,107 @@ fn a_restarted_plugin_holds_no_path() {
             answer: Ok(_)
         }]
     ));
+}
+
+/// A surface reaches the running process through its plugin and can ask
+/// it, but not end it: only the plugin stops or kills its process, so it
+/// always knows how the process stands.
+#[test]
+fn the_process_is_ended_only_through_its_plugin() {
+    let mut kept = Kept::start(Kept::home(EVERYTHING), []);
+    assert_eq!(kept.plugin.host().unwrap().state(), &State::Greeting);
+    kept.load();
+    let loaded = State::Loaded(Report::Starting);
+    assert_eq!(kept.plugin.host().unwrap().state(), &loaded);
+    kept.plugin.kill();
+    assert!(kept.plugin.host().is_none());
+    assert_eq!(kept.standing(), Standing::Stopped);
+    assert!(kept.last().borrow().killed);
+}
+
+/// A plugin that is dropped kills the process it has, with what that
+/// started, and one whose process has ended kills nothing twice.
+#[test]
+fn a_dropped_plugin_kills_its_process_once() {
+    let kept = Kept::loaded(EVERYTHING, [StandIn::exact().with_child()]);
+    let process = kept.last();
+    assert!(!process.borrow().killed);
+    drop(kept);
+    assert!(process.borrow().killed);
+    assert!(!process.borrow().child);
+    assert_eq!(process.borrow().heard.len(), 2);
+
+    let mut kept = Kept::loaded(EVERYTHING, []);
+    kept.crash();
+    let process = kept.last();
+    assert_eq!(kept.standing(), CRASHED);
+    drop(kept);
+    assert!(process.borrow().killed);
+}
+
+/// A clock that steps back between a good start and the crash after it
+/// reads as no time up at all: the plugin is restarted after the delay
+/// that was due.
+#[test]
+fn a_clock_that_steps_back_reads_as_no_time_up() {
+    let mut kept = Kept::loaded(EVERYTHING, []);
+    kept.now -= seconds(3_600);
+    kept.crash();
+    restarts_after(&mut kept, seconds(1), Crash::Exited);
+    kept.now -= MILLISECOND;
+    kept.crash();
+    restarts_after(&mut kept, seconds(2), Crash::Exited);
+}
+
+/// WIRE-13: the cap on standard error is the plugin's, not each
+/// process's. A plugin that crashes and is restarted goes on with what
+/// its last process left of the cap, and has all of it again only once a
+/// process of its has stayed up 60 seconds after its good start.
+#[test]
+fn wire_13_the_cap_on_standard_error_holds_across_restarts() {
+    let line = [b"a".repeat(255), b"\n".to_vec()].concat();
+    let all = MOST_DIAGNOSTICS / 255;
+    let complain = |kept: &mut Kept, lines: usize| {
+        kept.last().borrow_mut().complain(&line.repeat(lines));
+    };
+    let mut kept = Kept::loaded(EVERYTHING, []);
+    complain(&mut kept, 100);
+    assert_eq!(kept.crash().len(), 100);
+    kept.pass(seconds(1));
+    kept.load();
+
+    complain(&mut kept, all);
+    assert_eq!(kept.turn().len(), all - 100);
+    kept.pass(STEADY_AFTER - MILLISECOND);
+    assert!(kept.crash().is_empty());
+    kept.pass(seconds(2));
+    kept.load();
+
+    complain(&mut kept, 1);
+    assert!(kept.turn().is_empty());
+    kept.pass(STEADY_AFTER);
+    complain(&mut kept, 1);
+    assert!(kept.crash().is_empty());
+    kept.pass(seconds(1));
+    kept.load();
+
+    complain(&mut kept, all + 1);
+    assert_eq!(kept.turn().len(), all);
+}
+
+/// The process is started from the path the check examined: where a
+/// link at the plugin's name leads, not the name.
+#[test]
+fn the_process_is_started_from_the_path_that_was_checked() {
+    let installed = Kept::home(EVERYTHING);
+    let named = installed.places.files(&name("foo"));
+    let target = installed.version().join("target");
+    fs::write(&target, "never run").unwrap();
+    installed.facts.link(&named.executable, &target);
+    let kept = Kept::start(installed, []);
+    let examined = climon2_plugin_host::Files {
+        executable: target,
+        metadata: named.metadata,
+    };
+    assert_eq!(kept.files(), [examined]);
 }

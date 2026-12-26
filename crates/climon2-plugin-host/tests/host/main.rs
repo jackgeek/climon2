@@ -7,6 +7,7 @@ mod file_check;
 mod framing;
 mod growth;
 mod hello;
+mod input;
 mod lines;
 mod metadata;
 mod options;
