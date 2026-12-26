@@ -13,6 +13,7 @@
 //! both include this file.
 use sha2::{Digest, Sha256};
 use std::{
+    env,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
@@ -38,16 +39,22 @@ pub struct Pin {
     program: String,
 }
 
-/// The name Bun's archives give the machine of `os` and `arch`, which are
-/// `std::env::consts::OS` and `ARCH`.
+/// Each machine a page is built on, by its `std::env::consts::OS` and
+/// `ARCH`, and the name Bun's archives give it.
+const PLATFORMS: [(&str, &str, &str); 5] = [
+    ("linux", "x86_64", "linux-x64"),
+    ("linux", "aarch64", "linux-aarch64"),
+    ("macos", "x86_64", "darwin-x64"),
+    ("macos", "aarch64", "darwin-aarch64"),
+    ("windows", "x86_64", "windows-x64"),
+];
+
+/// The name Bun's archives give the machine of `os` and `arch`.
 fn platform(os: &str, arch: &str) -> Option<&'static str> {
-    match (os, arch) {
-        ("linux", "x86_64") => Some("linux-x64"),
-        ("linux", "aarch64") => Some("linux-aarch64"),
-        ("macos", "x86_64") => Some("darwin-x64"),
-        ("macos", "aarch64") => Some("darwin-aarch64"),
-        _ => None,
-    }
+    let machine = PLATFORMS
+        .iter()
+        .find(|machine| (machine.0, machine.1) == (os, arch));
+    machine.map(|machine| machine.2)
 }
 
 fn is_sha256(value: &str) -> bool {
@@ -105,9 +112,18 @@ impl Pin {
         format!("{RELEASES}/bun-v{version}/bun-{platform}.zip")
     }
 
-    /// The folder inside the archive that holds the one program, `bun`.
+    /// The folder inside the archive that holds the one program.
     fn folder(&self) -> String {
         format!("bun-{}", self.platform)
+    }
+
+    /// The program's file name.
+    fn file(&self) -> &'static str {
+        if self.platform.starts_with("windows-") {
+            "bun.exe"
+        } else {
+            "bun"
+        }
     }
 }
 
@@ -152,7 +168,7 @@ pub fn provide(
         return Ok(named.to_owned());
     }
     let folder = cache.join(format!("{}-{}", pin.version, pin.platform));
-    let program = folder.join("bun");
+    let program = folder.join(pin.file());
     if verify(&program, &pin.program).is_ok() {
         return Ok(program);
     }
@@ -176,10 +192,10 @@ fn fetch(pin: &Pin, staging: &Path, folder: &Path, tools: Tools<'_>) -> io::Resu
     verify(&archive, &pin.archive)?;
     (tools.unpack)(&archive, staging)?;
     let ready = staging.join(pin.folder());
-    verify(&ready.join("bun"), &pin.program)?;
+    verify(&ready.join(pin.file()), &pin.program)?;
     // A folder that is there holds a program that differs: it was checked
     // before the fetch. Another build may have replaced it meanwhile.
-    let installed = |()| verify(&folder.join("bun"), &pin.program);
+    let installed = |()| verify(&folder.join(pin.file()), &pin.program);
     if folder.exists() && installed(()).is_err() {
         fs::remove_dir_all(folder)?;
     }
@@ -195,13 +211,25 @@ pub fn download(url: &str, to: &Path) -> io::Result<()> {
         .arg(url))
 }
 
-/// Unpacks the zip `archive` into `folder` with `unzip`.
+/// Unpacks the zip `archive` into `folder`.
 pub fn unpack(archive: &Path, folder: &Path) -> io::Result<()> {
-    run(Command::new("unzip")
-        .args(["-q", "-o"])
-        .arg(archive)
-        .arg("-d")
-        .arg(folder))
+    run(&mut unpacking(env::var_os("SystemRoot"), archive, folder))
+}
+
+/// The command that unpacks the zip `archive` into `folder`: `unzip`, or
+/// where `windows` is, the system folder that only Windows names, its own
+/// `tar`, which reads a zip. Windows has no `unzip`, and the `tar` that Git
+/// Bash finds first there reads none.
+pub fn unpacking(windows: Option<OsString>, archive: &Path, folder: &Path) -> Command {
+    let Some(windows) = windows else {
+        let mut unzip = Command::new("unzip");
+        unzip.args(["-q", "-o"]).arg(archive).arg("-d").arg(folder);
+        return unzip;
+    };
+    let tar = Path::new(&windows).join("System32").join("tar.exe");
+    let mut tar = Command::new(tar);
+    tar.arg("-xf").arg(archive).arg("-C").arg(folder);
+    tar
 }
 
 /// Runs `command` to its end, failing with what it wrote on stderr and on
@@ -240,8 +268,8 @@ pub fn pinned(
     };
     provide(&pin, named.as_deref(), &cache, tools).map_err(|error| {
         io::Error::other(format!(
-            "no pinned Bun {} for {}: {error}. The build downloads {} with curl and unzip \
-             into {}; or set {NAMED_VARIABLE} to that release's program",
+            "no pinned Bun {} for {}: {error}. The build downloads {} with curl \
+             and unpacks it into {}; or set {NAMED_VARIABLE} to that release's program",
             pin.version,
             pin.platform,
             pin.url(),
@@ -251,7 +279,8 @@ pub fn pinned(
 }
 
 /// The folder that holds one subfolder per pinned Bun: `CLIMON2_BUN_CACHE`,
-/// else `climon2/bun` in the user's cache folder, else `fallback`.
+/// else `climon2/bun` in the user's cache folder, which on Windows is
+/// `LOCALAPPDATA`, else `fallback`.
 /// `variable` reads the environment.
 pub fn cache_root(variable: impl Fn(&str) -> Option<OsString>, fallback: &Path) -> PathBuf {
     let set = |name| {
@@ -262,7 +291,9 @@ pub fn cache_root(variable: impl Fn(&str) -> Option<OsString>, fallback: &Path) 
     if let Some(root) = set(CACHE_VARIABLE) {
         return root;
     }
-    let caches = set("XDG_CACHE_HOME").or_else(|| Some(set("HOME")?.join(".cache")));
+    let caches = set("XDG_CACHE_HOME")
+        .or_else(|| set("LOCALAPPDATA"))
+        .or_else(|| Some(set("HOME")?.join(".cache")));
     caches.map_or_else(
         || fallback.to_owned(),
         |caches| caches.join("climon2").join("bun"),
