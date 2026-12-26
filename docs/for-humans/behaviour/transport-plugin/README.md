@@ -11,16 +11,17 @@ release needs before it ships them.
 
 ## Shared terms
 
-A **plugin** is an optional extension, written apart from climon2 and chosen
-by the user. A **transport plugin** is a plugin, run as a separate program,
+A [plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) is an
+optional extension the user chooses. A
+[transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) is one
 that makes one of two connections possible. It never carries session traffic
 itself: it sets up a path and tells climon2 the address.
 
-- In the **web role** it makes the port of the
+- In the [web role](../../../../GLOSSARY.md#protocol-and-plugin-concepts) it makes the port of the
   [web monitor](../../../../GLOSSARY.md#web-monitor) reachable from a browser
   on another device. A page open in such a browser is a
   [web view](../../../../GLOSSARY.md#web-monitor).
-- In the **link role** it helps a
+- In the [link role](../../../../GLOSSARY.md#protocol-and-plugin-concepts) it helps a
   [hub monitor](../../../../GLOSSARY.md#monitor-links) reach a
   [relay](../../../../GLOSSARY.md#monitor-links) over a
   [monitor link](../../../../GLOSSARY.md#monitor-links). It runs at one **end**
@@ -39,9 +40,14 @@ and `ssh`. Any other is a **third-party plugin**, which the user installs by
 hand in the `plugins` folder of the
 [climon2 home](../../../../GLOSSARY.md#installation).
 
-These terms were agreed on
-[Chart the transport plugin specification](https://github.com/jackgeek/climon2/issues/895)
-and enter the glossary when the specification is written.
+The glossary also defines the
+[transport address](../../../../GLOSSARY.md#protocol-and-plugin-concepts), the
+[options file](../../../../GLOSSARY.md#protocol-and-plugin-concepts) and the
+[plugin kind](../../../../GLOSSARY.md#protocol-and-plugin-concepts).
+[ADR 0028](../../../adr/0028-transport-plugins-are-separate-programs.md) says
+why a transport plugin is a separate program, and the
+[contract reference](../../protocol/transport-plugin/README.md) is for people
+who write one.
 
 ## Contents
 

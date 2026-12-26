@@ -38,6 +38,7 @@ and daemon wire pages assign exact agreed schemas, separately from implementatio
 | [monitor-link/](monitor-link/README.md) | The agreed link revision 1 between a hub monitor and a relay, implemented as far as pairing, the handshake, Hello, Close and units in a crate no release ships. |
 | [web-view/](web-view/README.md) | The agreed, unimplemented HTTP paths and messages between a web monitor and a browser. |
 | [web-control/](web-control/README.md) | The agreed, unimplemented private socket between the `c2 web` commands and a running web monitor. |
+| [transport-plugin/](transport-plugin/README.md) | The agreed, unimplemented contract, version 1, between climon2 and a transport plugin. |
 
 ## Status and scope
 
@@ -795,7 +796,13 @@ lengths/identities, errors, rejection and incompatible-revision rules are in the
 
 ## Future plugin authors
 
-Plugins are anticipated in the monitor and daemon, not the client library.
+A [transport plugin](../../../GLOSSARY.md#protocol-and-plugin-concepts) is a
+separate program with an agreed contract of its own, in
+[transport-plugin/](transport-plugin/README.md). It uses nothing in this
+section, which is about other [kinds](../../../GLOSSARY.md#protocol-and-plugin-concepts)
+of plugin.
+
+Other plugins are anticipated in the monitor and daemon, not the client library.
 The client relays negotiated [extensions](../../../GLOSSARY.md#protocol-and-plugin-concepts)
 without interpreting plugin-owned [payloads](TERMS.md#payload) as core commands.
 Support must be explicitly negotiated by
@@ -828,7 +835,7 @@ filtering, and read-only terminal snapshots. The agreed OSC 7501, OSC 133,
 OSC 9/99/777, input, and viewport strategies now belong to daemon core.
 [BEL](TERMS.md#bel) and other future plugin strategies remain motivating
 examples, not implemented hooks or frozen plugin schemas.
-Plugin interfaces, examples, implementation, configuration, and
+Their interfaces, examples, implementation, configuration, and
 [sandboxing](TERMS.md#sandboxing) are deferred. The agreed core
 [attention strategy and toast behavior](../behaviour/session-status.md) are in scope;
 additional detection strategies and plugin delivery are not prerequisites.
