@@ -312,21 +312,22 @@ impl<H: Copy + Eq> Viewers<H> {
             let announcement = said.as_ref().is_some_and(is_announcement);
             let offered = toast.is_some() && viewer.toast.blocked.leaves_room(announcement);
             viewer.toast.owing(offered, now);
-            if viewer.rings(sessions) {
-                exchange.bell(*view, viewer.toast.told);
-            }
+            viewer.rings(sessions, |toast| exchange.bell(*view, toast));
         }
     }
 }
 
 impl<H: Copy> Viewer<H> {
-    /// Whether a bell is to ring in its web view now. One that holds its
-    /// toasts back has it ring for each that waits.
-    fn rings<S: Sessions<Holder = H>>(&self, sessions: &mut S) -> bool {
+    /// Has `bell` ring for the toast its web view was told of, if a bell is
+    /// to ring there now. One that holds its toasts back has it ring for
+    /// each that waits.
+    fn rings<S: Sessions<Holder = H>>(&self, sessions: &mut S, bell: impl FnOnce(Option<u64>)) {
         if self.toast.blocked == Blocked::Held {
             sessions.holds(self.holder);
         }
-        sessions.bell(self.holder)
+        if sessions.bell(self.holder) {
+            bell(self.toast.told);
+        }
     }
 }
 
