@@ -483,6 +483,9 @@ run. Struck through are those that exist:
   packaged hub's home for the Pair layer~~ (#2399, in `climon2-e2e`). No
   command writes a relay's transport yet, so those scenarios write it into
   the link store themselves;
+- ~~two monitors of one home at the Host layer, each with plugins in memory of
+  its own, one of which can ignore its `stop`~~ (#2401, in the tests of
+  `climon2-monitor`);
 - ~~the protocol transcripts~~ (#2397), and the replay of the Python example
   plugin against them;
 - a way for the Windows gate, which runs as a service, to start a process as

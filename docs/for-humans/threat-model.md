@@ -102,7 +102,10 @@ Three other boundaries have their own records and are not repeated here:
   and are never stored. This does not hide from the plugin, or from the
   provider behind it, which relays the user links to and when; and a plugin
   that answers with nothing useful can keep a relay from being reached,
-  though never an established link from staying up
+  though never an established link from staying up. Each monitor starts
+  plugin processes of its own, keeps one only while a relay of its uses it,
+  and ends them all when it exits, so a plugin runs no longer than it is
+  needed, within the limits of the platform named above
   ([candidates from a transport plugin](../../crates/climon2-monitor/README.md#candidates-from-a-transport-plugin-2399)).
 - **A transport plugin's prompts** are shown as the plugin's words and never
   as climon2's. A plugin may ask climon2 to show the user a message, or to

@@ -307,8 +307,12 @@ its own process and talks to it over standard input and output
 ([ADR 0028](../../adr/0028-transport-plugins-are-separate-programs.md)). None is built yet,
 so no diagram here shows them.
 
-**Current (#2396):** the start itself exists on Linux and macOS, in
-`climon2-plugin-host`, though no monitor or relay uses it yet. On Linux each
+**Current (#2396, #2399, #2401):** the start itself exists on Linux and macOS,
+in `climon2-plugin-host`, and the monitor uses it for a relay whose record
+names a transport plugin; no relay or web monitor uses it yet. Each monitor
+process owns the plugin processes it starts, one for each plugin its relays
+use, and shares none with another monitor. It stops one that no relay uses any
+more, and all of them when it ends. On Linux each
 running plugin has one more process beside it: a guard, which the host forks
 without running any program. It holds no file of the host's and does nothing
 until the host is gone, when it ends the plugin's process group

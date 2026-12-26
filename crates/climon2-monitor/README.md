@@ -1794,18 +1794,40 @@ relay can be dialled, and dials there itself (`transports.rs`,
   and the other relays' passes never wait. Every deadline of a plugin runs
   on the links' clock, and on a clock that stands still the log says
   `test hook: resolve wait kept at N ms` while a question is open.
-- **Which plugins run.** A plugin is started when the first pass of a
-  relay that names it begins, once for the monitor however many relays
-  name it, and is stopped when the monitor stops. A plugin that no relay's
-  record names is never started. One whose files fail the check is not
-  started, which the log says as a warning, `transport plugin not loaded`
-  with the plugin's name and the reason; a crash is logged as `transport
-  plugin crashed` and the host code starts the plugin again on its own
-  backoff. A plugin's prompts are answered as ones this monitor cannot
-  show (#2401).
+- **Which plugins run (#2401).** Each monitor owns the processes it starts:
+  one for each plugin name, however many of its relays name it. Another
+  monitor of the same home has its own, and neither knows of the other's.
+  A plugin is started when the first pass of a relay that names it begins,
+  and is stopped once no relay of the monitor uses it: each was
+  disconnected, forgotten or moved to another transport. If a relay comes
+  to want it while it still stops, the new process starts only after the
+  old one has ended. A plugin that no relay's record names is never
+  started.
+- **A plugin that fails.** One whose files fail the check is not started,
+  which the log says as a warning, `transport plugin not loaded` with the
+  plugin's name and the reason. It is checked again when another relay
+  comes to want it. A crash is logged as `transport plugin crashed`, and
+  the host code starts that plugin again after a delay that doubles from 1
+  to 60 seconds. Other plugins are not touched. A plugin's prompts are
+  answered as ones this monitor cannot show; showing them is #2406.
+- **When the monitor ends.** It tells every plugin to stop, waits up to 5
+  seconds on the links' clock for each to exit, and kills one that has not,
+  with everything it started. So a plugin that ignores its stop holds up
+  the monitor's exit for those 5 seconds, and any other for as long as it
+  takes to exit. When the program the library runs in is killed, nothing is
+  sent, and what then ends a plugin is the platform's
+  ([starting a plugin](../climon2-platform/README.md#starting-a-plugin)).
+- **When its thread wakes.** It waits until the soonest moment one of its
+  plugins needs a turn (`Plugin::next_turn`): every 10 milliseconds while a
+  plugin's process runs, since nothing wakes it when a plugin writes, the
+  end of the delay while a restart waits, and only for a link thread's
+  request when none runs. On a clock that stands still the log says `test
+  hook: plugin wait kept at N ms` while a plugin needs a turn and no
+  question is open.
 - **The path is released** when the user disconnects or forgets the
   relay, when its record comes to name another plugin or none, and when
-  the link thread ends. An established link is never ended for a plugin:
+  the link thread ends. It is held through the waits between passes and
+  while linked. An edited address begins a new path at the same process. An established link is never ended for a plugin:
   not when it crashes, reports a failure or breaks the contract, and not
   when the record's transport is edited, which takes effect at the next
   pass.
