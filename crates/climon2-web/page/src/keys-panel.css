@@ -105,6 +105,7 @@
 #keys-rows [aria-selected="true"],
 #keys-rows [aria-selected="true"]:hover {
   background: #343b4a;
+  box-shadow: inset 4px 0 0 #d8dbe2;
 }
 
 #keys-rows .source {

@@ -372,6 +372,29 @@ for (const [layout, size] of LAYOUTS) {
   });
 }
 
+test("WLINK-04: Left and Right go along the buttons under the relays, as in a terminal monitor @all", async ({ page, web }) => {
+  await fed(page, web, TOLD);
+  await opens(page, "wide");
+  await page.locator("#links-edit").focus();
+  for (const [key, to] of [
+    ["ArrowRight", "disconnect"],
+    ["ArrowRight", "forget"],
+    ["ArrowRight", "pair"],
+    ["ArrowRight", "edit"],
+    ["ArrowLeft", "pair"],
+    ["ArrowLeft", "forget"],
+  ]) {
+    await page.keyboard.press(key);
+    await expect(page.locator(`#links-${to}`), key).toBeFocused();
+  }
+  // With another key held it is none of the dialog's, and on a relay it goes nowhere.
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect(page.locator("#links-forget")).toBeFocused();
+  await card(page, YAK).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(card(page, YAK)).toBeFocused();
+});
+
 test("WLINK-04: Monitor links opens the dialog by its key and from the palette, and the relay commands run by their keys in it alone", async ({ page, web }) => {
   await page.setViewportSize(WIDE);
   await fed(page, web, TOLD);

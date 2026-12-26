@@ -10,6 +10,7 @@ import { shows } from "../drawn";
 import { PREFERENCES, row, sessions, tell } from "../fed";
 import { given, input } from "../given";
 import { type Clocks, expect, test } from "../harness";
+import { heard, listens } from "../heard";
 import { type Step, does } from "../input-method";
 import { KEYBOARD, PHONE, Touch, device, inRow, middle, onScreenKeyboard, takesText } from "../phone";
 import { resizeWindow } from "../room";
@@ -19,8 +20,6 @@ import type { WebMonitor } from "../web-monitor";
 declare global {
   /** The events by which the browser said that a finger is on a key no more. */
   var left: string[];
-  /** Each message that the page wrote for a screen reader. */
-  var announced: string[];
 }
 
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
@@ -325,7 +324,7 @@ test("#1393: a modifier is down no more once the row is gone", async ({ page, we
   await touch.primary(true);
   await clicks(page, "Ctrl", "Ctrl, armed");
   await touch.primary(false);
-  await expect(page.locator("#toast-status")).toHaveText("Ctrl released");
+  await expect(page.locator("#announced")).toHaveText("Ctrl released");
   await page.getByRole("textbox", { name: TERMINAL }).focus();
   await page.keyboard.press("a");
   await sends(page, "a");
@@ -528,19 +527,13 @@ test("#2256: a finger that holds a key repeats it, and one that swipes the row o
 test("#2257: a screen reader is told what the next key or a change released, and of no tap @all", async ({ page, web, clocks }) => {
   await device(page);
   await opened(page, web, clocks);
-  await page.evaluate(() => {
-    globalThis.announced = [];
-    const line = document.getElementById("toast-status") as HTMLElement;
-    const says = () => globalThis.announced.push(line.textContent ?? "");
-    new MutationObserver(says).observe(line, { childList: true, characterData: true, subtree: true });
-  });
+  await listens(page);
   /** Holds that exactly `texts` were announced since the last look. */
   const hears = async (...texts: string[]) => {
-    expect(await page.evaluate(() => globalThis.announced.splice(0))).toEqual(texts);
+    expect(await heard(page)).toEqual(texts.map((text) => ["polite", text]));
     await expect(page.getByRole("textbox", { name: TERMINAL })).toBeFocused();
     await expect(page.locator("#said")).toBeHidden();
   };
-  await expect(page.locator("#toast-status")).toHaveRole("status");
 
   await clicks(page, "Ctrl", "Left", "Left");
   await sends(page, "\x1b[1;5D\x1b[D");
@@ -582,8 +575,8 @@ test("#2257: a screen reader is told what the next key or a change released, and
   await hears("Ctrl released");
   await clicks(page, "Shift");
   await tell(page, [{ ...selected, view: "placeholder", control: "not_controlling", message: "Elsewhere" }]);
-  expect(await page.evaluate(() => globalThis.announced.splice(0))).toEqual(["Shift released"]);
+  expect(await heard(page)).toEqual([["polite", "Shift released"]]);
   await clicks(page, "Ctrl");
   await page.locator("#key-settings").click();
-  expect(await page.evaluate(() => globalThis.announced.splice(0))).toEqual(["Ctrl released"]);
+  expect(await heard(page)).toEqual([["polite", "Ctrl released"]]);
 });

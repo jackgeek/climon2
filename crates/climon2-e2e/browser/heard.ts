@@ -30,7 +30,7 @@ export async function listens(page: Page): Promise<void> {
           said.push(one.textContent ?? "");
         }
       }
-      return said.join(" ").replace(/ +/g, " ").trim();
+      return said.join(" ").replace(/\s+/g, " ").trim();
     };
     /** What a change may have brought into sight. */
     const changed = ({ type, target, addedNodes }: MutationRecord) => (type === "childList" ? [...addedNodes] : [target]);
@@ -53,7 +53,7 @@ export async function listens(page: Page): Promise<void> {
           }
         }
       }
-    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden", "class"] });
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
   });
 }
 

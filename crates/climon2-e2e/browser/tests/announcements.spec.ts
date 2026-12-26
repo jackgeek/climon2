@@ -18,8 +18,10 @@ import { shown } from "../shown";
 const ROWS = [row("1", { name: "api", title: "vim", order: 1 }), row("2", { title: "cargo build", machine: "desk", order: 2 })];
 const START = [PREFERENCES, sessions(ROWS), selection()];
 
+let toasts = 0;
+/** A toast of its own: the same one is not said again. */
 const toast = (kind: string, rest: object = {}) => [
-  { type: "toast", toast: { id: 1, kind, session: "2", machine: "desk", state: null, text: "cargo build", detail: null, remaining_ms: 3000, ...rest } },
+  { type: "toast", toast: { id: (toasts += 1), kind, session: "2", machine: "desk", state: null, text: "cargo build", detail: null, remaining_ms: 3000, ...rest } },
 ];
 
 /** A web view of the session `api`, whose user hears what is announced from now on. */

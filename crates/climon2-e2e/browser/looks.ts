@@ -3,7 +3,7 @@
 // there are: each part of the document that has an ID, and each ID, class and
 // attribute by which the stylesheet tells one thing from another. `Seen` keeps
 // which of them were in sight while the test looked, and names the others.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { WebMonitor } from "./web-monitor";
 
 /** What the page shows a session with, and what a test alone puts there. */
@@ -78,4 +78,44 @@ export class Seen {
     const unseen = this.all.filter((part) => !this.seen.has(part) && !absent(part));
     return [...unseen, ...this.absent.filter((part) => this.seen.has(part)).map((part) => `${part} is not absent`)];
   }
+}
+
+/**
+ * How `part` looks to who sees no colours: its text and that of its marks,
+ * which frames and lines it has, where its parts are, and the shapes in it.
+ * What is behind it is a colour, and is left out.
+ */
+export function uncoloured(part: Locator): Promise<string> {
+  return part.evaluate((part) => {
+    const style = (one: Element, mark?: string) => {
+      const now = getComputedStyle(one, mark);
+      const lines = ["borderTopWidth", "borderBottomWidth", "borderLeftWidth", "outlineStyle", "outlineWidth", "fontWeight", "textDecorationLine", "width", "height"] as const;
+      const frame = now.borderTopColor === "rgba(0, 0, 0, 0)" ? "no frame" : "";
+      return [now.content, frame, now.boxShadow.replaceAll(/rgba\(0, 0, 0, 0\)[^,]*|rgba?\([^)]*\)/g, ""), now.transform, now.insetInlineStart, ...lines.map((line) => now[line])].join(" ");
+    };
+    const seen = [part, ...part.querySelectorAll("*")].filter((one) => one.checkVisibility());
+    const marks = (one: Element) => ["::before", "::after"].filter((mark) => !["none", "normal"].includes(getComputedStyle(one, mark).content)).map((mark) => style(one, mark));
+    const looks = seen.map((one) => [one.getAttribute("d") ?? "", style(one), ...marks(one)].join("; "));
+    return [(part as HTMLElement).innerText, ...looks].join("\n");
+  });
+}
+
+/**
+ * What Chromium tells assistive technology of `part`: its name, and each state
+ * that it says of it. It gives a test no `aria-current`, which is read from
+ * the part.
+ */
+export async function told(part: Locator): Promise<string> {
+  const session = await part.page().context().newCDPSession(part.page());
+  const mark = "data-told";
+  await part.evaluate((part, mark) => part.setAttribute(mark, ""), mark);
+  const { root } = await session.send("DOM.getDocument");
+  const { nodeId } = await session.send("DOM.querySelector", { nodeId: root.nodeId, selector: `[${mark}]` });
+  const { nodes } = await session.send("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false });
+  await part.evaluate((part, mark) => part.removeAttribute(mark), mark);
+  await session.detach();
+  const [{ name, description, properties = [] }] = nodes;
+  const states = properties.filter((one) => !["focused", "focusable"].includes(one.name)).map((one) => `${one.name}=${JSON.stringify(one.value.value)}`);
+  const current = await part.getAttribute("aria-current");
+  return [name?.value, `current=${current}`, description?.value, ...states].join("\n");
 }
