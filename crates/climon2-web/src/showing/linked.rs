@@ -49,6 +49,12 @@ impl Exchange {
 }
 
 impl Line {
+    /// Its web view's request did `done` to a relay, as the loop itself
+    /// found: it is recorded with what the library's thread leaves.
+    pub(crate) fn linked(&self, done: Done) {
+        self.exchange.linked(done);
+    }
+
     /// What the web view's `relay_pair` with the number `id` came to, once
     /// that is known. It is given once.
     pub(crate) fn paired(&self, id: u64) -> Option<Outcome> {

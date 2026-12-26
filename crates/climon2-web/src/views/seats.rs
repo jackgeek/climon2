@@ -143,7 +143,7 @@ impl View {
         if returns {
             open.shows.line().lingers();
         } else {
-            self.stage = Stage::Closing(now);
+            self.ends_by(now);
         }
         seat
     }
@@ -168,7 +168,7 @@ impl Views {
     fn seats(&mut self, index: usize, hello: &Hello, news: &mut News<'_>) {
         let now = news.now.monotonic;
         if self.given_up(index, hello) {
-            self.views[index].stage = Stage::Closing(now);
+            self.views[index].ends_by(now);
             return;
         }
         let Some(seat) = self.seat_for(index, hello, now) else {
@@ -178,6 +178,7 @@ impl Views {
         };
         let View { stage, browser, .. } = &mut self.views[index];
         let line = news.lines.opens(hello.report());
+        line.is_of(super::linking::who(browser));
         remembering::opens(hello, &line, browser, news);
         *stage = Stage::Open(Box::new(Open::at(now, line, seat)));
     }

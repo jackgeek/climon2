@@ -45,6 +45,7 @@ use std::{
 use stepped::Stepped;
 use viewers::Viewers;
 
+mod activity;
 mod copying;
 mod deleting;
 mod grace;

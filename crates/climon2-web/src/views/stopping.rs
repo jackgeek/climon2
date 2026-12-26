@@ -10,7 +10,10 @@
 //! ends with something unread is reset, and a browser may then lose the
 //! close that was on its way to it.
 use super::{TURN_MESSAGES, View, Views};
-use crate::socket::{Heard, close};
+use crate::{
+    push::Subscribers,
+    socket::{Heard, close},
+};
 use std::time::Duration;
 
 impl View {
@@ -46,13 +49,18 @@ impl Views {
         }
     }
 
-    /// Gives each web view that was closed its turn, one whose slot of
-    /// `ready`, in the order of [`Self::watches`], says so to be read. Lets
-    /// go of those whose connections are over.
-    pub(crate) fn stopped(&mut self, ready: &[bool]) {
+    /// Gives each web view that was closed at `now` its turn, one whose
+    /// slot of `ready`, in the order of [`Self::watches`], says so to be
+    /// read. Lets go of those whose connections are over, which ended
+    /// (`ending`).
+    pub(crate) fn stopped(&mut self, ready: &[bool], now: Duration, notifications: &Subscribers) {
         let mut ready = ready.iter().copied();
-        self.views
-            .retain_mut(|view| view.stays(ready.next().unwrap_or_default()));
+        let over = self
+            .views
+            .extract_if(.., |view| !view.stays(ready.next().unwrap_or_default()));
+        for view in over.collect::<Vec<_>>() {
+            self.ends(&view, now, notifications);
+        }
     }
 }
 
@@ -75,7 +83,7 @@ mod tests {
     /// Every web view, whose slots are all ready, has a turn.
     fn turn(hall: &mut Hall) {
         let ready = vec![true; hall.views.len()];
-        hall.views.stopped(&ready);
+        hall.views.stopped(&ready, AT, &hall.notifications);
     }
 
     /// WLIFE-02 (L24): a web view that said `hello`, one that had not yet
@@ -163,9 +171,9 @@ mod tests {
             sent.push(Frame::Close(None));
             browser.write_all(&framed(sent)).unwrap();
             give_up::wait_for("all of it to arrive", || hall.arrived(0).then_some(()));
-            hall.views.stopped(&[false]);
+            hall.views.stopped(&[false], AT, &hall.notifications);
             assert_eq!(hall.views.len(), 1, "it was not read");
-            hall.views.stopped(&[true]);
+            hall.views.stopped(&[true], AT, &hall.notifications);
             assert_eq!(hall.views.len(), left, "{texts}");
             give_up::wait_for("the answer to the close", || {
                 turn(&mut hall);

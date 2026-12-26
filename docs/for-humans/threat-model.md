@@ -782,9 +782,15 @@ days without a new record.
   [browser ID](../../GLOSSARY.md#web-monitor), a short fixed value that the
   list of paired browsers shows too, because a name can change
   ([THR-12](#thr-12)).
-- What happens to a session is recorded by the session's identifier only.
+- What happens to a session is recorded by the session's identifier only:
+  that a web view shows it, that it passed between web views, that control
+  was gained or lost, that a Kill or a Delete was asked for, and that a
+  clipboard copy was handed over, with its size.
   Session names, titles, annotations and content, what the user types and
   what they copy appear in no record.
+- A web view's last record says why its connection is over and holds
+  counters: how long it was connected and how much it carried. They are
+  numbers.
 - No pairing code, check number, signature or passkey, and no notification's
   address or text, appears in a record at any level of detail
   ([THR-04](#thr-04)).

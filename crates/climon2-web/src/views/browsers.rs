@@ -19,7 +19,7 @@
 //! Nothing here says which session a web view shows, keeps what was
 //! connected before, or ends a connection: revoking is the only way to
 //! cut a browser off ([`super::revoking`]).
-use super::{News, Revoking, Views};
+use super::{News, Revoking, Stage, View, Views};
 use crate::{
     asked::{Answer, Code, Refusal},
     browsers::{self, Paired},
@@ -61,6 +61,16 @@ impl Revoking {
     }
 }
 
+impl View {
+    /// Its browser has another name: what it does with a session is
+    /// recorded under that one from now on.
+    fn named(&self) {
+        if let Stage::Open(open) = &self.stage {
+            open.shows.line().is_of(super::linking::who(&self.browser));
+        }
+    }
+}
+
 impl Views {
     /// The web view that was admitted last, as it arrived.
     pub(super) fn arrived(&self) -> Arrived {
@@ -87,6 +97,7 @@ impl Views {
             let its = paired.iter().find(|kept| kept.is(&view.browser.paired));
             if let Some(kept) = its {
                 view.browser.paired = kept.clone();
+                view.named();
             }
         }
     }
@@ -225,6 +236,17 @@ mod tests {
         let mine = [ID_OF_BASE, " Mine\n "];
         assert_eq!(renames(&mut hall, (0, 4), &mut asking, mine), done(4));
         assert_eq!(names(&hall), ["Mine", "Laptop", "Mine"]);
+        // What they do with a session is recorded under the new name.
+        let recorded = |hall: &Hall| {
+            let views = hall.lines.asked().into_iter().map(|asked| asked.view);
+            let named = views.map(|view| hall.lines.by(view).expect("its browser"));
+            named
+                .map(|by| format!("{} {}", by.name, by.id))
+                .collect::<Vec<_>>()
+        };
+        let mine = format!("\"Mine\" {ID_OF_BASE}");
+        assert_eq!(recorded(&hall)[1..], [mine.clone(), mine]);
+        assert!(recorded(&hall)[0].starts_with("\"Laptop\" "));
         assert_eq!(known(&hall), ["Laptop", "Mine", "Mine"]);
         assert_eq!(hall.views.len(), 3);
         for told in [&asking, &here, &there] {
@@ -303,7 +325,7 @@ mod tests {
                 monotonic: admitted,
                 wall: WALL + admitted,
             };
-            let arrived = hall.views.admit(vec![signed], now);
+            let arrived = hall.views.admit(vec![signed], now, &hall.notifications);
             assert_eq!(arrived.len(), 1);
             assert!(arrived[0].browser.is(paired));
             assert_eq!(arrived[0].browser.browser.name, paired.browser.name);

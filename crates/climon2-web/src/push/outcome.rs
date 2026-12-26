@@ -2,7 +2,12 @@
 //! 11; resolution #1134, item 36), and what follows: whether it is tried
 //! again, whether it counts, and whether the subscription is over.
 use super::{lane::Message, subscriptions::Subscription};
-use std::{io, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 /// What a send came to.
 #[derive(Debug)]
@@ -91,6 +96,35 @@ impl Outcome {
             Self::NotMade(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+/// How many notifications each paired browser was sent since the web
+/// monitor started, by its browser ID (resolution #1132, item 12). The
+/// thread that sends counts them, and the web monitor's loop only reads
+/// them, for the record of a web view that ended. One number is kept for
+/// each browser that was sent one, so no more than were ever paired.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Sent(Arc<Mutex<BTreeMap<String, u64>>>);
+
+impl Sent {
+    /// The numbers. A thread that failed while it held them left them
+    /// whole: each change is one addition.
+    fn held(&self) -> MutexGuard<'_, BTreeMap<String, u64>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The send to `to` came to `outcome`: one that the push service took
+    /// counts, as its record says that it was sent.
+    pub(super) fn notes(&self, to: &Subscription, outcome: &Outcome) {
+        if let Outcome::Accepted = outcome {
+            *self.held().entry(to.browser.browser_id()).or_default() += 1;
+        }
+    }
+
+    /// How many the browser with the browser ID `browser` was sent.
+    pub(super) fn to(&self, browser: &str) -> u64 {
+        self.held().get(browser).copied().unwrap_or_default()
     }
 }
 

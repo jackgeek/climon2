@@ -50,6 +50,7 @@ use crate::{
     policy::{Seen, Violations},
     preferences::{Choice, Preferences},
     push::Subscribers,
+    records,
     setup::Setup,
     showing::{Exchange, Said},
     site::Site,
@@ -67,6 +68,7 @@ mod browsers;
 mod copying;
 mod counted;
 mod deleting;
+mod ending;
 mod lingering;
 mod linking;
 mod memory;
@@ -86,6 +88,9 @@ mod window;
 mod withdrawing;
 
 pub(crate) use browsers::Arrived;
+#[cfg(test)]
+pub(crate) use ending::{Carried, Drawn, Reason};
+pub(crate) use ending::{Counters, Ended};
 pub(crate) use lingering::GRACE;
 use pairing::{approves, starts};
 pub(crate) use pasting::PASTE_MOST;
@@ -196,6 +201,8 @@ struct Open {
     pairing: Option<u64>,
     /// The cases of a policy violation it reported.
     violations: Seen,
+    /// How often it was told that its session could not take its input.
+    discarded: usize,
 }
 
 /// What a web view is said next.
@@ -217,6 +224,18 @@ struct View {
     /// Which challenge it answered ([`Signed::challenge`]).
     challenge: u64,
     stage: Stage,
+    /// When its connection was accepted, on the web monitor's clock.
+    accepted: Duration,
+    /// The close code that the web monitor closed its socket with.
+    closed: Option<u16>,
+    /// What came from it and what it was sent (`ending`).
+    received: ending::Carried,
+    sent: ending::Carried,
+    /// What it was sent of its sessions before it was closed.
+    drawn: ending::Drawn,
+    /// How many notifications its paired browser had been sent when it
+    /// signed in.
+    notified: u64,
 }
 
 impl Stage {
@@ -331,6 +350,7 @@ impl Open {
             pulling: None,
             pairing: None,
             violations: Seen::default(),
+            discarded: 0,
         }
     }
 
@@ -528,8 +548,9 @@ impl Open {
     /// The `input_discarded` message, when its session could not take some
     /// of its input since it was last told so.
     fn discards(&mut self) -> Option<String> {
-        let discarded = self.shows.line().discarded();
-        discarded.map(|()| INPUT_DISCARDED.to_owned())
+        self.shows.line().discarded()?;
+        self.discarded += 1;
+        Some(INPUT_DISCARDED.to_owned())
     }
 
     /// The next text message for the web view of `browser` that is not
@@ -582,8 +603,9 @@ fn drawn(said: Said) -> Next {
 impl View {
     /// The web view of a connection that signed in at `now`. Its
     /// connection was accepted as long before the date of `now` as before
-    /// its time.
-    fn of(signed: Signed, now: Now) -> Self {
+    /// its time. Its paired browser had been sent `notified` notifications
+    /// by then.
+    fn of(signed: Signed, now: Now, notified: u64) -> Self {
         let Signed {
             stream,
             socket,
@@ -606,6 +628,12 @@ impl View {
                 until: now.monotonic + HELLO_WITHIN,
                 hello: None,
             },
+            accepted: since,
+            closed: None,
+            received: ending::Carried::default(),
+            sent: ending::Carried::default(),
+            drawn: ending::Drawn::default(),
+            notified,
         }
     }
 
@@ -651,8 +679,10 @@ impl View {
     /// Something came in the turn of `news`: what the protocol does not
     /// allow closes the socket.
     fn hears(&mut self, heard: &Heard, news: &mut News<'_>) {
+        self.received.hears(heard);
         self.stage.heard(news.now.monotonic);
         if !self.stage.allows(heard, &self.browser, news) {
+            records::protocol_violation(&self.browser.paired);
             self.closes(close::VIOLATION, news.now.monotonic);
         }
     }
@@ -662,7 +692,8 @@ impl View {
     fn closes(&mut self, code: u16, now: Duration) {
         // One whose close cannot be written is over at its next write.
         self.socket.close(&self.stream, code);
-        self.stage = Stage::Closing(now + CLOSE_WITHIN);
+        self.closed = Some(code);
+        self.ends_by(now + CLOSE_WITHIN);
     }
 
     /// Closes its socket with `code` at `now`, unless it is closed already.
@@ -689,8 +720,14 @@ impl View {
             return true;
         }
         match open.next(&self.browser, news) {
-            Some(Next::Text(text)) => self.socket.say(&self.stream, text),
-            Some(Next::Bytes(bytes)) => self.socket.send(&self.stream, bytes),
+            Some(Next::Text(text)) => {
+                self.sent.takes(text.len());
+                self.socket.say(&self.stream, text)
+            }
+            Some(Next::Bytes(bytes)) => {
+                self.sent.takes(bytes.len());
+                self.socket.send(&self.stream, bytes)
+            }
             None => true,
         }
     }
@@ -746,14 +783,23 @@ pub(crate) struct Views {
     /// The paired browser of each web view that was displaced, or found no
     /// room in the monitor's memory, and that nobody was told of yet.
     displaced: Vec<(Paired, Why)>,
+    /// The web views that ended, and that nobody was told of yet.
+    ended: Vec<Ended>,
 }
 
 impl Views {
     /// Takes the connections that signed in at `now`, and gives each as
     /// it arrived: with the web views its paired browser has from then on.
-    pub(crate) fn admit(&mut self, signed: Vec<Signed>, now: Now) -> Vec<Arrived> {
+    /// `notifications` says what each browser was sent until now.
+    pub(crate) fn admit(
+        &mut self,
+        signed: Vec<Signed>,
+        now: Now,
+        notifications: &Subscribers,
+    ) -> Vec<Arrived> {
         let arrived = signed.into_iter().map(|signed| {
-            self.views.push(View::of(signed, now));
+            let notified = notifications.sent_to(&signed.browser.id());
+            self.views.push(View::of(signed, now, notified));
             self.arrived()
         });
         arrived.collect()
@@ -780,8 +826,8 @@ impl Views {
     /// that one is told that it was done.
     /// A browser that one renames is known by its new name to every web
     /// view before that one is told that it was done. Lets go of those
-    /// whose connections are over: the line of one whose connection was
-    /// lost is kept for its grace (`lingering`).
+    /// whose connections are over: each ended (`ending`), and the line of
+    /// one whose connection was lost is kept for its grace (`lingering`).
     pub(crate) fn attend(&mut self, ready: &[bool], news: &mut News<'_>) {
         self.lingering.turn(news.now.monotonic);
         let mut ready = ready.iter().copied();
@@ -797,6 +843,7 @@ impl Views {
             .views
             .extract_if(.., |_| !stay.next().unwrap_or_default());
         for view in over.collect::<Vec<_>>() {
+            self.ends(&view, news.now.monotonic, news.notifications);
             self.leaves(&view);
             self.lingering.lost(view, news.now.monotonic);
         }
@@ -1956,7 +2003,7 @@ mod tests {
                 monotonic: now,
                 wall: WALL,
             };
-            self.views.admit(vec![signed], now);
+            self.views.admit(vec![signed], now, &self.notifications);
             browser
         }
 
@@ -2188,7 +2235,18 @@ mod tests {
         for message in after {
             let mut hall = Hall::new();
             let mut browser = hall.opened();
-            hall.sent(browser.get_ref(), vec![message.clone()], AT + SECOND);
+            let held = crate::log::tests::Held::with_room(usize::MAX);
+            crate::log::tests::logged(&held, |_| {
+                hall.sent(browser.get_ref(), vec![message.clone()], AT + SECOND);
+            });
+            // WLOG-01 (D2): it is one record with the browser, and
+            // nothing of what was sent.
+            let phone = paired_at(HERE, "Phone");
+            let violation = format!("protocol violation browser=\"Phone\" id={}", phone.id());
+            let log = held.text();
+            let records: Vec<&str> = log.lines().collect();
+            assert_eq!(records.len(), 1, "{log}");
+            assert!(records[0].ends_with(&violation), "{log}");
             let closed = browser.read().unwrap();
             let Frame::Close(Some(frame)) = closed else {
                 panic!("{message:?}: {closed:?}");
