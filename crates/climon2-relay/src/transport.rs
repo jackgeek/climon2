@@ -234,11 +234,18 @@ fn state(standing: &Standing) -> Option<&'static str> {
 
 fn reported(report: &Report) -> &'static str {
     match report {
-        Report::Starting => "starting",
-        Report::SignInNeeded => "sign-in needed",
         Report::Up(_) => "up",
-        Report::Retrying(_) => "retrying",
         Report::Failed(_) => "failed",
+        Report::Retrying(_) => "retrying",
+        Report::Starting | Report::SignInNeeded => before_up(report),
+    }
+}
+
+/// The word for a plugin that has not been up and reports nothing wrong.
+fn before_up(report: &Report) -> &'static str {
+    match report {
+        Report::SignInNeeded => "sign-in needed",
+        _ => "starting",
     }
 }
 
@@ -269,13 +276,19 @@ fn line(name: &PluginName, standing: &Standing) -> Option<String> {
     let state = state(standing)?;
     let addresses = addresses(standing).join(", ");
     let at = if addresses.is_empty() { "" } else { " at " };
+    let why = why(name, standing);
+    Some(format!("transport {name}: {state}{at}{addresses}{why}"))
+}
+
+/// What follows the state: the host's sentence for what is wrong, if
+/// anything is.
+fn why(name: &PluginName, standing: &Standing) -> String {
     let why = match standing {
         Standing::Running(report) => report.why(name),
         Standing::Restarting(crash) => Some(crash.to_string()),
-        _ => None,
+        Standing::NotLoaded(_) | Standing::Stopped => None,
     };
-    let why = why.map(|why| format!(": {why}")).unwrap_or_default();
-    Some(format!("transport {name}: {state}{at}{addresses}{why}"))
+    why.map(|why| format!(": {why}")).unwrap_or_default()
 }
 
 /// A transport that is not loaded is a warning, worded as a command line
