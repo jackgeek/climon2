@@ -224,3 +224,14 @@ fn issue155_a_resolved_climon2_home_is_its_own_layout() {
         );
     }
 }
+
+/// #2388: the two folders plugins are looked up in: the version folder of
+/// the running binary, and `plugins` in the climon2 home.
+#[test]
+fn issue2388_the_layouts_name_the_two_folders_plugins_are_in() {
+    let root = std::env::current_dir().unwrap().join("install");
+    let layout = ExecutableLayout::from_cli_path(&root.join("2.0.0/climon2-cli")).unwrap();
+    assert_eq!(layout.version_folder(), root.join("2.0.0"));
+    let home = HomeLayout::at(&root).unwrap();
+    assert_eq!(home.plugins(), root.join("plugins"));
+}

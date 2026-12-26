@@ -36,7 +36,7 @@ fn around(command: &str, flag: &flags::Flag) -> (&'static [&'static str], &'stat
         ("exec", "--color") => (&[], &["red", "cmd"]),
         ("exec", _) => (&[], &["cmd"]),
         ("attach" | "kill", _) => (&[], &["01234567"]),
-        ("monitor", "--json") => (&["list"], &[]),
+        ("monitor" | "plugin", "--json") => (&["list"], &[]),
         ("monitor", "--name") => (&["pair"], &["box", "relay"]),
         ("monitor", "--address") => (&["edit"], &["box:1", "relay"]),
         ("relay", "--listen") => (&[], &["127.0.0.1:7222"]),
@@ -352,6 +352,31 @@ fn config_set_and_unset_take_exactly_their_words() {
         &["config", "--defaults", "unset", "tui.color"],
     ] {
         assert_eq!(parse(args).unwrap_err().problem, Problem::Wrong, "{args:?}");
+    }
+}
+
+/// `plugin list` and `p l` take `--json` alone; `plugin` needs its verb
+/// (#2388).
+#[test]
+fn plugin_list_takes_json_alone() {
+    for (args, json) in [
+        (&["plugin", "list"][..], false),
+        (&["p", "l"], false),
+        (&["plugin", "list", "--json"], true),
+        (&["p", "l", "-j"], true),
+    ] {
+        assert_eq!(parse(args), Ok(CliArgs::PluginList { json }), "{args:?}");
+    }
+    for args in [
+        &["plugin"][..],
+        &["plugin", "lis"],
+        &["plugin", "list", "ssh"],
+        &["plugin", "list", "-j", "-j"],
+        &["plugin", "-j", "list"],
+    ] {
+        let usage = parse(args).unwrap_err();
+        assert_eq!(usage.problem, Problem::Wrong, "{args:?}");
+        assert_eq!(usage.command(), Some("plugin"));
     }
 }
 

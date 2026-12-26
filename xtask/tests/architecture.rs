@@ -13,6 +13,7 @@ const PACKAGES: &[&str] = &[
     "climon2-cli",
     "climon2-config",
     "climon2-discovery",
+    "climon2-plugin-host",
     "climon2-daemon",
     "climon2-client",
     "climon2-install",
@@ -125,6 +126,7 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
             "climon2-link",
             "climon2-discovery",
             "climon2-embed",
+            "climon2-plugin-host",
         ],
         // `c2 config` makes the monitor's terminal model check through the
         // config checks (#1056), never through the monitor library.
@@ -133,7 +135,11 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
             "climon2-platform",
             "climon2-discovery",
             "climon2-config",
+            "climon2-plugin-host",
         ],
+        // #2388: the host's plugin code, which the CLI, the monitor library
+        // and the relay each use, so it depends on none of them.
+        "climon2-plugin-host" => &["climon2-core"],
         // #1056: the checks of config.toml that need the terminal model's
         // sizes, shared by the CLI and the monitor library.
         "climon2-config" => &["climon2-core", "climon2-vt"],
@@ -147,6 +153,7 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
             "climon2-embed",
             // ADR 0011: the hub monitor's side of monitor links (#501).
             "climon2-link",
+            "climon2-plugin-host",
         ],
         "climon2-monitor-tui" => &["climon2-core", "climon2-platform", "climon2-monitor"],
         _ => &[],
@@ -361,6 +368,10 @@ fn dependency_guard_rejects_forbidden_edges() {
         ("climon2-config", "climon2-relay", None, Some(".")),
         ("climon2-config", "climon2-monitor", None, Some(".")),
         ("climon2-config", "climon2-platform", None, Some(".")),
+        // #2388: the host's plugin code depends on no program that uses it.
+        ("climon2-plugin-host", "climon2-cli", None, Some(".")),
+        ("climon2-plugin-host", "climon2-monitor", None, Some(".")),
+        ("climon2-plugin-host", "climon2-relay", None, Some(".")),
         ("climon2-embed", "climon2-monitor", None, Some(".")),
         ("climon2-embed", "climon2-vt", None, Some(".")),
         ("climon2-embed", "climon2-discovery", None, Some(".")),
@@ -416,6 +427,11 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
         ("climon2-monitor", "climon2-config", None),
         ("climon2-config", "climon2-core", None),
         ("climon2-config", "climon2-vt", None),
+        // #2388: every program that hosts a plugin shares the host's code.
+        ("climon2-cli", "climon2-plugin-host", None),
+        ("climon2-monitor", "climon2-plugin-host", None),
+        ("climon2-relay", "climon2-plugin-host", None),
+        ("climon2-plugin-host", "climon2-core", None),
         ("climon2-client", "climon2-platform", None),
         ("climon2-daemon", "climon2-test-term", Some("dev")),
         ("climon2-daemon", "climon2-vt", None),

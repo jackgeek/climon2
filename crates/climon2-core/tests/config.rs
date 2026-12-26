@@ -308,6 +308,23 @@ fn source_is_read_once_from_the_home_and_missing_means_defaults() {
     fs::remove_dir_all(home.root()).unwrap();
 }
 
+/// #2388: the whole file as TOML, with settings no loader knows and wrong
+/// ones alike; a missing file is an empty one, and one that is not TOML an
+/// error.
+#[test]
+fn the_whole_file_is_read_without_checking_a_setting() {
+    let home = home("table");
+    let table = || ConfigSource::read(&home).unwrap().table();
+    assert!(table().unwrap().is_empty());
+    fs::write(home.config(), "web.transport = \"x\"\nscrollback = -1").unwrap();
+    let read = table().unwrap();
+    assert_eq!(read["web"]["transport"].as_str(), Some("x"));
+    assert_eq!(read["scrollback"].as_integer(), Some(-1));
+    fs::write(home.config(), "[").unwrap();
+    malformed(table());
+    fs::remove_dir_all(home.root()).unwrap();
+}
+
 #[test]
 fn an_existing_unreadable_file_is_an_error_not_defaults() {
     let home = home("unreadable");

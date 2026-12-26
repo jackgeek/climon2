@@ -14,6 +14,7 @@ climon2-config = { path = "../climon2-config" }
 climon2-core = { path = "../climon2-core" }
 climon2-discovery = { path = "../climon2-discovery" }
 climon2-platform = { path = "../climon2-platform" }
+climon2-plugin-host = { path = "../climon2-plugin-host" }
 tracing = "0.1.44"
 uuid = { workspace = true, features = ["v4"] }
 serde_json.workspace = true

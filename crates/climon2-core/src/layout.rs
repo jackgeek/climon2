@@ -61,6 +61,11 @@ impl HomeLayout {
         self.0.join(KEYBINDINGS)
     }
 
+    /// Where the user installs plugins by hand. climon2 never creates it.
+    pub fn plugins(&self) -> PathBuf {
+        self.0.join("plugins")
+    }
+
     pub fn sessions(&self) -> PathBuf {
         self.0.join("sessions")
     }
@@ -212,6 +217,11 @@ impl ExecutableLayout {
 
     pub fn version(&self) -> &VersionName {
         &self.version
+    }
+
+    /// The version folder this layout's binary lives in.
+    pub fn version_folder(&self) -> PathBuf {
+        self.root.join(self.version.as_str())
     }
 
     pub fn binary(&self, version: &VersionName, binary: VersionBinary) -> PathBuf {

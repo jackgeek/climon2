@@ -65,6 +65,11 @@ pub enum CliArgs {
         path: String,
         change: Change,
     },
+    /// `plugin list`: every transport plugin found and what the host's
+    /// checks say of it (#2388). It starts no plugin and creates nothing.
+    PluginList {
+        json: bool,
+    },
     /// A command the home owner check can refuse, given `--force` as its first
     /// argument: a home another host owns, or whose owner record cannot be read,
     /// is used anyway, unclaimed (ADR 0014).
@@ -238,7 +243,7 @@ fn no_verbs() -> Vec<&'static Syntax> {
 }
 
 /// Every command, in usage order.
-static SUBCOMMANDS: [Subcommand; 8] = [
+static SUBCOMMANDS: [Subcommand; 9] = [
     Subcommand {
         syntax: Syntax {
             name: "exec",
@@ -343,7 +348,28 @@ static SUBCOMMANDS: [Subcommand; 8] = [
         reach: Reach::Anywhere,
         verbs: || vec![&SET, &UNSET],
     },
+    Subcommand {
+        syntax: Syntax {
+            name: "plugin",
+            shortcut: "p",
+            operands: "<verb>",
+            summary: "Show the transport plugins climon2 finds",
+            flags: &[],
+        },
+        parse: |arguments| Ok(parse_plugin(arguments)?),
+        forcible: false,
+        reach: Reach::Anywhere,
+        verbs: || vec![&PLUGIN_LIST],
+    },
 ];
+
+static PLUGIN_LIST: Syntax = Syntax {
+    name: "list",
+    shortcut: "l",
+    operands: "",
+    summary: "List every plugin, what it supports and whether it can be used",
+    flags: &[JSON],
+};
 
 /// `config set`: the only command, with `config unset`, that writes
 /// `config.toml`.
@@ -520,9 +546,14 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<CommandArgs, Usag
 }
 
 fn parse_list(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
-    match arguments.as_slice() {
-        [] => Ok(CliArgs::List { json: false }),
-        [flag] if flag == JSON.long => Ok(CliArgs::List { json: true }),
+    json_only(&arguments).map(|json| CliArgs::List { json })
+}
+
+/// Whether `--json` was given, where nothing else may be.
+fn json_only(arguments: &[OsString]) -> Result<bool, UsageError> {
+    match arguments {
+        [] => Ok(false),
+        [flag] if flag == JSON.long => Ok(true),
         _ => Err(UsageError),
     }
 }
@@ -601,6 +632,15 @@ fn config_path(operands: &[OsString]) -> Result<Option<String>, UsageError> {
             .ok_or(UsageError),
         _ => Err(UsageError),
     }
+}
+
+/// `plugin` takes the verb `list`, and then what `list` takes.
+fn parse_plugin(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
+    let (verb, rest) = arguments.split_first().ok_or(UsageError)?;
+    if verb != PLUGIN_LIST.name && verb != PLUGIN_LIST.shortcut {
+        return Err(UsageError);
+    }
+    json_only(rest).map(|json| CliArgs::PluginList { json })
 }
 
 fn parse_release(flags: &[OsString]) -> Result<CliArgs, UsageError> {

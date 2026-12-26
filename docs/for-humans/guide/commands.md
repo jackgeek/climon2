@@ -2,7 +2,7 @@
 
 Every `c2` command: starting, attaching to, detaching from, ending and listing
 sessions, running a relay and linking monitors, showing or releasing the
-climon2 home's owner, and showing your settings.
+climon2 home's owner, showing your settings, and listing transport plugins.
 
 ```sh
 c2 exec bash --noprofile --norc
@@ -27,11 +27,13 @@ c2 config tui.theme
 c2 config --json
 c2 config set scrollback.max_rows 50000
 c2 config unset scrollback.max_rows
+c2 plugin list
 ```
 
 Every command has a one-letter shortcut that works exactly like the full name.
-`c2 monitor` also takes verbs, most with a shortcut of their own, and
-`c2 home` and `c2 config` take verbs without one. Options come before what the command works on:
+`c2 monitor` and `c2 plugin` also take verbs, most with a shortcut of their
+own, and `c2 home` and `c2 config` take verbs without one. Options come before
+what the command works on:
 
 | Command | Shortcut | Options and arguments |
 | --- | --- | --- |
@@ -52,6 +54,8 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
 | `config set` | none | `<path> <value>` |
 | `config unset` | none | `<path>` |
+| `plugin` | `p` | `<verb>` |
+| `plugin list` | `l` | `[-j]` |
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md).
@@ -88,6 +92,7 @@ given more than once, each time with its own value.
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |
 | `config` | `-j, --json` | Print JSON instead of the commented config.toml |
+| `plugin list` | `-j, --json` | Print JSON instead of a table |
 
 ```sh
 c2 e vim
@@ -688,6 +693,70 @@ does when `config.toml` is a symbolic link to a file that does not exist.
 Like `c2 config`, the two verbs need no `--force` on a home another computer
 owns, and leave nothing else in the climon2 home. `set` creates a home that
 is missing without claiming it for this computer.
+
+## Transport plugins
+
+A **transport plugin** is an optional program that makes sessions reachable
+from another device through a service such as Tailscale or an SSH forward.
+`c2 plugin list` (`c2 p l`) shows every plugin climon2 finds and whether it
+can be used. It starts none of them and changes nothing:
+
+```text
+NAME       KIND       FROM     SUPPORTS         CHECK                         USED BY  OPTIONS  PATH
+tailscale  transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-tailscale
+devtunnel  transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-devtunnel
+ngrok      transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ngrok
+ssh        transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ssh
+mytunnel   transport  plugins  web, link relay  ok                            relay    yes      /home/you/.climon2/plugins/climon2-transport-mytunnel
+other      transport  plugins  -                its metadata file is missing  -        -        /home/you/.climon2/plugins/climon2-transport-other
+```
+
+**Where plugins are.** Each name has one possible place, and climon2 never
+looks on `PATH` or in the working directory:
+
+- `tailscale`, `devtunnel`, `ngrok` and `ssh` are reserved for climon2's own
+  plugins, which belong in the folder of the climon2 version you run (`FROM`
+  is `climon2`).
+- Any other plugin is in the `plugins` folder of the climon2 home (`FROM` is
+  `plugins`). climon2 never creates that folder.
+
+**Installing someone else's plugin.** Make the `plugins` folder and put the
+plugin's two files in it: the program, `climon2-transport-<name>`
+(`climon2-transport-<name>.exe` on Windows), and its **metadata file**,
+`climon2-transport-<name>.toml`, which says what the plugin supports. A name is
+1 to 32 lowercase letters, digits and hyphens, starts with a letter and is not
+`none`.
+
+| Column | What it shows |
+| --- | --- |
+| `NAME` | The plugin's name, or `-` for a file that is no plugin. |
+| `KIND` | Always `transport`. |
+| `SUPPORTS` | What the metadata file says: `web`, for reaching the web monitor from a browser, and `link hub` and `link relay`, for the two ends of a [link between machines](links.md). |
+| `CHECK` | `ok`, or why the plugin cannot be used. |
+| `USED BY` | The settings in `config.toml` that name it: `web` for `web.transport`, `relay` for `relay.transport`. |
+| `OPTIONS` | `yes` when the climon2 home holds the plugin's options file, `transport-<name>.toml`. |
+| `PATH` | The plugin's program, or where it would be. |
+
+`CHECK` says one of these when a plugin cannot be used:
+
+- `not installed`: there is no program at `PATH`.
+- `its metadata file is missing`.
+- `its metadata file cannot be read`: it is not a readable file, is larger
+  than 16,384 bytes, is not valid TOML, or gives `web` or `link` a value of
+  the wrong type. Settings in it that climon2 does not know are ignored.
+
+Files in the `plugins` folder that climon2 never runs come last: `reserved
+name, never run` for one named like climon2's own plugins, and `not a plugin
+name` for any other.
+
+`c2 plugin list --json` prints the same rows as a JSON array. `name` is `null`
+for a file that is no plugin, and `supports` is `null` when the metadata file
+was not read, otherwise an object such as
+`{"web": true, "link": ["relay"]}`.
+
+Like `c2 config`, the command needs no `--force` on a home another computer
+owns and creates nothing in it. If `config.toml` cannot be read or is not valid
+TOML, it prints why and exits 125.
 
 ## On Windows
 

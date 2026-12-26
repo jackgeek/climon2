@@ -935,7 +935,7 @@ fn issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow()
 }
 
 /// #287: each command and its single-letter shortcut, as the spec lists them.
-const SHORTCUTS: [(&str, &str); 8] = [
+const SHORTCUTS: [(&str, &str); 9] = [
     ("exec", "e"),
     ("attach", "a"),
     ("kill", "k"),
@@ -944,6 +944,7 @@ const SHORTCUTS: [(&str, &str); 8] = [
     ("relay", "r"),
     ("home", "h"),
     ("config", "c"),
+    ("plugin", "p"),
 ];
 
 /// #287: every command's single-letter shortcut is a pure synonym: given any
@@ -951,7 +952,7 @@ const SHORTCUTS: [(&str, &str); 8] = [
 #[test]
 fn shortcuts_parse_exactly_as_their_full_commands() {
     let parse = |args: &[&str]| CliArgs::parse(args.iter().map(OsString::from));
-    let tails: [&[&str]; 29] = [
+    let tails: [&[&str]; 30] = [
         &[],
         &["--listen", "127.0.0.1:7222"],
         &["--listen", "localhost:7222"],
@@ -977,6 +978,7 @@ fn shortcuts_parse_exactly_as_their_full_commands() {
         &["release"],
         &["release", "extra"],
         &["release", "--force"],
+        &["list"],
         &["--force"],
         &["--force", "--json"],
         &["--force", "01234567"],
