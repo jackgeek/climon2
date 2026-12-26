@@ -54,7 +54,7 @@ import { type Known, unlisted } from "./vacant";
 import { type Between, returned, watched } from "./viewing";
 import { hearsWays } from "./ways";
 import { fits, hears as hearsWindow } from "./window";
-import { widely, zooms } from "./zoom";
+import { LARGE, widely, zooms } from "./zoom";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -264,7 +264,7 @@ export class View {
   ) {
     this.router = new Router(choices.now.key_mode, isMac(navigator.platform));
     this.wide = matchMedia(`(min-width: ${setup.wide_from_px}px)`);
-    this.large = matchMedia(`(min-device-width: ${setup.wide_from_px}px) and (min-device-height: ${setup.wide_from_px}px)`);
+    this.large = matchMedia(LARGE);
     this.items = this.headed(setup.header_items ?? HEADER);
     this.strip = new Strip((by) => this.goesOn(by), () => this.annotates(undefined, this.told.selection?.session ?? null), setup.strip_items, this.heard.signal);
     settings(setup);

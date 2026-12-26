@@ -5,7 +5,7 @@
 // where it must hold rows that it chooses.
 import type { Page } from "@playwright/test";
 import { choose, drawing, shows } from "../drawn";
-import { PREFERENCES, asked, fed, row, sessions, tell } from "../fed";
+import { PREFERENCES, SETUP, asked, fed, row, sessions, tell } from "../fed";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
 import { PANELS } from "../panels";
@@ -16,6 +16,8 @@ import { shown } from "../shown";
 
 /** `web.wide_from_px` where nobody set it. */
 const WIDE_FROM = 700;
+/** The shorter side of the smallest screen that is a tablet's. */
+const TABLET = 600;
 
 const SHEET = "#list";
 const HIGHLIGHTED = '#list-rows [aria-selected="true"]';
@@ -495,12 +497,22 @@ test("WUI-01: a phone that is turned on its side keeps the phone layout, and a t
   };
   await phone(PHONE.width, PHONE.height);
   await phone(PHONE.height, PHONE.width);
-  await phone(1000, WIDE_FROM - 1);
+  await phone(1000, TABLET - 1);
   // A screen that is a pixel higher, and no wider, is a tablet's.
-  await resizeWindow(page, 1000, WIDE_FROM);
+  await resizeWindow(page, 1000, TABLET);
   await expect.poll(() => parts(page)).toEqual(["sidebar", "header", "key-row"]);
-  await phone(1000, WIDE_FROM - 1);
+  await phone(1000, TABLET - 1);
   await phone(PHONE.width, PHONE.height);
+});
+
+test("WUI-01: a tablet is one still where the user has the wide layout from another width @all", async ({ page, web }) => {
+  await device(page);
+  await resizeWindow(page, 1180, 820);
+  await fed(page, web, [{ ...SETUP, wide_from_px: 900 }, PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  await expect.poll(() => parts(page)).toEqual(["sidebar", "header", "key-row"]);
+  // Upright it is narrower than the user wants the wide layout to be.
+  await resizeWindow(page, 820, 1180);
+  await expect.poll(() => parts(page)).toEqual(["strip", "key-row"]);
 });
 
 test("#2360: the key row is under the session and the strip at the bottom, and Tab goes through them so @all", async ({ page, web }) => {

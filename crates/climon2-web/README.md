@@ -2127,7 +2127,7 @@ layout while it is at least `web.wide_from_px` wide, 700 pixels unless set. A
 narrower page has [the phone layout](#the-phone-layout), and so has a phone
 that is held on its side
 ([#2363](https://github.com/jackgeek/climon2/issues/2363)): a touch device
-whose screen has a side shorter than that.
+whose screen has a side shorter than 600 pixels, whatever the setting is.
 
 | Part | What it shows and does |
 |---|---|

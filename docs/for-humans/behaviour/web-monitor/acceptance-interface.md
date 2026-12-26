@@ -8,7 +8,7 @@ decision keys and the test tools.
 
 A window narrower than `web.wide_from_px` gets the **phone layout**, and so
 does a phone on its side: a touch-primary device whose screen has a side
-shorter than that. Any other window gets the **wide layout**. A **touch-primary** device is one the browser
+shorter than 600 pixels, whatever the setting is. Any other window gets the **wide layout**. A **touch-primary** device is one the browser
 reports as having a coarse pointer and no hover. The **key row** is the row of
 buttons for keys that a phone's keyboard lacks. A **panel** is a part of the
 page that opens over or beside the session. A **modal** panel takes every key
