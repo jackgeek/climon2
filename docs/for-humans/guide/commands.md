@@ -50,7 +50,7 @@ what the command works on:
 | `monitor disconnect` | `d` | `<relay>` |
 | `monitor reconnect` | `r` | `<relay>` |
 | `monitor forget` | `f` | `<relay>` |
-| `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
+| `relay` | `r` | `[-f] [-l <ip>:<port>]... [-t <name>\|none]` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
@@ -91,6 +91,7 @@ given more than once, each time with its own value.
 | `monitor edit` | `-a, --address <host:port>` | The relay's new address |
 | `relay` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `relay` | `-l, --listen <ip>:<port>` | An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222 (can be repeated) |
+| `relay` | `-t, --transport <name>\|none` | Use this transport plugin, or none, for this run, in place of the relay.transport setting |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |
@@ -118,7 +119,7 @@ its help, and exits with status 2:
 
 ```text
 climon2: error: unknown option '-z' for 'relay'
-usage: c2 relay [-f] [-l <ip>:<port>]...
+usage: c2 relay [-f] [-l <ip>:<port>]... [-t <name>|none]
 Run 'c2 relay --help' for more.
 ```
 

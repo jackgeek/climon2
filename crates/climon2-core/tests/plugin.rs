@@ -1,6 +1,6 @@
 //! A plugin's name (#2388, PLG-01): only the agreed grammar makes one. A
 //! plugin's kind (#2390): only a word climon2 knows names one.
-use climon2_core::plugin::{PluginKind, PluginName};
+use climon2_core::plugin::{PluginKind, PluginName, TransportChoice};
 
 /// PLG-01: 1 to 32 characters of `a-z`, `0-9` and `-`, starting with a
 /// letter; `none` is never a name.
@@ -31,4 +31,21 @@ fn plg_09_only_a_known_word_or_its_letter_names_a_kind() {
         assert_eq!(PluginKind::parse(bad), None, "{bad:?}");
     }
     assert_eq!(PluginKind::Transport.as_str(), "transport");
+}
+
+/// PLG-02: `none` chooses no plugin, a name chooses that plugin, and any
+/// other word is kept as it was written, for a warning.
+#[test]
+fn plg_02_a_transport_is_none_a_plugin_or_a_word_that_names_none() {
+    let foo = PluginName::parse("foo").unwrap();
+    for (word, choice) in [
+        ("none", TransportChoice::None),
+        ("foo", TransportChoice::Plugin(foo)),
+        ("None", TransportChoice::Misnamed("None".to_owned())),
+        ("", TransportChoice::Misnamed(String::new())),
+    ] {
+        assert_eq!(TransportChoice::parse(word), choice);
+        assert_eq!(choice.as_str(), word);
+    }
+    assert_eq!(TransportChoice::default(), TransportChoice::None);
 }
