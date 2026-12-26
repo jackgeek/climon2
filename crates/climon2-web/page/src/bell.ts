@@ -74,9 +74,8 @@ export class Bell {
     if (this.sound?.ready) {
       this.sound.plays();
       this.told = false;
-    } else if (!this.told) {
-      this.told = true;
-      this.around.says(this.sound ? REFUSED : NONE);
+    } else {
+      this.explains();
     }
   }
 
@@ -85,6 +84,14 @@ export class Bell {
     this.on = this.told = false;
     this.sound?.close();
     this.sound = undefined;
+  }
+
+  /** Tells the user, once, why the bell is not heard. */
+  private explains(): void {
+    if (!this.told) {
+      this.told = true;
+      this.around.says(this.sound ? REFUSED : NONE);
+    }
   }
 
   private made(): Sound | undefined {
