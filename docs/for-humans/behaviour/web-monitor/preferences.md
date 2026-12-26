@@ -35,7 +35,7 @@ neither reads the other's. Revoking every browser keeps the file.
 version = 1
 sidebar = "collapsed"
 font_size_phone = 14
-key_row = ["sessions.large", "Esc", "Tab", "F5", "web.settings"]
+key_row = ["Esc", "Tab", "F5", "web.settings"]
 ```
 
 The **registry of web view preferences**
@@ -83,7 +83,6 @@ The **key row** is the row of keys that a page shows on a touch screen.
 |---|---|
 | `"Esc"`, `"Tab"`, `"Ctrl"`, `"Alt"`, `"Shift"`, `"Left"`, `"Down"`, `"Up"`, `"Right"`, `"PageUp"`, `"PageDown"`, `"Home"`, `"End"`, `"Delete"`, `"F1"` to `"F12"`, `"|"`, `"/"`, `"-"`, `"~"`, `":"` | That key |
 | `"prefix"` | The escape prefix |
-| `"sessions.large"` | Sessions |
 | `"web.compose"` | Compose |
 | `"web.copy"` | Select and copy |
 | `"web.font_smaller"`, `"web.font_larger"` | Smaller and larger text |
@@ -91,10 +90,13 @@ The **key row** is the row of keys that a page shows on a touch screen.
 | `"web.settings"` | Settings |
 
 The default row holds all of these but `"F1"` to `"F12"` and the five symbols,
-starting with Sessions and ending with Settings. In the file a name that this
-release does not know is skipped, and so is one that comes again. Sessions and
-Settings can move and never leave: when the file lacks one, Sessions is put
-first and Settings last.
+starting with `"Esc"` and ending with Settings. In the file a name that this
+release does not know is skipped, and so is one that comes again. Settings can
+move and never leave: when the file lacks it, it is put last.
+
+`"sessions.large"` was a name of the row until its button went to the title bar
+([#2386](https://github.com/jackgeek/climon2/issues/2386)). It is skipped too,
+and will never name anything else.
 
 ## The file
 

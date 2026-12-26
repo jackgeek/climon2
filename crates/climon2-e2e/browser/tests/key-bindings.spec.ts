@@ -348,7 +348,7 @@ test("WKEY-03: a touch device shows the keys and changes none, with a keyboard o
   await resizeWindow(page, PHONE.width, PHONE.height);
   await fed(page, web, LIVE);
   await expect(page.locator("#load-screen")).toBeHidden();
-  await page.locator("#key-sessions").click();
+  await page.locator("#strip-sessions").click();
   await page.getByRole("tab", { name: "Keys" }).click();
   await expect(field(page)).toBeVisible();
   await expect(page.locator("#keys-touch")).toBeVisible();

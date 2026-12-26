@@ -206,7 +206,7 @@ export class View {
     this.wide = matchMedia(`(min-width: ${setup.wide_from_px}px)`);
     this.large = matchMedia(LARGE);
     this.items = this.headed(setup.header_items ?? HEADER);
-    this.strip = new Strip((by) => this.goesOn(by), () => this.annotates(undefined, this.told.selection?.session ?? null), setup.strip_items, this.heard.signal);
+    this.strip = new Strip((by) => this.goesOn(by), () => this.opens("sessions"), setup.strip_items, this.heard.signal);
     settings(setup);
     this.take = new TakeControl((session) => page.take(session));
     this.jump = new Jump(
@@ -646,7 +646,8 @@ export class View {
     } else if (place === "panel" && this.layout.panel) {
       this.sheet.enter(this.layout.panel, this.layout.touch);
     } else if (place === "rest") {
-      element("key-sessions").focus();
+      // The row stays where the user moved it to.
+      element("key-row").focus({ preventScroll: true });
     }
     this.page.presents();
   }

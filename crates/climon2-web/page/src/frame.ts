@@ -24,9 +24,9 @@ export function draw(layout: Layout, listed: boolean): void {
     element("show-sessions").hidden = sidebar !== "closed";
     element("show-drawers").hidden = !shown.wayBack;
     element("strip").hidden = !shown.strip;
-    // The key row has the way to the sessions where there is one. It needs
-    // no button for a keyboard that a device has by itself.
-    element("strip-sessions").hidden = shown.keyRow;
+    // A device with a mouse or a keyboard needs neither the one button for
+    // all of the sheet beside the toolbar's, nor one for its own keyboard.
+    element("header-sessions").hidden = !shown.keyRow;
     element("strip-keyboard").hidden = !shown.keyRow;
     element("touch-keyboard").hidden = !shown.keyRow;
 }

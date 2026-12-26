@@ -13,7 +13,6 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** The buttons, by their names in the preference. */
 const BUTTONS: Record<string, string> = {
-  "sessions.large": "key-sessions",
   "web.compose": "key-compose",
   "web.copy": "key-copy",
   "web.font_smaller": "key-smaller-font",
@@ -22,16 +21,18 @@ const BUTTONS: Record<string, string> = {
   "web.settings": "key-settings",
 };
 
-/** The buttons of the header that do what one of the row does. The sheet of the sessions has the commands and the keys as tabs. */
-const TWINS: Record<string, string[]> = {
-  "sessions.large": ["commands", "keys"],
-  "web.compose": ["compose"],
-  "web.copy": ["copy"],
-  "web.font_smaller": ["smaller-font"],
-  "web.font_larger": ["larger-font"],
-  "web.full_screen": ["full-screen"],
-  "web.settings": ["settings"],
+/** The button of the header that does what one of the row does. */
+const TWINS: Record<string, string> = {
+  "web.compose": "compose",
+  "web.copy": "copy",
+  "web.font_smaller": "smaller-font",
+  "web.font_larger": "larger-font",
+  "web.full_screen": "full-screen",
+  "web.settings": "settings",
 };
+
+/** The buttons of the header that are tabs of the sheet that its first button opens, which it has where the row shows. */
+const TABS = ["commands", "keys"];
 
 /**
  * What a key shows, what it is called where that is not its name, and what
@@ -115,10 +116,11 @@ export class KeyRow {
   /** Shows the keys and buttons `names` if it is `shown`. A modifier that nobody sees is down no more. A held key repeats no more without the row, or once the connection is `lost`. */
   draw(shown: boolean, names: readonly string[], prefix: string, lost: boolean): void {
     element("key-row").hidden = !shown;
-    for (const [name, twins] of Object.entries(TWINS)) {
-      for (const twin of twins) {
-        element(twin).classList.toggle("in-row", shown && names.includes(name));
-      }
+    for (const [name, twin] of Object.entries(TWINS)) {
+      element(twin).classList.toggle("elsewhere", shown && names.includes(name));
+    }
+    for (const tab of TABS) {
+      element(tab).classList.toggle("elsewhere", shown);
     }
     this.prefix = prefix;
     this.lost = lost;

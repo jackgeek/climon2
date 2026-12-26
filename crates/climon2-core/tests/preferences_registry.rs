@@ -65,6 +65,10 @@ const EVER_ADDED_TO_THE_WEB: [(&str, Kind); 14] = [
     ("phone_zoom", Kind::Boolean),
 ];
 
+/// The names a key row could hold once and holds no more. A saved row that has
+/// one is loaded without it.
+const GONE_FROM_THE_KEY_ROW: [&str; 1] = ["sessions.large"];
+
 /// Every name a key row could ever hold: a list like the ones above.
 const EVER_IN_A_KEY_ROW: [&str; 39] = [
     "sessions.large",
@@ -167,7 +171,12 @@ fn every_field_ever_added_is_kept_with_its_type_and_values() {
     assert_eq!(faults, Vec::<String>::new());
     // Its names are closed too: a new one is listed here as well.
     let names: Vec<_> = web_preferences::key_row_names().collect();
-    assert_eq!(names, EVER_IN_A_KEY_ROW);
+    let gone = |name: &&str| GONE_FROM_THE_KEY_ROW.contains(name);
+    let (gone, live): (Vec<_>, Vec<_>) = EVER_IN_A_KEY_ROW.into_iter().partition(gone);
+    assert_eq!(names, live);
+    assert_eq!(gone, GONE_FROM_THE_KEY_ROW);
+    let without = web_preferences::key_row(gone.into_iter().chain(["Esc"]));
+    assert_eq!(without, ["Esc", "web.settings"]);
 }
 
 /// A field may be retired and may widen; it may not go, change type, narrow

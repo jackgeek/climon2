@@ -102,7 +102,7 @@ const KEYS = {
 /** The preferences of a user who has all of the buttons in the key row, and some keys. */
 const TASTE = {
   ...PREFERENCES,
-  key_row: "sessions.large Esc Tab Ctrl Alt Shift Up Down PageUp Delete F5 web.compose web.copy web.font_smaller web.font_larger web.full_screen web.settings".split(" "),
+  key_row: "Esc Tab Ctrl Alt Shift Up Down PageUp Delete F5 web.compose web.copy web.font_smaller web.font_larger web.full_screen web.settings".split(" "),
 };
 
 /** What the web monitor tells of a user who has used all that there is. */
@@ -134,7 +134,7 @@ async function way(visit: Visit, wide: string, key: string, command: string): Pr
 
 /** What a user does for each dialog of the page to open, by its ID, from a page that shows a session and no panel. */
 export const DIALOGS: Record<string, (visit: Visit) => Promise<void>> = {
-  list: (visit) => presses(visit, "#open-list", visit.device.touch ? "#key-sessions" : "#strip-sessions"),
+  list: (visit) => visit.page.locator(visit.device.phone ? "#strip-sessions" : visit.device.touch ? "#header-sessions" : "#open-list").click(),
   "settings-panel": (visit) => way(visit, "#settings", "#key-settings", "Settings"),
   "compose-panel": (visit) => way(visit, "#compose", "#key-compose", "Compose"),
   "copy-panel": (visit) => way(visit, "#copy", "#key-copy", "Select and copy"),
@@ -558,7 +558,8 @@ async function writes(visit: Visit): Promise<void> {
   // The session of another machine.
   await tell(page, [selection("live", "controlling", { session: "2" })]);
   if (phone) {
-    await page.locator("#strip-label").click();
+    await page.locator("#terminal textarea").focus();
+    await page.keyboard.press("Control+e");
   } else {
     await page.locator("#header-items .label").click();
   }

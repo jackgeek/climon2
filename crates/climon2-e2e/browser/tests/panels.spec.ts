@@ -184,9 +184,9 @@ test("WUI-08: nor by a finger, and no on-screen keyboard comes up", async ({ pag
   await expect(page.locator("#load-screen")).toBeHidden();
   const touch = await Touch.on(page);
   await touch.primary(true);
-  for (const under of ['#sessions button[data-session="gamma"]', "#collapse", "#header", "#key-sessions"]) {
+  for (const under of ['#sessions button[data-session="gamma"]', "#collapse", "#header", "#header-sessions"]) {
     const point = await middle(page, under);
-    await touch.taps(await middle(page, "#key-sessions"));
+    await touch.taps(await middle(page, "#header-sessions"));
     await expect(page.locator(PANEL)).toBeVisible();
     // From the list, which is docked over the sidebar, to the dialog in the middle.
     await resizeWindow(page, PHONE.width, PHONE.height);

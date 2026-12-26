@@ -16,11 +16,11 @@ import { toastGoes } from "../toast";
 
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
 const DEFAULT = [
-  ..."sessions.large Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix".split(" "),
+  ..."Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix".split(" "),
   ..."web.compose web.copy web.font_smaller web.font_larger web.full_screen web.settings".split(" "),
 ];
 const OUTSIDE = [...Array.from({ length: 12 }, (_, at) => `F${at + 1}`), "|", "/", "-", "~", ":"];
-const SMALL = ["sessions.large", "Esc", "Tab", "Ctrl", "web.settings"];
+const SMALL = ["Alt", "Esc", "Tab", "Ctrl", "web.settings"];
 const LIVE = [
   { ...PREFERENCES, key_row: SMALL },
   sessions([row("alpha", { title: "alpha" })]),
@@ -29,7 +29,6 @@ const LIVE = [
 
 /** What the key row calls its buttons in the document, by their names in the preference. */
 const BUTTONS: Record<string, string> = {
-  "key-sessions": "sessions.large",
   "key-compose": "web.compose",
   "key-copy": "web.copy",
   "key-smaller-font": "web.font_smaller",
@@ -110,11 +109,11 @@ test("WUI-12: each way of editing changes the row at once in every open web view
         await cell(page, "Shift").click();
         await cell(page, "Esc").click();
       },
-      (row) => ["sessions.large", "Shift", ...row.filter((name) => name !== "Shift").slice(1)],
+      (row) => ["Shift", ...row.filter((name) => name !== "Shift")],
     ],
-    ["a drag along the row", () => drags(page, "Shift", "Esc", "Tab"), (row) => [row[0], "Esc", "Tab", "Shift", ...row.slice(4)]],
+    ["a drag along the row", () => drags(page, "Shift", "Esc", "Tab"), (row) => ["Esc", "Tab", "Shift", ...row.slice(3)]],
     ["a drag out of the row", () => drags(page, "Home", "F1"), (row) => row.filter((name) => name !== "Home")],
-    ["a drag into the row", () => drags(page, "|", "Tab"), (row) => [...row.slice(0, 2), "|", ...row.slice(2)]],
+    ["a drag into the row", () => drags(page, "|", "Tab"), (row) => [row[0], "|", ...row.slice(1)]],
     [
       "the button that takes out",
       async () => {
@@ -151,13 +150,12 @@ test("WUI-12: each way of editing changes the row at once in every open web view
     ],
     ["Full screen, into the row by a drag", () => drags(page, "web.full_screen", "Ctrl"), (row) => row.flatMap((name) => (name === "Ctrl" ? ["web.full_screen", name] : [name]))],
     [
-      "Settings and Sessions, which move",
+      "Settings, which moves",
       async () => {
         await cell(page, "web.settings").click();
-        await cell(page, "sessions.large").click();
-        await drags(page, "sessions.large", "Esc");
+        await cell(page, "Esc").click();
       },
-      (row) => ["web.settings", "Esc", "sessions.large", ...row.slice(2, -1)],
+      (row) => ["web.settings", ...row.slice(0, -1)],
     ],
   ];
   for (const [name, change, then] of changes) {
@@ -171,15 +169,13 @@ test("WUI-12: each way of editing changes the row at once in every open web view
       }
     });
   }
-  // The two that stay leave by no way, and a drag out of the row puts them back.
-  for (const name of ["sessions.large", "web.settings"]) {
-    await cell(page, name).click();
-    await expect(button(page, "Take out of the row")).toHaveAttribute("aria-disabled", "true");
-    await button(page, "Take out of the row").click({ force: true });
-    await cell(page, name).click();
-    await drags(page, name, "F1");
-    expect(await names(page, "row")).toEqual(row);
-  }
+  // Settings leaves by no way, and a drag out of the row puts it back.
+  await cell(page, "web.settings").click();
+  await expect(button(page, "Take out of the row")).toHaveAttribute("aria-disabled", "true");
+  await button(page, "Take out of the row").click({ force: true });
+  await cell(page, "web.settings").click();
+  await drags(page, "web.settings", "F1");
+  expect(await names(page, "row")).toEqual(row);
   // It was saved, and nobody is told otherwise.
   await other.reload();
   await signedIn(other);
@@ -216,22 +212,22 @@ test("WUI-12: every key there is can be in the row, and none is Paste @all", asy
   expect(await keyRow(page)).toEqual(all);
 });
 
-test("WUI-12: an unknown name in the file is skipped, and Sessions and Settings are put back @all", async ({ page, web, clocks, used }) => {
+test("WUI-12: an unknown name in the file is skipped, and so is the ☰ of an older one, and Settings is put back @all", async ({ page, web, clocks, used }) => {
   const file = join(web.home, "web-preferences.toml");
   await web.pause();
-  await writeFile(file, 'version = 1\nkey_row = ["F5", "later", "Esc"]\n');
+  await writeFile(file, 'version = 1\nkey_row = ["sessions.large", "F5", "later", "Esc"]\n');
   await web.resume();
   await device(page);
   await pair(page, web, clocks, used);
-  expect(await keyRow(page)).toEqual(["sessions.large", "F5", "Esc", "web.settings"]);
+  expect(await keyRow(page)).toEqual(["F5", "Esc", "web.settings"]);
   await edits(page);
-  expect(await names(page, "row")).toEqual(["sessions.large", "F5", "Esc", "web.settings"]);
+  expect(await names(page, "row")).toEqual(["F5", "Esc", "web.settings"]);
   await expect(cell(page, "later")).toHaveCount(0);
   // Reading it changed nothing of the file. The user's change does.
   expect(await readFile(file, "utf8")).toContain('"later"');
   await cell(page, "Esc").click();
   await button(page, "Move left").click();
-  await expect.poll(() => readFile(file, "utf8")).toContain('["sessions.large", "Esc", "F5", "web.settings"]');
+  await expect.poll(() => readFile(file, "utf8")).toContain('["Esc", "F5", "web.settings"]');
 });
 
 test("WUI-12: the keyboard does all of it, and is told what it did @all", async ({ page, web }) => {
@@ -248,7 +244,7 @@ test("WUI-12: the keyboard does all of it, and is told what it did @all", async 
     }
   };
   // The row is one stop, and the arrow keys go through it, round either end.
-  await expect(cell(page, "sessions.large")).toBeFocused();
+  await expect(cell(page, "Alt")).toBeFocused();
   await presses("End");
   await expect(cell(page, "web.settings")).toBeFocused();
   await presses("ArrowRight", "ArrowRight");
@@ -259,7 +255,7 @@ test("WUI-12: the keyboard does all of it, and is told what it did @all", async 
   // On to its place.
   await presses("ArrowRight", "ArrowRight", "Space");
   await expect(says).toHaveText("Esc is 4 of 5 in the row.");
-  expect(await names(page, "row")).toEqual(["sessions.large", "Tab", "Ctrl", "Esc", "web.settings"]);
+  expect(await names(page, "row")).toEqual(["Alt", "Tab", "Ctrl", "Esc", "web.settings"]);
   await expect(cell(page, "Ctrl")).toBeFocused();
   // The next stops are what can be done with a picked key, and each keeps the keyboard.
   await presses("Enter", "Tab");
@@ -281,12 +277,12 @@ test("WUI-12: the keyboard does all of it, and is told what it did @all", async 
   await presses("Tab", "Enter");
   await expect(says).toHaveText("The key row is the default one.");
   expect(await saved(page)).toEqual([
-    ["sessions.large", "Tab", "Ctrl", "Esc", "web.settings"],
-    ["sessions.large", "Ctrl", "Tab", "Esc", "web.settings"],
-    ["Ctrl", "sessions.large", "Tab", "Esc", "web.settings"],
-    ["sessions.large", "Ctrl", "Tab", "Esc", "web.settings"],
-    ["sessions.large", "Tab", "Esc", "web.settings"],
-    ["sessions.large", "Tab", "Esc", "F2", "web.settings"],
+    ["Alt", "Tab", "Ctrl", "Esc", "web.settings"],
+    ["Alt", "Ctrl", "Tab", "Esc", "web.settings"],
+    ["Ctrl", "Alt", "Tab", "Esc", "web.settings"],
+    ["Alt", "Ctrl", "Tab", "Esc", "web.settings"],
+    ["Alt", "Tab", "Esc", "web.settings"],
+    ["Alt", "Tab", "Esc", "F2", "web.settings"],
     DEFAULT,
   ]);
   // What was picked and said is so no more when it is opened again.
@@ -315,7 +311,7 @@ test("WUI-12: each key and button has a name and room for a finger, in both layo
     // Nothing is wider than the panel.
     expect(await page.locator("#pane-key-row").evaluate((pane) => pane.scrollWidth - pane.clientWidth)).toBe(0);
   }
-  for (const name of ["Sessions and commands", "Page up", "Left", "Select and copy", "Larger font", "F12", "|"]) {
+  for (const name of ["Settings", "Page up", "Left", "Select and copy", "Larger font", "F12", "|"]) {
     await expect(button(page, name)).toHaveCount(1);
   }
 });
@@ -327,15 +323,15 @@ test("WUI-12: what another web view does while a key is dragged lets it fall bac
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(to.x, to.y, { steps: 3 });
-  expect(await names(page, "row")).toEqual(["sessions.large", "Tab", "Ctrl", "Esc", "web.settings"]);
-  await tell(page, [{ ...PREFERENCES, key_row: ["sessions.large", "Esc", "F1", "web.settings"] }]);
+  expect(await names(page, "row")).toEqual(["Alt", "Tab", "Ctrl", "Esc", "web.settings"]);
+  await tell(page, [{ ...PREFERENCES, key_row: ["Alt", "Esc", "F1", "web.settings"] }]);
   await page.mouse.up();
-  expect(await names(page, "row")).toEqual(["sessions.large", "Esc", "F1", "web.settings"]);
+  expect(await names(page, "row")).toEqual(["Alt", "Esc", "F1", "web.settings"]);
   await expect(page.locator('#pane-key-row [aria-pressed="true"]')).toHaveCount(0);
   expect(await saved(page)).toEqual([]);
   // The next drag is one again.
   await drags(page, "F1", "Esc");
-  expect(await saved(page)).toEqual([["sessions.large", "F1", "Esc", "web.settings"]]);
+  expect(await saved(page)).toEqual([["Alt", "F1", "Esc", "web.settings"]]);
 });
 
 test("WUI-12: a finger picks, places and drags on a phone, and closes and scrolls nothing by that", async ({ page, web }, info) => {
@@ -354,14 +350,14 @@ test("WUI-12: a finger picks, places and drags on a phone, and closes and scroll
   await expect(cell(page, "Tab")).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: info.outputPath("phone-picked.png") });
   await touch.taps(await middle(page, "Esc"));
-  let row = ["sessions.large", "Tab", "Esc", ...DEFAULT.slice(3)];
+  let row = ["Tab", "Esc", ...DEFAULT.slice(2)];
   expect(await saved(page)).toEqual([row]);
   expect(await keyRow(page)).toEqual(row);
   const scrolled = () => page.locator("#pane-key-row").evaluate((pane) => pane.scrollTop);
   const before = await scrolled();
   // Along the row, out of it, and into it.
   await touch.draws(await middle(page, "Tab"), await middle(page, "Alt"));
-  row = ["sessions.large", "Esc", "Ctrl", "Alt", "Tab", ...DEFAULT.slice(5)];
+  row = ["Esc", "Ctrl", "Alt", "Tab", ...DEFAULT.slice(4)];
   expect(await keyRow(page)).toEqual(row);
   await touch.draws(await middle(page, "End"), await middle(page, "F3"));
   row = row.filter((name) => name !== "End");

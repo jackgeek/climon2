@@ -16,14 +16,11 @@ use crate::preferences::{Field, FieldDefault, Kind, Retired};
 /// an older file it changes. A file with a higher version keeps it.
 pub const VERSION: i64 = 1;
 
-/// The key row's Sessions button and its Settings button, which can move
-/// and never leave the row.
-const SESSIONS: &str = "sessions.large";
+/// The key row's Settings button, which can move and never leaves the row.
 const SETTINGS: &str = "web.settings";
 
 /// The key row of a user who has not changed it.
-const DEFAULT_ROW: [&str; 22] = [
-    SESSIONS,
+const DEFAULT_ROW: [&str; 21] = [
     "Esc",
     "Tab",
     "Ctrl",
@@ -166,17 +163,15 @@ pub fn key_row_names() -> impl Iterator<Item = &'static str> {
 }
 
 /// The key row that `names` make: each name that is one of a key row, the
-/// first time it comes. The Sessions button comes first and the Settings
-/// button last when they are missing. What no key row holds is skipped: a
-/// later release may have added it.
+/// first time it comes. The Settings button comes last when it is missing.
+/// What no key row holds is skipped: a later release may have added it, and
+/// an earlier one had `sessions.large`, a button that is beside the row now
+/// (#2386).
 pub fn key_row<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<&'static str> {
     let mut row = Vec::new();
     for name in names {
         let known = key_row_names().find(|known| *known == name);
         row.extend(known.filter(|known| !row.contains(known)));
-    }
-    if !row.contains(&SESSIONS) {
-        row.insert(0, SESSIONS);
     }
     if !row.contains(&SETTINGS) {
         row.push(SETTINGS);
@@ -189,23 +184,23 @@ mod tests {
     use super::*;
 
     /// C32, C35: a row keeps its order. A name that no row holds and one
-    /// that comes again are skipped, and the two fixed buttons are put
-    /// back when they are missing: Sessions first, Settings last.
+    /// that comes again are skipped, and the Settings button is put last
+    /// when it is missing. So a row that an earlier version saved, with the
+    /// button that is beside the row now, is that row without it (#2386).
     #[test]
-    fn a_key_row_skips_what_it_does_not_know_and_keeps_its_fixed_buttons() {
-        let empty = [SESSIONS, SETTINGS];
-        assert_eq!(key_row([]), empty);
-        assert_eq!(key_row(["Paste", "esc", ""]), empty);
+    fn a_key_row_skips_what_it_does_not_know_and_keeps_its_fixed_button() {
+        assert_eq!(key_row([]), [SETTINGS]);
+        assert_eq!(key_row(["Paste", "esc", ""]), [SETTINGS]);
         assert_eq!(
             key_row(["F5", "Esc", "F5", "later", "|"]),
-            [SESSIONS, "F5", "Esc", "|", SETTINGS]
+            ["F5", "Esc", "|", SETTINGS]
         );
-        let moved = [SETTINGS, "~", SESSIONS];
+        let moved = [SETTINGS, "~", "Tab"];
         assert_eq!(key_row(moved), moved);
-        assert_eq!(key_row(["Tab", SESSIONS]), ["Tab", SESSIONS, SETTINGS]);
+        assert_eq!(key_row(["sessions.large", "Tab"]), ["Tab", SETTINGS]);
         assert_eq!(key_row(DEFAULT_ROW), DEFAULT_ROW);
         let all: Vec<_> = key_row_names().collect();
         assert_eq!(key_row(all.iter().copied()), all);
-        assert_eq!(all.len(), 39);
+        assert_eq!(all.len(), 38);
     }
 }

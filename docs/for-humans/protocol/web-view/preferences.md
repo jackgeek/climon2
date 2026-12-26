@@ -34,7 +34,7 @@ What each is for, its default and the names a key row may hold are in the
 - Each message replaces the one before it. A web view that is behind gets the
   newest alone.
 - `key_row` holds only names this release knows, each once, and always the
-  Sessions button and the Settings button.
+  Settings button.
 - The web view that changed a preference gets the message too, after the
   [`result`](preference-set.md#the-web-monitor-answers) of its request.
 - It does not say whether a choice was saved. Only the `result` does.
@@ -46,7 +46,7 @@ What each is for, its default and the names a key row may hold are in the
 <- {"type":"preferences","key_mode":"direct","sidebar":"expanded",
     "sidebar_width":250,"annotations_height":240,"drawers_hidden":false,
     "font_size_wide":13,"font_size_phone":12,
-    "key_row":["sessions.large","Esc","Tab","web.settings"],
+    "key_row":["Esc","Tab","web.settings"],
     "bell":false,"first_run_hint_shown":false,"strip_decorations":true,
     "screen_reader_mode":false,"minimum_contrast":false,"phone_zoom":false}
 ```

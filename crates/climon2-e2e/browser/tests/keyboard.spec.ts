@@ -368,15 +368,15 @@ test("WACC-02 and WACC-03: the phone layout has the same rules @all", async ({ p
 
 test("WACC-03: on a touch device with a keyboard the strip and the key row are the areas, and a keyboard that rests is not said to be elsewhere", async ({ page, web }) => {
   await resizeWindow(page, PHONE.width, PHONE.height);
-  await stands(page, web, { key_row: ["sessions.large", "Esc", "web.settings"] });
+  await stands(page, web, { key_row: ["Esc", "web.settings"] });
   const touch = await Touch.on(page);
   await touch.primary(true);
   await terminal(page).focus();
   await crosses(page, "Tab");
-  expect(await at(page)).toBe("strip-keyboard");
+  expect(await at(page)).toBe("strip-sessions");
   await expect(line(page)).toBeVisible();
   await crosses(page, "Tab");
-  expect(await at(page)).toBe("key-sessions");
+  expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.key)).toBe("Esc");
   await expect(line(page)).toBeHidden();
   await crosses(page, "Tab");
   await expect(terminal(page)).toBeFocused();

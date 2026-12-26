@@ -240,7 +240,7 @@ test("WUI-11: a text that cannot be sent stays in the composer, and the user is 
 test("WUI-11: by a finger, with the on-screen keyboard up, the text is written, inserted and kept", async ({ page, web }, info) => {
   await live(page, web);
   await tell(page, [
-    { ...PREFERENCES, key_row: ["sessions.large", "web.compose", "web.font_smaller", "web.font_larger", "web.settings"] },
+    { ...PREFERENCES, key_row: ["web.compose", "web.font_smaller", "web.font_larger", "web.settings"] },
     sessions([row("1", { title: "Fixture" })]),
   ]);
   await resizeWindow(page, PHONE.width, PHONE.height);

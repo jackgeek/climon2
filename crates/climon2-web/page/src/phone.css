@@ -10,43 +10,60 @@
   grid-area: 3 / 1 / 4 / -1;
 }
 
-/* The strip. Two fingers on it are the browser's, as on the session. */
+/* The strip: what it says is at its top, and under that is a band of the
+   session's colour. What is pressed is as high as the two, for a thumb. Two
+   fingers on it are the browser's, as on the session. */
 #strip {
+  --band: 9px;
+  position: relative;
   display: flex;
   grid-area: 4 / 1 / -1 / -1;
   gap: 8px;
-  align-items: center;
-  height: 44px;
-  padding: 0 4px 0 12px;
-  border-top: 2px solid var(--edge, #3a3f4b);
+  height: 55px;
+  padding: 0 4px;
   background: #1c1f26;
   user-select: none;
   -webkit-user-select: none;
   touch-action: pinch-zoom;
 }
 
+/* It is over the buttons, and lets every press through to them. */
+#strip::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--band);
+  background: var(--edge, #3a3f4b);
+  pointer-events: none;
+  content: "";
+}
+
 #strip-items {
   gap: 8px;
+  padding-bottom: var(--band);
+}
+
+#strip-prefix {
+  align-self: center;
+  padding-bottom: var(--band);
 }
 
 /* What follows the label is at the right, beside the button. A tap on the
-   label opens the annotations: it is as high as the strip for that. */
-#strip-items,
-#strip-label {
-  align-self: stretch;
-}
-
+   label opens the sessions. */
 #strip-label {
   display: flex;
   align-items: center;
+  align-self: stretch;
+  margin-block-end: calc(-1 * var(--band));
   margin-inline-end: auto;
+  padding-bottom: var(--band);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
-#strip button {
+#view #strip button {
   width: 44px;
-  height: 44px;
+  height: 100%;
+  padding-bottom: var(--band);
 }
 
 /* A sheet has one height for all of its tabs, so that they stay where they

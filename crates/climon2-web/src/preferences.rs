@@ -227,7 +227,7 @@ pub(crate) mod tests {
             "font_size_wide": 13,
             "font_size_phone": 12,
             "key_row": [
-                "sessions.large", "Esc", "Tab", "Ctrl", "Alt", "Shift", "Left", "Down", "Up",
+                "Esc", "Tab", "Ctrl", "Alt", "Shift", "Left", "Down", "Up",
                 "Right", "PageUp", "PageDown", "Home", "End", "Delete", "prefix",
                 "web.compose", "web.copy", "web.font_smaller", "web.font_larger",
                 "web.full_screen", "web.settings",
@@ -291,8 +291,8 @@ pub(crate) mod tests {
             ("font_size_phone", json!(40), "40"),
             (
                 "key_row",
-                json!(["|", "sessions.large", "F12", "web.settings", "Esc"]),
-                "[\"|\",\"sessions.large\",\"F12\",\"web.settings\",\"Esc\"]",
+                json!(["|", "F12", "web.settings", "Esc"]),
+                "[\"|\",\"F12\",\"web.settings\",\"Esc\"]",
             ),
             ("bell", json!(true), "true"),
             ("first_run_hint_shown", json!(true), "true"),
@@ -382,16 +382,10 @@ pub(crate) mod tests {
             ("font_size_phone", json!("12")),
             ("bell", json!(1)),
             ("key_row", json!([])),
-            ("key_row", json!(["Esc", "web.settings"])),
-            ("key_row", json!(["sessions.large", "Esc"])),
-            (
-                "key_row",
-                json!(["sessions.large", "later", "web.settings"]),
-            ),
-            (
-                "key_row",
-                json!(["sessions.large", "Esc", "Esc", "web.settings"]),
-            ),
+            ("key_row", json!(["Esc"])),
+            ("key_row", json!(["sessions.large", "web.settings"])),
+            ("key_row", json!(["later", "web.settings"])),
+            ("key_row", json!(["Esc", "Esc", "web.settings"])),
             ("key_row", json!("Esc")),
         ] {
             assert_eq!(Choice::of(name, value.clone()), None, "{name}: {value}");
@@ -482,9 +476,11 @@ pub(crate) mod tests {
     /// release does not know is skipped and the fixed buttons are put back.
     #[test]
     fn a_key_row_of_the_file_is_mended() {
-        let home = Home::holding("version = 1\nkey_row = [\"Esc\", \"later\", \"F1\", \"Esc\"]\n");
+        let home = Home::holding(
+            "version = 1\nkey_row = [\"sessions.large\", \"Esc\", \"later\", \"F1\", \"Esc\"]\n",
+        );
         let preferences = home.preferences();
-        let row = json!(["sessions.large", "Esc", "F1", "web.settings"]);
+        let row = json!(["Esc", "F1", "web.settings"]);
         assert_eq!(message(&preferences), with(json!({ "key_row": row })));
         assert_eq!(preferences.problem(), None);
     }
