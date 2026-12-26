@@ -592,14 +592,15 @@ pub(crate) mod tests {
         /// one message of the protocol, and no two share one, except scrolling
         /// and a change of size, which are part of `report`, and keys and mouse
         /// reports, which are both the session's own bytes. A notice, an
-        /// announcement, a link toast, the return to a session and the opening
-        /// of a page on one are asked for by no message: the web monitor asks for them
-        /// itself. Nor is one part of a paste: the library is given a paste
-        /// whole.
+        /// announcement, a link toast, one about keys that may not have
+        /// arrived, the return to a session and the opening of a page on one
+        /// are asked for by no message: the web monitor asks for them itself.
+        /// Nor is one part of a paste: the library is given a paste whole. Nor
+        /// is Ctrl+Break, which only a Windows console has.
         #[test]
         fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
             let carried = carried();
-            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 25);
+            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 27);
             let scrolling = vec![Action::Drive(Drive::Resize), Action::Look(Look::Scroll(1))];
             let notice = Toasting::Notice(Kind::Notice, String::new());
             let announcement = Toasting::Announce(Vec::new(), String::new());
@@ -613,11 +614,13 @@ pub(crate) mod tests {
             };
             let never = vec![
                 Action::Choose(Choice::Return(returned.clone())),
-                Action::Choose(Choice::Reopen(returned)),
+                Action::Choose(Choice::Reopen(returned.clone())),
                 Action::Drive(Drive::Paste(part)),
+                Action::Drive(Drive::Break),
                 Action::Look(Look::Toast(notice)),
                 Action::Look(Look::Toast(announcement)),
                 Action::Look(Look::Toast(link)),
+                Action::Look(Look::Toast(Toasting::Unconfirmed(returned))),
             ];
             let typed = [Drive::Input(Vec::new()), Drive::Pointer(Vec::new())].map(Action::Drive);
             for (asked, actions) in &carried {
