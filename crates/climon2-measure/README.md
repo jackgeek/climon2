@@ -290,7 +290,7 @@ What the numbers mean:
   the owner. Do not add an allowance here to make it fit.
 - **Full history** is all the monitor library keeps. 12,000 lines are more than
   its 10,000 rows, and at 200 columns
-  `memory.history_bytes_per_session` cuts them to about 3,500 rows.
+  `memory.history_bytes_per_session` cuts them to 3,000 rows.
 - **The web views of WMEAS-01** are browser stand-ins (`climon2-test-term`'s
   `browser_signin`). They acknowledge all they are sent at once and draw
   nothing.

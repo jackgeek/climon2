@@ -303,6 +303,7 @@ mod tests {
         let limits = Limits {
             bytes: 64 << 20,
             history_rows: 0,
+            history_bytes: usize::MAX,
         };
         let mut host = Model::new(Geometry::for_host(100, 12).unwrap(), limits).unwrap();
         let frame = interface.output.pending();

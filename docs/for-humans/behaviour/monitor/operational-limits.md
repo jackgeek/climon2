@@ -411,6 +411,12 @@ are not sandboxed by configuration. Measurements must expose that limitation.
 
 Local history has both row and allocation ceilings. Discard oldest history
 truthfully as it exceeds either ceiling, not required live terminal updates.
+`memory.history_bytes_per_session` bounds a session's history while it
+arrives, not only afterwards: a restoration that brings more than fits keeps
+its newest rows and never stores the rest
+([#2485](https://github.com/jackgeek/climon2/issues/2485)). While it arrives,
+the history it is to replace yields to it, down to the chunk that holds the
+newest page.
 Under aggregate pressure, shorten unselected disconnected/final histories first,
 least recently inspected first. The inspected history is shortened only after
 other eligible caches. Keep the newest page of already-captured normal-screen

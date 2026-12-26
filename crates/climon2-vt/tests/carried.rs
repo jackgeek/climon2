@@ -337,6 +337,7 @@ fn modelled((cols, rows): (u16, u16), before: &[u8]) -> Vec<u8> {
     let limits = Limits {
         bytes: 1 << 30,
         history_rows: 10,
+        history_bytes: usize::MAX,
     };
     let mut model = Model::new(geometry, limits).unwrap();
     model.feed(&mut Parser::new(), before).unwrap();
@@ -485,6 +486,7 @@ fn what_is_carried_counts_with_the_screen_and_is_bounded() {
     let limits = Limits {
         bytes: 1 << 30,
         history_rows: 0,
+        history_bytes: usize::MAX,
     };
     let needed = |output: &str| {
         let mut model = Model::new(geometry, limits).unwrap();

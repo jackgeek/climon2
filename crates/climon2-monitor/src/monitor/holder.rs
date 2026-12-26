@@ -948,6 +948,7 @@ mod tests {
         let mut terminal = Terminal::new(Limits {
             bytes: 1 << 20,
             history_rows: 100,
+            history_bytes: usize::MAX,
         });
         let geometry = Geometry::for_host(80, 24).unwrap();
         let granted = Presentation::Granted(authority(period), geometry);

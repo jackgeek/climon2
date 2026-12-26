@@ -238,6 +238,7 @@ fn painted(terminal: &Terminal) -> Vec<(usize, Vec<String>)> {
     let limits = Limits {
         bytes: 64 << 20,
         history_rows: 0,
+        history_bytes: usize::MAX,
     };
     let cols = u16::try_from(terminal.cells(0).len()).unwrap();
     let rows = u16::try_from(terminal.screen().split('\n').count()).unwrap();

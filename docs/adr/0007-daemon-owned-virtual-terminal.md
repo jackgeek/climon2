@@ -142,6 +142,14 @@ The model keeps to its limit this way:
   The row vector keeps the capacity its largest limit took, so that capacity
   stays charged. `Model::shorten_history()` discards a chunk the same way for
   the monitor's pressure policy across sessions (#119).
+  **Amended (#2485):** a model also has a limit on its history's bytes,
+  `Limits::history_bytes`, which the monitor sets to
+  `memory.history_bytes_per_session`. A further chunk is admitted only within
+  it, in a staged model too, and the current model's history yields until both
+  are within it together, down to its first chunk. The monitor used to
+  shorten a history only once a step was over. Sixteen restorations at 200x60
+  then stood at up to 10,000 rows each at the same time, and took the web
+  monitor past `memory.total_bytes`.
 - **Rejection.** The first token that does not fit once history has yielded
   all it can is rejected before the engine sees it, and so is the rest of the
   update. The model keeps the page its accepted tokens produced, with every

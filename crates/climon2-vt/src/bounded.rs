@@ -6,7 +6,7 @@ use crate::{
     cost,
     engine::{Core, Parser},
     geometry::{Geometry, STEP},
-    model::{Mandatory, Rejected},
+    model::{Limits, Mandatory, Rejected},
     redraw::{Redraw, ScreenTooLarge, redraw},
     render::cells,
     scroll::Cursor,
@@ -167,34 +167,32 @@ impl Extras {
 /// while a restoration is staged beside it.
 pub(crate) struct Room<'a> {
     beside: Option<&'a mut Bounded>,
-    limit: usize,
+    limits: Limits,
 }
 
 impl<'a> Room<'a> {
     /// The whole limit, for the current model.
-    pub(crate) fn alone(limit: usize) -> Self {
+    pub(crate) fn alone(limits: Limits) -> Self {
         Self {
             beside: None,
-            limit,
+            limits,
         }
     }
 
     /// The limit shared with the current model, for a staged restoration.
-    pub(crate) fn beside(current: &'a mut Bounded, limit: usize) -> Self {
+    pub(crate) fn beside(current: &'a mut Bounded, limits: Limits) -> Self {
         Self {
             beside: Some(current),
-            limit,
+            limits,
         }
     }
 
     /// Rejected unless `bytes` fit beside what the current model holds now.
     fn check(&self, bytes: usize) -> Result<(), Rejected> {
         let needed = self.beside.as_ref().map_or(0, |current| current.charge()) + bytes;
-        if needed > self.limit {
-            return Err(Rejected {
-                needed,
-                limit: self.limit,
-            });
+        let limit = self.limits.bytes;
+        if needed > limit {
+            return Err(Rejected { needed, limit });
         }
         Ok(())
     }
@@ -211,13 +209,26 @@ impl<'a> Room<'a> {
         self.check(bytes)
     }
 
+    /// Whether a history of `bytes` is within its own limit. The current
+    /// model's beside it then yields until both are together, as far as that
+    /// goes: applying the restoration replaces it whole.
+    fn keeps(&mut self, bytes: usize) -> bool {
+        let Some(rest) = self.limits.history_bytes.checked_sub(bytes) else {
+            return false;
+        };
+        let mut beside = self.beside.as_deref_mut();
+        while beside
+            .as_ref()
+            .is_some_and(|current| current.history_bytes() > rest)
+            && beside.as_deref_mut().is_some_and(Bounded::shorten)
+        {}
+        true
+    }
+
     /// A blank instance at `geometry`, if what it holds before any output
     /// fits.
-    pub(crate) fn blank(
-        &mut self,
-        geometry: Geometry,
-        history_rows: usize,
-    ) -> Result<Bounded, Rejected> {
+    pub(crate) fn blank(&mut self, geometry: Geometry) -> Result<Bounded, Rejected> {
+        let history_rows = self.limits.history_rows;
         self.fit(Bounded::mandatory(geometry, history_rows).current_model)?;
         Ok(Bounded::new(geometry, history_rows))
     }
@@ -255,7 +266,16 @@ impl Bounded {
 
     /// The bytes this instance may hold with `history`.
     fn charge_with(&self, history: History) -> usize {
-        cost::fixed(self.geometry) + history.cost(self.geometry) + self.extras.total()
+        cost::fixed(self.geometry) + self.history_with(history)
+    }
+
+    /// What `Limits::history_bytes` bounds, with `history`.
+    fn history_with(&self, history: History) -> usize {
+        history.cost(self.geometry) + self.extras.total()
+    }
+
+    fn history_bytes(&self) -> usize {
+        self.history_with(self.history)
     }
 
     /// Feed terminal bytes, a slice of at most one engine step at a time so
@@ -478,13 +498,13 @@ impl Bounded {
     }
 
     /// Before a token that could fill the history limit, admit each further
-    /// chunk of rows it could fill while the next one fits, beside a staged
-    /// restoration once the current model's history has yielded; beyond
+    /// chunk of rows it could fill while the next one fits both limits, beside
+    /// a staged restoration once the current model's history has yielded; beyond
     /// them the engine discards its oldest row for each new one. A token
     /// pushes at most a row per byte and per repetition, or a screenful, so
     /// one long repeat or released run of controls can fill several chunks.
     /// True when the token could push more rows than the admitted chunks
-    /// then hold, because `history_rows` capped them or the bound refused
+    /// then hold, because `history_rows` capped them or a limit refused
     /// one; the alternate screen pushes none, and nor does a token while the
     /// first chunk awaits the first scroll, since one that could scroll
     /// admitted it.
@@ -499,7 +519,7 @@ impl Bounded {
         let reached = history + reach.max(usize::from(self.geometry.rows()));
         let wanted = self.history.wanted(reached);
         let mut grown = self.history;
-        while grown.chunks < wanted && room.fit(self.charge_with(grown.next())).is_ok() {
+        while grown.chunks < wanted && self.holds(grown.next(), room) {
             grown = grown.next();
         }
         if grown.chunks != self.history.chunks {
@@ -507,6 +527,11 @@ impl Bounded {
             self.core.set_history(grown.rows());
         }
         reached > grown.rows()
+    }
+
+    /// Whether `history` fits both limits.
+    fn holds(&self, history: History, room: &mut Room) -> bool {
+        room.keeps(self.history_with(history)) && room.fit(self.charge_with(history)).is_ok()
     }
 
     /// Discard the oldest history chunk, on either screen: the engine drops

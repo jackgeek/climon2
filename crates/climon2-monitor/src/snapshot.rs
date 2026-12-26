@@ -220,6 +220,7 @@ mod tests {
         let limits = Limits {
             bytes: 64 << 20,
             history_rows,
+            history_bytes: usize::MAX,
         };
         let mut model = Model::new(geometry, limits).unwrap();
         model.feed(&mut Parser::new(), bytes.as_bytes()).unwrap();
