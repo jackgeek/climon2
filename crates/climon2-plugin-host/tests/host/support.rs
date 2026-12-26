@@ -1,6 +1,7 @@
 //! A climon2 home and a version folder of a test's own, and plugins in them.
 //! At this layer the test supplies each file's owner and mode (PLG-03).
 pub mod harness;
+pub mod kept;
 pub mod stand_in;
 
 use climon2_core::{layout::HomeLayout, plugin::PluginName};

@@ -10,6 +10,10 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{collections::BTreeSet, time::Duration};
 
+mod stop;
+
+pub use stop::STOP_WITHIN;
+
 /// How long a plugin has to answer `hello` (#905, item 11).
 pub const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
@@ -21,7 +25,10 @@ pub const START_WITHIN: Duration = Duration::from_secs(10);
 const AFTER_START: [&str; 4] = ["state", "show", "ask", "ready"];
 
 /// Where the host is with its plugin. All but the first three are ends:
-/// the plugin has been killed, and the host reads and writes nothing more.
+/// the host acts on nothing more the plugin writes and asks it nothing. A
+/// plugin that crashed or broke the contract has been killed; one that was
+/// refused or stopped is killed once it has exited or its time is up, which
+/// [`Host::finished`] tells.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum State {
     /// `hello` is sent and not yet answered.
@@ -38,6 +45,8 @@ pub enum State {
     Broken(Violation),
     /// It went away after it was loaded.
     Exited,
+    /// Its host stopped or killed it.
+    Stopped,
 }
 
 /// What a turn tells the host's own code.
@@ -51,6 +60,10 @@ pub enum Event {
     /// The plugin sent a `state` notice, which replaced what
     /// [`State::Loaded`] held.
     Reported,
+    /// The plugin wrote a line to its standard error. It is for the
+    /// host's log and is never shown: its control characters are gone and
+    /// it is cut to a bounded length.
+    Diagnostic(String),
 }
 
 pub struct Host<P> {
@@ -67,6 +80,8 @@ pub struct Host<P> {
     last: Id,
     /// The host's requests that have no answer yet.
     open: BTreeSet<Id>,
+    /// Its process: whether it is being stopped, and its diagnostics.
+    life: stop::Life,
 }
 
 impl<P: Pipes> Host<P> {
@@ -81,6 +96,7 @@ impl<P: Pipes> Host<P> {
             last: 0,
             open: BTreeSet::new(),
             started,
+            life: stop::Life::default(),
         };
         host.ask("hello", &hello::params(host.started.serving.role()));
         host
@@ -91,7 +107,8 @@ impl<P: Pipes> Host<P> {
     }
 
     /// Reads what the plugin has written and acts on it, then on the time
-    /// `now`. Each call reads the pipe once.
+    /// `now`. Each call reads the plugin's output once, and once more in
+    /// the turn that stops it.
     pub fn turn(&mut self, now: Duration) -> Vec<Event> {
         let mut events = Vec::new();
         self.now = now;
@@ -101,6 +118,7 @@ impl<P: Pipes> Host<P> {
         if now >= self.give_up {
             self.unanswered();
         }
+        self.wait(&mut events);
         events
     }
 
@@ -108,8 +126,8 @@ impl<P: Pipes> Host<P> {
     /// reply to `hello` or the acknowledgement of `start`.
     fn unanswered(&mut self) {
         match self.state {
-            State::Greeting => self.end(State::NotLoaded(AtHello::NoAnswer.into())),
-            State::Unacknowledged => self.end(State::NotLoaded(AtStart::NoAnswer.into())),
+            State::Greeting => self.refuse(AtHello::NoAnswer.into()),
+            State::Unacknowledged => self.refuse(AtStart::NoAnswer.into()),
             _ => {}
         }
     }
@@ -222,7 +240,7 @@ impl<P: Pipes> Host<P> {
     /// `start` at once, and has from now to acknowledge it.
     fn greeted(&mut self, answer: Result<Value, Fault>) {
         if let Err(refusal) = hello::check(answer, &self.started) {
-            return self.end(State::NotLoaded(refusal));
+            return self.refuse(refusal);
         }
         self.state = State::Unacknowledged;
         self.give_up = self.now + START_WITHIN;
@@ -234,11 +252,11 @@ impl<P: Pipes> Host<P> {
     /// refusal whatever its code.
     fn acknowledged(&mut self, answer: Result<Value, Fault>) {
         match answer {
-            Ok(_) => self.state = State::Loaded(Report::Starting),
-            Err(fault) => {
-                let refusal = start::refused(fault, &self.started.name);
-                self.end(State::NotLoaded(refusal));
+            Ok(_) => {
+                self.state = State::Loaded(Report::Starting);
+                self.life.loaded_at = Some(self.now);
             }
+            Err(fault) => self.refuse(start::refused(fault, &self.started.name)),
         }
     }
 
@@ -259,8 +277,9 @@ impl<P: Pipes> Host<P> {
         )
     }
 
+    /// The plugin crashed or broke the contract: it is killed at once.
     fn end(&mut self, state: State) {
         self.state = state;
-        self.pipes.kill();
+        self.finish();
     }
 }

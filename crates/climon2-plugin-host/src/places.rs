@@ -108,9 +108,17 @@ impl Places {
     /// The files of the plugin `name`, checked for a start in `role`. Every
     /// start calls it afresh: nothing is remembered between calls.
     pub fn load(&self, name: &PluginName, role: Role) -> Result<Files, NotLoaded> {
+        self.checked(name, role).map(|(files, _)| files)
+    }
+
+    /// What [`Places::load`] gives, with what the metadata file said in
+    /// that same check: the two a start hands on, read once, so the plugin
+    /// is held to the file that was checked.
+    pub fn checked(&self, name: &PluginName, role: Role) -> Result<(Files, Metadata), NotLoaded> {
         let files = self.files(name);
-        self.check(&files)?.serves(role)?;
-        Ok(files)
+        let metadata = self.check(&files)?;
+        metadata.serves(role)?;
+        Ok((files, metadata))
     }
 
     /// Every reserved name in its fixed order, then every plugin in the

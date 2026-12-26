@@ -87,7 +87,8 @@ fn wire_05_a_missing_acknowledgement_stops_the_plugin_at_ten_seconds() {
         );
         assert!(harness.killed());
         harness.pass(DAY);
-        assert_eq!(harness.heard().len(), 2);
+        assert_eq!(harness.heard().len(), 3);
+        assert!(harness.heard()[2].contains("\"stop\""));
     }
 }
 
@@ -170,7 +171,8 @@ fn a_plugin_that_refuses_start_is_not_loaded() {
         assert_eq!(refusal.why, why);
         assert!(harness.killed());
         harness.pass(DAY);
-        assert_eq!(harness.heard().len(), 2);
+        assert_eq!(harness.heard().len(), 3);
+        assert!(harness.heard()[2].contains("\"stop\""));
         assert_eq!(harness.host.request("late", &Value::Null), None);
     }
 }

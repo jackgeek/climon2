@@ -81,7 +81,11 @@ fn refused(plugin: StandIn, role: Role, file: &str) -> String {
     assert!(harness.killed(), "{sentence}");
     harness.pass(DAY);
     assert_eq!(harness.not_loaded(), sentence);
-    assert_eq!(harness.heard().len(), 1, "{sentence}");
+    // After `hello` it heard `stop` at most, and one that had exited not
+    // even that.
+    let after = &harness.heard()[1..];
+    assert!(after.len() <= 1, "{sentence}");
+    assert!(after.iter().all(|line| line.contains("\"stop\"")));
     assert_eq!(harness.host.request("resolve", &Value::Null), None);
     sentence
 }
@@ -235,7 +239,8 @@ fn wire_01_silence_is_given_up_on_at_ten_seconds() {
     assert_eq!(harness.not_loaded(), "it did not answer within 10 seconds");
     assert!(harness.killed());
     harness.pass(DAY);
-    assert_eq!(harness.heard().len(), 1);
+    assert_eq!(harness.heard().len(), 2);
+    assert!(harness.heard()[1].contains("\"stop\""));
 }
 
 /// WIRE-01: a reply one millisecond short of the bound is accepted, and

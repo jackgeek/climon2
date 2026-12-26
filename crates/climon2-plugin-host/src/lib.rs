@@ -4,16 +4,20 @@
 //! the ones their user installed (#2389) and reads its metadata file, reads
 //! the options files of a home once (#2392), and talks to a started plugin:
 //! `hello` (#2391), then `start` and the plugin's `state` notices (#2392).
-//! It starts nothing, creates nothing and prints nothing.
+//! It stops a plugin, kills one that breaks the contract and restarts one
+//! that crashed (#2393). It starts no process itself, creates nothing and
+//! prints nothing.
 //!
 //! [`Places::load`] and then [`Snapshot::of`] are the way to a plugin that
 //! is to be started, and [`Places::list`] what `c2 plugin list` and the
 //! transport choosers show. [`Host`] talks to a started plugin through its
-//! [`Pipes`], on the time its caller passes in. Whatever a plugin writes is
+//! [`Pipes`], on the time its caller passes in, and [`Plugin`] keeps one
+//! named plugin checked, started and restarted through a [`Launch`]. Whatever a plugin writes is
 //! untrusted: it is cut into bounded lines by [`Lines`] and checked before
 //! it is used, and its addresses are kept only in the shapes of
 //! [`Address`].
 mod address;
+mod diagnostics;
 mod envelope;
 mod file_check;
 mod hello;
@@ -24,21 +28,24 @@ mod options;
 mod pipes;
 mod places;
 mod report;
+mod restart;
 mod sentence;
 mod start;
 mod toml_file;
 mod uses;
 
 pub use address::{Address, HostPort, TransportAddress, WebAddress};
+pub use diagnostics::{LONGEST_DIAGNOSTIC, MOST_DIAGNOSTICS};
 pub use envelope::{Code, Fault, Id};
 pub use hello::{HelloRefusal, Started};
-pub use host::{Event, HELLO_WITHIN, Host, START_WITHIN, State};
+pub use host::{Event, HELLO_WITHIN, Host, START_WITHIN, STOP_WITHIN, State};
 pub use line::{LONGEST_LINE, Lines, Violation};
 pub use metadata::{Metadata, Role};
 pub use options::{Options, Snapshot};
 pub use pipes::{Pipes, Read};
 pub use places::{Files, Found, Listed, NeverRun, Origin, Places};
 pub use report::{MOST_ADDRESSES, Report, Up};
+pub use restart::{Crash, FIRST_DELAY, LONGEST_DELAY, Launch, Plugin, STEADY_AFTER, Standing};
 pub use sentence::UNUSABLE_ADDRESS;
 pub use start::{AtStart, Serving};
 pub use uses::Uses;
@@ -69,6 +76,9 @@ pub enum NotLoaded {
     BadOptions(PluginName),
     /// It was started and then stopped before it acknowledged `start`.
     AtStart(AtStart),
+    /// It was started and broke the contract before it acknowledged
+    /// `start`, so it was killed.
+    BrokeContract(Violation),
 }
 
 /// Why a started plugin was stopped at the first exchange (#905, item 11).
@@ -118,20 +128,22 @@ impl fmt::Display for NotLoaded {
         match self {
             Self::AtHello(why) => why.fmt(formatter),
             Self::AtStart(why) => why.fmt(formatter),
-            Self::BadOptions(name) => formatter.write_str(&Code::BadOptions.sentence(name)),
-            unstarted => formatter.write_str(unstarted.kept_from_start()),
+            Self::BrokeContract(violation) => violation.fmt(formatter),
+            unstarted => formatter.write_str(&unstarted.kept_from_start()),
         }
     }
 }
 
 impl NotLoaded {
     /// The sentence for a plugin whose own files kept it from a start.
-    fn kept_from_start(&self) -> &'static str {
-        match self {
+    fn kept_from_start(&self) -> String {
+        let sentence = match self {
+            Self::BadOptions(name) => return Code::BadOptions.sentence(name),
             Self::Files(refusal) => file_check::sentence(*refusal),
             Self::Lacks(role) => role.lacking(),
             _ => "its metadata file cannot be read",
-        }
+        };
+        sentence.to_owned()
     }
 }
 

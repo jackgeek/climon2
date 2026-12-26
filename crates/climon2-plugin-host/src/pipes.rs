@@ -14,6 +14,15 @@ pub trait Pipes {
 
     /// Ends the plugin and everything it started, at once.
     fn kill(&mut self);
+
+    /// Closes the plugin's standard input, which tells it to stop. Nothing
+    /// is written after it.
+    fn close(&mut self);
+
+    /// What the plugin's standard error holds now, without waiting for
+    /// more: bytes the host trusts no more than any other of a plugin's.
+    /// An adapter bounds how much one call returns.
+    fn diagnostics(&mut self) -> Read;
 }
 
 /// One look at a plugin's standard output.
