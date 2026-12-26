@@ -1,16 +1,20 @@
 //! Pairing from the links dialog at the Fault layer (LNK-04, #2068;
 //! docs/for-humans/behaviour/monitor/links-dialog.md, "Pairing"): what the
 //! form refuses before it dials, relays whose suggested name none can
-//! have, and the keys pressed while a pairing runs. A listener that never
-//! answers holds a pairing open, so what a key did meanwhile is read from
-//! every frame the host received ([`support::frames`]).
+//! have, the longest name one can suggest, and the keys pressed while a
+//! pairing runs. A listener that never answers holds a pairing open, so
+//! what a key did meanwhile is read from every frame the host received
+//! ([`support::frames`]).
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
 use climon2_link_peers::hostile::{HostileRelay, Plan};
-use climon2_test_term::{dialog::LINKS, give_up};
+use climon2_test_term::{
+    dialog::{LINKS, LINKS_ROOM, fitted},
+    give_up,
+};
 use std::{
     io::ErrorKind,
     net::{TcpListener, TcpStream},
@@ -233,6 +237,49 @@ fn lnk_04_a_relay_that_suggests_local_or_nothing_is_named_relay() {
     for relay in relays {
         relay.finish();
     }
+    ox.finish();
+    hub.assert_clean();
+}
+
+/// PAIR-09 (Fault; #2310): the longest name a relay can suggest, 64 bytes,
+/// is too long for the two lines of the naming form that quote it: each is
+/// cut with `…` to the dialog's width. The name field and the hub monitor's
+/// record hold it whole, and Enter offers it whole, so that another
+/// relay's name is refused by its last character.
+#[test]
+fn pair_09_the_longest_suggested_name_is_cut_only_where_it_is_quoted() {
+    let hub = Package::new();
+    let still = StillLinks::new(&hub);
+    let name = format!("{}z", "n".repeat(63));
+    let ox = StandInRelay::advertising(Vec::new());
+    paired(&hub, &ox);
+    rename(&hub, &[&name]);
+    let relay = suggesting(&name);
+    let mut monitor = framed_monitor_in(&hub, serde_json::json!({}), &still.monitor());
+    open(&mut monitor);
+    monitor.send("p").unwrap();
+    shows(&mut monitor, LINKS, &["Pair with a relay", "Address ["]);
+    let (address, pin) = (relay.address(), relay.pin());
+    monitor.send(format!("{address}\t{pin}\r")).unwrap();
+    let suggests = fitted(&format!("Paired. Suggested name: {name}."));
+    let refused = fitted(&format!("another relay is already named {name}"));
+    for line in [&suggests, &refused] {
+        assert!(line.ends_with("n…"), "{line}");
+        assert_eq!(line.chars().count(), LINKS_ROOM, "{line}");
+    }
+    let held = format!("Name    [ {name} ");
+    shows(&mut monitor, LINKS, &["Name the relay", &suggests, &held]);
+    let second = format!("{}-2", "n".repeat(62));
+    assert_eq!(names(&hub), [name.clone(), second.clone()]);
+    monitor.send("\r").unwrap();
+    shows(&mut monitor, LINKS, &["Name the relay", &refused, &held]);
+    // One character less is a name no relay has.
+    monitor.send("\x7f\r").unwrap();
+    give_up::wait_for("the name without its last character", || {
+        (names(&hub) == [name.clone(), "n".repeat(63)]).then_some(())
+    });
+    leave(monitor);
+    relay.finish();
     ox.finish();
     hub.assert_clean();
 }

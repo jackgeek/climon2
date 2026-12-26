@@ -520,8 +520,7 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
     for (last, copied, by_key) in [(16, true, false), (17, false, false), (17, false, true)] {
         // An earlier refusal's notice has gone before the next is awaited.
         until(&terminal, "no notice", |screen| !screen.contains(TOO_LARGE));
-        let back = "\x1b[<64;1;2M".repeat(600);
-        terminal.send(back).unwrap();
+        wheel(&mut terminal, 64);
         // Whatever the history holds above it, the line's first row shows.
         let first = |screen: &str| screen.lines().position(|row| row.starts_with("Ax"));
         until(&terminal, "the line's first row", |screen| {
@@ -530,7 +529,7 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
         let top = first(&terminal.screen()).unwrap();
         let left = MouseButton::Left;
         terminal.mouse(Mouse::Press(left), top, 1).unwrap();
-        terminal.send("\x1b[<65;1;2M".repeat(600)).unwrap();
+        wheel(&mut terminal, 65);
         shows(&mut terminal, "BOTTOM");
         terminal.mouse(Mouse::Drag(left), 28, last).unwrap();
         terminal.mouse(Mouse::Release(left), 28, last).unwrap();
@@ -552,6 +551,22 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
     let screen = terminal.screen();
     assert!(!screen.contains("[<") && !screen.contains('^'), "{screen}");
     finish(&package);
+}
+
+/// Turns the wheel 600 times over the session, up with the button `code` 64
+/// or down with 65, further than its history goes. The reports go 60 at a
+/// time, each lot once the monitor has read the one before: all of them at
+/// once are more than macOS holds unread (1 KiB), so a read there can end
+/// between a report's Escape and the rest of it, and the monitor then sends
+/// that Escape to the session as a key, which ends the text selection
+/// (#2311).
+fn wheel(terminal: &mut Terminal, code: u8) {
+    for _ in 0..10 {
+        terminal
+            .send(format!("\x1b[<{code};1;2M").repeat(60))
+            .unwrap();
+        terminal.wait_for_unread_input(0).unwrap();
+    }
 }
 
 /// Waits until the session's rows are drawn selected down to column `last`
