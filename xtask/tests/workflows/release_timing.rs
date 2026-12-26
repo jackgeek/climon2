@@ -149,7 +149,14 @@ fn release_timing_shares_a_concurrency_group_with_its_machines_gates() {
             .iter()
             .position(|line| *line == own)
             .unwrap_or_else(|| panic!("{name}: {gate:#?}"));
-        assert_eq!(gate[at - 1], "    concurrency:");
+        // The Windows gate's second job takes the group by its anchor
+        // (gate_order.rs).
+        let key = if name == "windows" {
+            "    concurrency: &windows-machine"
+        } else {
+            "    concurrency:"
+        };
+        assert_eq!(gate[at - 1], key);
         assert_eq!(gate[at + 1], "      queue: max");
         let lines = job(&timing, name);
         let shared = format!("      group: {group}");

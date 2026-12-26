@@ -1033,22 +1033,32 @@ fn only_a_push_to_main_looks_for_a_passed_run_of_its_tree_on_a_hosted_runner() {
 #[test]
 fn gates_skip_only_when_main_found_a_passed_run_of_its_tree() {
     let quality = workflow("quality.yml");
-    for name in ["linux", "windows", "macos"] {
-        let lines = job(&quality, name);
-        // Every gate starts at once (#1789): none waits for another.
-        assert!(
-            lines.contains(&"    needs: [base, prior]"),
-            "{name}: {lines:#?}"
-        );
+    // Every gate starts at once (#1789): none waits for another, but a Windows
+    // ticket of the web monitor has its Windows gate in a job that does (#1432).
+    let waits = |answer| format!(" && needs.base.outputs.windows_after_linux {answer} 'true'");
+    for (job_name, name, needs, last) in [
+        ("linux", "linux", "[base, prior]", String::new()),
+        ("windows", "windows", "[base, prior]", waits("!=")),
+        (
+            "windows-after-linux",
+            "windows",
+            "[base, prior, linux]",
+            waits("=="),
+        ),
+        ("macos", "macos", "[base, prior]", String::new()),
+    ] {
+        let lines = job(&quality, job_name);
+        let needs = format!("    needs: {needs}");
+        assert!(lines.contains(&needs.as_str()), "{job_name}: {lines:#?}");
         assert_eq!(
             condition(&lines),
             format!(
                 "!cancelled() && needs.base.result == 'success' \
                  && contains(needs.base.outputs.gates, '{name}') \
                  && contains(vars.CLIMON2_OWN_RUNNERS, '{name}') \
-                 && needs.prior.outputs.run == ''"
+                 && needs.prior.outputs.run == ''{last}"
             ),
-            "{name}"
+            "{job_name}"
         );
     }
 }

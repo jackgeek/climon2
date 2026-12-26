@@ -215,6 +215,23 @@ fn no_branch_run_of_the_same_tree_runs_the_gates() {
     assert_eq!(outcome.summary, format!("- {message}"));
 }
 
+/// #1432: a run on `web-monitor/win-*` mutated only what that branch changes
+/// against feature/web-monitor, so it is no record of what main's push changes.
+#[test]
+fn a_run_that_mutated_against_the_web_monitors_feature_branch_is_never_relied_on() {
+    for (branch, reuse) in [
+        ("web-monitor/win-1432-ci", false),
+        ("web-monitor/1301-x", true),
+    ] {
+        let outcome = decide(json!({
+            runs_path(): {"workflow_runs": [run(6, branch, TREE)]},
+            jobs_path(6): jobs(["success", "success", "success"]),
+            pulls_path(COMMIT): [],
+        }));
+        assert_eq!(!outcome.output.is_empty(), reuse, "{branch}");
+    }
+}
+
 #[test]
 fn a_match_whose_gates_did_not_all_pass_runs_the_gates() {
     let outcome = decide(json!({

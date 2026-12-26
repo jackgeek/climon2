@@ -14,7 +14,9 @@ name: Quality
 #
 # Every gate of a run starts at once and passes or fails on its own (owner
 # decision, 2026-12-21, #1789). The Linux and Windows gates share one PC and
-# load it together; a test that fails under that load gets its own ticket.
+# load it together; a test that fails under that load gets its own ticket. On a
+# branch web-monitor/win-* the Windows gate starts when the Linux gate has
+# ended, and both mutate against feature/web-monitor, where it lands (#1432).
 #
 # The base job asks tools/quality-scope.sh which gates a run has.
 #
@@ -71,6 +73,7 @@ jobs:
     outputs:
       sha: ${{ steps.base.outputs.sha }}
       gates: ${{ steps.base.outputs.gates }}
+      windows_after_linux: ${{ steps.base.outputs.windows_after_linux }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -244,23 +247,24 @@ jobs:
       && contains(needs.base.outputs.gates, 'windows')
       && contains(vars.CLIMON2_OWN_RUNNERS, 'windows')
       && needs.prior.outputs.run == ''
+      && needs.base.outputs.windows_after_linux != 'true'
     runs-on: [self-hosted, Windows, X64, climon2-quality]
     # The release-timing job that must not run while this gate loads its
     # machine shares this group (release-timing.yml). It queues and never
     # cancels.
-    concurrency:
+    concurrency: &windows-machine
       group: own-hardware-windows-gate
       queue: max
     # The longest passing Windows gate took 68 min (2026-11-23) (#401). #1257
     # combines eighteen pull requests, so it has more mutants than any before.
     timeout-minutes: 240
-    defaults:
+    defaults: &windows-shell
       run:
         shell: bash
     # The runner's .env supplies CLIMON2_QUALITY_PYTHON, CLIMON2_TEST_CONPTY_CACHE
     # and the second account the cross-account test logs on as
     # (CLIMON2_SECOND_ACCOUNT, CLIMON2_SECOND_ACCOUNT_PASSWORD).
-    env:
+    env: &windows-limits
       CLIMON2_MUTATION_BASE: ${{ needs.base.outputs.sha }}
       # Shares the owner's PC with other branches' Linux gates. Two from
       # 2026-11-23, when the VM had 16 GB and three workers ran it critically
@@ -274,7 +278,7 @@ jobs:
       # miss their deadlines (owner decision, 2026-11-23).
       CARGO_BUILD_JOBS: "4"
       RUST_TEST_THREADS: "4"
-    steps:
+    steps: &windows-gate
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -338,6 +342,28 @@ jobs:
         if: always()
         continue-on-error: true
         run: cargo xtask clear-test-tmp
+
+  # The same gate for a branch web-monitor/win-* (#1432), whose Linux gate ends
+  # before it starts, passed or failed: the two never load the PC they share at
+  # once. A run has this job or the one above, never both. It has a name of its
+  # own because the skipped one is in the run too, and the tools that read a
+  # run's gates by name must not take that for this one's result.
+  windows-after-linux:
+    name: Windows-only CRAP and mutation after Linux / own hardware
+    needs: [base, prior, linux]
+    if: >-
+      !cancelled()
+      && needs.base.result == 'success'
+      && contains(needs.base.outputs.gates, 'windows')
+      && contains(vars.CLIMON2_OWN_RUNNERS, 'windows')
+      && needs.prior.outputs.run == ''
+      && needs.base.outputs.windows_after_linux == 'true'
+    runs-on: [self-hosted, Windows, X64, climon2-quality]
+    concurrency: *windows-machine
+    timeout-minutes: 240
+    defaults: *windows-shell
+    env: *windows-limits
+    steps: *windows-gate
 
   macos:
     name: macOS-only CRAP and mutation / own hardware
