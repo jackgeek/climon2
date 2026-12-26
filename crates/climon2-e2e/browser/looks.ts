@@ -60,8 +60,15 @@ export class Seen {
   private readonly seen = new Set<string>();
   private readonly nowhere = new Set<string>();
 
-  /** `absent` are the parts that the page does not show on the way, each with all that is in it. */
-  constructor(private readonly absent: readonly string[]) {}
+  /**
+   * `absent` are the parts that the page does not have on the way, each with
+   * all that is in it. `unseen` are those that nobody ever sees, by
+   * themselves: what is in a part that is hidden now is still to be seen.
+   */
+  constructor(
+    private readonly absent: readonly string[],
+    private readonly unseen: readonly string[],
+  ) {}
 
   /** Looks at `page`, which `web` serves. */
   async looks(page: Page, web: WebMonitor): Promise<void> {
@@ -74,9 +81,9 @@ export class Seen {
 
   /** The parts and states that were never in sight, but for those that are absent, and the absent ones that were. */
   get missed(): string[] {
-    const absent = (part: string) => this.nowhere.has(part) || this.absent.includes(part);
-    const unseen = this.all.filter((part) => !this.seen.has(part) && !absent(part));
-    return [...unseen, ...this.absent.filter((part) => this.seen.has(part)).map((part) => `${part} is not absent`)];
+    const never = [...this.absent, ...this.unseen];
+    const missed = this.all.filter((part) => !this.seen.has(part) && !this.nowhere.has(part) && !never.includes(part));
+    return [...missed, ...never.filter((part) => this.seen.has(part)).map((part) => `${part} is not absent`)];
   }
 }
 

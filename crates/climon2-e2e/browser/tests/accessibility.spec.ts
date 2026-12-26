@@ -36,7 +36,7 @@ const PASSED: { rule: string; part: RegExp; when?: string; on: string[] }[] = [
 ];
 
 /** Parts that are never to be seen: the words that describe the session's field to a screen reader, and what takes a part out of sight. */
-const UNSEEN = ["#terminal-ways", "[hidden]", ".left-out", ".off"];
+const UNSEEN = ["#terminal-ways", "[hidden]", ".elsewhere", ".left-out", ".off"];
 
 /** The parts that a layout does not have, each with all that is in it. */
 const ABSENT = {
@@ -55,7 +55,7 @@ for (const [layout, absent] of Object.entries(ABSENT)) {
   test(`WACC-01: no panel or state breaks a rule of WCAG 2.2 AA, and each control has a name and a role: ${layout} layout`, async ({ browser, web, clocks, used }) => {
     const faults: string[] = [];
     const passed = new Set<object>();
-    const seen = new Seen([...UNSEEN, ...absent]);
+    const seen = new Seen(absent, UNSEEN);
     const judges = async (page: Page, where: string, { rule, part }: Fault) => {
       const pass = PASSED.find((one) => one.rule === rule && one.part.test(part));
       if (pass && (!pass.when || (await page.locator(pass.when).count()) > 0)) {
