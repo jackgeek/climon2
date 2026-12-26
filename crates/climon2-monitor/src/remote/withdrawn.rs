@@ -174,6 +174,7 @@ mod tests {
             disconnected: false,
             forgotten_by_relay: false,
             reconnects: 0,
+            transport: None,
         }
     }
 
@@ -192,6 +193,7 @@ mod tests {
             name: "yak".to_owned(),
             last_linked_at: Some(7),
             reconnects: 3,
+            transport: None,
             ..paired(4)
         };
         assert_eq!(of(&edited), None);

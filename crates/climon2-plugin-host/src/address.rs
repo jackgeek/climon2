@@ -3,7 +3,10 @@
 //! it comes in, and one outside its shape is dropped. Holding one of these
 //! types proves the check was made.
 use serde_json::Value;
-use std::{fmt, net::IpAddr};
+use std::{
+    fmt,
+    net::{IpAddr, Ipv6Addr},
+};
 
 /// The most characters a host may have.
 const LONGEST_HOST: usize = 253;
@@ -32,6 +35,26 @@ impl HostPort {
     pub fn read(given: &Value) -> Option<Self> {
         let host = host_given(given.get("host")?)?;
         let port = port_given(given.get("port")?)?;
+        Some(Self { host, port })
+    }
+
+    /// The host and port `text` writes as `<host>:<port>`, an IPv6 literal
+    /// in brackets, as [`HostPort`] is displayed: how a host tells an
+    /// address it may dial as it is from one that only a plugin can use.
+    /// The port is 1 to 5 digits.
+    pub fn typed(text: &str) -> Option<Self> {
+        let (host, port) = text.rsplit_once(':')?;
+        let bracketed = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'));
+        let host = match bracketed {
+            Some(literal) => literal
+                .parse::<Ipv6Addr>()
+                .ok()
+                .map(|_| literal.to_owned())?,
+            None => host_given(&Value::from(host)).filter(|host| !host.contains(':'))?,
+        };
+        let port = port_written(port)?;
         Some(Self { host, port })
     }
 

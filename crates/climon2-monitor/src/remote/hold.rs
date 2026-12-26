@@ -396,6 +396,7 @@ mod tests {
             disconnected,
             forgotten_by_relay,
             reconnects: 0,
+            transport: None,
         }
     }
 
