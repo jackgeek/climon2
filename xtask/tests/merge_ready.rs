@@ -106,6 +106,34 @@ fn only_the_latest_matching_run_of_an_up_to_date_documentation_pr_can_pass() {
     assert_eq!(publish(stale)["state"], "failure");
 }
 
+/// #2463: a change to the website alone waits for the test of its pages, and for no
+/// other check of the product's.
+#[test]
+fn a_website_only_change_needs_the_pages_test_and_no_product_check() {
+    for path in ["site/index.html", "site/logo.jpg", "tools/test-pages.py"] {
+        let mut data = replies(path);
+        assert_eq!(publish(data.clone())["state"], "pending", "{path}");
+        data[runs_path()]["workflow_runs"] = json!([run("docs", 1), run("pages", 2)]);
+        data[jobs_path(2)] = jobs(&["Static site"]);
+        assert_eq!(publish(data.clone())["state"], "success", "{path}");
+        data[jobs_path(2)]["jobs"][0]["conclusion"] = json!("failure");
+        assert_eq!(publish(data)["state"], "failure", "{path}");
+    }
+    // Neither the workflow itself, which this crate's tests read, nor a change
+    // that touches anything else skips the product's checks.
+    for path in [
+        ".github/workflows/pages.yml",
+        "tools/test-pages.sh",
+        "crates/site/a.rs",
+    ] {
+        let mut data = replies(path);
+        data[runs_path()]["workflow_runs"] = json!([run("docs", 1), run("pages", 2)]);
+        data[jobs_path(2)] = jobs(&["Static site"]);
+        let waits = publish(data);
+        assert_eq!(waits["description"], "Waiting for check, quality", "{path}");
+    }
+}
+
 fn checked(path: &str) -> Value {
     let mut data = replies(path);
     data[runs_path()]["workflow_runs"] = json!([run("docs", 1), run("check", 2)]);
@@ -563,7 +591,9 @@ fn the_publisher_reacts_to_gate_results_without_running_the_candidate() {
     let text = std::fs::read_to_string(root.join(".github/workflows/merge-ready.yml"))
         .unwrap()
         .replace("\r\n", "\n");
-    assert!(text.contains("workflow_run:\n    workflows: [Checks, Dependencies, Docs, Quality]"));
+    assert!(
+        text.contains("workflow_run:\n    workflows: [Checks, Dependencies, Docs, Pages, Quality]")
+    );
     assert!(text.contains("statuses: write"));
     assert!(text.contains("ref: main"));
     assert!(text.contains("HEAD_SHA: ${{ github.event.workflow_run.head_sha }}"));
