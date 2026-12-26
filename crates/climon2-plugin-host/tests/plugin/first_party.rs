@@ -1,5 +1,5 @@
 //! climon2's own plugins, packaged: the Plugin layer of FP-01, FP-02,
-//! OUT-01 and PLG-01's version folder. The host's real start code runs the
+//! FP-07, OUT-01, TS-04 and PLG-01's version folder. The host's real start code runs the
 //! executable a release ships from a version folder, and only the
 //! provider's program is a stand-in. The plugin runs on the system's
 //! clock, so a test here waits for what it says and never for a time;
@@ -9,7 +9,7 @@ use crate::{
     support::{Kept, PORT, Scenario, sentence},
 };
 use climon2_core::plugin::PluginName;
-use climon2_plugin_host::{Event, Report, Serving, Snapshot, Standing};
+use climon2_plugin_host::{Event, PromptKind, Report, Serving, Snapshot, Standing};
 use climon2_plugin_stand_in::{EVERYTHING, wait_for};
 use climon2_provider_stand_in::{Program, ProviderStandIn, Script};
 use std::{
@@ -93,6 +93,36 @@ impl Tailscale {
         assert!(matches!(standing, Standing::Running(Report::Up(_))));
     }
 
+    /// Takes turns until a prompt of the plugin's waits, and gives its
+    /// words and its address. The state beside it is `Sign-in needed`.
+    fn prompted(&self, plugin: &mut Kept) -> (String, Option<String>) {
+        self.scenario
+            .until(plugin, "the plugin to prompt", |_, events| {
+                let prompted = |event: &Event| matches!(event, Event::Prompted(_));
+                events.iter().any(prompted)
+            });
+        assert_eq!(plugin.standing(), SIGN_IN_NEEDED);
+        let host = plugin.host().unwrap();
+        let prompt = host.prompt().expect("a prompt that waits");
+        let heading = "From the transport plugin tailscale, not from climon2:";
+        assert_eq!(prompt.heading(), heading);
+        let PromptKind::Show { url, code: None } = prompt.kind() else {
+            panic!("the prompt is {prompt:?}");
+        };
+        (prompt.text().to_owned(), url.clone())
+    }
+
+    /// Takes turns until the plugin has withdrawn its prompt and, after
+    /// that, `done` says so.
+    fn withdrawn(&self, plugin: &mut Kept, mut done: impl FnMut(&mut Kept, &[Event]) -> bool) {
+        self.scenario
+            .until(plugin, "the prompt to be withdrawn", |plugin, events| {
+                let unprompted = |event: &Event| matches!(event, Event::Unprompted(_));
+                events.iter().any(unprompted) && done(plugin, events)
+            });
+        assert!(plugin.host().unwrap().prompt().is_none());
+    }
+
     /// The candidates for `address`, as `host:port`, or none and why.
     fn resolved(&self, plugin: &mut Kept, address: &str) -> Result<Vec<String>, String> {
         const RELAY: u64 = 7;
@@ -118,6 +148,16 @@ impl Tailscale {
         })
     }
 }
+
+const SIGN_IN_NEEDED: Standing = Standing::Running(Report::SignInNeeded);
+
+const LOGIN: &[&str] = &["login"];
+
+/// The address the script `login` prints, and what the user reads above
+/// it.
+const ADDRESS: &str = "https://login.tailscale.com/a/1a2b3c4d5e6f";
+const SIGN_IN: &str =
+    "Sign in to Tailscale at this address to connect this machine to your tailnet.";
 
 /// A script the plugin's own tests play too.
 fn script(name: &str) -> Script {
@@ -206,6 +246,118 @@ fn ts_03_the_hub_end_resolves_a_machine_of_the_tailnet_once_tailscale_runs() {
         let arguments = call.arguments();
         let reads = [&["version"][..], &["status", "--json"]];
         assert!(reads.iter().any(|read| arguments == *read), "{arguments:?}");
+    }
+}
+
+/// TS-04: the states follow the scripted status, the sign-in address
+/// reaches the user as a prompt of the host's and is withdrawn when the
+/// login completes, and the plugin never turns Tailscale on or off. The
+/// host shows no message beside `Sign-in needed`: the prompt says why.
+#[test]
+fn ts_04_a_signed_out_machine_is_signed_in_through_a_prompt() {
+    let packaged = Tailscale::new("");
+    packaged.plays("status-running");
+    packaged.provider.answer(LOGIN, script("login"));
+    let mut plugin = packaged.start(Serving::Hub);
+    packaged.ready(&mut plugin);
+
+    packaged.plays("status-needs-login");
+    let shown = packaged.prompted(&mut plugin);
+    assert_eq!(shown, (SIGN_IN.to_owned(), Some(ADDRESS.to_owned())));
+    let login = packaged.provider.wait_for_call(LOGIN, 1);
+    assert_eq!(login.arguments(), LOGIN);
+
+    // An expired key: no sign-in is run for it, and the state stays.
+    packaged.plays("status-expired-key");
+    packaged.withdrawn(&mut plugin, |_, _| true);
+    login.wait_for_end();
+    assert_eq!(plugin.standing(), SIGN_IN_NEEDED);
+
+    packaged.plays("status-needs-approval");
+    let waits =
+        "Tailscale is waiting for an administrator of your tailnet to approve this machine.";
+    assert_eq!(packaged.prompted(&mut plugin), (waits.to_owned(), None));
+
+    let name = PluginName::parse("tailscale").unwrap();
+    let why = |plugin: &mut Kept| match plugin.standing() {
+        Standing::Running(report) => report.why(&name),
+        other => panic!("the plugin is {other:?}"),
+    };
+    packaged.plays("status-stopped");
+    packaged.withdrawn(&mut plugin, |plugin, _| why(plugin).is_some());
+    let stopped = why(&mut plugin).unwrap();
+    assert!(stopped.contains("Tailscale is turned off on this machine"));
+    packaged.plays("status-no-service");
+    let scenario = &packaged.scenario;
+    scenario.until(&mut plugin, "the next state", |plugin, _| {
+        why(plugin).as_ref() != Some(&stopped)
+    });
+    let silent = why(&mut plugin).unwrap();
+    assert!(silent.contains("the plugin says \"Tailscale did not answer: "));
+
+    // Signed out again, and this time the login completes.
+    packaged.plays("status-needs-login");
+    let shown = packaged.prompted(&mut plugin);
+    assert_eq!(shown, (SIGN_IN.to_owned(), Some(ADDRESS.to_owned())));
+    let login = packaged.provider.wait_for_call(LOGIN, 2);
+    login.release("signed-in");
+    login.wait_for_end();
+    packaged.plays("status-running");
+    packaged.withdrawn(&mut plugin, |_, events| events.contains(&Event::Ready));
+    assert!(matches!(
+        plugin.standing(),
+        Standing::Running(Report::Up(_))
+    ));
+
+    plugin.stop(scenario.now);
+    scenario.finish(&mut plugin);
+    for call in packaged.provider.calls() {
+        let arguments = call.arguments();
+        let known = [&["version"][..], &["status", "--json"], LOGIN];
+        assert!(
+            known.iter().any(|known| arguments == *known),
+            "{arguments:?}"
+        );
+    }
+}
+
+/// FP-07: two plugins run for one home and wait for the same sign-in.
+/// The login is completed through one; the other notices, withdraws its
+/// prompt and ends the sign-in it had started. A sign-in that is still
+/// going on when its plugin is stopped ends with it.
+#[test]
+fn fp_07_two_instances_for_one_home_and_a_sign_in_completed_by_one() {
+    let packaged = Tailscale::new("");
+    packaged.plays("status-needs-login");
+    packaged.provider.answer(LOGIN, script("login"));
+    let mut plugins = [(); 2].map(|()| packaged.start(Serving::Hub));
+    for plugin in &mut plugins {
+        let shown = packaged.prompted(plugin);
+        assert_eq!(shown, (SIGN_IN.to_owned(), Some(ADDRESS.to_owned())));
+    }
+    let logins = [1, 2].map(|nth| packaged.provider.wait_for_call(LOGIN, nth));
+    logins[0].release("signed-in");
+    logins[0].wait_for_end();
+    packaged.plays("status-running");
+    for plugin in &mut plugins {
+        packaged.withdrawn(plugin, |_, events| events.contains(&Event::Ready));
+    }
+    logins[1].wait_for_end();
+
+    // Signed out again: each starts a sign-in, which ends with its plugin.
+    packaged.plays("status-needs-login");
+    for plugin in &mut plugins {
+        packaged.prompted(plugin);
+    }
+    let scenario = &packaged.scenario;
+    for (plugin, nth) in plugins.iter_mut().zip([3, 4]) {
+        let login = packaged.provider.wait_for_call(LOGIN, nth);
+        assert_eq!(login.end(), None);
+        plugin.stop(scenario.now);
+        scenario.finish(plugin);
+    }
+    for login in packaged.provider.calls() {
+        login.wait_for_end();
     }
 }
 
