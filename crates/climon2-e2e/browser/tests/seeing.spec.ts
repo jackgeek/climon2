@@ -68,9 +68,11 @@ test("WACC-10: an edge that a finger drags takes its room from its drawer: a ses
       drawer ||= await page.locator("#annotations-edge").isVisible();
       const parts = await page.evaluate(() => {
         const at = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("[id]")?.id;
-        const session = (document.querySelector("#terminal") as HTMLElement).getBoundingClientRect();
-        // As much of the session as an edge has where a mouse drags it is 5 pixels.
-        const points = [at(session.left + 6, session.top + 100), at(session.left + 200, session.bottom - 6)];
+        const terminal = document.querySelector("#terminal") as HTMLElement;
+        const session = terminal.getBoundingClientRect();
+        // An edge may lie over the frame round the session, and over no pixel inside that.
+        const inside = terminal.clientLeft + 1;
+        const points = [at(session.left + inside, session.top + 100), at(session.left + 200, session.bottom - inside)];
         const buttons = [...document.querySelectorAll<HTMLElement>("#sidebar .heading button, #annotations-drawer .title button")].filter((one) => one.checkVisibility());
         const corners = buttons.flatMap((one) => {
           const { left, right, top, bottom } = one.getBoundingClientRect();
@@ -119,6 +121,14 @@ for (const device of [COMPUTER, PHONE]) {
           }
           expect(strip.texts, where).toBeGreaterThan(1);
           expect(strip.over, where).toBe(0);
+        } else if (name !== "none") {
+          // The frame round the session is told from the page beside it and from the session.
+          const ratio = await page.evaluate(() => {
+            const terminal = document.getElementById("terminal") as HTMLElement;
+            const { ratio, read, drawn } = contrast;
+            return ratio(...drawn(read(getComputedStyle(terminal).borderTopColor), terminal));
+          });
+          expect(ratio, where).toBeGreaterThanOrEqual(3);
         }
         await reaches(visit, "list");
         await holds(`${where}, in the list`);

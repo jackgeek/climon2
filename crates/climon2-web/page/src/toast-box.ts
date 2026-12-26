@@ -46,6 +46,12 @@ function seen(one: Element): Box {
   return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
+/** The room in `one`, inside its frame. */
+function inner(one: Element): Box {
+  const { left, top } = one.getBoundingClientRect();
+  return { left: left + one.clientLeft, top: top + one.clientTop, width: one.clientWidth, height: one.clientHeight };
+}
+
 export class ToastBox implements Draws {
   private readonly heard = new AbortController();
   /** What of the page may change its size or its place under a toast. */
@@ -96,7 +102,7 @@ export class ToastBox implements Draws {
     const box = element("toast");
     this.fills(toast);
     const phone = element("view").classList.contains("phone");
-    const room = element(phone ? "view" : "terminal").getBoundingClientRect();
+    const room = inner(element(phone ? "view" : "terminal"));
     const widest = room.width - 2 * GAP;
     box.style.width = phone ? `${widest}px` : "max-content";
     box.style.maxWidth = `${phone ? widest : Math.min(WIDEST, widest)}px`;

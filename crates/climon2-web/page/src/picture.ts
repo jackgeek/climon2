@@ -178,8 +178,14 @@ export class Picture {
       copy.style.cssText += `;color:${style.color};fill:${style.fill};stroke:${style.stroke}`;
       return;
     }
-    const inner = { left: box.left + Number.parseFloat(style.borderLeftWidth), top: box.top + Number.parseFloat(style.borderTopWidth) };
-    this.fills(from, copy, { inner, room: style.overflow === "visible" ? room : within(box, room), style });
+    // What it cuts, it cuts at the inner edge of its frame.
+    const inner = {
+      left: box.left + Number.parseFloat(style.borderLeftWidth),
+      top: box.top + Number.parseFloat(style.borderTopWidth),
+      right: box.right - Number.parseFloat(style.borderRightWidth),
+      bottom: box.bottom - Number.parseFloat(style.borderBottomWidth),
+    };
+    this.fills(from, copy, { inner, room: style.overflow === "visible" ? room : within(inner, room), style });
   }
 
   /** Draws what is in `from` in its `copy`. */
