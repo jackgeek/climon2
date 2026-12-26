@@ -70,6 +70,8 @@ Three other boundaries have their own records and are not repeated here:
   another program of the same user, or against root. Windows has no such
   check yet, so no plugin is started there
   ([plugin file check](../../crates/climon2-platform/README.md#the-plugin-file-check)).
+  The installer gives the version folder, where climon2's own plugins are,
+  permissions that pass this check.
 - **A started transport plugin** is given as little of the program that
   starts it as a program of the same user can be given. On Linux and macOS
   climon2 runs the plugin's file directly, by its full path, with one fixed

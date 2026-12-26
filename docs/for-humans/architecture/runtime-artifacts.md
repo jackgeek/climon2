@@ -25,6 +25,7 @@ flowchart TB
             daemon["climon2-daemon<br/>session daemon executable"]
             monitor["climon2-monitor<br/>monitor executable; Ratatui TUI"]
             relay["climon2-relay<br/>relay executable; Ratatui TUI; macOS and Linux"]
+            tailscale["climon2-transport-tailscale<br/>transport plugin executable; no program starts it yet"]
             library[["libclimon2_client.dylib / .so<br/>Rust cdylib; C ABI bootstrap"]]
         end
         command(["Session command<br/>external executable"])
@@ -107,6 +108,7 @@ flowchart TB
             wclient["climon2-client.exe<br/>described above"]
             wmonitor["climon2-monitor.exe<br/>described above"]
             wrelay["climon2-relay.exe<br/>described above"]
+            wtailscale["climon2-transport-tailscale.exe<br/>described above"]
             wlibrary[["climon2_client.dll"]]
             conpty[["conpty.dll"]]
             openconsole["OpenConsole.exe"]
@@ -135,6 +137,7 @@ flowchart TB
 |---|---|
 | `c2.exe` | The frozen launcher, the only command name. Windows cannot replace a process, so it starts the CLI and waits for it. |
 | `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`, `climon2-relay.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--detached`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe`, and for `relay` its own version's `climon2-relay.exe`, and waits for it. The relay does not yet restart itself for an upgrade on Windows (#551). `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
+| `climon2-transport-tailscale.exe` | The same plugin as on Unix. Nothing starts it on Windows yet ([#2441](https://github.com/jackgeek/climon2/issues/2441)). |
 | `climon2_client.dll` | The client library, the Windows build of the Rust cdylib above. It links the C runtime statically, as every Windows build does, imports only Windows system DLLs and exports only its bootstrap symbol. The loader never frees it and refuses it when Windows loaded another file for its path. |
 | `conpty.dll` | Microsoft's pinned ConPTY library, shipped in each version folder. Only the daemon loads it. |
 | `OpenConsole.exe` | The console host that `conpty.dll` starts for each session, from the same pinned package. |
@@ -150,7 +153,8 @@ system's `cmd.exe`, which is not part of the release
 **Current (#319, #329, #327):** the Windows release zip carries `c2.exe`,
 `install.exe` and, in its version folder, `climon2-cli.exe`,
 `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`,
-`climon2-relay.exe` (#548), `climon2_client.dll`, `conpty.dll` and `OpenConsole.exe`.
+`climon2-relay.exe` (#548), `climon2-transport-tailscale.exe` with its metadata
+file (#2416), `climon2_client.dll`, `conpty.dll` and `OpenConsole.exe`.
 `cargo xtask dist` checks that each file is x86-64 code of its kind and that
 none imports the Visual C++ runtime
 ([Windows packaging](../windows/distribution.md#how-it-is-built)). The download
@@ -304,8 +308,13 @@ plugins remain deferred.
 `tailscale`, `devtunnel`, `ngrok` and `ssh`, each a separate executable installed with
 climon2. The program that uses one, a monitor, the web monitor or a relay, starts it as
 its own process and talks to it over standard input and output
-([ADR 0028](../../adr/0028-transport-plugins-are-separate-programs.md)). None is built yet,
-so no diagram here shows them.
+([ADR 0028](../../adr/0028-transport-plugins-are-separate-programs.md)).
+
+**Current (#2416):** the first, `climon2-transport-tailscale`, is installed in
+the version folder with `climon2-transport-tailscale.toml`, the metadata file
+that says what it supports. It loads and checks its options, but cannot set up
+a connection yet, and no monitor or relay starts a plugin yet, so the diagrams
+show it with no arrow. The other three are not built.
 
 **Current (#2396):** the start itself exists on Linux and macOS, in
 `climon2-plugin-host`, though no monitor or relay uses it yet. On Linux each

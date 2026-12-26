@@ -1,0 +1,14 @@
+web = true
+link = ["hub", "relay"]
+
+[options.program]
+description = "Where the tailscale program is; found by itself when absent"
+example = "/usr/bin/tailscale"
+
+[options.https_port]
+description = "The HTTPS port of the web monitor's address; the relay does not use it"
+default = 443
+
+[options.funnel]
+description = "true lets anyone on the internet reach the web monitor's address; false keeps it to your tailnet; the relay does not use it"
+default = false

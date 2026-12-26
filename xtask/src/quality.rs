@@ -111,6 +111,8 @@ pub(crate) const SHIPPED: &[&str] = &[
     "crates/climon2-relay/src",
     "crates/climon2-vt/src",
     "crates/climon2-link/src",
+    "crates/climon2-plugin-base/src",
+    "crates/climon2-transport-tailscale/src",
 ];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Scope {
@@ -1848,14 +1850,17 @@ fn prove_killed_profile(binary: &Path, profile: &str) -> io::Result<()> {
 #[cfg(unix)]
 fn install_instrumented_probe(workspace: &Path, build: &Path) -> io::Result<PathBuf> {
     let payload = workspace.join("payload");
+    let packages = workspace.join("packages");
     fs::create_dir(&payload)?;
     fs::copy(build.join("debug/isolation-cli"), payload.join("c2"))?;
     for name in climon2_install::version_files() {
-        let path = climon2_install::cargo_output(&payload, &name);
+        let path = climon2_install::metadata_source(&packages, &name)
+            .unwrap_or_else(|| climon2_install::cargo_output(&payload, &name));
         fs::create_dir_all(path.parent().expect("payload file directory"))?;
         fs::copy(build.join("debug/isolation-cli"), path)?;
     }
-    let payload = climon2_install::Payload::from_siblings(&payload, env!("CARGO_PKG_VERSION"))?;
+    let payload =
+        climon2_install::Payload::from_siblings(&payload, &packages, env!("CARGO_PKG_VERSION"))?;
     let destination = workspace.join("installed");
     climon2_install::install(&payload, &destination)?;
     Ok(destination)

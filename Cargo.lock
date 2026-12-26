@@ -484,12 +484,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "climon2-plugin-base"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nix 0.31.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "climon2-plugin-host"
 version = "0.1.0-rc.1"
 dependencies = [
  "climon2-core",
  "climon2-platform",
  "climon2-plugin-stand-in",
+ "climon2-provider-stand-in",
  "serde",
  "serde_json",
  "tempfile",
@@ -590,6 +601,17 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "climon2-transport-tailscale"
+version = "0.1.0-rc.1"
+dependencies = [
+ "climon2-plugin-base",
+ "climon2-provider-stand-in",
+ "nix 0.31.3",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

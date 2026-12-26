@@ -471,7 +471,8 @@ run. Struck through are those that exist:
 - ~~the provider stand-in, its script format, and the command that records a
   script from a real provider program~~ (#2415, in the test-only
   [`climon2-provider-stand-in`](../../../../crates/climon2-provider-stand-in/README.md));
-- a clock input for each first-party plugin's own timers, and the test-build
+- ~~a clock input for each first-party plugin's own timers~~ (#2416, in
+  [`climon2-plugin-base`](../../../../crates/climon2-plugin-base/README.md)), and the test-build
   clock hook for Plugin-layer waits over 15 seconds. The Plugin-layer tests
   of `climon2-plugin-host` need no hook: the test supplies the host's time
   itself (#2396). A monitor or a relay that starts plugins will need one;
@@ -481,8 +482,8 @@ run. Struck through are those that exist:
   its second account (WPLG-12). The attempts made for
   [Test on Windows how a script interpreter starts as a transport plugin](https://github.com/jackgeek/climon2/issues/980)
   failed, so this is unproven;
-- the extension of the `cargo metadata` workspace test for the plugin crates
-  (FP-09);
+- ~~the extension of the `cargo metadata` workspace test for the plugin crates~~
+  (FP-09; #2416);
 - stand-ins for an SSH agent and for each operating system's credential
   store (SSH-05, WPLG-09).
 

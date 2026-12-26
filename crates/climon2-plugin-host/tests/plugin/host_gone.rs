@@ -73,17 +73,17 @@ fn settled(plugin: &mut Kept) -> Option<String> {
 
 /// A host of the scenario's home, killed when the test ends however it
 /// ends.
-struct Host {
+pub struct Host {
     child: Child,
     /// Held open, so that nothing the host writes fails.
     _output: BufReader<ChildStdout>,
     /// What it said of each plugin, in order.
-    said: Vec<String>,
+    pub said: Vec<String>,
 }
 
 impl Host {
     /// This test program again, told to be a host that starts `names`.
-    fn command(scenario: &Scenario, names: &[&str]) -> Command {
+    pub fn command(scenario: &Scenario, names: &[&str]) -> Command {
         let mut told = vec![scenario.version(), scenario.home()];
         told.extend(names.iter().map(PathBuf::from));
         let told: Vec<&str> = told.iter().map(|part| part.to_str().unwrap()).collect();
@@ -98,7 +98,7 @@ impl Host {
     }
 
     /// Starts it, and returns once it has said how each plugin stands.
-    fn start(mut command: Command) -> Self {
+    pub fn start(mut command: Command) -> Self {
         let mut child = command.spawn().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let mut said = Vec::new();
@@ -125,7 +125,7 @@ impl Host {
         assert!(self.child.wait().unwrap().success());
     }
 
-    fn signal(&self, signal: &str) {
+    pub fn signal(&self, signal: &str) {
         let pid = self.child.id().to_string();
         let sent = Command::new("kill").args([signal, &pid]).status();
         assert!(sent.unwrap().success());

@@ -8,11 +8,13 @@ use climon2_plugin_host::{
     Event, Places, Plugin, Programs, Report, Serving, Snapshot, Standing, State,
 };
 use climon2_plugin_stand_in::{EVERYTHING, PluginStandIn, Run, wait_for};
+use climon2_provider_stand_in::{Program, ProviderStandIn};
 use std::{
     cell::RefCell,
-    fs,
+    env, fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    process::Command,
     time::Duration,
 };
 
@@ -113,11 +115,61 @@ impl Scenario {
 
     /// The same for a host that read the options files earlier.
     pub fn start_with(&self, snapshot: &Snapshot, serving: Serving) -> Kept {
+        self.start_named("foo", snapshot, serving)
+    }
+
+    /// The same for the plugin `name`.
+    pub fn start_named(&self, name: &str, snapshot: &Snapshot, serving: Serving) -> Kept {
         let layout = self.layout();
         let places = Places::new(&self.version(), &layout);
-        let name = PluginName::parse("foo").unwrap();
+        let name = PluginName::parse(name).unwrap();
         let launch = Programs::new(&layout);
         Plugin::start(launch, &places, snapshot, name, serving, self.now)
+    }
+
+    /// Installs climon2's own plugin `name` in the version folder, as a
+    /// release does: the executable Cargo built, and the metadata file of
+    /// its package. Gives the executable.
+    pub fn package(&self, name: &str) -> PathBuf {
+        let name = format!("climon2-transport-{name}");
+        let test = env::current_exe().unwrap();
+        let built = test.ancestors().nth(2).unwrap().join(&name);
+        assert!(
+            built.is_file(),
+            "missing {}; build it with `cargo test -p {name} --no-run`",
+            built.display()
+        );
+        let installed = self.version().join(&name);
+        // Only `cp` holds the copy open for writing, never a process that
+        // another test's thread may fork.
+        let copied = Command::new("cp").arg(&built).arg(&installed).status();
+        assert!(copied.unwrap().success());
+        mode(&installed, 0o755);
+        let file = format!("{name}.toml");
+        let packages = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let metadata = self.version().join(&file);
+        fs::copy(packages.join(&name).join(&file), &metadata).unwrap();
+        mode(&metadata, 0o644);
+        installed
+    }
+
+    /// Installs a provider stand-in where nothing looks for it by itself,
+    /// for a plugin's `program` option to name.
+    pub fn provider(&self, program: Program) -> ProviderStandIn {
+        ProviderStandIn::install(program, &self.elsewhere())
+    }
+
+    /// What of this scenario runs now: every process started from a file of
+    /// its folders, as `ps` words it.
+    pub fn processes(&self) -> Vec<String> {
+        let output = Command::new("ps").args(["-A", "-o", "args="]).output();
+        let output = output.unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let root = self.root();
+        let root = root.to_str().unwrap();
+        let processes = String::from_utf8_lossy(&output.stdout);
+        let ours = processes.lines().filter(|line| line.starts_with(root));
+        ours.map(str::to_owned).collect()
     }
 
     /// `foo` started for the web role and taken through the first
@@ -204,6 +256,11 @@ impl Drop for Scenario {
         let home = self.home();
         let log = self.log.borrow();
         self.stand_in.check(&[&home], &log, &self.secrets);
+        // A packaged plugin and a provider stand-in are found by their
+        // files. A process is gone a moment after its kill.
+        wait_for("everything of the scenario to be gone", || {
+            self.processes().is_empty().then_some(())
+        });
     }
 }
 

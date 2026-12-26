@@ -49,6 +49,8 @@ enum Source {
     Licences,
     /// A checked-in file, by its path in the workspace.
     Workspace(&'static str),
+    /// A transport plugin's metadata file, in the plugin's package.
+    Metadata,
 }
 
 /// One file of the archive.
@@ -110,6 +112,10 @@ fn shipped(version: &str) -> Vec<Shipped> {
             None,
         ),
     ]);
+    for name in climon2_install::metadata_files() {
+        let path = format!("{version}/{name}");
+        files.push(Shipped::new(path, Source::Metadata, None));
+    }
     files
 }
 
@@ -130,6 +136,10 @@ impl Sources {
             Source::ConPty => self.conpty.join(file.name()),
             Source::Licences => self.licences.clone(),
             Source::Workspace(path) => self.workspace.join(path),
+            Source::Metadata => {
+                climon2_install::metadata_source(&self.workspace.join("crates"), file.name())
+                    .expect("a metadata file's name")
+            }
         }
     }
 }
@@ -407,10 +417,12 @@ mod tests {
                 "1.2.3/climon2-client.exe",
                 "1.2.3/climon2-monitor.exe",
                 "1.2.3/climon2-relay.exe",
+                "1.2.3/climon2-transport-tailscale.exe",
                 "1.2.3/climon2_client.dll",
                 "1.2.3/conpty.dll",
                 "1.2.3/OpenConsole.exe",
                 "1.2.3/THIRD-PARTY-NOTICES.txt",
+                "1.2.3/climon2-transport-tailscale.toml",
             ]
         );
         let kinds: Vec<_> = files.iter().map(|file| file.kind).collect();
@@ -419,7 +431,7 @@ mod tests {
             kinds,
             [
                 program, program, None, None, None, program, program, program, program, program,
-                library, library, program, None
+                program, library, library, program, None, None
             ]
         );
         assert_eq!(files[1].source, Source::Installer);
