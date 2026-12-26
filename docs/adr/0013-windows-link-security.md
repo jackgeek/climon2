@@ -15,7 +15,10 @@ plain files: no DPAPI, no Credential Manager. This extends spec
 ends without weakening the threat model it states. The owner agreed these
 decisions on 2026-11-28. The measurements are in
 [Windows link probes](../research/windows-link-probes.md)
-([#545](https://github.com/jackgeek/climon2/issues/545)).
+([#545](https://github.com/jackgeek/climon2/issues/545)). The files of a
+transport plugin hold no secret and get a looser check, which
+[ADR 0028](0028-transport-plugins-are-separate-programs.md#windows) gives with
+its reasons.
 
 The measurements contradicted two of the decisions first agreed: replacing
 a key file with `MoveFileExW` (4) and handing a `LockFileEx` home lock to the

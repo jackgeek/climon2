@@ -1,0 +1,146 @@
+# Transport plugin contract
+
+This is contract version 1: the messages climon2 and a
+[transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)
+exchange over the plugin's [standard streams](../TERMS.md#standard-streams).
+
+**Status: agreed in
+[#2370](https://github.com/jackgeek/climon2/issues/2370), not implemented.**
+No climon2 program starts a plugin yet, and no release contains any part of
+this. Until a release does, version 1 may still change.
+
+**Audience:** Integrators and Contributors.
+
+## Shared terms
+
+Use the [overview](../README.md), the
+[domain glossary](../../../../GLOSSARY.md) and the
+[technical terms](../TERMS.md) alongside every page. The words below are used
+on every page of this folder.
+
+- The **host** is the climon2 program that starts a plugin and talks to it: a
+  [monitor](../../../../GLOSSARY.md#sessions), the
+  [web monitor](../../../../GLOSSARY.md#web-monitor) or a
+  [relay](../../../../GLOSSARY.md#monitor-links). Elsewhere in climon2 the
+  word means the user's outer terminal; it never does in this folder.
+- The **provider** is the outside service a plugin drives, such as Tailscale.
+- A plugin process serves one role: the
+  [web role](../../../../GLOSSARY.md#protocol-and-plugin-concepts) or the
+  [link role](../../../../GLOSSARY.md#protocol-and-plugin-concepts). In the
+  link role it serves one **end**: the hub end, beside a
+  [hub monitor](../../../../GLOSSARY.md#monitor-links), or the relay end,
+  beside a relay.
+- A **candidate** is a host name or [IP](../TERMS.md#tcpip) address, with a
+  port, that a plugin at the hub end offers the hub monitor to dial.
+- A **capability** is a named piece of behaviour that a side announces before
+  the other may use it.
+- A **protocol violation** is a plugin's breach of this contract that makes
+  the host kill it at once and treat it as crashed.
+
+## Contents
+
+This folder has no other file yet. Each message gets a page in the change that
+implements it, with its fields, limits, errors and an example. The messages of
+version 1 are:
+
+| Message | Kind | Direction | Purpose |
+|---|---|---|---|
+| `hello` | Request | Host -> plugin | Agree the contract version, the role and end, and each side's capabilities. |
+| `start` | Request | Host -> plugin | Hand over the user's options and, except at the hub end, the port to make reachable. |
+| `state` | Notification | Plugin -> host | Say how the transport is doing and, except at the hub end, at which addresses. |
+| `resolve` | Request | Host -> plugin, hub end | Ask for candidates for one relay. |
+| `release` | Notification | Host -> plugin, hub end | Say that one relay's path is no longer needed. |
+| `ready` | Notification | Plugin -> host, hub end | Say that candidates are ready, so the host may ask at once. |
+| `show` | Request | Plugin -> host | Show the user a message, such as a sign-in address. |
+| `ask` | Request | Plugin -> host | Ask the user for one line of text. |
+| `prompt-done` | Notification | Plugin -> host | Withdraw the open `show` or `ask`. |
+| `stop` | Notification | Host -> plugin | Take everything down and exit. |
+
+No capability has been added since version 1 was agreed.
+
+## What a plugin does and does not do
+
+A plugin sets up a path and reports where it leads. It never carries
+[session](../../../../GLOSSARY.md#sessions) traffic, and nothing it says
+decides who gets in. The host keeps the web monitor's pairing and checks, and
+the keys and handshake of a
+[monitor link](../../../../GLOSSARY.md#monitor-links). The contract has no
+message for an identity a provider reports.
+
+A plugin is not [sandboxed](../TERMS.md#sandboxing): it runs as the user.
+[ADR 0028](../../../adr/0028-transport-plugins-are-separate-programs.md)
+records the trust rules and why a plugin is a separate program.
+
+## Messages on the wire
+
+- The plugin reads messages from stdin and writes them to stdout. stdout
+  carries nothing else. stderr is for diagnostics, which the host keeps in its
+  log and never shows as they are.
+- Messages are [JSON lines](../TERMS.md#json-lines): one object in
+  [UTF-8](../TERMS.md#unicode-and-utf-8) on one line, ended by a single line
+  feed ([byte](../TERMS.md#byte) `0a`).
+- A line is at most 65,536 bytes, its line feed included.
+- No other raw byte below `20` may appear, which rules out a carriage return.
+  A byte-order mark is not allowed either. This holds on Windows too, where
+  some languages write a carriage return unless told not to.
+- Each message is a [JSON-RPC](../TERMS.md#json-rpc) 2.0 request, response or
+  notification. Ids are integers. Batches are not allowed.
+- Both sides send requests. Either may have several waiting for an answer, and
+  answers may come in any order.
+
+From a plugin, a line that breaks these rules is a protocol violation. So is
+a message out of order.
+
+## Order
+
+1. The host sends `hello`, which has no side effects. The plugin sends nothing
+   before its reply.
+2. The plugin picks one of the versions offered. If it knows none of them, it
+   answers with the error `unsupported-version` and exits. The host stops a
+   plugin that has not replied within 10 seconds.
+3. The host sends `start`, which the plugin must acknowledge within 10
+   seconds. Until it has, the plugin sends no `state`, `show`, `ask` or
+   `ready`, and the host sends no `resolve`. The acknowledgement proves only
+   that the plugin accepted its options. The transport comes up afterwards,
+   with no deadline.
+4. `state` says how the transport is doing from then on. Each one replaces the
+   last.
+5. The host sends `stop` and closes stdin. After `stop` it reads nothing more.
+   It waits 5 seconds for the plugin to exit, then kills it and everything it
+   started.
+
+Stdin closing alone also means stop. The host may kill a plugin at any time
+without warning, and a plugin must tolerate that.
+
+## Errors
+
+Every error carries one code from a closed list: `unsupported-version`,
+`unsupported`, `bad-options`, `not-signed-in`, `provider-missing`,
+`provider-error`, `not-ready`, `cancelled` or `internal`. The host acts only
+on the code, and reads one it does not know as `internal`. The error's message
+is text for the user, which the host shows in quotes after a sentence of its
+own.
+
+## How the contract grows
+
+These rules are fixed at version 1, so that a plugin written for it keeps
+working:
+
+- Both sides ignore fields they do not know.
+- A request a side does not know gets the JSON-RPC error "method not found". A
+  notification it does not know is ignored.
+- New behaviour is a capability. Neither side uses one that the other has not
+  announced in `hello`.
+- A required field that is missing is an error. It never means "any".
+- The version is a whole number, apart from climon2's release numbers. It
+  rises only for a change that would break an existing plugin or host.
+
+## Not settled here
+
+The names of the fields inside each message are chosen with the message's
+page, first in [#2391](https://github.com/jackgeek/climon2/issues/2391) for
+`hello`. The same ticket settles which code from the closed list, if any, a
+"method not found" error carries.
+
+The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md) say
+what automated evidence shows the contract is met.
