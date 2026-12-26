@@ -34,6 +34,13 @@ fn changes(message: Message) -> Result<(u64, Key, Change), Result<Message, bool>
             name,
             address,
         }) => Ok((id, relay, Change::Edit { name, address })),
+        other => changes_at_once(other),
+    }
+}
+
+/// As [`changes`], of the messages that name a relay and nothing more.
+fn changes_at_once(message: Message) -> Result<(u64, Key, Change), Result<Message, bool>> {
+    match message {
         Message::RelayDisconnect { id, relay } => Ok((id, relay, Change::Disconnect)),
         Message::RelayReconnect { id, relay } => Ok((id, relay, Change::Reconnect)),
         Message::RelayForget { id, relay } => Ok((id, relay, Change::Forget)),
