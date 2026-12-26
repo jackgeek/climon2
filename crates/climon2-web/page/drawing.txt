@@ -12,6 +12,7 @@ src/copy-panel.ts
 src/delete-panel.ts
 src/edge.ts
 src/font-buttons.ts
+src/frame.ts
 src/gestures.ts
 src/history-pane.ts
 src/history.ts
@@ -36,11 +37,13 @@ src/screen.ts
 src/settings.ts
 src/sheet.ts
 src/sidebar.ts
+src/stops.ts
 src/strip.ts
 src/toast-box.ts
 src/upgraded.ts
 src/view.ts
 src/ways.ts
 src/web-view.ts
+src/whereabouts.ts
 src/window.ts
 src/worker.ts
