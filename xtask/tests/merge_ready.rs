@@ -427,6 +427,36 @@ fn a_native_change_requires_its_archive_and_a_trusted_gate_for_the_same_head() {
     assert_eq!(publish(data)["state"], "failure");
 }
 
+/// The same commit can be on two branches (#2201): the other branch's finished
+/// Quality run, though later, stands in neither for a gate still running nor
+/// for a run that is missing.
+#[test]
+fn a_quality_run_of_the_same_commit_on_another_branch_never_counts() {
+    let gates = [
+        "Select the gates and the changed-source mutation base",
+        "Linux CRAP and mutation / own hardware",
+    ];
+    let mut data = checked("src/lib.rs");
+    data[jobs_path(3)] = jobs(&gates);
+    data[jobs_path(4)] = jobs(&gates);
+    let mut own = run("quality", 3);
+    let mut other = run("quality", 4);
+    other["head_branch"] = json!("other");
+    let runs = |quality: &[&Value]| {
+        let mut all = vec![run("docs", 1), run("check", 2)];
+        all.extend(quality.iter().map(|&run| run.clone()));
+        json!({"workflow_runs": all})
+    };
+    data[runs_path()] = runs(&[&own, &other]);
+    assert_eq!(publish(data.clone())["state"], "success");
+    own["status"] = json!("in_progress");
+    own["conclusion"] = Value::Null;
+    data[runs_path()] = runs(&[&own, &other]);
+    assert_eq!(publish(data.clone())["state"], "pending");
+    data[runs_path()] = runs(&[&other]);
+    assert_eq!(publish(data)["state"], "pending");
+}
+
 /// A selected Windows gate that was skipped is never a pass, whatever the Linux
 /// gate did and even should GitHub call the run a success. The gates no longer
 /// wait for one another (#1789), but a skipped job is still no proof.

@@ -400,7 +400,17 @@ pub(crate) mod tests {
             brotli: None,
             gzip: None,
         },
+        File {
+            path: "/notify/worker.js",
+            kind: "text/javascript; charset=utf-8",
+            plain: WORKER,
+            brotli: None,
+            gzip: None,
+        },
     ];
+
+    /// The notification worker's script in these tests.
+    pub(crate) const WORKER: &[u8] = b"// the notification worker";
 
     /// The web monitor's own port in these tests.
     pub(crate) const PORT: u16 = 7280;
@@ -487,7 +497,7 @@ pub(crate) mod tests {
     fn only_the_closed_list_answers() {
         let font = "/assets/font.0123456789abcdef.woff2";
         let local = host("localhost:7280");
-        for path in ["/", font] {
+        for path in ["/", font, "/notify/worker.js"] {
             let got = asked(&format!("GET {path} HTTP/1.1\r\n{local}\r\n"));
             let file = SAMPLE.iter().find(|file| file.path == path).unwrap();
             assert_eq!(got, file.answer(Accepts::default(), true), "{path}");
@@ -519,7 +529,14 @@ pub(crate) mod tests {
             "assets/font.0123456789abcdef.woff2",
             "http://localhost:7280/",
             "*",
-            "/notify/worker.js",
+            "/notify",
+            "/notify/",
+            "/notify/worker.js/",
+            "/notify/worker.js?",
+            "/notify/worker.js.map",
+            "/notify/other.js",
+            "/Notify/worker.js",
+            "/worker.js",
             "/pair",
             "/pair/status",
             "/passkey",

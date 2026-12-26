@@ -26,6 +26,10 @@ pub(crate) struct Signed {
     pub(crate) browser: Paired,
     /// When its connection was accepted, on the monotonic clock.
     pub(crate) since: Duration,
+    /// Which challenge of this web monitor's it answered, counted from the
+    /// first. It says which of a page's connections is the newer one
+    /// (`crate::views::seats`).
+    pub(crate) challenge: u64,
 }
 
 /// The paired browser that `answer` signs in on the connection that was
@@ -154,6 +158,15 @@ impl Visitor {
         }
     }
 
+    /// Counts its challenge among the `challenges` sent before, in the turn
+    /// in which it was sent.
+    pub(super) fn counts(&mut self, challenges: &mut u64) {
+        if self.challenge.is_none() && matches!(self.stage, Stage::Signing(..)) {
+            *challenges += 1;
+            self.challenge = Some(*challenges);
+        }
+    }
+
     /// The connection of this visitor, which signed in as `browser`.
     pub(super) fn signed(self, browser: Paired) -> Option<Signed> {
         let Stage::Signing(socket, _) = self.stage else {
@@ -164,6 +177,7 @@ impl Visitor {
             socket,
             browser,
             since: self.since,
+            challenge: self.challenge?,
         })
     }
 }
@@ -320,6 +334,34 @@ mod tests {
             browser.read().unwrap(),
             Message::text("{\"type\":\"setup\"}")
         );
+    }
+
+    /// Two connections that were challenged one after the other sign in in
+    /// the other order: each says which of the challenges it answered, so
+    /// that the later one is known for the newer.
+    #[test]
+    fn a_connection_that_signs_in_says_which_challenge_it_answered() {
+        let (first, mut visitors) = visited();
+        let mut door = Door::default();
+        let mut first = challenged(first, &mut visitors, &mut door);
+        let (second, monitor) = connected();
+        visitors.admit(monitor, AT, &mut door);
+        let request = upgrade(HOST, page::BUILD);
+        (&second).write_all(request.as_bytes()).unwrap();
+        let mut second = browser(second);
+        give_up::wait_for("the second challenge", || {
+            assert!(visitors.attend(&[true; 2], AT, &mut door).is_empty());
+            (door.challenges.len() == 2).then_some(())
+        });
+        second.send(Message::text(answer(&NONCE, HERE))).unwrap();
+        let mut signs_in = || {
+            give_up::wait_for("the browser to sign in", || {
+                visitors.attend(&[true; 2], AT, &mut door).pop()
+            })
+        };
+        assert_eq!(signs_in().challenge, 2);
+        first.send(Message::text(answer(&NONCE, HERE))).unwrap();
+        assert_eq!(signs_in().challenge, 1);
     }
 
     /// WSIGN-01, W6: every answer that does not sign the browser in closes
@@ -537,6 +579,7 @@ mod tests {
                 stream,
                 stage,
                 since,
+                challenge: None,
             },
         )
     }

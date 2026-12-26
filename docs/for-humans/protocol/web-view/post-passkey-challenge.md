@@ -9,7 +9,7 @@ every request passes first.
 
 **Status: implemented
 ([#1362](https://github.com/jackgeek/climon2/issues/1362)) in the
-[web monitor](../../../../GLOSSARY.md#web-monitor). The page's side is not
+[web monitor](../../../../GLOSSARY.md#web-monitor), and in the page
 ([#1363](https://github.com/jackgeek/climon2/issues/1363)).**
 
 ## Request

@@ -127,6 +127,25 @@ export function drawn(page: Page): Promise<Drawn> {
   );
 }
 
+/**
+ * How wide `page` draws a letter of the terminal's font at its size now, in
+ * CSS pixels: 0.6 of the size, which a browser may round to a whole pixel.
+ * It is measured on a text of the test's own.
+ */
+export function letter(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const rows = document.querySelector("#terminal .xterm-rows") as HTMLElement;
+    const { fontSize, fontFamily } = getComputedStyle(rows);
+    const text = document.createElement("span");
+    text.textContent = "W".repeat(100);
+    Object.assign(text.style, { position: "absolute", fontSize, fontFamily, fontKerning: "none" });
+    document.body.append(text);
+    const { width } = text.getBoundingClientRect();
+    text.remove();
+    return width / 100;
+  });
+}
+
 /** The text of each row, with a blank for each cell that shows nothing. */
 export function texts({ rows }: Drawn): string[] {
   return rows.map((row) =>

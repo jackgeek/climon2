@@ -2,7 +2,9 @@
 //! of `climon2-daemon`'s `tests/revision1/idle.rs`: it takes a turn only when
 //! something happens, output, a client, the command's end or its next
 //! deadline, never a tick at a time, and a command that left its console and
-//! goes on costs no more than one that prints nothing.
+//! goes on costs no more than one that prints nothing. With the same clocks,
+//! the end of such a session: a client that has not read it yet still gets
+//! the command's result (#2224).
 //!
 //! Both of the daemon's clocks stand still, and the tests wake it each time
 //! they move them (`CLIMON2_DAEMON_CLOCK`'s `.wake` socket), so its turns are
@@ -19,7 +21,10 @@ mod support;
 
 use climon2_core::{
     protocol::{HelloReply, HelloRequest, read_frame, write_frame},
-    wire::{self, ControlRecord, Counter, Families, FrameLimit, Mode, Open, ServerMessage},
+    wire::{
+        self, Acquire, CommandResult, ControlRecord, Counter, Families, FrameLimit, Mode, Open,
+        ServerMessage,
+    },
 };
 use climon2_platform::runtime::SocketStream;
 use climon2_test_term::{fixture_args, give_up, hook_clock::StillClock, rerun_outside};
@@ -221,13 +226,19 @@ impl Quiet {
 
     /// Ends the command. The daemon hears of it though its clocks stand
     /// still, and ends the session with the command's status in its log.
-    fn ends(self) {
+    fn ends(&self) {
+        // The drain and the final flush run on the timers clock.
+        self.ends_at(3_600_000);
+    }
+
+    /// As [`ends`](Self::ends), with the timers clock moved to `millis` once
+    /// the daemon heard of the command's end.
+    fn ends_at(&self, millis: u64) {
         self.tell("end");
         let line = format!("status=\"{STATUS:#010x}\"");
         let heard = give_up::poll_for(|| self.home.logs().contains(&line).then_some(()));
         assert!(heard.is_some(), "no {line}:\n{}", self.home.logs());
-        // The drain and the final flush run on the timers clock.
-        self.timers.set(3_600_000);
+        self.timers.set(millis);
         give_up::poll_for(|| self.home.sessions().is_empty().then_some(()));
         assert!(self.home.sessions().is_empty(), "{}", self.home.logs());
     }
@@ -285,4 +296,38 @@ fn a_command_that_left_its_console_leaves_its_daemon_asleep_until_it_ends() {
     quiet.sleeps_through_a_minute(1);
     drop(watcher);
     quiet.ends();
+}
+
+/// #2224: a client that sends a request once the session is over, and only
+/// then reads, still learns the command's result, and then reads the end of
+/// the connection. Windows discards what a client had not read once it
+/// writes to a connection the daemon closed, so the daemon closes it only
+/// after the client did. The timers clock moves far enough to end the drain
+/// of the command's output, and stands 1 ms short of the second the daemon
+/// then waits at most, whenever that began. This is the order in which
+/// `c2 exec` lost the status of a command that ended just as its client
+/// became ready. Once the client closed its end, the daemon ends.
+#[test]
+fn a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result() {
+    if archive() || rerun_outside() {
+        return;
+    }
+    let quiet = Quiet::start(false);
+    let mut watcher = quiet.watcher();
+    quiet.ends_at(999);
+    let late = Acquire {
+        request_id: Counter::new(2).unwrap(),
+    };
+    wire::write_frame(&mut watcher, &late.to_frame(), limit()).unwrap();
+    let result = loop {
+        if let ServerMessage::CommandFinal(end) = message(&mut watcher) {
+            break end.command_result().clone();
+        }
+    };
+    assert_eq!(result, CommandResult::Exit { code: STATUS });
+    assert!(wire::read_frame(&mut watcher, limit()).unwrap().is_none());
+    let daemons = || processes::named(&quiet.package.version(), "climon2-daemon.exe");
+    assert_eq!(daemons().len(), 1, "the daemon waits for its client");
+    drop(watcher);
+    give_up::wait_for("the daemon to end", || daemons().is_empty().then_some(()));
 }

@@ -36,6 +36,12 @@ pub(super) fn connect(path: &Path) -> io::Result<Stream> {
     UnixStream::connect(path)
 }
 
+/// What a stream wrote stays its peer's to read once it is closed, whatever
+/// either side had not read or writes later.
+pub(super) fn may_close(_stream: &mut Stream) -> bool {
+    true
+}
+
 /// [`root`] and the effective uid, which names the directory.
 pub(super) fn runtime_root() -> io::Result<(PathBuf, Option<u32>)> {
     Ok((root(), Some(crate::unix::effective_uid())))

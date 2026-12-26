@@ -23,6 +23,7 @@ use climon2_platform::{
     link_socket::{self, LinkListener, LinkStream},
     randomness,
 };
+use climon2_test_home::{TempHome, temp_home};
 use std::{
     io,
     net::SocketAddr,
@@ -177,8 +178,8 @@ fn invited(name: &str) -> (TestRelay, Pin) {
     (relay, pin)
 }
 
-fn home() -> (tempfile::TempDir, HomeLayout) {
-    let directory = tempfile::tempdir().unwrap();
+fn home() -> (TempHome, HomeLayout) {
+    let directory = temp_home();
     let home = HomeLayout::at(directory.path()).unwrap();
     (directory, home)
 }

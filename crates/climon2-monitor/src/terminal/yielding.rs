@@ -12,6 +12,7 @@
 //! answered. Nothing here applies to a connection that did not select
 //! `yield-v1`: it keeps its control in the background, as before.
 use super::{Acquiring, Declined, Opening, Request, Terminal};
+use crate::monitor::HolderId;
 
 /// Where the Yield of a session no longer shown stands.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -52,9 +53,16 @@ pub(super) struct Yielding {
     /// its connection was lost, until a request for control goes. The session daemon judges a Retake by its period alone, so
     /// it outlives the connection.
     returning: Option<u64>,
+    /// The view that held the session last while there was a control
+    /// period to remember. Views share the monitor's control periods, so
+    /// the period alone does not say which of them held it.
+    by: Option<HolderId>,
     /// The request for control that goes once the Yield is answered: the
     /// session is shown again.
     wanted: Option<Request>,
+    /// The period remembered was held by the monitor that this one took
+    /// the place of, until a view of this one's holds the session.
+    predecessor: bool,
 }
 
 impl Yielding {
@@ -67,8 +75,16 @@ impl Yielding {
     pub(super) fn ended(&mut self) {
         *self = Self {
             returning: self.returning,
+            by: self.by,
+            predecessor: self.predecessor,
             ..Self::default()
         };
+    }
+
+    /// Whether a period is remembered that the monitor before this one
+    /// held.
+    fn recalled(&self) -> bool {
+        self.predecessor && self.returning.is_some()
     }
 
     /// A grant arrived: whether it is held. One that comes before a Yield's
@@ -195,7 +211,7 @@ impl Terminal {
     /// held is over from this moment, before the Yield is answered, since
     /// no revocation follows a Yield: nothing more is asked under it and
     /// no view of it is kept. Nothing is known from here on of who
-    /// controls the session, so its placeholder no longer says it is
+    /// controls the session, so its take control screen no longer says it is
     /// viewed elsewhere (#400). Control wanted that still waits for a
     /// Yield's answer is wanted no more.
     pub(crate) fn leave(&mut self) -> Option<Request> {
@@ -214,20 +230,55 @@ impl Terminal {
         })
     }
 
-    /// The session stops being shown: [`Terminal::leave`], and the control
-    /// period it was shown under is remembered for [`Terminal::back`].
+    /// The view of `by` stops showing the session: [`Terminal::leave`], and
+    /// the control period it was shown under is remembered for [`Terminal::back`].
     /// Control that was never held while it was shown, as a promotion
     /// gives, is not.
-    pub(crate) fn hidden(&mut self) -> Option<Request> {
-        self.remember();
+    pub(crate) fn hidden(&mut self, by: HolderId) -> Option<Request> {
+        self.remember(by);
         self.leave()
     }
 
-    /// The session was shown until now: the control period held, if one
-    /// is, is remembered for [`Terminal::back`].
-    pub(crate) fn remember(&mut self) {
-        let period = self.held.map(|held| held.authority.period);
-        self.yielding.returning = period.or(self.yielding.returning);
+    /// The view of `by` showed the session until now: the control period
+    /// held, if one is, is remembered for [`Terminal::back`], and the view
+    /// for [`Terminal::last_held`].
+    pub(crate) fn remember(&mut self, by: HolderId) {
+        if let Some(held) = self.held {
+            self.yielding.returning = Some(held.authority.period);
+            self.yielding.by = Some(by);
+            self.yielding.predecessor = false;
+        }
+    }
+
+    /// Whether the view of `holder` was the last of this monitor's to hold
+    /// the session, as far as control of it was remembered. Where the
+    /// period remembered is one that the monitor before this one held
+    /// ([`Terminal::recall`]), every view is: none of that monitor's views
+    /// is there any more.
+    pub(crate) fn last_held(&self, holder: HolderId) -> bool {
+        self.yielding.by == Some(holder) || self.yielding.recalled()
+    }
+
+    /// The control period to retake by, if one is remembered: the session
+    /// is shown no longer, or its connection was lost.
+    pub(crate) fn remembered(&self) -> Option<u64> {
+        self.yielding.returning
+    }
+
+    /// The monitor that this one took the place of last showed the session
+    /// under `period` (resolution #915, item 9): it is remembered as one
+    /// that no view of this monitor held.
+    pub(crate) fn recall(&mut self, period: u64) {
+        self.yielding.returning = Some(period);
+        self.yielding.predecessor = true;
+    }
+
+    /// Whether a Yield is submitted and not answered, or waits for room.
+    pub(crate) fn yields(&self) -> bool {
+        match self.yielding.leaving {
+            Leaving::Submitted | Leaving::Waiting => true,
+            Leaving::No | Leaving::Refused => false,
+        }
     }
 
     /// The session is shown again without its user choosing it: control is
@@ -329,8 +380,12 @@ mod tests {
         terminal.acquire();
         control(&mut terminal, 4);
         assert_eq!(terminal.back(), None, "nothing is remembered yet");
-        assert_eq!(terminal.hidden(), Some(Request::Yield));
-        assert_eq!(terminal.hidden(), None, "a Yield is under way");
+        assert_eq!(terminal.hidden(HolderId::SOLE), Some(Request::Yield));
+        assert_eq!(
+            terminal.hidden(HolderId::SOLE),
+            None,
+            "a Yield is under way"
+        );
         answered(&mut terminal, Request::Yield, Ok(()));
         assert_eq!(terminal.back(), Some(Request::Retake(4)));
         assert_eq!(terminal.control(), Control::Acquiring);
@@ -338,7 +393,7 @@ mod tests {
 
         control(&mut terminal, 9);
         answered(&mut terminal, Request::Retake(4), Ok(()));
-        terminal.remember();
+        terminal.remember(HolderId::SOLE);
         assert_eq!(terminal.back(), None, "it is held");
         says(&mut terminal, Presentation::Ended);
         assert_eq!(terminal.back(), None, "the family is not selected");
@@ -350,12 +405,43 @@ mod tests {
         let mut terminal = yielding();
         terminal.acquire();
         control(&mut terminal, 4);
-        terminal.hidden();
+        terminal.hidden(HolderId::SOLE);
         answered(&mut terminal, Request::Yield, Ok(()));
         terminal.acquire();
         let failed = Declined::rejected("no".to_owned());
         answered(&mut terminal, Request::Acquire, Err(failed));
         assert_eq!(terminal.back(), None, "asked for afresh since");
+    }
+
+    /// Resolution #915, item 9 (pure supplement): a period that the monitor
+    /// before this one held is remembered for every view, also once the
+    /// session's connection ended and another opened, until it was asked
+    /// for. A period that a view of this monitor held since is that
+    /// view's alone.
+    #[test]
+    fn a_recalled_period_is_every_views_until_it_is_asked_for() {
+        let other = HolderId::SOLE;
+        let mut terminal = yielding();
+        assert!(!terminal.last_held(other), "nothing is recalled");
+        assert_eq!(terminal.remembered(), None);
+        terminal.recall(4);
+        assert_eq!(terminal.remembered(), Some(4));
+        assert!(terminal.last_held(other));
+        assert!(!terminal.yields());
+        says(&mut terminal, Presentation::Ended);
+        says(&mut terminal, Presentation::Yielding);
+        assert!(terminal.last_held(other), "it outlives the connection");
+        assert_eq!(terminal.back(), Some(Request::Retake(4)));
+        assert!(!terminal.last_held(other), "once");
+        assert_eq!(terminal.remembered(), None);
+
+        // Held by a view of this monitor since, it is recalled no more.
+        control(&mut terminal, 9);
+        assert_eq!(terminal.hidden(other), Some(Request::Yield));
+        assert!(terminal.yields(), "the Yield is not answered");
+        assert_eq!(terminal.remembered(), Some(9));
+        terminal.yielding.by = None;
+        assert!(!terminal.last_held(other), "no view is named");
     }
 
     /// A terminal that controlled the session under period 4 while it was
@@ -364,7 +450,7 @@ mod tests {
         let mut terminal = yielding();
         terminal.acquire();
         control(&mut terminal, 4);
-        assert_eq!(terminal.hidden(), Some(Request::Yield));
+        assert_eq!(terminal.hidden(HolderId::SOLE), Some(Request::Yield));
         terminal
     }
 
@@ -407,7 +493,11 @@ mod tests {
         let retake = Some(Request::Retake(4));
         let mut terminal = hid();
         terminal.back();
-        assert_eq!(terminal.hidden(), None, "a Yield is under way");
+        assert_eq!(
+            terminal.hidden(HolderId::SOLE),
+            None,
+            "a Yield is under way"
+        );
         assert_eq!(terminal.control(), Control::NotControlling);
         assert_eq!(yields(&mut terminal, Ok(())), None);
         assert_eq!(terminal.back(), retake);

@@ -18,14 +18,11 @@ use climon2_test_term::{
     browser_signin::{Heard, VIOLATION},
     give_up,
 };
-use nix::{
-    sys::signal::{Signal, kill},
-    unistd::Pid,
-};
+use nix::sys::signal::Signal;
 use serde_json::{Value, json};
-use std::{fs, process::Command};
 use support::{
     Package,
+    frozen::Frozen,
     remote::{finish, watched},
     view::{Page, gets, got, says},
     web::{pair, unhurried},
@@ -64,39 +61,6 @@ fn cut(mut text: &str, size: usize) -> Vec<&str> {
     }
     pieces.push(text);
     pieces
-}
-
-/// The daemon of the session `id` on `package`'s machine.
-fn daemon(package: &Package, id: &str) -> Pid {
-    let sessions = package.isolation.climon2_home().join("sessions");
-    let metadata = fs::read(sessions.join(format!("{id}.pty"))).unwrap();
-    let metadata: Value = serde_json::from_slice(&metadata).unwrap();
-    Pid::from_raw(i32::try_from(metadata["daemon_pid"].as_i64().unwrap()).unwrap())
-}
-
-/// A stopped process, which goes on when this is dropped.
-struct Stopped(Pid);
-
-impl Stopped {
-    fn new(pid: Pid) -> Self {
-        kill(pid, Signal::SIGSTOP).unwrap();
-        let stopped = Self(pid);
-        give_up::wait_for("the process to stop", || {
-            let output = Command::new("/bin/ps")
-                .args(["-o", "stat=", "-p", &pid.to_string()])
-                .output()
-                .unwrap();
-            let state = String::from_utf8_lossy(&output.stdout);
-            state.trim().starts_with('T').then_some(())
-        });
-        stopped
-    }
-}
-
-impl Drop for Stopped {
-    fn drop(&mut self) {
-        let _ = kill(self.0, Signal::SIGCONT);
-    }
 }
 
 /// WMSG-05 (W4, M19) and WTERM-06 (M22) for a paste: 1 MiB comes in parts,
@@ -200,7 +164,7 @@ fn wterm_06_input_that_a_session_cannot_take_is_discarded_and_said() {
     gets(&package, "Alpha", "a");
 
     // Keys and mouse reports in turn, so that no two wait as one.
-    let stopped = Stopped::new(daemon(&package, &alpha));
+    let stopped = Frozen::daemon(&package, &alpha);
     let mut sent = Vec::new();
     while page.discarded == 0 {
         assert!(sent.len() < 1000, "nothing was discarded");
@@ -256,7 +220,7 @@ fn wterm_06_nothing_is_typed_into_the_middle_of_a_paste() {
     let text = long(300_000);
     let pieces = cut(&text, 60_000);
     let (last, before) = pieces.split_last().unwrap();
-    let stopped = Stopped::new(daemon(&package, &alpha));
+    let stopped = Frozen::daemon(&package, &alpha);
     page.begins_paste(2, &alpha, 1);
     for (number, piece) in (0..).zip(before) {
         page.sends_part(2, number, piece);

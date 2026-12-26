@@ -90,4 +90,8 @@ test("a stopped one hands nothing on any more", () => {
   value.changed(3);
   jest.advanceTimersByTime(10 * REST);
   expect(taken()).toEqual([]);
+  // The user lets go of what they held.
+  value.release();
+  jest.advanceTimersByTime(10 * REST);
+  expect(taken()).toEqual([]);
 });
