@@ -10,6 +10,7 @@
 //! removed, and at most [`TITLE_MOST`] characters are kept. A browser
 //! that asked for names to be hidden gets fixed words instead, and
 //! nothing of the session.
+use crate::browsers::DaysLeft;
 use serde_json::json;
 
 /// The most characters of a title.
@@ -24,9 +25,6 @@ const MORE: &str = "More events occurred. Open climon2";
 /// What the other browsers are told when a browser was paired (resolution
 /// #927, item 12). It names nobody.
 const PAIRED: &str = "A browser was paired";
-/// What a browser is told three days before its pairing ends without use
-/// (resolution #927, item 13).
-const EXPIRY: &str = "This browser's pairing ends in 3 days. Open climon2 to keep it";
 /// The format's own number, which says that a payload is declarative.
 const DECLARATIVE: u64 = 8030;
 
@@ -46,8 +44,20 @@ pub(crate) enum Kind {
     /// (resolution #927, item 12).
     Paired,
     /// Nothing of a session: the pairing of the browser that is told ends
-    /// in three days unless it is used (resolution #927, item 13).
-    Expiry,
+    /// unless it is used, and this is left of it (resolution #927, item 13;
+    /// #2285).
+    Expiry(DaysLeft),
+}
+
+/// What a browser is told whose pairing ends without use, when `left` is
+/// left of it.
+fn ends(left: DaysLeft) -> &'static str {
+    match left {
+        DaysLeft::ThreeDays => "This browser's pairing ends in 3 days. Open climon2 to keep it",
+        DaysLeft::TwoDays => "This browser's pairing ends in 2 days. Open climon2 to keep it",
+        DaysLeft::OneDay => "This browser's pairing ends in 1 day. Open climon2 to keep it",
+        DaysLeft::Today => "This browser's pairing ends today. Open climon2 to keep it",
+    }
 }
 
 impl Kind {
@@ -76,7 +86,7 @@ impl Kind {
         match self {
             Self::More => MORE,
             Self::Paired => PAIRED,
-            Self::Expiry => EXPIRY,
+            Self::Expiry(left) => ends(left),
             _ => TEST,
         }
     }
@@ -85,7 +95,7 @@ impl Kind {
     fn is_of_no_session(self) -> bool {
         match self {
             Self::Attention | Self::Succeeded | Self::Failed => false,
-            Self::Test | Self::More | Self::Paired | Self::Expiry => true,
+            Self::Test | Self::More | Self::Paired | Self::Expiry(_) => true,
         }
     }
 
@@ -104,7 +114,7 @@ impl Kind {
     fn apart(self) -> &'static str {
         match self {
             Self::Paired => "pairing",
-            Self::Expiry => "expiry",
+            Self::Expiry(_) => "expiry",
             _ => "more",
         }
     }
@@ -254,8 +264,20 @@ mod tests {
         let said = [
             (Kind::Paired, "A browser was paired"),
             (
-                Kind::Expiry,
+                Kind::Expiry(DaysLeft::ThreeDays),
                 "This browser's pairing ends in 3 days. Open climon2 to keep it",
+            ),
+            (
+                Kind::Expiry(DaysLeft::TwoDays),
+                "This browser's pairing ends in 2 days. Open climon2 to keep it",
+            ),
+            (
+                Kind::Expiry(DaysLeft::OneDay),
+                "This browser's pairing ends in 1 day. Open climon2 to keep it",
+            ),
+            (
+                Kind::Expiry(DaysLeft::Today),
+                "This browser's pairing ends today. Open climon2 to keep it",
             ),
         ];
         for (kind, body) in said {
@@ -286,7 +308,7 @@ mod tests {
             (Kind::More, "more"),
             (Kind::Test, "test"),
             (Kind::Paired, "pairing"),
-            (Kind::Expiry, "expiry"),
+            (Kind::Expiry(DaysLeft::Today), "expiry"),
         ];
         for (kind, word) in words {
             assert_eq!(kind.word(), word);

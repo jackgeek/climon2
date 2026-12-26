@@ -60,7 +60,7 @@ mod tests {
     use super::super::{Pairings, Told};
     use super::*;
     use crate::{
-        browsers::Life,
+        browsers::{DaysLeft, Life},
         log::tests::{Held, logged_at},
         push::{
             subscriptions::tests::{HERE, entry, paired},
@@ -114,8 +114,8 @@ mod tests {
         outbox.hears(alone(Kind::Paired, &[THERE, "http://localhost:1"]));
         let paired = (OTHER.to_owned(), "A browser was paired".to_owned());
         assert_eq!(said(&kept), std::slice::from_ref(&paired));
-        outbox.hears(alone(Kind::Expiry, &[HERE]));
-        let ends = "This browser's pairing ends in 3 days. Open climon2 to keep it";
+        outbox.hears(alone(Kind::Expiry(DaysLeft::TwoDays), &[HERE]));
+        let ends = "This browser's pairing ends in 2 days. Open climon2 to keep it";
         let ends = (
             "https://push.example.net/push/one".to_owned(),
             ends.to_owned(),
@@ -139,7 +139,7 @@ mod tests {
         outbox.hears(news("i"));
         assert_eq!(kept.posts().len(), before, "the burst is held back");
         outbox.hears(alone(Kind::Paired, &[HERE]));
-        outbox.hears(alone(Kind::Expiry, &[HERE]));
+        outbox.hears(alone(Kind::Expiry(DaysLeft::TwoDays), &[HERE]));
         let said = said(&kept);
         assert_eq!(said.len(), before + 2);
         assert_eq!(said[before].1, "A browser was paired");
@@ -179,7 +179,7 @@ mod tests {
         outbox.hears(Told::Serves(Addresses::new(7280, &[])));
         assert_eq!(kept.posts().len(), 0, "nothing was kept for later");
         outbox.hears(news("b"));
-        outbox.hears(alone(Kind::Expiry, &[HERE, THERE]));
+        outbox.hears(alone(Kind::Expiry(DaysLeft::TwoDays), &[HERE, THERE]));
         let sent: Vec<String> = said(&kept).into_iter().map(|(to, _)| to).collect();
         assert_eq!(sent, ["https://push.example.net/push/one"; 2]);
 
@@ -207,7 +207,7 @@ mod tests {
         let held = Held::with_room(usize::MAX);
         logged_at("trace", &held, |_| {
             outbox.hears(news("a"));
-            outbox.hears(alone(Kind::Expiry, &[HERE]));
+            outbox.hears(alone(Kind::Expiry(DaysLeft::TwoDays), &[HERE]));
         });
         assert_eq!(kept.posts().len(), 0);
         let log = held.text();

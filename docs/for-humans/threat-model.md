@@ -473,7 +473,7 @@ and recorded in
 - A subscription lasts as long as its pairing. It is deleted when the pairing
   is revoked, forgotten or ends unused, and revoking everything deletes the
   key that sends as well. A browser is warned once, three days before its
-  pairing would end unused. **Stated limit:** a notification that was handed
+  pairing would end unused, or when the web monitor next starts after that. **Stated limit:** a notification that was handed
   to a push service before the pairing ended may still be delivered.
 - The address to send to comes from the browser. The web monitor sends only
   over HTTPS and never follows a redirect. It sends only to a host under a

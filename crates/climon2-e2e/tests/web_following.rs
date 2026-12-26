@@ -53,7 +53,6 @@ use support::{
 
 const ATTENTION: &str = "Needs attention";
 const TEST: &str = "Notifications are on";
-const EXPIRY: &str = "This browser's pairing ends in 3 days. Open climon2 to keep it";
 /// A day on the web monitor's clock, in milliseconds.
 const DAY: u64 = 24 * 60 * 60 * 1000;
 
@@ -179,6 +178,12 @@ fn said(request: &Received, to: &Subscription) -> Option<(String, String)> {
     let payload: Value = serde_json::from_slice(&opened.clear).expect("JSON");
     let text = |member: &str| payload["notification"][member].as_str().unwrap().to_owned();
     Some((text("title"), text("body")))
+}
+
+/// The warning that a pairing ends, `when` it does.
+fn warning(when: &str) -> (String, String) {
+    let body = format!("This browser's pairing ends {when}. Open climon2 to keep it");
+    ("climon2".to_owned(), body)
 }
 
 /// Pairs a browser named `name` at `scene`'s web monitor, which turns
@@ -441,7 +446,7 @@ fn wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends() {
         let Device { browser, at, .. } = devices.next().expect("a device");
         (browser, at)
     });
-    let warning = ("climon2".to_owned(), EXPIRY.to_owned());
+    let warning = warning("in 3 days");
     let mut received = scene.received;
     // The next request the stand-in was sent, as `at` opens it.
     let next = |scene: &Scene, received: &mut usize, at: &Subscription| {
@@ -497,6 +502,59 @@ fn wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends() {
 
     scene.received = received;
     scene.ends();
+}
+
+/// WPUSH-08 (#2285), on the test's clock: a web monitor that did not run
+/// three days before a pairing ends warns its browser when it starts, once,
+/// and says what is left of that browser's own pairing then. The next one
+/// warns nobody again.
+#[test]
+fn wpush_08_a_web_monitor_that_starts_late_says_the_days_that_are_left() {
+    if archive() {
+        return;
+    }
+    let mut scene = Scene::staged(&["Amber-heron-11"], &["phone", "desk"]);
+    let mut devices = std::mem::take(&mut scene.devices).into_iter();
+    let [phone, desk] = [(); 2].map(|()| {
+        let Device { browser, at, .. } = devices.next().expect("a device");
+        (browser, at)
+    });
+    // The phone is used a day later than the desk.
+    scene.web.move_clock(&scene.clock, DAY);
+    drop(View::open(&phone.0, &hidden()));
+    let received = scene.received;
+    let Scene {
+        web: monitor,
+        service,
+        hub,
+        ..
+    } = scene;
+    monitor.check_contacts();
+    assert_eq!(monitor.stop(Signal::SIGTERM).status.code(), Some(143));
+    assert_eq!(service.received().len(), received, "nobody was warned yet");
+
+    let (mut monitor, clock) = started_again(&hub, &service, 29 * DAY);
+    let all = service.awaited(received + 2);
+    let told = |at: &Subscription| -> Vec<_> {
+        let new = all[received..].iter();
+        new.filter_map(|request| said(request, at)).collect()
+    };
+    assert_eq!(told(&desk.1), [warning("in 1 day")]);
+    assert_eq!(told(&phone.1), [warning("in 2 days")]);
+    monitor.move_clock(&clock, 30 * DAY - 1000);
+    monitor.check_contacts();
+    assert_eq!(monitor.stop(Signal::SIGTERM).status.code(), Some(143));
+
+    // Another start in the last hours of the phone's pairing.
+    let (monitor, _clock) = started_again(&hub, &service, 31 * DAY - 1000);
+    subscribed_are(&hub, &[phone.0.key_text()]);
+    fs::write(hub.isolation.home().join("finish"), "").unwrap();
+    assert_eq!(monitor.stop(Signal::SIGTERM).status.code(), Some(143));
+    assert_eq!(
+        service.received().len(),
+        received + 2,
+        "each was warned once"
+    );
 }
 
 /// WPUSH-08 (N12; THR-05): a browser that is paired is told to every
