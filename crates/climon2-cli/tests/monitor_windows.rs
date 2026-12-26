@@ -425,7 +425,9 @@ fn opens_lists_switches_and_types_only_into_the_selected_session_under_vs_code()
 
 /// INP-07 (#2295): Ctrl+Break pressed between two keys in the monitor gives
 /// the console of the session taking input Ctrl+Break, once, and the session
-/// no `0x03`: Ctrl+C is input to its program, so it would have read one.
+/// no `0x03`: Ctrl+C is input to its program, so it would have read one. The
+/// first key has arrived before the press: Windows itself throws away what a
+/// console has not read when Ctrl+Break is pressed.
 fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
@@ -438,6 +440,7 @@ fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break(model: HostModel) {
     select(&mut terminal, &home, "Alpha");
     takes_keys(&mut terminal, &home);
     terminal.send("a").unwrap();
+    got_exactly(&terminal, &home, "Alpha", "97 ");
     terminal.press(Key::Break, Modifiers::CTRL).unwrap();
     let breaks = work(&home).join("Alpha.breaks");
     let kept = || fs::read_to_string(&breaks).unwrap_or_default();
