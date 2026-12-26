@@ -537,8 +537,32 @@ An explicitly negotiated family of additional climon2 messages, identified by a 
 _Avoid_: Unknown core message, capability
 
 **Plugin**:
-A future extension hosted by a session daemon or monitor that observes or transforms traffic or provides additional behavior.
+An optional extension, written apart from climon2 and chosen by the user, that adds behavior to it.
 _Avoid_: Client, protocol extension
+
+**Plugin kind**:
+The sort of work a plugin does for climon2, which decides the contract it speaks; `transport` is the only one today.
+_Avoid_: Plugin type, role
+
+**Transport plugin**:
+A plugin, run as a separate program, that helps a web monitor become reachable from a browser or helps a monitor reach a relay over a monitor link. It never carries session traffic.
+_Avoid_: Rendezvous plugin, tunnel, transport
+
+**Web role**:
+The work of a transport plugin that makes a web monitor reachable from a browser on another device.
+_Avoid_: Web mode, web plugin, server role
+
+**Link role**:
+The work of a transport plugin that helps a hub monitor reach a relay, done at one end of a monitor link: the hub end, beside the hub monitor, or the relay end, beside the relay.
+_Avoid_: Link mode, relay plugin, client role
+
+**Transport address**:
+A name a relay's transport plugin reports for reaching that relay, which only the same plugin beside a hub monitor can turn into somewhere to dial. An address anyone can dial, a host and a port, is not one.
+_Avoid_: Tunnel ID, endpoint, public address
+
+**Options file**:
+The user's own file in a climon2 home that holds the options of one plugin, for every use of that plugin in that home. climon2 reads it and never creates or changes it.
+_Avoid_: Plugin settings, plugin config, metadata file
 
 ## Installation
 

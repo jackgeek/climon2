@@ -69,8 +69,9 @@ Two other boundaries have their own records and are not repeated here:
 - **Pairing**: the one-time step in which a browser obtains its credential.
 - **Paired browser**: a browser profile that holds a credential the web
   monitor accepts.
-- **Transport plugin**: an installable helper that runs one transport for the
-  web monitor and reports facts about it, such as its public address.
+- **[Transport plugin](../../GLOSSARY.md#protocol-and-plugin-concepts)**: here,
+  a separate program the user chose that runs one transport for the web monitor
+  and reports facts about it, such as its public address.
 - **Relay**: a program on another machine that offers that machine's sessions
   to this one over a monitor link.
 - **Impostor**: a program other than the web monitor that answers at one of
@@ -91,7 +92,7 @@ Two other boundaries have their own records and are not repeated here:
 | A paired browser and the web monitor | Everything. |
 | The transport provider, if the chosen transport has one | Reading and altering all traffic, including the page's own script. The web monitor says so when it starts. No other third party is trusted with any of it. |
 | A push service, once a paired browser has notifications turned on | Knowing that the web monitor exists, the serving machine's IP address, and when, how often and to which device a notification goes. Delivering, delaying or dropping notifications. Never what one says, and nothing at the web monitor. |
-| An installed transport plugin | Running as the user, as code the user chose to install. What it passes on from a provider, such as who a visitor is, is trusted only as much as that provider. |
+| An installed transport plugin | Running as the user, as code the user chose to install: climon2 does not sandbox it. It never decides who gets in, and an identity a provider reports is ignored. What it says is checked for form before it is used or shown ([ADR 0028](../adr/0028-transport-plugins-are-separate-programs.md#trust)). |
 
 A provider is trusted because nothing climon2 does in the browser could
 prevent it: the script that would do the protecting arrives through the
@@ -658,10 +659,3 @@ many sessions need attention. A host that cannot save titles keeps the
 monitor's title after it exits. And what is shown may come from a session or
 a relay, which are untrusted: a copy carries that text as it is, and pasting
 it anywhere is the user's own act.
-
-## Decisions still open
-
-These goals constrain a ticket that is not yet resolved:
-
-- [Define the transport plugin contract](https://github.com/jackgeek/climon2/issues/654)
-  limits what a faulty plugin can do.
