@@ -7,7 +7,6 @@
   gap: 6px;
   padding: 6px;
   overflow-x: auto;
-  border-top: 1px solid #3a3f4b;
   background: #1c1f26;
   scrollbar-width: none;
   user-select: none;
@@ -73,9 +72,8 @@
   content: "";
 }
 
-/* The row itself has the keyboard after a panel closed. A keyboard's user sees
-   that, and a finger's does not need to. */
-#key-row:focus-visible {
-  outline: 2px solid #7aa2f7;
-  outline-offset: -2px;
+/* The row itself has the keyboard after a panel closed. That is no control to
+   be ringed: Tab goes on to the first one. */
+#key-row:focus {
+  outline: none;
 }

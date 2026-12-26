@@ -2422,8 +2422,7 @@ the colour and the note under each other
 
 | Way in | On which session | What has the keyboard then |
 |---|---|---|
-| A tap on the label in the status strip | The selected one | On a touch device the Close button, so that no on-screen keyboard comes up. Else the name. |
-| `⋯` beside a row of the sessions list | That of the row, which is not selected by it | The same |
+| `⋯` beside a row of the sessions list | That of the row, which is not selected by it | On a touch device the Close button, so that no on-screen keyboard comes up. Else the name. |
 | Edit annotations, `Ctrl+E` | That of the command | The same |
 | Rename session, Colour session, Edit session note | That of the command | The field that the command names |
 
@@ -2862,7 +2861,7 @@ straight to the session.
 
 | Part | What it shows and does |
 |---|---|
-| Status strip | At the bottom, under the key row. The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A tap on the label opens [the annotations sheet](#the-annotations-sheet). A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
+| Status strip | At the bottom, under the key row. The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. Under them is a band of the session's colour. A tap on the label opens the sessions list, as ☰ does. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
 | [Key row](#the-key-row) | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is directly under the session, in the wide layout too. It holds the keys that an on-screen keyboard lacks, and the buttons of what a finger needs most. |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 

@@ -427,7 +427,18 @@ test("WUI-04: what a finger presses is large enough, and a session's texts are t
   // The machine is a chip before the label, and each is text.
   await expect(page.locator("#strip-label .machine")).toHaveText(markup);
   await expect(page.locator("#strip-label .label")).toHaveText(`${named.name} • ${markup}`);
-  await expect(page.locator("#strip")).toHaveCSS("border-top-color", "rgb(140, 200, 255)");
+  // The band under what the strip says has the session's colour, and every press goes through it.
+  const band = (style: string) => page.locator("#strip").evaluate((strip, style) => getComputedStyle(strip, "::after").getPropertyValue(style), style);
+  expect([await band("background-color"), await band("height"), await band("pointer-events")]).toEqual(["rgb(140, 200, 255)", "9px", "none"]);
+  const [strip, text] = [await page.locator("#strip").boundingBox(), await page.locator("#strip-label .label").boundingBox()];
+  expect(strip?.height).toBe(55);
+  expect((text?.y ?? 0) + (text?.height ?? 0)).toBeLessThanOrEqual((strip?.y ?? 0) + 46);
+  for (const button of await page.locator("#strip button:visible").all()) {
+    expect((await button.boundingBox())?.height).toBe(55);
+    // Its icon is beside the text, not lower.
+    const icon = await button.locator("svg").boundingBox();
+    expect(Math.abs((icon?.y ?? 0) + (icon?.height ?? 0) / 2 - (text?.y ?? 0) - (text?.height ?? 0) / 2)).toBeLessThanOrEqual(1);
+  }
   const pressed = async (selector: string) => {
     for (const button of await page.locator(selector).all()) {
       const box = await button.boundingBox();
@@ -547,6 +558,7 @@ for (const [layout, window, bar, id] of [
       await expect(page.locator(SHEET)).toBeHidden();
       // The keyboard rests in the row, which stays where it was, and the session is not left by that.
       await expect(row).toBeFocused();
+      await expect(row).toHaveCSS("outline-style", "none");
       expect(await row.evaluate((one) => one.scrollLeft)).toBe(at);
       expect(await takesText(page)).toBe(false);
       await expect(page.locator("#away")).toBeHidden();
@@ -578,8 +590,10 @@ test("#2360: the key row is under the session and the strip at the bottom, and T
   expect(strip).toMatchObject({ x: 0, y: row.y + row.height, width: PHONE.width });
   expect(strip.y + strip.height).toBe(PHONE.height);
   await page.locator("#key-settings").focus();
-  await page.keyboard.press("Tab");
-  await expect(page.locator("#strip-keyboard")).toBeFocused();
+  for (const next of ["strip-sessions", "strip-keyboard"]) {
+    await page.keyboard.press("Tab");
+    expect(await focus(page)).toBe(next);
+  }
 });
 
 test("WACC-09: two fingers zoom a phone's page only while the preference is on", async ({ page, web }) => {
