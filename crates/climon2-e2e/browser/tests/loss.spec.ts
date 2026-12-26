@@ -313,7 +313,7 @@ test("WLOSS-03: nothing typed, pasted or chosen while the connection is lost rea
     // The buttons that ask the web monitor for something are disabled.
     // The palette, the composer, the key bindings, Settings, the size of the text and full screen ask it for nothing, and work.
     // The copy panel opens too, and says that it needs the connection (copy.spec.ts).
-    const works = "#commands, #compose, #copy, #keys, #settings, #smaller-font, #larger-font, #full-screen";
+    const works = "#commands, #compose, #copy, #keys, #settings, #smaller-font, #larger-font, #full-screen, #touch-keyboard";
     for (const button of await page.locator(`#toolbar button:not(${works})`).all()) {
       await expect(button).toBeDisabled();
     }

@@ -80,7 +80,7 @@ test("a program that has the mouse over the alternate screen gets a turn of the 
   const turns = (...rows: number[]) => rows.map((by) => alternate.drawn(by) + 0);
   // The normal screen has a history, which the finger scrolls.
   after("\x1b[?1000h");
-  expect(turns(3, -3)).toEqual([0, 0]);
+  expect(turns(9, -9)).toEqual([0, 0]);
   after("\x1b[?1049h");
   alternate.touched();
   expect(turns(1, 1, 1, 7, 2)).toEqual([0, 0, 1, 2, 1]);
@@ -91,5 +91,5 @@ test("a program that has the mouse over the alternate screen gets a turn of the 
   expect(turns(1, 2)).toEqual([0, 1]);
   // Nobody has the mouse any more.
   after("\x1b[?1000l");
-  expect(turns(3)).toEqual([0]);
+  expect(turns(9, -9)).toEqual([0, 0]);
 });
