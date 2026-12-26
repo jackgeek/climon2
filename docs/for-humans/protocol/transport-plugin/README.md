@@ -11,8 +11,8 @@ The host's code finds and checks a plugin's files on Linux and macOS (#2388,
 `resolve` and `release` and reads `ready` (#2395), and stops, kills and
 restarts a plugin (#2393). It holds a plugin's prompt, `show` or `ask`, and
 answers it (#2394). It is tested against the
-[transcripts](transcripts/README.md) of every message (#2397). No climon2 program
-starts a plugin or draws a prompt yet, and no release contains any part of
+[transcripts](transcripts/README.md) of every message (#2397). Only
+`c2 plugin check` starts a plugin yet (#2435), no program draws a prompt, and no release contains any part of
 this. Until a release does, version 1 may still change.
 
 **Audience:** Integrators and Contributors.
@@ -80,9 +80,9 @@ The other pages say what is not a message:
 | [transcripts/](transcripts/README.md) | Whole exchanges between a host and a plugin, line by line, to test a plugin against. Every message shown in this folder is a line of one. |
 
 A small example plugin with a walkthrough comes with
-[#2437](https://github.com/jackgeek/climon2/issues/2437), and a command that
-checks an installed plugin with
-[#2435](https://github.com/jackgeek/climon2/issues/2435).
+[#2437](https://github.com/jackgeek/climon2/issues/2437). To check a plugin you
+have installed, run `c2 plugin check transport <name>`: it tests the plugin
+against [some of the rules](rules.md#what-c2-plugin-check-tests).
 
 ## Capabilities added since version 1
 

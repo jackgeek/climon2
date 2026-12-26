@@ -1,6 +1,6 @@
 # hello
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and judges the reply (#2391). No climon2 program starts a plugin yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and judges the reply (#2391). Only `c2 plugin check` starts a plugin yet (#2435).**
 
 The host's first message to a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts): a

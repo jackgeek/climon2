@@ -1,6 +1,6 @@
 # Starting and stopping
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code restarts and stops a plugin and reads its stderr (#2393), and starts the real process on Linux and macOS (#2396). Starting it on Windows is [#2441](https://github.com/jackgeek/climon2/issues/2441). No climon2 program starts a plugin yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code restarts and stops a plugin and reads its stderr (#2393), and starts the real process on Linux and macOS (#2396). Starting it on Windows is [#2441](https://github.com/jackgeek/climon2/issues/2441). Only `c2 plugin check` starts a plugin yet (#2435).**
 
 The life of one
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)

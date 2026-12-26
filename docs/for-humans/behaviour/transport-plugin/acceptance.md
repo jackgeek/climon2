@@ -466,8 +466,8 @@ run. Struck through are those that exist:
   the defects of WIRE-11, WIRE-13, WIRE-15 and HST-04 and the blanket
   checks~~ (#2396, in the test-only
   [`climon2-plugin-stand-in`](../../../../crates/climon2-plugin-stand-in/README.md)).
-  The program's defects for the rest of the hostile catalogue and for KIT-01
-  do not exist yet;
+  ~~The program's defects for KIT-01~~ (#2435) exist too; those for the rest
+  of the hostile catalogue do not yet;
 - ~~the provider stand-in, its script format, and the command that records a
   script from a real provider program~~ (#2415, in the test-only
   [`climon2-provider-stand-in`](../../../../crates/climon2-provider-stand-in/README.md));

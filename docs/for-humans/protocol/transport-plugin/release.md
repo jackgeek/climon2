@@ -1,6 +1,6 @@
 # release
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it (#2395). No climon2 program starts a plugin yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it (#2395). Only `c2 plugin check` starts a plugin yet (#2435).**
 
 The host tells a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) at

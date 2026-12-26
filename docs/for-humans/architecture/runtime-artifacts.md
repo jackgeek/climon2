@@ -308,7 +308,8 @@ its own process and talks to it over standard input and output
 so no diagram here shows them.
 
 **Current (#2396):** the start itself exists on Linux and macOS, in
-`climon2-plugin-host`, though no monitor or relay uses it yet. On Linux each
+`climon2-plugin-host`, though no monitor or relay uses it yet. `c2 plugin check` does
+(#2435): it starts an installed plugin several times, one after another, and ends each. On Linux each
 running plugin has one more process beside it: a guard, which the host forks
 without running any program. It holds no file of the host's and does nothing
 until the host is gone, when it ends the plugin's process group

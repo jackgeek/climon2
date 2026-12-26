@@ -89,6 +89,9 @@ Three other boundaries have their own records and are not repeated here:
   input closing can outlive a program that was killed, and on Linux before
   5.9 the same holds
   ([starting a plugin](../../crates/climon2-platform/README.md#starting-a-plugin)).
+  `c2 plugin check` starts a plugin in the same way, once more with no
+  argument, and gives it none of the user's options. It shows that the plugin
+  keeps some rules of the contract, never that it can be trusted.
 - **A transport plugin's prompts** are shown as the plugin's words and never
   as climon2's. A plugin may ask climon2 to show the user a message, or to
   ask them for one line, so that it can sign them in to its provider. climon2

@@ -1,6 +1,6 @@
 # ready
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2395). No climon2 program starts a plugin yet, so nothing acts on it.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2395). Only `c2 plugin check` starts a plugin yet (#2435), so nothing acts on it.**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) at
 the hub end says that candidates are ready, so that asking again is worth it.

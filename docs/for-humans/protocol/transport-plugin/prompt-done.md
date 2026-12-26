@@ -1,6 +1,6 @@
 # prompt-done
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2394). No climon2 program starts a plugin or draws a prompt yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2394). Only `c2 plugin check` starts a plugin yet (#2435), and no program draws a prompt.**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)
 withdraws the prompt it has open. It is a
