@@ -143,14 +143,12 @@ impl<H: Copy + Eq> Viewers<H> {
         }
     }
 
-    /// How each holder stands now, and whose web view it is.
+    /// How each holder whose web view the loop has named stands now.
     fn stands(&self, exchange: &Exchange) -> Vec<Stood<H>> {
         let stands = |(view, viewer): (&Viewing, &super::viewers::Viewer<H>)| {
             let holder = viewer.holder;
             let named = exchange.by(*view);
-            let named = named.map(|by| (holder, by, viewer.stands.clone()));
-            let before = self.stood.iter().find(|(of, ..)| *of == holder);
-            named.or_else(|| before.cloned())
+            named.map(|by| (holder, by, viewer.stands.clone()))
         };
         self.views.iter().filter_map(stands).collect()
     }
