@@ -339,11 +339,13 @@ meet.
   that connects later: the serving machine's terminal and its log have it.
   What changes while no web monitor runs is announced nowhere. That an
   added passkey is announced (WSIGN-10) passes through the browser's own
-  passkey support in Chromium alone, as every passkey does. No web view
-  rings a bell yet, so WTOAST-03 shows the interrupted toast coming back,
-  and not that it stays silent. A web view that answers for no toast
+  passkey support in Chromium alone, as every passkey does. A web view that answers for no toast
   is shown at the Web layer with a browser stand-in: no page of climon2
   stays silent, so no Page scenario has one.
+- **The bell.** WTOAST-04 gives the page a stand-in for the browser's sound.
+  The browser's Web Audio draws the tone into memory, and the stand-in refuses
+  it until the user has acted. A real browser's own refusal, and that a device
+  is heard, are untested.
 - **Windows.** No scenario delivers a sign-out or a shutdown to the web
   monitor: a test cannot. It handles both as a closed console, which
   `WLIFE-02-W` does deliver. Only the Windows set of the Page layer runs
