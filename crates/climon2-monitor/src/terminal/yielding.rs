@@ -173,7 +173,7 @@ impl Terminal {
     pub(super) fn yield_answered(&mut self, request: &Request, refused: Option<&Declined>) {
         if *request == Request::Yield && self.yielding.answered(refused) {
             self.acquiring = Acquiring::No;
-            self.error = refused.map(|declined| declined.why.clone());
+            self.error = refused.map(|declined| declined.why.clone().into());
         }
     }
 
@@ -343,9 +343,9 @@ mod tests {
         says(&mut terminal, Presentation::Ended);
         assert_eq!(terminal.back(), None, "the family is not selected");
         says(&mut terminal, Presentation::Yielding);
-        terminal.error = Some("refused".to_owned());
+        terminal.error = Some("refused".to_owned().into());
         assert_eq!(terminal.back(), Some(Request::Retake(9)));
-        assert_eq!(terminal.error, None);
+        assert_eq!(terminal.error(), None);
 
         let mut terminal = yielding();
         terminal.acquire();

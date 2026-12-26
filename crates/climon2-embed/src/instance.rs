@@ -215,6 +215,9 @@ pub struct Declined {
     /// There was no room for it (`CM1_FULL`), and an answer still awaited
     /// frees some: the same request may be accepted after it (#1266).
     pub full: bool,
+    /// There was no room for it, so it was never sent, whether or not an
+    /// answer is to come that frees some (#2244).
+    pub unsent: bool,
     /// The daemon refused it without effect, so sending it again cannot
     /// repeat it (#1919).
     pub rejected: bool,
@@ -226,6 +229,7 @@ impl Declined {
         Self {
             why,
             full: code == native::FULL,
+            unsent: code == native::FULL,
             rejected: false,
         }
     }
@@ -258,6 +262,7 @@ impl From<String> for Declined {
         Self {
             why,
             full: false,
+            unsent: false,
             rejected: false,
         }
     }
@@ -1062,9 +1067,11 @@ mod tests {
         let of = |code| Declined::of(code, "why".to_owned());
         assert!(of(native::FULL).full);
         assert_eq!(Declined::full("why".to_owned()), of(native::FULL));
-        for declined in [of(native::CLOSED), of(native::FULL).lasting(), "why".into()] {
+        assert!(of(native::FULL).unsent);
+        let lasting = (of(native::FULL).lasting(), true);
+        for (declined, unsent) in [(of(native::CLOSED), false), lasting, ("why".into(), false)] {
             assert_eq!((declined.why.as_str(), declined.full), ("why", false));
-            assert!(!declined.rejected);
+            assert_eq!((declined.unsent, declined.rejected), (unsent, false));
         }
     }
 

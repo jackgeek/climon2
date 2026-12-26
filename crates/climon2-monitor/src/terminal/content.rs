@@ -79,7 +79,7 @@ impl Terminal {
             }
             self.dropped = true;
             self.opening = Opening::Withheld;
-            self.error = Some(why);
+            self.error = Some(why.into());
         }
     }
 

@@ -14,6 +14,7 @@ use climon2_vt::{Geometry, Limits, Model, Parser, Rejected};
 mod acquiring;
 mod answers;
 mod content;
+mod failure;
 mod held;
 mod kept;
 mod last;
@@ -22,6 +23,7 @@ mod presenting;
 mod report;
 mod yielding;
 use acquiring::Acquiring;
+use failure::Failure;
 use held::{Held, Phase, Readiness};
 use kept::Kept;
 use last::Last;
@@ -121,8 +123,8 @@ pub(crate) struct Terminal {
     /// until one is, no Ready waiting, Resize, Focus or Set viewing goes
     /// (#1266). The supervisor says so only while an answer is to come.
     full: bool,
-    /// The latest failure to show, until the next applied restoration.
-    error: Option<String>,
+    /// The latest failure to show.
+    error: Option<Failure>,
     /// The client opened with `focus-v1`, until it ends.
     focusable: bool,
     /// The application focus reported.
@@ -317,7 +319,9 @@ impl Terminal {
             };
             held.live = true;
             self.cached = true;
-            self.error = None;
+            // Nothing that failed before matters now, but lost input.
+            let period = Some(held.authority);
+            self.error.take_if(|failure| !failure.lost_in(period));
             self.presenting.superseded();
             Request::Ready(held.authority)
         })
@@ -498,10 +502,6 @@ impl Terminal {
     /// then does its take control screen say the session is viewed elsewhere.
     pub(crate) fn taken_over(&self) -> bool {
         self.taken
-    }
-
-    pub(crate) fn error(&self) -> Option<&str> {
-        self.error.as_deref()
     }
 }
 
