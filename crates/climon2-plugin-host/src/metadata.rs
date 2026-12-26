@@ -54,7 +54,7 @@ impl Metadata {
     /// The metadata file at `path`, never read past its cap.
     pub(crate) fn read(path: &Path) -> Result<Self, NotLoaded> {
         match toml_file::text(path) {
-            Ok(None) => Err(NotLoaded::MetadataMissing),
+            Ok(None) => Err(NotLoaded::METADATA_MISSING),
             Ok(Some(text)) => Self::parse(&text).ok_or(NotLoaded::MetadataUnreadable),
             Err(_) => Err(NotLoaded::MetadataUnreadable),
         }

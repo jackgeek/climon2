@@ -3,6 +3,7 @@
 mod addresses;
 mod answers;
 mod errors;
+mod file_check;
 mod framing;
 mod growth;
 mod hello;

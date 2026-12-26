@@ -1,9 +1,10 @@
 //! The host's side of transport plugins (spec #2370): what every climon2
 //! program that names, lists or runs a plugin shares. It finds a plugin by
-//! its name in one of two fixed places and reads its metadata file (#2388),
-//! reads the options files of a home once (#2392), and talks to a started
-//! plugin: `hello` (#2391), then `start` and the plugin's `state` notices
-//! (#2392). It starts nothing, creates nothing and prints nothing.
+//! its name in one of two fixed places (#2388), checks that its files are
+//! the ones their user installed (#2389) and reads its metadata file, reads
+//! the options files of a home once (#2392), and talks to a started plugin:
+//! `hello` (#2391), then `start` and the plugin's `state` notices (#2392).
+//! It starts nothing, creates nothing and prints nothing.
 //!
 //! [`Places::load`] and then [`Snapshot::of`] are the way to a plugin that
 //! is to be started, and [`Places::list`] what `c2 plugin list` and the
@@ -14,6 +15,7 @@
 //! [`Address`].
 mod address;
 mod envelope;
+mod file_check;
 mod hello;
 mod host;
 mod line;
@@ -41,6 +43,9 @@ pub use sentence::UNUSABLE_ADDRESS;
 pub use start::{AtStart, Serving};
 pub use uses::Uses;
 
+/// The platform seam's plugin file check and what it refuses a plugin for.
+pub use climon2_platform::plugin_file::{Check, File, How, Part, Refusal, Unchecked};
+
 use climon2_core::plugin::PluginName;
 
 use std::fmt;
@@ -49,10 +54,10 @@ use std::fmt;
 /// warning. Its text is the host's one sentence for the reason (#938).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NotLoaded {
-    /// There is no file at the one place its name may be.
-    NotInstalled,
-    MetadataMissing,
-    /// Not a file, unreadable, over the size cap or not valid TOML.
+    /// Its files fail the check before every start (#2389): it is not
+    /// installed, or a file or their folder is not as the check wants it.
+    Files(Refusal),
+    /// Its metadata file is unreadable, over the size cap or not valid TOML.
     MetadataUnreadable,
     /// Its metadata file does not declare the role or end wanted, or its
     /// reply to `hello` lacks one that was wanted or that the file declares.
@@ -102,28 +107,38 @@ impl fmt::Display for AtHello {
     }
 }
 
+impl NotLoaded {
+    /// There is no file at the one place its name may be.
+    pub const NOT_INSTALLED: Self = Self::Files(Refusal::Missing(File::Executable));
+    pub const METADATA_MISSING: Self = Self::Files(Refusal::Missing(File::Metadata));
+}
+
 impl fmt::Display for NotLoaded {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Lacks(role) => formatter.write_str(role.lacking()),
             Self::AtHello(why) => why.fmt(formatter),
             Self::AtStart(why) => why.fmt(formatter),
-            files => formatter.write_str(&files.unstarted()),
+            Self::BadOptions(name) => formatter.write_str(&Code::BadOptions.sentence(name)),
+            unstarted => formatter.write_str(unstarted.kept_from_start()),
         }
     }
 }
 
 impl NotLoaded {
     /// The sentence for a plugin whose own files kept it from a start.
-    fn unstarted(&self) -> String {
-        let sentence = match self {
-            Self::BadOptions(name) => return Code::BadOptions.sentence(name),
-            Self::NotInstalled => "not installed",
-            Self::MetadataMissing => "its metadata file is missing",
+    fn kept_from_start(&self) -> &'static str {
+        match self {
+            Self::Files(refusal) => file_check::sentence(*refusal),
+            Self::Lacks(role) => role.lacking(),
             _ => "its metadata file cannot be read",
-        };
-        sentence.to_owned()
+        }
     }
 }
 
 impl std::error::Error for NotLoaded {}
+
+impl From<Refusal> for NotLoaded {
+    fn from(refusal: Refusal) -> Self {
+        Self::Files(refusal)
+    }
+}
