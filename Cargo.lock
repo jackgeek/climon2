@@ -483,6 +483,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "climon2-provider-stand-in"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nix 0.31.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "climon2-relay"
 version = "0.1.0-rc.1"
 dependencies = [

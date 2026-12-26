@@ -354,6 +354,45 @@ as `.macos.rs`. The launcher and the installer keep their own layout:
 `xtask/src/native-sources.txt` lists their files for one platform. Shared files
 must not hide macOS-only code that Linux cannot check.
 
+## Recording a provider script
+
+A transport plugin is an optional program that makes the web monitor or a
+relay reachable through a provider, such as Tailscale. The plugins in this
+repository each drive their provider's command-line tool: `tailscale`,
+`devtunnel`, `ngrok` or `ssh`. Their tests run a
+[provider stand-in](../../GLOSSARY.md#testing) in the tool's place, which plays
+a **provider script**: a JSON file with the lines one run of the tool wrote,
+its exit code and the points where it waited. The
+[crate's README](../../crates/climon2-provider-stand-in/README.md) describes
+the format and how a test uses it.
+
+To record a script from the tool installed on your machine:
+
+```sh
+cargo run -p climon2-provider-stand-in --bin climon2-provider-record -- \
+  status-running.json tailscale status --json
+```
+
+The first argument is the new file, the second the tool, by name or path, and
+the rest are the tool's own arguments. The command:
+
+1. asks the tool for its version, then runs it and shows what it writes;
+2. marks a wait each time you type a name and press Enter. Do so when the tool
+   is waiting for something, such as a sign-in. No times are recorded;
+3. on Ctrl+C sends the tool SIGINT and records what it does then. A second
+   Ctrl+C kills a tool that goes on running;
+4. writes the file when the tool has ended. It never replaces a file: a newer
+   version of a tool gets scripts of its own beside the older ones.
+
+On Windows only a run that ends by itself can be recorded so far.
+
+**It runs the real tool on your real account.** The file holds whatever the
+tool wrote and the arguments you gave: machine names, addresses, email
+addresses, sign-in codes and tokens. This repository is public, so replace
+each with an invented value of the same shape before you commit the file.
+
+No test and no gate runs this command on a real provider.
+
 ## Building release archives
 
 `xtask dist` needs either a **macOS host**, Apple Silicon or Intel, with both

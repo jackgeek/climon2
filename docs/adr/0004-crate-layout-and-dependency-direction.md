@@ -45,6 +45,7 @@ The workspace has one package per shipped binary. The CLI, daemon and client nev
 | `climon2-test-term`, `climon2-fixtures`, `climon2-e2e`, `xtask` | test-only, `publish = false` | anything |
 | `climon2-test-net` | test-only, `publish = false` (#1180) | no workspace crate, so the tests of any package can use it, the monitor library's included |
 | `climon2-test-home` | test-only, `publish = false` (#2246) | `core`, `platform`, without test hooks, so the tests of the packages `climon2-test-term` depends on can use it, the monitor library's and the relay's included |
+| `climon2-provider-stand-in` (lib + bins `climon2-provider-stand-in`, `climon2-provider-record`) | test-only, `publish = false` (#2415) | no workspace crate, so a first-party plugin's tests can use it and the plugin still reaches nothing of climon2 but the public contract |
 | `climon2-second-release` (lib + cdylib `libclimon2_second_release`, bin `climon2-second-release-daemon`) | test-only, `publish = false`, its own version (#97) | anything; it compiles `climon2-client`'s library source and runs the `climon2-daemon` library |
 | `climon2-measure` (lib + bin `climon2-measure`) | test-only, `publish = false` (#121) | anything; it consumes `core`, `platform` and `test-term`, and measures an installed candidate archive's executables without linking them |
 

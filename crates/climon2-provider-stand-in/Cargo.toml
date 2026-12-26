@@ -1,0 +1,22 @@
+[package]
+name = "climon2-provider-stand-in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Test-only (#2415): never shipped. It depends on no workspace crate, so the
+# first-party plugins' tests can use it and still reach nothing of climon2
+# but the public contract (FP-09).
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["signal"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

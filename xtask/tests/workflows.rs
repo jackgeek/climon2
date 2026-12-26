@@ -17,6 +17,8 @@ mod gate_order;
 mod macos;
 #[path = "workflows/packages.rs"]
 mod packages;
+#[path = "workflows/recording.rs"]
+mod recording;
 #[path = "workflows/release_timing.rs"]
 mod release_timing;
 #[path = "workflows/unix.rs"]
