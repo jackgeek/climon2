@@ -2,7 +2,10 @@
 // resolution #1137, "Toasts and the bell"), with a stand-in for the
 // browser's sound that is let to be heard when the test says so.
 import { expect, test } from "bun:test";
-import { Bell, NONE, REFUSED, hears } from "../src/bell";
+import { Bell, hears } from "../src/bell";
+
+const REFUSED = "The browser blocked the bell. Click, tap or press a key here, and the next one sounds.";
+const NONE = "This browser cannot sound the bell";
 
 /** A bell in a page that has the focus, whose browser lets no sound be heard yet. */
 function page() {
@@ -12,7 +15,7 @@ function page() {
     sound() {
       log.push("made");
       if (!page.able) {
-        throw new Error("no Web Audio");
+        return undefined;
       }
       return {
         get ready() {
@@ -114,14 +117,16 @@ test("WTOAST-04: each act of the user wakes the bell that is there by then, befo
   const closed = new AbortController();
   const woken: string[] = [];
   let name = "first";
+  // What is on the page takes the click first, unless the bell is told on its way there.
+  target.addEventListener("click", () => woken.push("taken"));
   hears(target, () => ({ wakes: () => void woken.push(name) }), closed.signal);
   for (const way of ["mousedown", "pointerup", "touchend", "click", "keydown"]) {
     name = way;
     target.dispatchEvent(new Event(way));
   }
-  expect(woken).toEqual(["mousedown", "pointerup", "touchend", "click", "keydown"]);
+  expect(woken).toEqual(["mousedown", "pointerup", "touchend", "click", "taken", "keydown"]);
   target.dispatchEvent(new Event("pointermove"));
   closed.abort();
   target.dispatchEvent(new Event("click"));
-  expect(woken).toHaveLength(5);
+  expect(woken).toEqual(["mousedown", "pointerup", "touchend", "click", "taken", "keydown", "taken"]);
 });

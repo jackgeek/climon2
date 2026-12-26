@@ -12,9 +12,12 @@ const GONE = 0.3;
 /** What it fades to: a volume that falls evenly to the ear never reaches 0. */
 const SILENT = 0.0001;
 
-/** The sound, for as long as the page has the bell on. It throws in a browser that has no Web Audio. */
-export function sound(): Sound {
-  const context = new AudioContext();
+/** The sound, for as long as the page has the bell on. Undefined in a browser that has no Web Audio, or gives the page none. */
+export function sound(): Sound | undefined {
+  const context = made();
+  if (!context) {
+    return undefined;
+  }
   return {
     get ready() {
       return context.state === "running";
@@ -33,4 +36,12 @@ export function sound(): Sound {
     },
     close: () => void context.close().catch(() => {}),
   };
+}
+
+function made(): AudioContext | undefined {
+  try {
+    return new AudioContext();
+  } catch {
+    return undefined;
+  }
 }

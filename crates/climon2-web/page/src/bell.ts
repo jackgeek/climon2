@@ -24,8 +24,8 @@ export type Sound = {
 
 /** What the bell asks of the rest of the page. */
 export type Around = {
-  /** Makes the sound. It throws in a browser that has none. */
-  sound(): Sound;
+  /** Makes the sound, or undefined in a browser that has none. */
+  sound(): Sound | undefined;
   /** Whether the page can be seen and has the keyboard. */
   focused(): boolean;
   /** Tells the user `text`. */
@@ -33,9 +33,9 @@ export type Around = {
 };
 
 /** What the page says of a bell that the browser did not let it sound. */
-export const REFUSED = "The browser blocked the bell. Click, tap or press a key here, and the next one sounds.";
+const REFUSED = "The browser blocked the bell. Click, tap or press a key here, and the next one sounds.";
 /** What it says in a browser that makes no sound for a page. */
-export const NONE = "This browser cannot sound the bell";
+const NONE = "This browser cannot sound the bell";
 
 export class Bell {
   private on = false;
@@ -52,7 +52,7 @@ export class Bell {
     }
     this.on = on;
     if (on) {
-      this.sound = this.made();
+      this.sound = this.around.sound();
       this.wakes();
     } else {
       this.close();
@@ -91,14 +91,6 @@ export class Bell {
     if (!this.told) {
       this.told = true;
       this.around.says(this.sound ? REFUSED : NONE);
-    }
-  }
-
-  private made(): Sound | undefined {
-    try {
-      return this.around.sound();
-    } catch {
-      return undefined;
     }
   }
 }

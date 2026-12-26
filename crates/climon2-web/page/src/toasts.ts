@@ -186,7 +186,7 @@ export class Toasts {
    * Null is one that waits and has no number yet.
    */
   rings(id: number | null): boolean {
-    return this.asks.holds() || (this.seen && this.toast?.id === id);
+    return this.asks.holds() || (this.toast?.id === id && this.seen);
   }
 
   /** Whether `toast` is held back whatever room there is. */
