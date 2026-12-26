@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>climon — CLI Monitoring Tool</title>
+  <meta name="description" content="climon — a cross-platform PTY session manager with a live web dashboard." />
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+    }
+
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      min-height: 100svh;
+      background-color: #000;
+      overflow: hidden;
+    }
+
+    .logo {
+      display: block;
+      width: min(70vw, 70vh, 640px);
+      height: auto;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    .logo-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .coming-soon {
+      font: 600 14px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #4ac726;
+      letter-spacing: 2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="logo-wrap">
+    <img class="logo" src="logo2.png" alt="climon² — CLI Monitoring Tool" />
+    <div class="coming-soon">COMING SOON</div>
+  </div>
+</body>
+</html>
