@@ -670,12 +670,12 @@ repairs what it finds.
 - On Linux and macOS each file is first resolved through any symbolic link,
   and what it resolves to is checked. It must be a regular file, and the
   executable must have an execute bit (`NotRegular`). It must be owned by the
-  user or by root (`OwnedByAnother`), and neither its group nor others may
-  write it (`Writable`). The folder the file's name is in and the folder its
-  target is in must be owned and kept the same way. A refusal names the part
-  at fault: the executable, the metadata file or a folder. A file that is not
-  there is `Missing`, and whatever cannot be examined is `Unreadable`, never
-  passed.
+  user or by root, and neither its group nor others may write it
+  (`Replaceable`, with which of the two). The folder the file's name is in
+  and the folder its target is in must be owned and kept the same way. A
+  refusal names the part at fault: the executable, the metadata file or a
+  folder. A file that is not there is `Missing`, and whatever cannot be
+  examined is `Unchecked`, never passed.
 - The check does not cover the folders above those, or a change made after
   it by the user or by root.
 - `Check::unix(source)` runs the same rules over file facts a `Source`
@@ -683,7 +683,7 @@ repairs what it finds.
   owner and permission bits. Tests use it, on every platform, for cases
   real files cannot make without a second account.
 - Windows has no form yet (#2440). There a plugin whose executable exists is
-  refused with `NoCheck`, so none is started unchecked.
+  refused as `Unchecked`, so none is started without a check.
 
 `tests/seam_plugin_file.rs` is the contract suite, over supplied facts:
 acceptance scenario PLG-03's cases for each file and the folder (missing, a

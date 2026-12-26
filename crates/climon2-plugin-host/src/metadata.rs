@@ -66,7 +66,7 @@ impl Metadata {
         match fs::metadata(path) {
             Ok(file) if file.is_file() => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(NotLoaded::MetadataMissing);
+                return Err(NotLoaded::METADATA_MISSING);
             }
             _ => return Err(NotLoaded::MetadataUnreadable),
         }

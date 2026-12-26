@@ -19,7 +19,7 @@
 //! made after it by the user or by root. It reads and never repairs.
 //!
 //! Windows has no form yet (#2440): there every plugin that is installed is
-//! refused with [`Refusal::NoCheck`].
+//! refused with [`Unchecked::NoForm`].
 use std::{
     fmt, io,
     path::{Path, PathBuf},
@@ -57,14 +57,28 @@ pub enum Refusal {
     Missing(File),
     /// Not a regular file, or an executable with no execute bit.
     NotRegular(File),
-    /// Owned by neither the user nor root.
-    OwnedByAnother(Part),
+    /// Someone other than the user and root could change the part.
+    Replaceable(Part, How),
+    /// Nothing was found wrong, because not everything was examined.
+    Unchecked(Unchecked),
+}
+
+/// How someone other than the user and root could change a part.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum How {
+    /// It is owned by neither the user nor root.
+    OwnedByAnother,
     /// Group or others may write it.
-    Writable(Part),
+    Writable,
+}
+
+/// Why a check examined less than everything.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unchecked {
     /// A file or a folder could not be examined.
     Unreadable,
-    /// This platform has no check yet, so no plugin passes it.
-    NoCheck,
+    /// This platform has no form of the check yet, so no plugin passes.
+    NoForm,
 }
 
 /// What is at a path.
@@ -136,27 +150,38 @@ fn file(source: &dyn Source, path: &Path, file: File) -> Result<(), Refusal> {
     let target = source
         .resolved(path)
         .map_err(|error| absent(&error, file))?;
-    let facts = examined(source, &target)?;
-    if !regular(facts, file) {
-        return Err(Refusal::NotRegular(file));
-    }
-    kept(source, facts, file.into())?;
-    for folder in [path.parent(), target.parent()].into_iter().flatten() {
-        kept(source, examined(source, folder)?, Part::Folder)?;
-    }
-    Ok(())
+    itself(source, &target, file)?;
+    folders(source, [path, &target])
 }
 
 fn absent(error: &io::Error, file: File) -> Refusal {
     if error.kind() == io::ErrorKind::NotFound {
         Refusal::Missing(file)
     } else {
-        Refusal::Unreadable
+        Refusal::Unchecked(Unchecked::Unreadable)
     }
 }
 
+/// The checks of what a file resolves to.
+fn itself(source: &dyn Source, target: &Path, file: File) -> Result<(), Refusal> {
+    let facts = examined(source, target)?;
+    if !regular(facts, file) {
+        return Err(Refusal::NotRegular(file));
+    }
+    kept(source, facts, file.into())
+}
+
+/// The checks of the folders that hold a file's name and its target.
+fn folders(source: &dyn Source, paths: [&Path; 2]) -> Result<(), Refusal> {
+    for folder in paths.into_iter().filter_map(Path::parent) {
+        kept(source, examined(source, folder)?, Part::Folder)?;
+    }
+    Ok(())
+}
+
 fn examined(source: &dyn Source, path: &Path) -> Result<Facts, Refusal> {
-    source.facts(path).map_err(|_| Refusal::Unreadable)
+    let unreadable = |_| Refusal::Unchecked(Unchecked::Unreadable);
+    source.facts(path).map_err(unreadable)
 }
 
 fn regular(facts: Facts, file: File) -> bool {
@@ -167,10 +192,10 @@ fn regular(facts: Facts, file: File) -> bool {
 /// Whether only the user and root can change `part`.
 fn kept(source: &dyn Source, facts: Facts, part: Part) -> Result<(), Refusal> {
     if facts.owner != source.user() && facts.owner != ROOT {
-        return Err(Refusal::OwnedByAnother(part));
+        return Err(Refusal::Replaceable(part, How::OwnedByAnother));
     }
     if facts.mode & OTHERS_WRITE != 0 {
-        return Err(Refusal::Writable(part));
+        return Err(Refusal::Replaceable(part, How::Writable));
     }
     Ok(())
 }

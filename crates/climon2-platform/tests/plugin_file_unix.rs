@@ -3,7 +3,7 @@
 //! supplied facts, another user's files among them.
 #![cfg(unix)]
 
-use climon2_platform::plugin_file::{Check, File, Part, Refusal};
+use climon2_platform::plugin_file::{Check, File, How, Part, Refusal};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
@@ -137,12 +137,12 @@ fn plg_03_a_part_group_or_others_may_write_is_refused() {
         for (file, part) in FILES {
             let installed = Installed::new();
             mode(&installed.file(file), bits);
-            let refused = Err(Refusal::Writable(part));
+            let refused = Err(Refusal::Replaceable(part, How::Writable));
             assert_eq!(installed.check(), refused, "{file:?} {bits:o}");
         }
         let installed = Installed::new();
         mode(&installed.plugins(), bits);
-        let refused = Err(Refusal::Writable(Part::Folder));
+        let refused = Err(Refusal::Replaceable(Part::Folder, How::Writable));
         assert_eq!(installed.check(), refused, "{bits:o}");
     }
 }
@@ -157,12 +157,12 @@ fn plg_03_a_links_target_is_what_is_checked() {
         assert_eq!(installed.check(), Ok(()), "{file:?}");
 
         mode(&target, 0o775);
-        let refused = Err(Refusal::Writable(part));
+        let refused = Err(Refusal::Replaceable(part, How::Writable));
         assert_eq!(installed.check(), refused, "{file:?}");
 
         mode(&target, 0o755);
         mode(&installed.elsewhere(), 0o777);
-        let refused = Err(Refusal::Writable(Part::Folder));
+        let refused = Err(Refusal::Replaceable(Part::Folder, How::Writable));
         assert_eq!(installed.check(), refused, "{file:?}");
 
         mode(&installed.elsewhere(), 0o755);
@@ -187,7 +187,7 @@ fn a_chain_of_links_is_resolved_to_its_end() {
     symlink(&middle, installed.executable()).unwrap();
     assert_eq!(installed.check(), Ok(()));
     mode(&target, 0o757);
-    let refused = Err(Refusal::Writable(Part::Executable));
+    let refused = Err(Refusal::Replaceable(Part::Executable, How::Writable));
     assert_eq!(installed.check(), refused);
 }
 

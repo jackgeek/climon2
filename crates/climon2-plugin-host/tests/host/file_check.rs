@@ -5,7 +5,9 @@
 use crate::support::{Installed, USER, install, name};
 use climon2_core::layout::HomeLayout;
 use climon2_platform::plugin_file::Kind;
-use climon2_plugin_host::{Files, Found, NotLoaded, Part, Places, Role};
+use climon2_plugin_host::{
+    File, Files, Found, How, NotLoaded, Part, Places, Refusal, Role, Unchecked,
+};
 use std::{fs, path::PathBuf};
 
 const STRANGER: u32 = 1001;
@@ -81,26 +83,30 @@ fn plg_03_a_missing_or_irregular_file_has_its_sentence() {
     let (executable, metadata) = (&plugin.files.executable, &plugin.files.metadata);
 
     facts.set(executable, Kind::Folder, USER, 0o755);
-    assert_eq!(plugin.load(), Err(NotLoaded::NotExecutable));
+    assert_eq!(
+        plugin.load(),
+        Err(Refusal::NotRegular(File::Executable).into())
+    );
     assert_eq!(plugin.sentence(), "not a regular executable file");
     facts.set(executable, Kind::File, USER, 0o644);
     assert_eq!(plugin.sentence(), "not a regular executable file");
     facts.forget(executable);
 
     facts.set(metadata, Kind::Folder, USER, 0o755);
-    assert_eq!(plugin.load(), Err(NotLoaded::MetadataUnreadable));
+    let irregular = Refusal::NotRegular(File::Metadata);
+    assert_eq!(plugin.load(), Err(irregular.into()));
     assert_eq!(plugin.sentence(), "its metadata file cannot be read");
     facts.set(metadata, Kind::File, USER, 0o644);
     assert_eq!(plugin.load(), Ok(()));
     facts.forget(metadata);
 
     fs::remove_file(metadata).unwrap();
-    assert_eq!(plugin.load(), Err(NotLoaded::MetadataMissing));
+    assert_eq!(plugin.load(), Err(NotLoaded::METADATA_MISSING));
     assert_eq!(plugin.sentence(), "its metadata file is missing");
     // The metadata file alone keeps the plugin in the list.
     fs::write(metadata, "web = true").unwrap();
     fs::remove_file(executable).unwrap();
-    assert_eq!(plugin.load(), Err(NotLoaded::NotInstalled));
+    assert_eq!(plugin.load(), Err(NotLoaded::NOT_INSTALLED));
     assert_eq!(plugin.sentence(), "not installed");
 }
 
@@ -123,11 +129,17 @@ fn plg_03_each_part_another_account_could_change_has_its_sentence() {
     let facts = &plugin.installed.facts;
     for (index, (path, kind, part)) in plugin.parts().into_iter().enumerate() {
         facts.set(path, kind, STRANGER, 0o755);
-        assert_eq!(plugin.load(), Err(NotLoaded::OwnedByAnother(part)));
+        assert_eq!(
+            plugin.load(),
+            Err(Refusal::Replaceable(part, How::OwnedByAnother).into())
+        );
         assert_eq!(plugin.sentence(), owned[index]);
         for mode in [0o775, 0o757] {
             facts.set(path, kind, USER, mode);
-            assert_eq!(plugin.load(), Err(NotLoaded::Writable(part)));
+            assert_eq!(
+                plugin.load(),
+                Err(Refusal::Replaceable(part, How::Writable).into())
+            );
             assert_eq!(plugin.sentence(), writable[index], "{mode:o}");
         }
         facts.forget(path);
@@ -174,7 +186,10 @@ fn what_cannot_be_examined_is_not_loaded() {
     let plugin = Plugin::new();
     for (path, _, _) in plugin.parts() {
         plugin.installed.facts.deny(path);
-        assert_eq!(plugin.load(), Err(NotLoaded::Unchecked));
+        assert_eq!(
+            plugin.load(),
+            Err(Refusal::Unchecked(Unchecked::Unreadable).into())
+        );
         assert_eq!(plugin.sentence(), "its files cannot be checked");
         plugin.installed.facts.forget(path);
     }
@@ -207,7 +222,7 @@ fn a_metadata_file_that_changes_after_the_check_is_not_read() {
         .facts
         .set(metadata, Kind::File, USER, 0o644);
     fs::remove_file(metadata).unwrap();
-    assert_eq!(plugin.load(), Err(NotLoaded::MetadataMissing));
+    assert_eq!(plugin.load(), Err(NotLoaded::METADATA_MISSING));
     fs::create_dir(metadata).unwrap();
     assert_eq!(plugin.load(), Err(NotLoaded::MetadataUnreadable));
 }
@@ -220,9 +235,9 @@ fn places_check_real_files_unless_told_otherwise() {
     let home = HomeLayout::at(&installed.home()).unwrap();
     let places = Places::new(&installed.version(), &home);
     let loaded = places.load(&name("x"), Role::Web);
-    assert_eq!(loaded, Err(NotLoaded::NotInstalled));
+    assert_eq!(loaded, Err(NotLoaded::NOT_INSTALLED));
     assert_eq!(
-        NotLoaded::NoWindowsCheck.to_string(),
+        NotLoaded::from(Refusal::Unchecked(Unchecked::NoForm)).to_string(),
         "its files cannot be checked on Windows yet"
     );
 }

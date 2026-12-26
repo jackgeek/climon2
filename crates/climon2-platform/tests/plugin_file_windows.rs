@@ -3,7 +3,7 @@
 //! `seam_plugin_file.rs` holds what every platform promises.
 #![cfg(windows)]
 
-use climon2_platform::plugin_file::{Check, Refusal};
+use climon2_platform::plugin_file::{Check, Refusal, Unchecked};
 use std::fs;
 
 #[test]
@@ -14,5 +14,5 @@ fn an_installed_plugin_is_refused_for_want_of_a_check() {
     fs::write(&executable, "never run").unwrap();
     fs::write(&metadata, "web = true").unwrap();
     let check = Check::real().run(&executable, &metadata);
-    assert_eq!(check, Err(Refusal::NoCheck));
+    assert_eq!(check, Err(Refusal::Unchecked(Unchecked::NoForm)));
 }

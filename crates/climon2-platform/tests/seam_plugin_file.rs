@@ -2,7 +2,9 @@
 //! facts, which every platform runs, and what a check of real files
 //! promises everywhere. `plugin_file_unix.rs` and `plugin_file_windows.rs`
 //! hold what real files are to each platform.
-use climon2_platform::plugin_file::{Check, Facts, File, Kind, Part, Refusal, Source};
+use climon2_platform::plugin_file::{
+    Check, Facts, File, How, Kind, Part, Refusal, Source, Unchecked,
+};
 use std::{
     collections::HashMap,
     io,
@@ -10,6 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+const UNREADABLE: Refusal = Refusal::Unchecked(Unchecked::Unreadable);
 const USER: u32 = 1000;
 const ROOT: u32 = 0;
 const STRANGER: u32 = 1001;
@@ -149,7 +152,7 @@ fn plg_03_a_part_owned_by_another_user_is_refused() {
     for (path, kind, part) in PARTS {
         let supplied = Supplied::good();
         supplied.set(path, kind, STRANGER, 0o755);
-        let refused = Err(Refusal::OwnedByAnother(part));
+        let refused = Err(Refusal::Replaceable(part, How::OwnedByAnother));
         assert_eq!(supplied.check(), refused, "{path}");
     }
 }
@@ -163,7 +166,7 @@ fn plg_03_a_part_group_or_others_may_write_is_refused() {
             for mode in [0o775, 0o757, 0o777] {
                 let supplied = Supplied::good();
                 supplied.set(path, kind, owner, mode);
-                let refused = Err(Refusal::Writable(part));
+                let refused = Err(Refusal::Replaceable(part, How::Writable));
                 assert_eq!(supplied.check(), refused, "{path} {mode:o}");
             }
         }
@@ -177,12 +180,15 @@ fn plg_03_a_part_group_or_others_may_write_is_refused() {
 fn the_first_fault_in_order_is_the_one_named() {
     let supplied = Supplied::good();
     supplied.set(METADATA, Kind::File, STRANGER, 0o666);
-    let metadata = Err(Refusal::OwnedByAnother(Part::Metadata));
+    let metadata = Err(Refusal::Replaceable(Part::Metadata, How::OwnedByAnother));
     assert_eq!(supplied.check(), metadata);
     supplied.set("/plugins", Kind::Folder, USER, 0o777);
-    assert_eq!(supplied.check(), Err(Refusal::Writable(Part::Folder)));
+    assert_eq!(
+        supplied.check(),
+        Err(Refusal::Replaceable(Part::Folder, How::Writable))
+    );
     supplied.set(EXECUTABLE, Kind::File, STRANGER, 0o777);
-    let executable = Err(Refusal::OwnedByAnother(Part::Executable));
+    let executable = Err(Refusal::Replaceable(Part::Executable, How::OwnedByAnother));
     assert_eq!(supplied.check(), executable);
     supplied.set(EXECUTABLE, Kind::Folder, STRANGER, 0o777);
     let irregular = Err(Refusal::NotRegular(File::Executable));
@@ -208,11 +214,15 @@ fn plg_03_a_links_target_is_what_is_checked() {
 
         let supplied = linked();
         supplied.set("/opt/real", Kind::File, USER, 0o775);
-        assert_eq!(supplied.check(), Err(Refusal::Writable(part)), "{path}");
+        assert_eq!(
+            supplied.check(),
+            Err(Refusal::Replaceable(part, How::Writable)),
+            "{path}"
+        );
 
         let supplied = linked();
         supplied.set("/opt/real", Kind::File, STRANGER, 0o755);
-        let refused = Err(Refusal::OwnedByAnother(part));
+        let refused = Err(Refusal::Replaceable(part, How::OwnedByAnother));
         assert_eq!(supplied.check(), refused, "{path}");
 
         let supplied = linked();
@@ -221,18 +231,18 @@ fn plg_03_a_links_target_is_what_is_checked() {
 
         let supplied = linked();
         supplied.set("/opt", Kind::Folder, ROOT, 0o777);
-        let refused = Err(Refusal::Writable(Part::Folder));
+        let refused = Err(Refusal::Replaceable(Part::Folder, How::Writable));
         assert_eq!(supplied.check(), refused, "{path}");
 
         let supplied = linked();
         supplied.set("/opt", Kind::Folder, STRANGER, 0o755);
-        let refused = Err(Refusal::OwnedByAnother(Part::Folder));
+        let refused = Err(Refusal::Replaceable(Part::Folder, How::OwnedByAnother));
         assert_eq!(supplied.check(), refused, "{path}");
 
         // The folder the link itself is in still counts.
         let supplied = linked();
         supplied.set("/plugins", Kind::Folder, USER, 0o775);
-        let refused = Err(Refusal::Writable(Part::Folder));
+        let refused = Err(Refusal::Replaceable(Part::Folder, How::Writable));
         assert_eq!(supplied.check(), refused, "{path}");
 
         let supplied = linked();
@@ -249,18 +259,18 @@ fn what_cannot_be_examined_is_refused() {
     for (path, _) in FILES {
         let supplied = Supplied::good();
         supplied.link(path, Err(io::ErrorKind::PermissionDenied));
-        assert_eq!(supplied.check(), Err(Refusal::Unreadable), "{path}");
+        assert_eq!(supplied.check(), Err(UNREADABLE), "{path}");
     }
     for (path, _, _) in PARTS {
         let supplied = Supplied::good();
         supplied.unreadable(path);
-        assert_eq!(supplied.check(), Err(Refusal::Unreadable), "{path}");
+        assert_eq!(supplied.check(), Err(UNREADABLE), "{path}");
     }
     let supplied = Supplied::good();
     supplied.link(EXECUTABLE, Ok("/gone/real"));
-    assert_eq!(supplied.check(), Err(Refusal::Unreadable));
+    assert_eq!(supplied.check(), Err(UNREADABLE));
     supplied.set("/gone/real", Kind::File, USER, 0o755);
-    assert_eq!(supplied.check(), Err(Refusal::Unreadable));
+    assert_eq!(supplied.check(), Err(UNREADABLE));
 }
 
 /// Nothing is remembered: a check sees what changed since the last one.
@@ -271,7 +281,10 @@ fn plg_03_every_check_reads_the_facts_afresh() {
     let run = || check.run(Path::new(EXECUTABLE), Path::new(METADATA));
     assert_eq!(run(), Ok(()));
     supplied.set(EXECUTABLE, Kind::File, USER, 0o777);
-    assert_eq!(run(), Err(Refusal::Writable(Part::Executable)));
+    assert_eq!(
+        run(),
+        Err(Refusal::Replaceable(Part::Executable, How::Writable))
+    );
     supplied.set(EXECUTABLE, Kind::File, USER, 0o755);
     assert_eq!(run(), Ok(()));
 }
