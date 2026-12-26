@@ -11,8 +11,9 @@ The host's code finds and checks a plugin's files on Linux and macOS (#2388,
 `resolve` and `release` and reads `ready` (#2395), and stops, kills and
 restarts a plugin (#2393). It holds a plugin's prompt, `show` or `ask`, and
 answers it (#2394). It is tested against the
-[transcripts](transcripts/README.md) of every message (#2397). No climon2 program
-starts a plugin or draws a prompt yet, and no release contains any part of
+[transcripts](transcripts/README.md) of every message (#2397). The relay
+starts a plugin (#2408); no monitor does, no climon2 program draws a prompt
+yet, and no release contains any part of
 this. Until a release does, version 1 may still change.
 
 **Audience:** Integrators and Contributors.

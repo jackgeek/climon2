@@ -1,6 +1,6 @@
 # The options file
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it and hands it over (#2392). No climon2 program starts a plugin yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it and hands it over (#2392). The relay starts a plugin (#2408); no monitor does yet.**
 
 The [options file](../../../../GLOSSARY.md#protocol-and-plugin-concepts) holds
 what the user set for one

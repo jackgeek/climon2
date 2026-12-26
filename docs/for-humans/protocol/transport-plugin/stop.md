@@ -1,6 +1,6 @@
 # stop
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and keeps its deadline (#2393). No climon2 program starts a plugin yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and keeps its deadline (#2393). The relay starts a plugin (#2408); no monitor does yet.**
 
 The host's last message to a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts): a

@@ -1,6 +1,6 @@
 # Rules for authors
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code enforces every rule marked `Host`. No climon2 program starts a plugin yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code enforces every rule marked `Host`. The relay starts a plugin (#2408); no monitor does yet.**
 
 What the author of a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)

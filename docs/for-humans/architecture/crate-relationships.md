@@ -57,6 +57,7 @@ flowchart TB
     relay --> embed
     relay --> link
     relay --> platform
+    relay --> plugin_host
     tui --> core
     tui --> monitor
     tui --> platform
@@ -77,7 +78,7 @@ flowchart TB
 | `climon2-platform` | The shared platform seams of [ADR 0003](../../adr/0003-platform-and-shell-seams.md): connections, processes, PTYs, terminals, the runtime directory and logging. |
 | `climon2-core` | Platform-neutral session contracts, such as identity, configuration, the hello, metadata and exit status. It parses and applies policy, never performs platform I/O. |
 | `climon2-config` | The checks of `config.toml` that need more than `climon2-core`: the monitor's limits must hold one session's terminal model, so it reads the model's sizes from `climon2-vt`. The monitor library checks its configuration through it, and so does `c2 config`, which keeps the CLI off the monitor library. |
-| `climon2-plugin-host` | The host's side of [transport plugins](../behaviour/transport-plugin/README.md), optional programs that make the web monitor or a relay reachable: it finds a plugin by its name in one of two fixed places, has the platform crate check that no other user could have replaced the plugin's files, reads the metadata file that says what the plugin supports, and reads the user's options files for plugins once, when its caller starts. It also holds the host's half of the messages a started plugin and climon2 exchange, and checks everything a plugin writes before using it. It starts a plugin's program through the platform crate on Linux and macOS, and reads no clock: its caller hands it the time. It is a crate of its own because `c2 plugin list` needs it, the monitor library and the relay will start plugins through it, and the CLI never depends on the monitor library. |
+| `climon2-plugin-host` | The host's side of [transport plugins](../behaviour/transport-plugin/README.md), optional programs that make the web monitor or a relay reachable: it finds a plugin by its name in one of two fixed places, has the platform crate check that no other user could have replaced the plugin's files, reads the metadata file that says what the plugin supports, and reads the user's options files for plugins once, when its caller starts. It also holds the host's half of the messages a started plugin and climon2 exchange, and checks everything a plugin writes before using it. It starts a plugin's program through the platform crate on Linux and macOS, and reads no clock: its caller hands it the time. It is a crate of its own because `c2 plugin list` needs it, the relay starts its plugin through it, as the monitor library will, and the CLI never depends on the monitor library. |
 | `climon2-vt` | The virtual terminal of the session daemon and of the monitor library's per-session models: a pure, platform-neutral adapter around upstream Alacritty that keeps every engine type private. |
 | `climon2-discovery` | Session discovery shared by the CLI, which runs whole passes, and the [monitor](../../../GLOSSARY.md#sessions) and the relay, which run incremental, bounded passes. |
 | `climon2-monitor-tui` | The monitor's terminal interface, with the `climon2-monitor` binary that `c2 monitor` starts: it owns the host terminal, decodes its input into the monitor library's actions and paints what the library offers with Ratatui. |
@@ -191,6 +192,7 @@ flowchart TB
     test_home --> platform
     monitor -.->|"dev"| test_home
     relay -.->|"dev"| test_home
+    relay -.->|"dev, Unix"| plugin_stand_in
     monitor -.->|"dev"| test_net
     tui -.->|"dev"| test_net
     plugin_host -.->|"dev, Unix"| plugin_stand_in
@@ -201,6 +203,7 @@ flowchart TB
     link_peers --> test_term
     cli -.->|"dev: the relay's Windows tests' stand-in hub monitor"| link_peers
     e2e -.->|"dev"| link_peers
+    e2e -.->|"dev"| plugin_stand_in
     e2e -.->|"dev"| core
     e2e -.->|"dev"| embed
     e2e -.->|"dev"| fixtures
@@ -240,7 +243,7 @@ flowchart TB
 | `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It also holds the readers that find the monitor's header, small sessions drawer and toasts in a screen's text, which the interface's own tests, the packaged suites and the measurement harness share. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
 | `climon2-test-home` | Temporary climon2 homes for tests, whose runtime directories, which the product keeps outside the home, are removed with them. `climon2-test-term` depends on the monitor and the relay, so their own tests use this crate directly. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
-| `climon2-plugin-stand-in` | The [plugin stand-in](../../../GLOSSARY.md#testing) as a program: a transport plugin that keeps the contract exactly or with one chosen defect and reports to its test how it was started, and the checks a test makes after each scenario that nothing was left running and no secret was written. It depends on no workspace crate. The tests of `climon2-plugin-host` start it as a real plugin. |
+| `climon2-plugin-stand-in` | The [plugin stand-in](../../../GLOSSARY.md#testing) as a program: a transport plugin that keeps the contract exactly or with one chosen defect and reports to its test how it was started, and the checks a test makes after each scenario that nothing was left running and no secret was written. It depends on no workspace crate. The tests of `climon2-plugin-host`, of the relay and of `climon2-e2e` start it as a real plugin. |
 | `climon2-provider-stand-in` | The [provider stand-in](../../../GLOSSARY.md#testing), which plays scripted runs of the command-line tool a transport plugin drives, and the command that records such a script from the real tool. It has no edges yet: it depends on no workspace crate, and the first transport plugin's tests will be the first to use it. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
 | `climon2-fixtures` | Stand-in executables for tests: a terminal program, a full-screen TUI, a CLI, a session daemon, the library host and the client library stand-in; it also tells tests where Cargo leaves the second-release fixture. |

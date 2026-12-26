@@ -474,7 +474,8 @@ run. Struck through are those that exist:
 - a clock input for each first-party plugin's own timers, and the test-build
   clock hook for Plugin-layer waits over 15 seconds. The Plugin-layer tests
   of `climon2-plugin-host` need no hook: the test supplies the host's time
-  itself (#2396). A monitor or a relay that starts plugins will need one;
+  itself (#2396). ~~The relay's plugin runs on the relay's clock hook,
+  `CLIMON2_RELAY_CLOCK`~~ (#2408). A monitor that starts plugins will need one;
 - ~~the protocol transcripts~~ (#2397), and the replay of the Python example
   plugin against them;
 - a way for the Windows gate, which runs as a service, to start a process as

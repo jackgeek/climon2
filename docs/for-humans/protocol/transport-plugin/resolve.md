@@ -1,6 +1,6 @@
 # resolve
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and reads the answer (#2395). No climon2 program starts a plugin yet, so nothing dials a candidate.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and reads the answer (#2395). No climon2 program starts a hub-end plugin yet, so nothing dials a candidate.**
 
 The host's question to a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) at

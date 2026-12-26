@@ -1,6 +1,6 @@
 # state
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2392). No climon2 program starts a plugin yet, and the two facts the web role adds to `up` have no fields yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2392). The relay shows its plugin's state (#2408); no monitor starts a plugin yet, and the two facts the web role adds to `up` have no fields yet.**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)'s
 notice of how its transport is doing: a [JSON-RPC](../TERMS.md#json-rpc)
