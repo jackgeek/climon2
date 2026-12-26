@@ -13,7 +13,7 @@ class Page(HTMLParser):
         super().__init__()
         self.resources = []
         self.images = []
-        self.text = []
+        self.after_logo = []
         self.feed(source)
 
     def handle_starttag(self, tag, attrs):
@@ -25,16 +25,31 @@ class Page(HTMLParser):
             self.images.append(attrs)
 
     def handle_data(self, data):
-        self.text.append(data)
+        if self.images:
+            self.after_logo.append(data)
 
 
 class PagesTest(unittest.TestCase):
-    def test_placeholder_and_accessible_logo(self):
+    def test_alpha_warning_precedes_installation_below_the_logo(self):
         page = Page((SITE / "index.html").read_text())
-        self.assertIn("COMING SOON", "".join(page.text))
         self.assertTrue(page.images)
         for image in page.images:
             self.assertTrue(image.get("alt"))
+        text = " ".join("".join(page.after_logo).lower().split())
+        self.assertNotIn("coming soon", text)
+        self.assertLess(text.index("in alpha"), text.index("breaking changes"))
+        self.assertLess(text.index("breaking changes"), text.index("git clone"))
+
+    def test_source_install_covers_each_platform(self):
+        page = Page((SITE / "index.html").read_text())
+        text = "".join(page.after_logo)
+        clone = text.index("git clone https://github.com/jackgeek/climon2.git")
+        checkout = text.index("cd climon2", clone)
+        targets = text.index("rustup target add aarch64-apple-darwin x86_64-apple-darwin", checkout)
+        install = text.index("cargo xtask install", targets)
+        self.assertIn('export PATH="$HOME/.local/share/climon2:$PATH"', text[install:])
+        self.assertIn('$env:Path = "$env:LOCALAPPDATA\\climon2;$env:Path"', text[install:])
+        self.assertIn("c2 -h", text[install:])
 
     def test_every_local_resource_is_published(self):
         pages = list(SITE.rglob("*.html"))
