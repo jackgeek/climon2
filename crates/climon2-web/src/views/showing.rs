@@ -147,7 +147,14 @@ impl Open {
     /// message back.
     pub(super) fn shows(&mut self, message: Message) -> Result<Message, bool> {
         let message = self.jumps(message)?;
-        match self.asked_of_a_session(message)? {
+        let message = self.asked_of_a_session(message)?;
+        self.told(message)
+    }
+
+    /// Takes `message` when it is a `report` or an `ack`, and otherwise gives
+    /// it back, as [`Self::shows`] does.
+    fn told(&mut self, message: Message) -> Result<Message, bool> {
+        match message {
             Message::Report(report) => {
                 self.shows.line.ask(Ask::Report(report.shown()));
                 Err(true)

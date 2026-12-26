@@ -139,13 +139,20 @@ impl Stepped {
     }
 }
 
-/// What `event` says of a session's bytes, if it is about them.
+/// What `event` says of a session's bytes or its input, if it is about them.
 fn of_bytes(event: Event) -> Option<Heard> {
     match event {
         Event::Presentation(id, bytes) => Some(Heard::Bytes(reference(&id), bytes)),
         Event::Superseded(id) => Some(Heard::Superseded(reference(&id))),
-        Event::Unsent(id) => Some(Heard::Unsent(reference(&id))),
-        Event::Unconfirmed(id) => Some(Heard::Unconfirmed(reference(&id))),
+        other => of_input(&other),
+    }
+}
+
+/// What `event` says of the input of a session, if it is about that.
+fn of_input(event: &Event) -> Option<Heard> {
+    match event {
+        Event::Unsent(id) => Some(Heard::Unsent(reference(id))),
+        Event::Unconfirmed(id) => Some(Heard::Unconfirmed(reference(id))),
         _ => None,
     }
 }

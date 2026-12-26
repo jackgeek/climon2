@@ -1037,18 +1037,30 @@ impl<H: Copy + Eq> Viewers<H> {
         sessions: &mut S,
         exchange: &Exchange,
     ) -> Option<Answer> {
-        let answer = match request {
+        match request {
+            Request::Listed(listed) => self.listed((view, holder), listed, sessions, exchange),
+            Request::Paste(pasted) => Some(self.pasted(view, holder, pasted, sessions)),
+            shown => Some(self.steers((view, holder), shown, sessions, exchange)),
+        }
+    }
+
+    /// The same for a `request` that says which session the web view is to
+    /// show, or what becomes of the one it shows. The library picks the
+    /// session of any that names none.
+    fn steers<S: Sessions<Holder = H>>(
+        &mut self,
+        (view, holder): (Viewing, H),
+        request: Request,
+        sessions: &mut S,
+        exchange: &Exchange,
+    ) -> Answer {
+        match request {
             Request::Select(session) => self.selected(view, holder, &session, sessions),
-            Request::Jump => self.jumps(view, holder, sessions, exchange),
             Request::OfSelected(act, session) => {
                 self.acts(view, holder, act, &session, sessions, exchange)
             }
-            Request::Paste(pasted) => self.pasted(view, holder, pasted, sessions),
-            Request::Listed(listed) => {
-                return self.listed((view, holder), listed, sessions, exchange);
-            }
-        };
-        Some(answer)
+            _ => self.jumps(view, holder, sessions, exchange),
+        }
     }
 
     /// The user of the web view `view`, the library's `holder`, made the
