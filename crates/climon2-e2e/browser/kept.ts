@@ -162,7 +162,11 @@ async function drawing(browser: Browser, pages: Page[]): Promise<string[]> {
       () => (told[at] = "cannot be asked"),
     ),
   );
-  const other = await browser.newPage();
+  // The test may have closed the browser, or it crashed.
+  const other = await browser.newPage().catch(() => undefined);
+  if (!other) {
+    return ["the browser cannot be asked"];
+  }
   await Promise.race([Promise.all(asked), draws(other, DRAWS)]);
   const lines = told.map((said, at) => `page ${at + 1}: ${said}`);
   await other.close();
