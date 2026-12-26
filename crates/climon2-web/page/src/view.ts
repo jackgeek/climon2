@@ -54,7 +54,7 @@ import { type Known, unlisted } from "./vacant";
 import { type Between, returned, watched } from "./viewing";
 import { hearsWays } from "./ways";
 import { fits, hears as hearsWindow } from "./window";
-import { zooms } from "./zoom";
+import { widely, zooms } from "./zoom";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -140,6 +140,7 @@ export class View {
   private readonly heard = new AbortController();
   private readonly take: TakeControl;
   private readonly wide: MediaQueryList;
+  private readonly large: MediaQueryList;
   private readonly touch = matchMedia(TOUCH);
   private readonly gestures = new Gestures(this.heard.signal);
   private readonly list = new LargeList(
@@ -263,6 +264,7 @@ export class View {
   ) {
     this.router = new Router(choices.now.key_mode, isMac(navigator.platform));
     this.wide = matchMedia(`(min-width: ${setup.wide_from_px}px)`);
+    this.large = matchMedia(`(min-device-width: ${setup.wide_from_px}px) and (min-device-height: ${setup.wide_from_px}px)`);
     this.items = this.headed(setup.header_items ?? HEADER);
     this.strip = new Strip((by) => this.goesOn(by), () => this.annotates(undefined, this.told.selection?.session ?? null), setup.strip_items, this.heard.signal);
     settings(setup);
@@ -317,9 +319,9 @@ export class View {
     );
     this.hears();
     const changes = { arranges: () => this.arranges(), sizes: () => this.sizes(), draws: () => this.draw() };
-    hearsWindow(changes, [this.wide, this.touch], this.heard.signal);
+    hearsWindow(changes, [this.wide, this.large, this.touch], this.heard.signal);
     fits();
-    layout.arranged(this.wide.matches, this.touch.matches);
+    this.fitsDevice();
     this.renewed();
   }
 
@@ -554,7 +556,7 @@ export class View {
     element("view").hidden = false;
     element("view").classList.remove("empty");
     element("view").classList.toggle("phone", !wide);
-    this.gestures.allows(zooms(layout.touch, { width: innerWidth, height: innerHeight }, this.setup.wide_from_px, this.choices.now.phone_zoom));
+    this.gestures.allows(zooms(layout.touch, wide, this.choices.now.phone_zoom));
     element("sidebar").hidden = !shown.sidebar;
     element("sessions").hidden = !this.told.rows;
     element("sessions").classList.toggle("compact", !collapsed);
@@ -799,11 +801,17 @@ export class View {
     this.commands[id]?.(aim);
   }
 
+  /** Gives the page the layout that its device and window ask for. */
+  private fitsDevice(): void {
+    const touch = this.touch.matches;
+    this.layout.arranged(widely({ touch, wide: this.wide.matches, large: this.large.matches }), touch);
+  }
+
   /** The window or the device may ask for another layout. What had the keyboard may be gone with it. */
   private arranges(): void {
     const { layout } = this;
     const focused = document.activeElement;
-    layout.arranged(this.wide.matches, this.touch.matches);
+    this.fitsDevice();
     this.sizes();
     const lost = focused?.getClientRects().length === 0;
     this.moved(lost ? (layout.panel ? "panel" : layout.home) : undefined);

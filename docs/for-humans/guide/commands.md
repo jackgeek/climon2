@@ -563,8 +563,8 @@ On Windows the web monitor is not available yet, and `c2 web` fails there.
 
 The page is still being built, and shows your sessions in part. In a window at
 least `web.wide_from_px` wide, the list of sessions stands beside the session,
-in the **sidebar**. A narrower one, such as a phone's, has the list in a sheet
-that opens from the bottom.
+in the **sidebar**. A narrower one, and a phone's even when it is held on its side, has the
+list in a sheet that opens from the bottom.
 
 - **`Ctrl+S`** moves the keyboard into the sidebar. Pressed there, it shrinks
   the sidebar to one circle for each session and goes back to the session. The

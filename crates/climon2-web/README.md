@@ -2124,7 +2124,10 @@ says of a session of which nothing was kept
 The sessions sidebar is on the left, and the header is above the session
 ([#1341](https://github.com/jackgeek/climon2/issues/1341)). The page has this
 layout while it is at least `web.wide_from_px` wide, 700 pixels unless set. A
-narrower page has [the phone layout](#the-phone-layout).
+narrower page has [the phone layout](#the-phone-layout), and so has a phone
+that is held on its side
+([#2363](https://github.com/jackgeek/climon2/issues/2363)): a touch device
+whose screen has a side shorter than that.
 
 | Part | What it shows and does |
 |---|---|
@@ -2775,8 +2778,7 @@ What it promises:
 - **A phone's page is not zoomed by accident.** Two fingers, a double tap and
   a field that takes the keyboard zoom nothing, unless the preference
   `phone_zoom` is on, and a change of it holds at once. A phone is a touch
-  device whose window's shorter side is less than the threshold, so one that
-  is held on its side is one still. A tablet and a device with a mouse zoom as
+  device with the phone layout, upright or on its side. A tablet and a device with a mouse zoom as
   they always do. A finger that goes to the side past the end of the page
   leads to no other page in the browser's history.
 
@@ -2786,7 +2788,7 @@ tested.
 
 What the page decides is in `page/src/`: `layout.ts` which parts show and
 where the keyboard goes, `swipe.ts` what counts as a swipe, and
-`uncovered.ts` what an on-screen keyboard leaves, and `zoom.ts` who may zoom.
+`uncovered.ts` what an on-screen keyboard leaves, and `zoom.ts` which device is a phone and who may zoom.
 `strip.ts` draws the strip.
 The styles are in `phone.css`, and those of the rows in `rows.css`.
 

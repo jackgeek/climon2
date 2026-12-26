@@ -739,7 +739,7 @@ writes every `web` setting, the two item lists as one inline array, such as
 
 The page that `c2 web` serves shows the items in one of two rows. A window at
 least `web.wide_from_px` wide has the header, above the session, and a narrower
-one has the strip, under it. Each row has a list of its own:
+one, or a phone on its side, has the strip, at the bottom. Each row has a list of its own:
 
 | Setting | Left out, the row shows |
 |---|---|

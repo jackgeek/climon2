@@ -59,7 +59,7 @@ async function tapsSession(page: Page, touch: Touch): Promise<void> {
 /** A point of `page` above the open sheet. */
 const OUTSIDE = { x: 100, y: 30 };
 
-test("WUI-01: width alone chooses the layout, a pixel at a time, and nothing the user was at is lost @all", async ({ page, web }) => {
+test("WUI-01: width chooses the layout of a device with a mouse, a pixel at a time, and nothing the user was at is lost @all", async ({ page, web }) => {
   await fed(page, web, [
     { ...PREFERENCES, sidebar: "collapsed" },
     sessions(titled("alpha", "beta", "gamma", "delta")),
@@ -481,6 +481,28 @@ test("#2211: what is wrong with a session is said on its row of the sheet, and n
   await expect(option("alpha").locator(".title")).toHaveText("vim");
 });
 
+test("WUI-01: a phone that is turned on its side keeps the phone layout, and a tablet has the wide one @all", async ({ page, web }) => {
+  await device(page);
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  const phone = async (width: number, height: number) => {
+    await resizeWindow(page, width, height);
+    await expect.poll(() => parts(page), `${width} ${height}`).toEqual(["strip", "key-row"]);
+    const [row, strip] = [await page.locator("#key-row").boundingBox(), await page.locator("#strip").boundingBox()];
+    expect(row).toMatchObject({ x: 0, width });
+    expect(strip).toMatchObject({ x: 0, y: (row?.y ?? 0) + (row?.height ?? 0), width });
+    expect((strip?.y ?? 0) + (strip?.height ?? 0)).toBe(height);
+  };
+  await phone(PHONE.width, PHONE.height);
+  await phone(PHONE.height, PHONE.width);
+  await phone(1000, WIDE_FROM - 1);
+  // A screen that is a pixel higher, and no wider, is a tablet's.
+  await resizeWindow(page, 1000, WIDE_FROM);
+  await expect.poll(() => parts(page)).toEqual(["sidebar", "header", "key-row"]);
+  await phone(1000, WIDE_FROM - 1);
+  await phone(PHONE.width, PHONE.height);
+});
+
 test("#2360: the key row is under the session and the strip at the bottom, and Tab goes through them so @all", async ({ page, web }) => {
   await device(page);
   await resizeWindow(page, PHONE.width, PHONE.height);
@@ -529,18 +551,17 @@ test("WACC-09: a phone's page refuses the gesture that WebKit zooms by, and the 
   expect(await refused()).toBe(true);
   const past = await page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorX);
   expect(past).toBe("none");
-  // On its side it is a phone still, in the wide layout.
+  // On its side it is a phone still.
   await resizeWindow(page, PHONE.height, PHONE.width);
-  await expect(page.locator("#view")).not.toHaveClass(/phone/);
   expect(await refused()).toBe(true);
   await tell(page, [{ ...PREFERENCES, phone_zoom: true }]);
   await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
   expect(await refused()).toBe(false);
 });
 
-test("WUI-01: the header of a touch device has no button that its key row has, and is one line on a phone's side @all", async ({ page, web }) => {
+test("WUI-01: the header of a touch device has no button that its key row has, and is one line on a small tablet @all", async ({ page, web }) => {
   await device(page);
-  await resizeWindow(page, PHONE.height, PHONE.width);
+  await resizeWindow(page, WIDE_FROM, WIDE_FROM);
   const all = ["web.compose", "web.copy", "web.font_smaller", "web.font_larger", "web.full_screen"];
   const has = (...names: string[]) => ({ ...PREFERENCES, key_row: ["sessions.large", "Esc", ...names, "web.settings"] });
   await fed(page, web, [has(...all), sessions(titled("alpha")), selection("alpha")]);
