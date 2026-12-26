@@ -80,7 +80,9 @@ mod tests {
         fn new() -> Self {
             let mut toasts = Toasts::new(WEB);
             toasts.part(HolderId::SOLE);
-            VIEWS.map(|view| toasts.join(view));
+            for view in VIEWS {
+                toasts.join(view);
+            }
             Self {
                 toasts,
                 room: [true; 3],
