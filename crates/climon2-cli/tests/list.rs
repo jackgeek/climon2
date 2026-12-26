@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use climon2_cli::list::{Clock, LiveSession, discover, discover_on, json, table};
+use climon2_cli::list::{Clock, Listed, LiveSession, discover, discover_on, json, table};
 use climon2_core::{
     SessionId,
     hello::HelloExtensions,
@@ -36,14 +36,14 @@ fn metadata(home: &std::path::Path, suffix: u8, created: &str) -> SessionMetadat
 }
 
 /// A probed session whose hello carried `extensions` beside the mandatory fields.
-fn live(metadata: &SessionMetadata, extensions: serde_json::Value) -> LiveSession {
-    LiveSession {
+fn live(metadata: &SessionMetadata, extensions: serde_json::Value) -> Listed {
+    Listed::Live(LiveSession {
         metadata: metadata.clone(),
         extensions: HelloExtensions::from_value(&extensions),
-    }
+    })
 }
 
-fn legacy(metadata: &SessionMetadata) -> LiveSession {
+fn legacy(metadata: &SessionMetadata) -> Listed {
     live(metadata, serde_json::json!({}))
 }
 
@@ -741,6 +741,7 @@ fn list_json_adds_the_name_color_and_note_or_null() {
         let rendered = json(&[live(&first, extensions.clone())]).unwrap();
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         let mut object = serde_json::to_value(&first).unwrap();
+        object["answered"] = true.into();
         object["state"] = null.clone();
         for key in ["name", "color", "note"] {
             object[key] = expected[key].clone();
@@ -781,9 +782,11 @@ fn list_names_sessions_from_the_hello_reply_alone() {
         (socket, worker)
     });
     let found = climon2_cli::list::discover_live(home.path()).unwrap();
-    let value: serde_json::Value = serde_json::from_str(&json(&found).unwrap()).unwrap();
-    assert_eq!(value.as_array().unwrap().len(), 1);
-    assert_eq!(value[0]["name"], "api");
+    let [found] = &found[..] else {
+        panic!("{found:?}");
+    };
+    let name = found.extensions.annotations.valid().unwrap().name.as_ref();
+    assert_eq!(name.unwrap().as_str(), "api");
     for (socket, worker) in peers {
         assert_eq!(worker.join().unwrap(), b"");
         fs::remove_file(socket).unwrap();
@@ -791,7 +794,7 @@ fn list_names_sessions_from_the_hello_reply_alone() {
 }
 
 /// Section 1.11 and #600: each JSON object is the unchanged metadata plus
-/// `state`, `name`, `color` and `note`.
+/// `answered`, `state`, `name`, `color` and `note`.
 #[test]
 fn list_json_adds_the_state_object_or_null() {
     let home = TempHome::from(tempfile::tempdir().unwrap());
@@ -808,6 +811,7 @@ fn list_json_adds_the_state_object_or_null() {
     assert!(rendered.ends_with("]\n"));
     let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
     let mut expected = serde_json::to_value(&first).unwrap();
+    expected["answered"] = true.into();
     expected["state"] =
         serde_json::json!({"lifecycle":"attached","attachments":1,"controlled":true});
     let null = serde_json::Value::Null;
@@ -816,6 +820,7 @@ fn list_json_adds_the_state_object_or_null() {
     }
     assert_eq!(value[0], expected);
     let mut expected = serde_json::to_value(&second).unwrap();
+    expected["answered"] = true.into();
     for key in ["state", "name", "color", "note"] {
         expected[key] = null.clone();
     }
