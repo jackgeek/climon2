@@ -134,7 +134,7 @@ const FIELDS: [Field; 14] = [
         name: "screen_reader_mode",
         kind: Kind::Boolean,
         default: FieldDefault::Boolean(false),
-        changed_by: "\"Toggle screen reader mode\"",
+        changed_by: "\"Toggle screen reader mode\", and the tab This browser in Settings",
     },
     Field {
         name: "minimum_contrast",

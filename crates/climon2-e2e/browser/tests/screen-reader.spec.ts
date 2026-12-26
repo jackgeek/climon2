@@ -82,14 +82,15 @@ test("WACC-06: with the mode on the rows on the screen are a list, with it off t
   await redraws(page, clocks, 1, 60);
   // Off, a screen reader finds the field and nothing more.
   const terminal = page.locator("#terminal");
-  expect(await terminal.ariaSnapshot()).toBe('- textbox "Terminal input"');
+  const without = ["- main:", '  - textbox "Terminal input"'];
+  expect((await terminal.ariaSnapshot()).split("\n")).toEqual(without);
 
   await toggles(page);
   await expect(field(page)).toBeFocused();
   await expect(items(page)).toHaveText(frame(60));
   expect((await asked(page, "preference_set")).map(({ name, value }) => [name, value])).toEqual([["screen_reader_mode", true]]);
-  const rows = frame(60).map((text) => `  - listitem: ${text}`);
-  expect((await terminal.ariaSnapshot()).split("\n")).toEqual(['- textbox "Terminal input"', '- list "Rows on the screen":', ...rows]);
+  const rows = frame(60).map((text) => `    - listitem: ${text}`);
+  expect((await terminal.ariaSnapshot()).split("\n")).toEqual([...without, '  - list "Rows on the screen":', ...rows]);
 
   // What was given stands for a second, and then the latest picture is given: a row changes once, however often the program drew it.
   await list(page).evaluate((list) => {
@@ -107,12 +108,12 @@ test("WACC-06: with the mode on the rows on the screen are a list, with it off t
   // Nothing grows, and xterm.js has made no region of its own.
   await redraws(page, clocks, 200, 2 * (PACE / FRAME));
   await expect(items(page)).toHaveCount(ROWS);
-  await expect(terminal.locator("[aria-live], [role=status], [role=alert], [role=log], .live-region, .xterm-accessibility")).toHaveCount(0);
+  await expect(terminal.locator(".xterm").locator("[aria-live], [role=status], [role=alert], [role=log], .live-region, .xterm-accessibility")).toHaveCount(0);
 
   await toggles(page);
   await expect(list(page)).toHaveCount(0);
   await redraws(page, clocks, 400, 60);
-  expect(await terminal.ariaSnapshot()).toBe('- textbox "Terminal input"');
+  expect((await terminal.ariaSnapshot()).split("\n")).toEqual(without);
   expect((await page.evaluate(() => spoken)).filter((text) => text.includes("frame"))).toEqual([]);
 });
 

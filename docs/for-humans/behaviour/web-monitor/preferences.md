@@ -58,7 +58,7 @@ is the one list of these fields. The table below is generated from it.
 | `bell` | `true` or `false` | `false` | "Toggle bell" |
 | `first_run_hint_shown` | `true` or `false` | `false` | The first-run hint, once it was drawn in full |
 | `strip_decorations` | `true` or `false` | `true` | Settings |
-| `screen_reader_mode` | `true` or `false` | `false` | "Toggle screen reader mode" |
+| `screen_reader_mode` | `true` or `false` | `false` | "Toggle screen reader mode", and the tab This browser in Settings |
 | `minimum_contrast` | `true` or `false` | `false` | Settings |
 | `phone_zoom` | `true` or `false` | `false` | Settings |
 
