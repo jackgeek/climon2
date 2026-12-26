@@ -26,7 +26,7 @@ function copies() {
   const writes: Begun[] = [];
   const send = (message: string) => void sent.push(JSON.parse(message));
   const requests = new Requests(send);
-  const copies = new Copies({ make: (type, fields) => requests.make(type, fields), send, says: (text) => void said.push(text) });
+  const copies = new Copies({ make: (type, fields) => requests.make(type, fields), send, says: (text) => void said.push(`${text}`) });
   const write = (text: Promise<string>) => {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     writes.push({ text, ends: (refused = false) => (refused ? reject(new Error("not allowed")) : resolve()) });

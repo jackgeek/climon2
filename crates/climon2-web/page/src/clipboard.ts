@@ -33,6 +33,11 @@ const ENDINGS = new Map([
   ["abandoned", "Another web view fetched a copy: nothing was copied here"],
 ]);
 
+/** What the user is told of a fetch that gave no copy: the web monitor's words for its `error`, or the page's own. */
+function reason(error: Result["error"]): string {
+  return error?.text ?? ENDINGS.get(String(error?.code)) ?? NOT_ARRIVED;
+}
+
 /**
  * Begins a write of the text that `copy` comes to, and of nothing if it
  * never does, to the device's clipboard. It ends as the browser's write
@@ -51,19 +56,18 @@ export type Asks = {
 };
 
 /**
- * How far a run of the command is: its copy is `fetching`, or it is and
- * the browser refused its write, so that it is `dropped` as it comes; the
- * whole copy `arrived` and is the browser's to write; or it is `over`.
+ * One run of the command. Its copy is fetched while it has `parts`. It has
+ * none once the browser refused its write, so that what still comes is
+ * dropped, and none once it is over. In between, the whole copy `arrived`
+ * and is the browser's to write.
  */
-type State = "fetching" | "dropped" | "arrived" | "over";
-
-/** One run of the command. */
 type Run = {
   /** The number of its request. */
   id: number;
-  state: State;
-  /** The parts of its copy that came, while it is fetched. */
-  parts: string[];
+  /** The parts of its copy that came, while the copy is fetched and wanted. */
+  parts: string[] | undefined;
+  /** Whether the browser's write was given the whole copy. */
+  arrived: boolean;
   /** Tells the user that it is still fetched. */
   timer: ReturnType<typeof setTimeout>;
   /** Gives the browser's write the whole copy, or has it end with nothing. */
@@ -71,11 +75,10 @@ type Run = {
   fail(why: Error): void;
 };
 
-/** `run` is in `state` from now on: it holds no part, and what tells of its fetching is not said any more. */
-function turns(run: Run, state: State): void {
+/** `run` holds no part from now on, and takes none. What tells of its fetching is not said any more. */
+function drops(run: Run): void {
   clearTimeout(run.timer);
-  run.state = state;
-  run.parts = [];
+  run.parts = undefined;
 }
 
 /**
@@ -104,16 +107,16 @@ export class Copies {
    */
   copies(session: string, write: Write): void {
     this.ends();
-    const settles: Pick<Run, "keep" | "fail"> = { keep() {}, fail() {} };
-    const copy = new Promise<string>((keep, fail) => Object.assign(settles, { keep, fail }));
+    const settles: Pick<Run, "keep" | "fail">[] = [];
+    const copy = new Promise<string>((keep, fail) => settles.push({ keep, fail }));
     // The browser's write says how it ended. Nothing else waits for the copy.
     copy.catch(() => {});
     const run: Run = {
       id: this.asks.make("clipboard_pull", { session }),
-      state: "fetching",
       parts: [],
+      arrived: false,
       timer: setTimeout(() => this.asks.says(FETCHING), SOON),
-      ...settles,
+      ...settles[0],
     };
     this.run = run;
     write(copy).then(
@@ -128,9 +131,7 @@ export class Copies {
     if (run?.id !== id) {
       return;
     }
-    if (run.state === "fetching") {
-      run.parts.push(text);
-    }
+    run.parts?.push(text);
     if (!last) {
       this.asks.send(JSON.stringify({ type: "part_ack", id, number }));
     }
@@ -143,12 +144,13 @@ export class Copies {
       return;
     }
     this.run = undefined;
-    if (error || run.state !== "fetching") {
-      this.fails(run, error?.text ?? ENDINGS.get(String(error?.code)) ?? NOT_ARRIVED);
+    if (error || !run.parts) {
+      this.fails(run, reason(error));
       return;
     }
     const whole = run.parts.join("");
-    turns(run, "arrived");
+    drops(run);
+    run.arrived = true;
     run.keep(whole);
   }
 
@@ -168,8 +170,8 @@ export class Copies {
 
   /** `run` has no copy to write. The user is told `why`, unless they were told that the browser refused. */
   private fails(run: Run, why: string | undefined): void {
-    const fetching = run.state === "fetching";
-    turns(run, "over");
+    const fetching = run.parts !== undefined;
+    drops(run);
     run.fail(new Error("no copy"));
     if (fetching && why !== undefined) {
       this.asks.says(why);
@@ -178,17 +180,15 @@ export class Copies {
 
   /** The browser's write of `run` ended well: the clipboard has the copy if the browser was given it. */
   private wrote(run: Run): void {
-    if (run.state === "arrived") {
-      turns(run, "over");
+    if (run.arrived) {
       this.asks.says(WRITTEN);
     }
   }
 
   /** The browser refused the write of `run`. What there is of its copy is dropped, and so is what still comes. */
   private refused(run: Run): void {
-    const next = { fetching: "dropped", arrived: "over" } as const;
-    if (run.state === "fetching" || run.state === "arrived") {
-      turns(run, next[run.state]);
+    if (run.parts || run.arrived) {
+      drops(run);
       this.asks.says(REFUSED);
     }
   }
