@@ -996,6 +996,11 @@ impl climon2_monitor::Clock for Manual {
             kept.push((what, at));
         }
     }
+
+    /// Only the test moves it, so a wait reads it again soon.
+    fn look(&self, left: Duration) -> Duration {
+        left.min(Duration::from_millis(10))
+    }
 }
 
 /// Steps `monitor` until its link to `relay` is `state`.

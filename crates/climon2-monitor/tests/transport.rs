@@ -10,6 +10,8 @@
 //! (`src/remote/hold/pass.rs`), whatever its candidates come from.
 
 mod common;
+#[path = "transport/owner.rs"]
+mod owner;
 #[path = "transport/plugins.rs"]
 mod plugins;
 
@@ -45,7 +47,8 @@ fn through(relay: &TestRelay, name: &str, address: &str, transport: &str) -> (Re
 
 /// A hub monitor whose plugins are `plugins`, on a clock the test moves.
 struct Hub {
-    _directory: climon2_test_home::TempHome,
+    /// Its home's folder, unless it shares another monitor's.
+    _directory: Option<climon2_test_home::TempHome>,
     root: PathBuf,
     monitor: Monitor,
     clock: Manual,
@@ -68,6 +71,16 @@ impl Hub {
         }
         prepare(&root);
         remember(&root, relays);
+        let hub = Self::in_home(root, plugins);
+        Self {
+            _directory: Some(directory),
+            ..hub
+        }
+    }
+
+    /// A monitor of the home at `root` as it is now, its plugins being
+    /// `plugins`, on a clock of its own.
+    fn in_home(root: PathBuf, plugins: Plugins) -> Self {
         let clock = Manual::new();
         let system = || -> SharedClock { Arc::new(Clock) };
         let clocks = Clocks {
@@ -79,7 +92,7 @@ impl Hub {
         let transports = plugins.transports(&root);
         let monitor = started_reaching(&root, STEADY, clocks, "debug", transports);
         Self {
-            _directory: directory,
+            _directory: None,
             root,
             monitor,
             clock,
@@ -599,7 +612,7 @@ fn a_wait_for_a_plugin_is_abandoned_and_holds_up_no_other_relay() {
         asked[0]["relay"], asked[1]["relay"],
         "a new path, a new handle"
     );
-    assert_eq!(hub.plugins.starts("foo"), 1);
+    assert_eq!(hub.plugins.starts("foo"), 2, "stopped while unused");
     served.drop_link_if_up();
     hub.leave();
 }
@@ -634,15 +647,19 @@ fn a_released_path_leaves_another_relays_question_open() {
 /// started in its place, which is asked only when the next pass begins.
 #[test]
 fn a_question_a_crashed_plugin_missed_is_not_put_to_its_next_process() {
-    let relay = TestRelay::new();
+    let (relay, other) = (TestRelay::new(), TestRelay::new());
     let stored_at = relay.address.to_string();
     let (stored, own) = through(&relay, "buildbox", &stored_at, "foo");
+    let disconnected = Relay {
+        disconnected: true,
+        ..stored
+    };
+    let (keeps, others) = through(&other, "desk", TRANSPORT_ADDRESS, "foo");
     let plugins = Plugins::default();
-    plugins.script("foo", &[Says::Silent]);
-    let mut hub = Hub::prepared(&[stored], &["foo"], plugins, |_| {});
-    hub.sent("foo", "resolve", 1);
-    hub.act(&relay, Change::Disconnect);
-    hub.until(&relay, LinkState::Over("disconnected"));
+    plugins.script("foo", &[Says::dial(&[other.address])]);
+    let mut hub = Hub::prepared(&[disconnected, keeps], &["foo"], plugins, |_| {});
+    let kept = other.serve(others);
+    hub.until(&other, LinkState::Linked);
     hub.plugins.crash("foo");
     hub.crashed(1);
 
@@ -660,6 +677,7 @@ fn a_question_a_crashed_plugin_missed_is_not_put_to_its_next_process() {
     }
     assert_eq!(hub.plugins.sent("foo", "resolve").len(), 1);
     served.drop_link_if_up();
+    kept.drop_link_if_up();
     hub.leave();
 }
 

@@ -22,6 +22,11 @@ pub const LONGEST_DELAY: Duration = Duration::from_secs(60);
 /// begin again at [`FIRST_DELAY`].
 pub const STEADY_AFTER: Duration = Duration::from_secs(60);
 
+/// How often a plugin with a process takes its turn. Nothing wakes its
+/// host when the process writes or exits, so its host looks, and notices
+/// each of its deadlines within this.
+pub const TURN_EVERY: Duration = Duration::from_millis(10);
+
 /// Starts a plugin's process. The host's plugin code starts none itself,
 /// so a test hands it pipes in memory.
 pub trait Launch {
@@ -269,6 +274,20 @@ impl<L: Launch> Plugin<L> {
     pub fn finished(&self) -> bool {
         let over = matches!(self.course, Course::NotLoaded(_) | Course::Stopped);
         over && self.host.as_ref().is_none_or(Host::finished)
+    }
+
+    /// When the plugin next needs a turn, on the clock `now` was read
+    /// from: [`TURN_EVERY`] from now while it has a process, stopping ones
+    /// included, the moment of its restart while one waits, and never once
+    /// it is [`Plugin::finished`]. An owner's loop waits until the soonest
+    /// of its plugins' and may turn sooner; a time already past is due now.
+    /// What the owner itself does to the plugin meanwhile can change it.
+    pub fn next_turn(&self, now: Duration) -> Option<Duration> {
+        match self.course {
+            Course::Waiting(until) => Some(until),
+            _ if self.finished() => None,
+            _ => Some(now + TURN_EVERY),
+        }
     }
 
     /// Makes the check before a start and starts the plugin's process.

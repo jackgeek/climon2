@@ -241,6 +241,12 @@ struct Thread {
 /// Close goes out before the monitor's process ends.
 const CLOSING: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long it waits for its transport plugins to have ended (#2401): the
+/// time the contract gives a plugin to stop, after which their thread
+/// kills it, and as long again as a link has for that thread to see it.
+const PLUGINS_ENDING: std::time::Duration =
+    climon2_plugin_host::STOP_WITHIN.saturating_add(CLOSING);
+
 impl Remote {
     /// Starts the watcher of `home`'s store, its looks on the second of
     /// `clocks`, and holds the link of each relay its first look finds,
@@ -429,25 +435,27 @@ impl Remote {
 impl Drop for Remote {
     /// Every link closes as "hub monitor stopped": each thread is given
     /// [`CLOSING`] on the links' clock to send its Close, and one still
-    /// dialling is left. The transport plugins have as long to stop; one
-    /// that has not is left to end as its host's exit ends it.
+    /// dialling is left. Every transport plugin ends, which one that does
+    /// not stop when told to is killed for: their thread has
+    /// [`PLUGINS_ENDING`], so no plugin outlives its monitor.
     fn drop(&mut self) {
         self.stop();
-        let deadline = self.clock.now() + CLOSING;
-        let left = || deadline.saturating_duration_since(self.clock.now());
-        let watching = || {
-            self.watcher
-                .as_ref()
-                .is_some_and(|watcher| !watcher.is_finished())
-        };
+        let now = self.clock.now();
         let held = self.threads.values().map(|thread| &thread.handle);
-        let held = held.chain(&self.closing).chain([&self.plugins]);
-        let mut links: Vec<_> = held.collect();
-        let mut linking = || {
+        let mut links: Vec<_> = held.chain(&self.closing).chain(&self.watcher).collect();
+        self.wait(now + CLOSING, || {
             links.retain(|link| !link.is_finished());
-            !links.is_empty()
-        };
-        while !left().is_zero() && (watching() || linking()) {
+            links.is_empty()
+        });
+        self.wait(now + PLUGINS_ENDING, || self.plugins.is_finished());
+    }
+}
+
+impl Remote {
+    /// Waits until `ended`, but no longer than until `deadline` on the
+    /// links' clock.
+    fn wait(&self, deadline: Instant, mut ended: impl FnMut() -> bool) {
+        while self.clock.now() < deadline && !ended() {
             crate::System.pause(std::time::Duration::from_millis(10));
         }
     }
