@@ -2205,8 +2205,9 @@ whose screen has a side shorter than 600 pixels, whatever the setting is.
 
 | Part | What it shows and does |
 |---|---|
-| Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard, and by the left and right arrow keys while the edge itself has it. It is at least 160 pixels wide and leaves the session 320. |
+| Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard, and by the left and right arrow keys while the edge itself has it. It is at least 160 pixels wide and leaves the session 320, with its frame. |
 | Sidebar, collapsed | A circle for each session, in the session's colour, with the letter of its status. A click switches to it. Its hover title and accessible name are the session's label and status in full. |
+| Frame | Round the session on all four sides, 8 pixels wide, in the session's colour ([#2511](https://github.com/jackgeek/climon2/issues/2511)). |
 | [Annotations drawer](#the-annotations-drawer) | Under the session, while it is open: the session's name and note, to be edited. |
 | Header | The selected session's label, status and control state, the key mode, what is wrong, [the links slot](#remote-sessions-and-links), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
 | Large sessions list | A [panel](#panels) at the left edge, 900 pixels wide or 85% of a narrower page, with a [search](#session-rows-and-their-search), each session's name, title, machine and status, and the annotations of the highlighted row. |
@@ -2241,6 +2242,13 @@ What it promises:
   gives the session one new size, when it has settled.
 - **No resize for the large list.** It lies over the session, which keeps its
   size underneath.
+- **The frame takes nothing from the session and never changes its size.** The
+  columns and rows that the page reports are those that fit inside it. For a
+  session without a colour, and with no session, the frame has its room and is
+  not seen. What stands in the session's place or is said over it lies inside
+  the frame. While the connection is lost the frame is grey, and the session
+  keeps its colours. The phone layout has none: the band under its strip has
+  the colour.
 - **A way back.** A sidebar that is closed leaves a button in the header,
   which expands it. Hidden
   drawers leave a strip 24 pixels wide at the left edge, which covers no
@@ -3505,8 +3513,8 @@ What it promises:
 What it does not promise:
 
 - The two edges that a mouse drags, of the sidebar and of the annotations, are
-  8 pixels wide, and 24 on a touch device. A wider one would lie over cells of
-  the session and over a scroll bar. The arrow keys move them too.
+  8 pixels wide, and 24 on a touch device. They lie over the frame round the
+  session, and a wider one would lie over its cells and over a scroll bar. The arrow keys move them too.
 - Without Minimum contrast a session's colours are its program's. Lines and
   blocks that a program draws with characters keep their colours with it.
 - A user's own style sheet and a forced-colours mode are not tried.
@@ -4112,7 +4120,7 @@ What it promises:
 - **Choosing the toast's session clears it** in every web view, wherever it was
   chosen.
 - **It covers no control.** On a phone it is at the top of the page, and in
-  the wide layout at the top right of the session. Where that would cover a
+  the wide layout at the top right of the session, inside its frame. Where that would cover a
   button, a field, a confirmation, the lost-connection bar or what a pointer
   is pressed on, it goes to the nearest clear place, and with none it waits.
 - **It takes no drag** that began beside it, such as a selection in the
@@ -5546,6 +5554,12 @@ The licences of the packages, the font and the icons are in
   For WUI-03 the window goes from 1200 to 860 pixels and back, a pixel at a
   time: the header folds at one width, the same in both directions. The test
   slot holds one relay.
+- `crates/climon2-e2e/browser/tests/frame.spec.ts` holds the frame round the
+  session, a part of WUI-02, in Chromium, Firefox and WebKit: its width and its
+  colour for each of the sixteen and for none, that no change of colour changes
+  a size, that a real session's columns and rows fit inside it, and that it is
+  grey while the connection is lost and not there on a phone. What lies over the
+  session is compared with the room inside the frame.
 - `crates/climon2-e2e/browser/tests/phone.spec.ts` holds the Page layer of
   WUI-01 and WUI-04, in Chromium, and what needs no finger in Firefox and
   WebKit too. The window crosses the threshold a pixel at a time with a search
