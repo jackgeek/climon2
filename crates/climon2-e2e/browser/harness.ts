@@ -6,6 +6,7 @@ import { type Page, test as base, expect } from "@playwright/test";
 import { Requests, Used, found } from "./blanket";
 import { Crashes } from "./crashes";
 import { keep } from "./kept";
+import { listens } from "./toast";
 import { WebMonitor } from "./web-monitor";
 
 export { expect } from "@playwright/test";
@@ -28,6 +29,7 @@ export class Clocks {
     private readonly web: WebMonitor,
   ) {
     this.pages = [page];
+    listens(page);
   }
 
   /**
@@ -37,6 +39,7 @@ export class Clocks {
   async joins(page: Page): Promise<void> {
     await page.clock.pauseAt(START + this.passed);
     this.pages.push(page);
+    listens(page);
   }
 
   /**

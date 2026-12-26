@@ -14,9 +14,7 @@ import { seen } from "../attempts";
 import { expect, test } from "../harness";
 import { cards, facts, settings } from "../paired";
 import { ASK_EVERY, SUGGESTED, another, approve, checkNumber, enterCode, pair, shownCode, signedIn } from "../pairing";
-
-/** How long a toast shows, in ms. */
-const SHOWN = 3000;
+import { SHOWN, toastGoes, toastHeard } from "../toast";
 
 /** A name that a browser's user chose, which holds what markup would. */
 const NAME = "<i>Laptop</i>";
@@ -32,6 +30,8 @@ async function announces(view: Page, text: string): Promise<void> {
   // It interrupts a screen reader with the same words.
   await expect(view.locator("#toast-alert")).toHaveText(text);
   await expect(box(view).locator("i")).toHaveCount(0);
+  // Its three seconds have begun.
+  await toastHeard(view);
 }
 
 /** `view` is hidden, as a tab is that its user left for another. */
@@ -94,8 +94,7 @@ test("WSIGN-09: a pairing is announced in every web view by name, browser ID, ad
   await expect(laptop.locator("#browser-id")).toHaveText(id);
   // It goes when its three seconds are over, counted from when it was shown.
   await announces(other, text);
-  await clocks.advance(SHOWN - ASK_EVERY);
-  await expect(box(other)).toBeHidden();
+  await toastGoes(clocks, [other], SHOWN - ASK_EVERY);
   await laptop.context().close();
 });
 
@@ -135,7 +134,6 @@ test("WTOAST-03: a revocation in a web view is announced in the web views that s
   await expect(box(other)).toBeHidden();
   await expect(other.locator("body")).not.toContainText(mine);
   // It goes when its three seconds are over.
-  await clocks.advance(SHOWN);
-  await expect(box(page)).toBeHidden();
+  await toastGoes(clocks, [page]);
   await other.context().close();
 });
