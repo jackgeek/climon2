@@ -666,21 +666,28 @@ for every plugin it shows. It remembers nothing between runs and never
 repairs what it finds.
 
 - `Check::real()` is this platform's check of the real files, and
-  `run(executable, metadata)` gives `Ok` or a `Refusal`.
+  `run(executable, metadata)` gives a `Refusal`, or `Checked`: the two paths
+  the check resolved the files to and examined. A host reads and starts
+  those, not the names it asked about.
 - On Linux and macOS each file is first resolved through any symbolic link,
   and what it resolves to is checked. It must be a regular file, and the
-  executable must have an execute bit (`NotRegular`). It must be owned by the
-  user or by root, and neither its group nor others may write it
-  (`Replaceable`, with which of the two). The folder the file's name is in
-  and the folder its target is in must be owned and kept the same way. A
+  executable must be one the user may run (`NotRegular`): by the owner's
+  execute bit when the file is the user's own, by the group's or the others'
+  bit when it is root's, and by any of them when the user is root. It must be
+  owned by the user or by root, and neither its group nor others may write it
+  (`Replaceable`, with which of the two). The folder the file's name is in,
+  the folder of every link on the way, up to 40 links, and the folder its
+  target is in must be owned and kept the same way. A
   refusal names the part at fault: the executable, the metadata file or a
   folder. A file that is not there is `Missing`, and whatever cannot be
   examined is `Unchecked`, never passed.
 - The check does not cover the folders above those, or a change made after
-  it by the user or by root.
+  it by the user or by root. It comes before the use and cannot bind what
+  happens to a file afterwards: the program is started by the path that was
+  checked, not from a file held open.
 - `Check::unix(source)` runs the same rules over file facts a `Source`
-  supplies: the user's ID, where a path resolves to, and a path's kind,
-  owner and permission bits. Tests use it, on every platform, for cases
+  supplies: the user's ID, where a path resolves to, where a link at a path
+  leads, and a path's kind, owner and permission bits. Tests use it, on every platform, for cases
   real files cannot make without a second account.
 - Windows has no form yet (#2440). There a plugin whose executable exists is
   refused as `Unchecked`, so none is started without a check.
@@ -688,8 +695,10 @@ repairs what it finds.
 `tests/seam_plugin_file.rs` is the contract suite, over supplied facts:
 acceptance scenario PLG-03's cases for each file and the folder (missing, a
 directory, not executable, owned by another user, group-writable and
-world-writable), a link's target and its folder, the order faults are named
-in, and that every run reads the facts afresh. `tests/plugin_file_unix.rs`
+world-writable), which execute bit counts for which user, a link's target
+and its folder, the folder of every link in a chain and a chain that does
+not end, the paths a passing check gives, the order faults are named in, and
+that every run reads the facts afresh. `tests/plugin_file_unix.rs`
 makes the mode, directory and symbolic-link cases on real files on Linux and
 macOS. `tests/plugin_file_windows.rs` holds the Windows refusal.
 

@@ -3,7 +3,7 @@
 //! promises everywhere. `plugin_file_unix.rs` and `plugin_file_windows.rs`
 //! hold what real files are to each platform.
 use climon2_platform::plugin_file::{
-    Check, Facts, File, How, Kind, Part, Refusal, Source, Unchecked,
+    Check, Checked, Facts, File, How, Kind, Part, Refusal, Source, Unchecked,
 };
 use std::{
     collections::HashMap,
@@ -50,9 +50,22 @@ impl Supplied {
     }
 
     fn check(&self) -> Result<(), Refusal> {
+        self.checked().map(|_| ())
+    }
+
+    /// The check's whole answer: the paths it resolved the two files to.
+    fn checked(&self) -> Result<Checked, Refusal> {
         Check::unix(self.clone()).run(Path::new(EXECUTABLE), Path::new(METADATA))
     }
+
+    fn linked(&self, path: &Path) -> Option<Result<PathBuf, io::ErrorKind>> {
+        self.links.lock().unwrap().get(path).cloned()
+    }
 }
+
+/// How many links the stand-in file system itself follows: more than the
+/// check does.
+const FOLLOWED: usize = 64;
 
 impl Source for Supplied {
     fn user(&self) -> u32 {
@@ -60,11 +73,22 @@ impl Source for Supplied {
     }
 
     fn resolved(&self, path: &Path) -> io::Result<PathBuf> {
-        match self.links.lock().unwrap().get(path) {
-            Some(target) => target.clone().map_err(io::Error::from),
-            None if self.facts.lock().unwrap().contains_key(path) => Ok(path.to_owned()),
-            None => Err(io::ErrorKind::NotFound.into()),
+        let mut end = path.to_owned();
+        for _ in 0..FOLLOWED {
+            match self.linked(&end) {
+                Some(target) => end = target?,
+                None => break,
+            }
         }
+        if end != path || self.facts.lock().unwrap().contains_key(path) {
+            Ok(end)
+        } else {
+            Err(io::ErrorKind::NotFound.into())
+        }
+    }
+
+    fn link(&self, path: &Path) -> io::Result<Option<PathBuf>> {
+        Ok(self.linked(path).transpose()?)
     }
 
     fn facts(&self, path: &Path) -> io::Result<Facts> {
@@ -96,12 +120,42 @@ fn plg_03_files_only_the_user_and_root_can_change_pass() {
     for (path, kind, _) in PARTS {
         for owner in [USER, ROOT] {
             for mode in [0o755, 0o700, 0o100, 0o4755, 0o1755] {
+                // Root's own program must be one its user may run.
+                let mode = if path == EXECUTABLE && owner == ROOT {
+                    mode | 0o001
+                } else {
+                    mode
+                };
                 let supplied = Supplied::good();
                 supplied.set(path, kind, owner, mode);
                 assert_eq!(supplied.check(), Ok(()), "{path} {owner} {mode:o}");
             }
         }
     }
+}
+
+/// The check that passes gives the two paths it examined: each name as
+/// it is, or what a link at that name resolves to.
+#[test]
+fn a_check_gives_the_paths_it_resolved() {
+    let supplied = Supplied::good();
+    let named = Checked {
+        executable: EXECUTABLE.into(),
+        metadata: METADATA.into(),
+    };
+    assert_eq!(supplied.checked(), Ok(named));
+
+    supplied.set("/opt", Kind::Folder, ROOT, 0o755);
+    supplied.set("/opt/real", Kind::File, USER, 0o755);
+    supplied.set("/opt/real.toml", Kind::File, USER, 0o644);
+    supplied.link(EXECUTABLE, Ok("/opt/middle"));
+    supplied.link("/opt/middle", Ok("/opt/real"));
+    supplied.link(METADATA, Ok("/opt/real.toml"));
+    let resolved = Checked {
+        executable: "/opt/real".into(),
+        metadata: "/opt/real.toml".into(),
+    };
+    assert_eq!(supplied.checked(), Ok(resolved));
 }
 
 /// PLG-03: a file that is not there is missing, the executable first.
@@ -139,10 +193,66 @@ fn plg_03_what_is_no_regular_executable_file_is_refused() {
         supplied.set(METADATA, Kind::File, USER, mode);
         assert_eq!(supplied.check(), Ok(()), "{mode:o}");
     }
-    for mode in [0o700, 0o070, 0o001] {
+}
+
+/// A source that says the host runs as root.
+#[derive(Debug)]
+struct AsRoot(Supplied);
+
+impl Source for AsRoot {
+    fn user(&self) -> u32 {
+        ROOT
+    }
+
+    fn resolved(&self, path: &Path) -> io::Result<PathBuf> {
+        self.0.resolved(path)
+    }
+
+    fn link(&self, path: &Path) -> io::Result<Option<PathBuf>> {
+        Source::link(&self.0, path)
+    }
+
+    fn facts(&self, path: &Path) -> io::Result<Facts> {
+        self.0.facts(path)
+    }
+}
+
+/// The execute permission that counts is the one of the user who will
+/// run the program: the owner's bit on the user's own file, the group's
+/// or the others' on a file of root's, and any of the three for root.
+#[test]
+fn plg_03_the_executable_is_one_its_user_may_run() {
+    let refused = Err(Refusal::NotRegular(File::Executable));
+    for (owner, mode, runs) in [
+        (USER, 0o100, true),
+        (USER, 0o700, true),
+        (USER, 0o611, false),
+        (USER, 0o655, false),
+        (ROOT, 0o700, false),
+        (ROOT, 0o744, false),
+        (ROOT, 0o710, true),
+        (ROOT, 0o701, true),
+        (ROOT, 0o755, true),
+    ] {
         let supplied = Supplied::good();
-        supplied.set(EXECUTABLE, Kind::File, ROOT, mode & !0o022);
-        assert_eq!(supplied.check(), Ok(()), "{mode:o}");
+        supplied.set(EXECUTABLE, Kind::File, owner, mode);
+        let expected = if runs { Ok(()) } else { refused };
+        assert_eq!(supplied.check(), expected, "{owner} {mode:o}");
+    }
+    for (owner, mode, runs) in [
+        (ROOT, 0o100, true),
+        (ROOT, 0o010, true),
+        (ROOT, 0o001, true),
+        (ROOT, 0o644, false),
+    ] {
+        let supplied = Supplied::good();
+        supplied.set(EXECUTABLE, Kind::File, owner, mode);
+        supplied.set("/plugins", Kind::Folder, ROOT, 0o755);
+        supplied.set(METADATA, Kind::File, ROOT, 0o644);
+        let check = Check::unix(AsRoot(supplied));
+        let checked = check.run(Path::new(EXECUTABLE), Path::new(METADATA));
+        let expected = if runs { Ok(()) } else { refused };
+        assert_eq!(checked.map(|_| ()), expected, "root: {owner} {mode:o}");
     }
 }
 
@@ -251,6 +361,95 @@ fn plg_03_a_links_target_is_what_is_checked() {
     }
 }
 
+/// PLG-03: a link may lead to another link. The folder of every link on
+/// the way must be owned and kept as the plugin's own folder is, and the
+/// first that is not is the one named.
+#[test]
+fn plg_03_the_folder_of_every_link_on_the_way_is_checked() {
+    for (path, _) in FILES {
+        let chained = || {
+            let supplied = Supplied::good();
+            supplied.link(path, Ok("/first/link"));
+            supplied.link("/first/link", Ok("/second/link"));
+            supplied.link("/second/link", Ok("/opt/real"));
+            for folder in ["/first", "/second", "/opt"] {
+                supplied.set(folder, Kind::Folder, ROOT, 0o755);
+            }
+            supplied.set("/opt/real", Kind::File, USER, 0o755);
+            supplied
+        };
+        assert_eq!(chained().check(), Ok(()), "{path}");
+        for folder in ["/first", "/second", "/opt"] {
+            let supplied = chained();
+            supplied.set(folder, Kind::Folder, ROOT, 0o757);
+            let refused = Err(Refusal::Replaceable(Part::Folder, How::Writable));
+            assert_eq!(supplied.check(), refused, "{path} {folder}");
+
+            let supplied = chained();
+            supplied.set(folder, Kind::Folder, STRANGER, 0o755);
+            let refused = Err(Refusal::Replaceable(Part::Folder, How::OwnedByAnother));
+            assert_eq!(supplied.check(), refused, "{path} {folder}");
+
+            let supplied = chained();
+            supplied.unreadable(folder);
+            assert_eq!(supplied.check(), Err(UNREADABLE), "{path} {folder}");
+        }
+        // The first folder at fault on the way is the one named.
+        let supplied = chained();
+        supplied.set("/first", Kind::Folder, STRANGER, 0o755);
+        supplied.set("/second", Kind::Folder, ROOT, 0o777);
+        let refused = Err(Refusal::Replaceable(Part::Folder, How::OwnedByAnother));
+        assert_eq!(supplied.check(), refused, "{path}");
+    }
+}
+
+/// A chain of 40 links is followed to its end, and a longer one is
+/// refused: links that do not end are never passed.
+#[test]
+fn links_that_do_not_end_are_refused() {
+    let chain = |links: usize| {
+        let supplied = Supplied::good();
+        supplied.set("/chain", Kind::Folder, USER, 0o755);
+        supplied.link(EXECUTABLE, Ok("/chain/1"));
+        for link in 1..links {
+            let next = format!("/chain/{}", link + 1);
+            supplied.link(&format!("/chain/{link}"), Ok(&next));
+        }
+        supplied.set(&format!("/chain/{links}"), Kind::File, USER, 0o755);
+        supplied
+    };
+    for links in [1, 2, 39, 40] {
+        let end = PathBuf::from(format!("/chain/{links}"));
+        let checked = chain(links).checked().map(|checked| checked.executable);
+        assert_eq!(checked, Ok(end), "{links}");
+    }
+    for links in [41, 42, 63] {
+        assert_eq!(chain(links).check(), Err(UNREADABLE), "{links}");
+    }
+    let supplied = Supplied::good();
+    supplied.link(EXECUTABLE, Ok("/plugins/other"));
+    supplied.link("/plugins/other", Ok(EXECUTABLE));
+    assert_eq!(supplied.check(), Err(UNREADABLE));
+}
+
+/// A link that cannot be read on the way is refused, and one whose
+/// target is not there is missing.
+#[test]
+fn a_link_on_the_way_that_cannot_be_followed_is_refused() {
+    for (path, file) in FILES {
+        let supplied = Supplied::good();
+        supplied.set("/opt", Kind::Folder, ROOT, 0o755);
+        supplied.set("/opt/real", Kind::File, USER, 0o755);
+        supplied.link(path, Ok("/opt/middle"));
+        supplied.link("/opt/middle", Err(io::ErrorKind::PermissionDenied));
+        assert_eq!(supplied.check(), Err(UNREADABLE), "{path}");
+        supplied.link("/opt/middle", Err(io::ErrorKind::NotFound));
+        assert_eq!(supplied.check(), Err(Refusal::Missing(file)), "{path}");
+        supplied.link("/opt/middle", Ok("/opt/real"));
+        assert_eq!(supplied.check(), Ok(()), "{path}");
+    }
+}
+
 /// What cannot be examined is refused, never passed: a path that does not
 /// resolve for any reason but being absent, and a file or a folder whose
 /// facts cannot be read.
@@ -278,7 +477,10 @@ fn what_cannot_be_examined_is_refused() {
 fn plg_03_every_check_reads_the_facts_afresh() {
     let supplied = Supplied::good();
     let check = Check::unix(supplied.clone());
-    let run = || check.run(Path::new(EXECUTABLE), Path::new(METADATA));
+    let run = || {
+        let checked = check.run(Path::new(EXECUTABLE), Path::new(METADATA));
+        checked.map(|_| ())
+    };
     assert_eq!(run(), Ok(()));
     supplied.set(EXECUTABLE, Kind::File, USER, 0o777);
     assert_eq!(

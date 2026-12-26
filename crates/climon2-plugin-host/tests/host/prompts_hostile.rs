@@ -58,6 +58,11 @@ fn a_prompts_text_is_made_plain() {
         ("exe\u{202e}txt\u{202a}.\u{2066}a\u{2069}", "exetxt.a"),
         ("a\u{ad}b\u{61c}c\u{180b}d\u{180f}e", "abcde"),
         ("a\u{200b}b\u{200e}c\u{200f}d", "abcd"),
+        ("a\u{200c}b\u{200d}c\u{34f}d", "abcd"),
+        ("a\u{115f}b\u{1160}c\u{3164}d\u{ffa0}e", "abcde"),
+        ("a\u{fe00}b\u{fe0f}c\u{e0100}d\u{e01ef}e", "abcde"),
+        ("a\u{17b4}b\u{17b5}c\u{1bca0}d\u{1bca3}e", "abcde"),
+        ("a\u{1d173}b\u{1d17a}c", "abc"),
         ("a\u{2060}b\u{206f}c\u{feff}d\u{fff9}e\u{fffb}f", "abcdef"),
         ("a\u{e0000}b\u{e007f}c\u{e0041}d", "abcd"),
         ("caf\u{e9} \"quoted\" λ 終", "caf\u{e9} \"quoted\" λ 終"),
@@ -66,16 +71,25 @@ fn a_prompts_text_is_made_plain() {
     }
 }
 
-/// The characters beside each range the host removes are kept: letters
-/// that join, and the marks next to the removed ones.
+/// The characters beside each range the host removes are kept. The
+/// joiners U+200C and U+200D are not among them: they draw nothing, and
+/// no unseen character of a plugin's is kept.
 #[test]
 fn a_prompts_text_keeps_what_draws() {
     for drawn in [
         "\u{ac}\u{ae}",
         "\u{61b}\u{61d}",
         "\u{180a}\u{1810}",
-        "\u{200c}\u{200d}",
-        "\u{2010}\u{2030}",
+        "\u{34e}\u{350}",
+        "\u{115e}\u{1161}",
+        "\u{17b3}\u{17b6}",
+        "\u{2010}\u{2027}\u{2030}",
+        "\u{3163}\u{3165}",
+        "\u{fdff}\u{fe10}",
+        "\u{ff9f}\u{ffa1}",
+        "\u{1bc9f}\u{1bca4}",
+        "\u{1d172}\u{1d17b}",
+        "\u{e00ff}\u{e01f0}",
         "\u{2070}",
         "\u{fefe}\u{ff00}",
         "\u{fff8}\u{fffc}",

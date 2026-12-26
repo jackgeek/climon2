@@ -2,7 +2,7 @@
 //! accepts, and that it never writes a carriage return itself.
 use crate::support::{
     harness::{EVERYTHING, Harness, LOADED},
-    stand_in::{Hello, StandIn},
+    stand_in::{Hello, Resolve, StandIn},
 };
 use climon2_plugin_host::{LONGEST_LINE, Role, State, Violation};
 use serde_json::json;
@@ -173,9 +173,10 @@ fn wire_02_each_bad_line_breaks_the_contract_after_hello() {
 /// text its messages carry.
 #[test]
 fn wire_02_the_host_never_writes_a_carriage_return() {
-    let mut harness = Harness::loaded(StandIn::exact().holding());
-    let text = json!({"text": "one\r\ntwo\ttab\u{0}nul\u{1b}[31m", "é": "\u{85}\u{2028}"});
-    assert_eq!(harness.host.request("later", &text), Some(3));
+    let mut harness = Harness::loaded_for(StandIn::exact().resolving(Resolve::Silent), Role::Hub);
+    let (address, label) = ("one\r\ntwo\ttab\u{0}nul\u{1b}[31m", "é\u{85}\u{2028}");
+    assert!(harness.host.resolve(harness.now, 7, address, label));
+    assert_eq!(harness.last_heard()["params"]["address"], json!(address));
     harness.says(b"{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"la\\r\\nter\"}\n");
     let heard = harness.heard();
     assert_eq!(heard.len(), 4);

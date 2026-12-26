@@ -29,7 +29,10 @@ pub enum Origin {
     Plugins,
 }
 
-/// The two files of one plugin, side by side.
+/// The two files of one plugin. From [`Places::files`] they are the names
+/// a plugin's files have, side by side. From [`Places::load`] and
+/// [`Places::checked`] they are the paths the check before a start
+/// resolved those names to and examined: the ones to read and to start.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Files {
     pub executable: PathBuf,
@@ -105,8 +108,9 @@ impl Places {
         }
     }
 
-    /// The files of the plugin `name`, checked for a start in `role`. Every
-    /// start calls it afresh: nothing is remembered between calls.
+    /// The files of the plugin `name`, checked for a start in `role`, as
+    /// the paths that were checked. Every start calls it afresh: nothing
+    /// is remembered between calls.
     pub fn load(&self, name: &PluginName, role: Role) -> Result<Files, NotLoaded> {
         self.checked(name, role).map(|(files, _)| files)
     }
@@ -115,8 +119,7 @@ impl Places {
     /// that same check: the two a start hands on, read once, so the plugin
     /// is held to the file that was checked.
     pub fn checked(&self, name: &PluginName, role: Role) -> Result<(Files, Metadata), NotLoaded> {
-        let files = self.files(name);
-        let metadata = self.check(&files)?;
+        let (files, metadata) = self.check(&self.files(name))?;
         metadata.serves(role)?;
         Ok((files, metadata))
     }
@@ -152,7 +155,7 @@ impl Places {
         Listed {
             from: origin(&name),
             found: Found::Plugin {
-                loaded: self.check(&files),
+                loaded: self.check(&files).map(|(_, metadata)| metadata),
                 options_file: self.options_file(&name).exists(),
                 name,
             },
@@ -166,13 +169,19 @@ impl Places {
         self.home.root().join(options::file_name(name))
     }
 
-    /// The checks before a plugin's start that need no role, in order,
-    /// giving what its metadata file says: the file check (#2389), which
-    /// finds a plugin that is not installed, then the metadata file's own.
+    /// The checks before a plugin's start that need no role, in order:
+    /// the file check (#2389), which finds a plugin that is not installed,
+    /// then the metadata file's own. They give the files as the check
+    /// resolved them, and what the metadata file read at that path says.
     /// Listing makes them too, so a list shows what a start would meet.
-    fn check(&self, files: &Files) -> Result<Metadata, NotLoaded> {
-        self.check.run(&files.executable, &files.metadata)?;
-        Metadata::read(&files.metadata)
+    fn check(&self, files: &Files) -> Result<(Files, Metadata), NotLoaded> {
+        let checked = self.check.run(&files.executable, &files.metadata)?;
+        let files = Files {
+            executable: checked.executable,
+            metadata: checked.metadata,
+        };
+        let metadata = Metadata::read(&files.metadata)?;
+        Ok((files, metadata))
     }
 }
 

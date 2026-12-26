@@ -49,7 +49,13 @@ impl Plugin {
             Found::Plugin { name, loaded, .. } if name.as_str() == "x" => Some(loaded),
             _ => None,
         });
-        let loaded = loaded.map(|files| assert_eq!(files, self.files));
+        // A start is handed the paths the check examined.
+        let facts = &self.installed.facts;
+        let examined = Files {
+            executable: facts.end(&self.files.executable),
+            metadata: facts.end(&self.files.metadata),
+        };
+        let loaded = loaded.map(|files| assert_eq!(files, examined));
         assert_eq!(listed.unwrap().map(|_| ()), loaded);
         loaded
     }
@@ -178,6 +184,62 @@ fn plg_03_a_symlinks_target_is_what_is_checked() {
 
     fs::remove_file(&target).unwrap();
     assert_eq!(plugin.sentence(), "its files cannot be checked");
+}
+
+/// PLG-03: a link may lead to another link, and the folder of each link
+/// on the way counts as the plugin's own folder does.
+#[test]
+fn plg_03_the_folder_of_every_link_on_the_way_is_checked() {
+    let plugin = Plugin::new();
+    let facts = &plugin.installed.facts;
+    let between = plugin.installed.home().join("between");
+    let target = plugin.installed.version().join("target");
+    fs::create_dir(&between).unwrap();
+    fs::write(&target, "never run").unwrap();
+    facts.link(&plugin.files.executable, &between.join("middle"));
+    facts.link(&between.join("middle"), &target);
+    assert_eq!(plugin.load(), Ok(()));
+
+    facts.set(&between, Kind::Folder, USER, 0o775);
+    assert_eq!(
+        plugin.sentence(),
+        "in a directory writable by group or others"
+    );
+    facts.set(&between, Kind::Folder, STRANGER, 0o755);
+    assert_eq!(plugin.sentence(), "in a directory owned by another user");
+    facts.forget(&between);
+    assert_eq!(plugin.load(), Ok(()));
+}
+
+/// What a start reads and runs is what the check examined: a link's
+/// target as the check resolved it, never the name looked up again. A
+/// list still shows the plugin under its name.
+#[test]
+fn a_start_uses_the_paths_the_check_examined() {
+    let plugin = Plugin::new();
+    let facts = &plugin.installed.facts;
+    let folder = plugin.installed.version();
+    let (program, file) = (folder.join("program"), folder.join("file"));
+    fs::write(&program, "never run").unwrap();
+    fs::write(&file, "link = [\"hub\"]").unwrap();
+    facts.link(&plugin.files.executable, &program);
+    facts.link(&plugin.files.metadata, &file);
+
+    let places = &plugin.installed.places;
+    let (files, metadata) = places.checked(&name("x"), Role::Hub).unwrap();
+    assert_eq!(
+        files,
+        Files {
+            executable: program,
+            metadata: file
+        }
+    );
+    assert_eq!(metadata.roles().collect::<Vec<_>>(), [Role::Hub]);
+    let lacking = Err(NotLoaded::Lacks(Role::Web));
+    assert_eq!(places.load(&name("x"), Role::Web), lacking);
+
+    let listed = places.list().unwrap();
+    assert!(listed.iter().any(|row| row.path == plugin.files.executable));
 }
 
 /// A file or a folder that cannot be examined is never passed.

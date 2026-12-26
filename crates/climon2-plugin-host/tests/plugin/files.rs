@@ -82,19 +82,20 @@ fn plg_03_a_file_or_folder_others_may_write_leaves_the_plugin_not_loaded() {
 }
 
 /// A symbolic link is resolved and its target is checked: one that passes
-/// is run, under the name of the link.
+/// is run, and what is run is the file the check examined, not the link.
 #[test]
 fn plg_03_a_link_to_a_file_that_passes_is_run() {
     let scenario = Scenario::new();
     let installed = scenario.install(EVERYTHING);
-    let target = scenario.elsewhere().join("target");
+    // The stand-in takes its plugin's name from its file's, as it is run.
+    let target = scenario.elsewhere().join(installed.file_name().unwrap());
     fs::rename(&installed, &target).unwrap();
     // The stand-in finds its test by where its file really is.
     scenario.stand_in.place(&target);
     symlink(&target, &installed).unwrap();
 
     let (mut plugin, run) = scenario.loaded();
-    assert_eq!(run.started().program, installed);
+    assert_eq!(run.started().program, target.canonicalize().unwrap());
     plugin.stop(scenario.now);
     scenario.finish(&mut plugin);
 }

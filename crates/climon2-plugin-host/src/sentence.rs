@@ -3,9 +3,25 @@
 //! climon2's own.
 use crate::{Code, Fault, options};
 use climon2_core::plugin::PluginName;
+use std::time::Duration;
 
 /// The host's sentence for an address outside the shapes it accepts.
 pub const UNUSABLE_ADDRESS: &str = "it reported an address climon2 cannot use";
+
+/// The host's sentence for a plugin that did not answer in time. The time
+/// is the deadline's own: [`timed`] writes it in.
+pub(crate) const NO_ANSWER: &str = "it did not answer within <seconds> seconds";
+
+/// The host's sentence for a plugin whose process ended by itself.
+pub(crate) const EXITED: &str = "it exited unexpectedly";
+
+/// Where a sentence names a deadline.
+const SECONDS: &str = "<seconds>";
+
+/// `sentence` for a deadline of `within`.
+pub(crate) fn timed(sentence: &str, within: Duration) -> String {
+    sentence.replace(SECONDS, &within.as_secs().to_string())
+}
 
 /// Where a sentence names the plugin's options file.
 const FILE: &str = "<file>";

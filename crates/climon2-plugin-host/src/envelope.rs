@@ -1,6 +1,6 @@
 //! The envelope (#905, items 5, 6, 13 and 32 to 34): each line is a request,
 //! a notification or an answer of a strict subset of JSON-RPC 2.0.
-use crate::Violation;
+use crate::{Violation, plain};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -151,13 +151,11 @@ pub(crate) fn fault(code: &str, message: Option<&Value>) -> Fault {
     }
 }
 
-/// A plugin's words as they may be shown: no control characters, no more
-/// than [`LONGEST_MESSAGE`] characters, and no quotation mark, since the
+/// A plugin's words as they may be shown: plain, no more than
+/// [`LONGEST_MESSAGE`] characters, and with no quotation mark, since the
 /// host shows them inside a pair of its own.
 fn shown(words: &str) -> String {
-    let kept = words.chars().filter(|character| !character.is_control());
-    let plain = kept.map(|character| if character == '"' { '\'' } else { character });
-    plain.take(LONGEST_MESSAGE).collect()
+    plain::quotable(words, LONGEST_MESSAGE)
 }
 
 #[derive(Serialize)]

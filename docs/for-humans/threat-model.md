@@ -59,9 +59,12 @@ Three other boundaries have their own records and are not repeated here:
   plugins, climon2 checks the plugin's program, its metadata file and the
   directory they are in. On Linux and macOS each must be owned by the user or
   by root, and neither its group nor others may write it. A symbolic link is
-  followed, and the file it leads to and that file's directory are checked
-  the same way. A plugin that fails is not started, and climon2 says why and
-  repairs nothing. climon2 does not check the directories above those, so a
+  followed to its end, and the file it leads to, that file's directory and
+  the directory of each link on the way are checked the same way. climon2
+  then reads and starts the files at the paths it checked. A plugin that
+  fails is not started, and climon2 says why and repairs nothing. The check
+  comes before the start, so it cannot bind what happens to a file
+  afterwards. climon2 does not check the directories above those, so a
   user who keeps the climon2 home or a link's target somewhere unusual must
   put it where no other user can replace it. Nor is this a defence against
   another program of the same user, or against root. Windows has no such
@@ -75,8 +78,8 @@ Three other boundaries have their own records and are not repeated here:
   directory, and three pipes; it inherits no other open file of the program
   that started it, so no socket, log or lock of climon2 reaches it that way.
   Nothing a plugin does with its pipes makes climon2 wait: reading and
-  writing never block, what a plugin has not yet read is kept only up to a
-  megabyte, and a plugin past that is killed as one that crashed. A plugin
+  writing never block, what a plugin has not yet read is kept only up to
+  1,048,576 bytes, and a plugin past that is killed as one that crashed. A plugin
   runs in a process group of its own, and stopping or killing it ends that
   whole group, so what it started ends with it. On Linux the group also ends
   when the program that started it is gone, however that program went. This

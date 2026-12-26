@@ -386,10 +386,15 @@ recorded exchange between a host and a plugin for contract version 1: the
 bytes each side wrote, line by line. There is one for `hello` in each role
 and end, `start`, each of the five states, `resolve` with candidates and with
 `not-ready`, `release`, `ready`, a `show` and an `ask` each answered,
-cancelled and withdrawn, `stop`, and one answer for each error code.
+cancelled and withdrawn, `stop`, and one answer for each error code. They
+are files of the contract reference, whose
+[transcripts folder](../../protocol/transport-plugin/transcripts/README.md)
+lists them and describes their form.
 
 The host is replayed against the recorded plugin side and must write the
-recorded bytes exactly. The Python example plugin is replayed against the
+recorded bytes exactly, but for the handle in `resolve` and `release`, which
+it draws at random: the replay holds each recorded handle to one drawn in its
+place. The Python example plugin is replayed against the
 recorded host side for the exchanges it supports. Once a release ships
 contract version 1 the transcripts are never refreshed: a changed byte is a
 failure. A later contract version adds transcripts of its own.
@@ -470,8 +475,8 @@ run. Struck through are those that exist:
   clock hook for Plugin-layer waits over 15 seconds. The Plugin-layer tests
   of `climon2-plugin-host` need no hook: the test supplies the host's time
   itself (#2396). A monitor or a relay that starts plugins will need one;
-- the protocol transcripts, and the replay of the Python example plugin
-  against them;
+- ~~the protocol transcripts~~ (#2397), and the replay of the Python example
+  plugin against them;
 - a way for the Windows gate, which runs as a service, to start a process as
   its second account (WPLG-12). The attempts made for
   [Test on Windows how a script interpreter starts as a transport plugin](https://github.com/jackgeek/climon2/issues/980)

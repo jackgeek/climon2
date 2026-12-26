@@ -1,10 +1,11 @@
 //! How a plugin's process ends (#905, items 4, 22, 23 and 30): the host
 //! stops it, or kills it. Either way [`Pipes::kill`] is the last thing the
-//! host does with it, once, so nothing it started is left running. Its
+//! host does with it, once, so nothing it started is left running: a
+//! [`Host`] that is dropped kills a process it has not killed yet. Its
 //! standard error is read here too, for as long as the process is the
 //! host's.
 use super::{Event, Host, State};
-use crate::{HelloRefusal, Pipes, Read, diagnostics::Diagnostics};
+use crate::{Pipes, Read, Unloaded, diagnostics::Diagnostics};
 use std::time::Duration;
 
 /// How long a stopped plugin has to exit before the host kills it and
@@ -22,7 +23,10 @@ enum Stage {
     /// `stop` is sent and standard input closed. The host acts on nothing
     /// the plugin writes now, and kills it at this time.
     Stopping { kill_at: Duration },
-    /// Killed, and everything it started with it.
+    /// Killed, and everything it started with it. A turn has yet to tell
+    /// the host's caller what that ended.
+    Killed,
+    /// Killed, and nothing more will come of it.
     Ended,
 }
 
@@ -49,16 +53,35 @@ impl<P: Pipes> Host<P> {
     }
 
     /// Kills the plugin and everything it started, at once and with no
-    /// warning, wherever the host is with it.
+    /// warning, wherever the host is with it. The events that ends, such
+    /// as an open prompt's, come from the next [`Host::turn`].
     pub fn kill(&mut self) {
         self.halt();
         self.finish();
     }
 
-    /// Whether the plugin's process has been killed. Until then the host's
-    /// loop keeps calling [`Host::turn`], whatever [`Host::state`] says.
+    /// Whether the plugin's process has been killed and a turn since has
+    /// given every event it owed. Until then the host's loop keeps calling
+    /// [`Host::turn`], whatever [`Host::state`] says and however the
+    /// process ended.
     pub fn finished(&self) -> bool {
         self.life.stage == Stage::Ended
+    }
+
+    /// Whether the plugin's process has been killed.
+    fn killed(&self) -> bool {
+        matches!(self.life.stage, Stage::Killed | Stage::Ended)
+    }
+
+    /// How many more bytes of the plugin's standard error may be kept.
+    pub(crate) fn diagnostics_left(&self) -> usize {
+        self.life.diagnostics.left()
+    }
+
+    /// Lets the plugin's process have only `left` bytes of its standard
+    /// error kept: what the process before it left.
+    pub(crate) fn allow_diagnostics(&mut self, left: usize) {
+        self.life.diagnostics = Diagnostics::allowing(left);
     }
 
     /// When the plugin acknowledged `start`, if it has: its good start.
@@ -78,7 +101,7 @@ impl<P: Pipes> Host<P> {
 
     /// The host does not go on with the plugin: it is stopped as any
     /// other is, and stays `Not loaded` for `refusal`.
-    pub(super) fn refuse(&mut self, refusal: HelloRefusal) {
+    pub(super) fn refuse(&mut self, refusal: Unloaded) {
         self.state = State::NotLoaded(refusal);
         self.wind_down();
     }
@@ -95,7 +118,9 @@ impl<P: Pipes> Host<P> {
     }
 
     /// The part of a turn that is about the process, not the contract:
-    /// its diagnostics, and the wait after `stop`.
+    /// its diagnostics, and the wait after `stop`. It is the last part, so
+    /// a turn that comes to it with the process killed has told its caller
+    /// everything.
     pub(super) fn wait(&mut self, events: &mut Vec<Event>) {
         self.listen();
         if let Stage::Stopping { kill_at } = self.life.stage {
@@ -103,6 +128,9 @@ impl<P: Pipes> Host<P> {
         }
         let lines = self.life.diagnostics.take();
         events.extend(lines.into_iter().map(Event::Diagnostic));
+        if self.killed() {
+            self.life.stage = Stage::Ended;
+        }
     }
 
     /// What a stopping plugin writes is taken off its pipe and dropped
@@ -117,7 +145,7 @@ impl<P: Pipes> Host<P> {
     /// Takes what the plugin's standard error holds, while the process is
     /// the host's.
     fn listen(&mut self) {
-        if self.finished() {
+        if self.killed() {
             return;
         }
         if let Read::Bytes(bytes) = self.pipes.diagnostics() {
@@ -128,12 +156,20 @@ impl<P: Pipes> Host<P> {
     /// Kills the plugin and everything it started, once, after a last look
     /// at its standard error.
     pub(super) fn finish(&mut self) {
-        if self.finished() {
+        if self.killed() {
             return;
         }
         self.listen();
         self.life.diagnostics.end_line();
-        self.life.stage = Stage::Ended;
+        self.life.stage = Stage::Killed;
         self.pipes.kill();
+    }
+}
+
+/// A host that goes away takes its plugin with it: a process not yet
+/// killed is killed now, with everything it started.
+impl<P: Pipes> Drop for Host<P> {
+    fn drop(&mut self) {
+        self.finish();
     }
 }

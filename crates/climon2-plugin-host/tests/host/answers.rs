@@ -1,26 +1,58 @@
 //! WIRE-04 (Host): answers are matched by id in any order, and only
 //! integer ids and single messages are allowed.
 use crate::support::{
-    harness::{Harness, LOADED},
-    stand_in::StandIn,
+    harness::{EVERYTHING, Harness, LOADED, STORED},
+    stand_in::{Resolve, StandIn},
 };
-use climon2_plugin_host::{Code, Event, Fault, State, Violation};
+use climon2_plugin_host::{
+    Candidates, Code, Event, Fault, HostPort, Role, State, Unresolved, Violation,
+};
 use serde_json::{Value, json};
 
-fn answered(id: i64, answer: Result<Value, Fault>) -> Event {
-    Event::Answered { id, answer }
+/// The event for the answer to the `resolve` the host sent as `id`: the
+/// tests here ask about the relay of the same number.
+fn answered(id: u64, answer: Result<Candidates, Fault>) -> Event {
+    Event::Resolved {
+        relay: id,
+        answer: answer.map_err(Unresolved::Refused),
+    }
 }
 
-/// The host's requests 3, 4 and 5 open, with a plugin that answers none of
-/// them until the test says so.
+/// The host's requests 3, 4 and 5 open, each a `resolve`, with a plugin
+/// that answers none of them until the test says so.
 fn three_open() -> Harness {
-    let mut harness = Harness::loaded(StandIn::exact().holding());
-    for (method, id) in [("one", 3), ("two", 4), ("three", 5)] {
-        assert_eq!(harness.host.request(method, &json!({"n": id})), Some(id));
+    let plugin = StandIn::exact().resolving(Resolve::Silent);
+    let mut harness = Harness::loaded_for(plugin, Role::Hub);
+    for relay in [3, 4, 5] {
+        assert!(harness.asks(relay));
+        let asked = harness.last_heard();
+        assert_eq!(asked["id"], json!(relay));
+        assert_eq!(asked["method"], json!("resolve"));
+        assert_eq!(asked["params"]["address"], json!(STORED));
     }
-    let asked = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"two\",\"params\":{\"n\":4}}\n";
-    assert_eq!(harness.heard()[3], asked);
     harness
+}
+
+/// The event for a `resolve` whose plugin ended before it answered.
+fn gone(relay: u64) -> Event {
+    Event::Resolved {
+        relay,
+        answer: Err(Unresolved::Gone),
+    }
+}
+
+/// What the plugin offers: one candidate, or none.
+fn offered(host: Option<&str>) -> (Value, Candidates) {
+    let given: Vec<Value> = host
+        .map(|host| json!({"host": host, "port": 443}))
+        .into_iter()
+        .collect();
+    let addresses = given.iter().filter_map(HostPort::read).collect();
+    let candidates = Candidates {
+        addresses,
+        unusable: false,
+    };
+    (json!({"candidates": given}), candidates)
 }
 
 /// WIRE-04: with several of the host's requests open, answers are matched
@@ -28,17 +60,17 @@ fn three_open() -> Harness {
 #[test]
 fn wire_04_answers_are_matched_by_id_in_any_order() {
     let mut harness = three_open();
+    let (third, one) = offered(Some("third.example"));
+    let (first, none) = offered(None);
     let events = harness.says(
-        b"{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":\"third\"}\n\
-          {\"jsonrpc\":\"2.0\",\"id\":3,\"result\":null}\n",
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{third}}}\n\
+             {{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{first}}}\n"
+        )
+        .as_bytes(),
     );
-    assert_eq!(
-        events,
-        [
-            answered(5, Ok(json!("third"))),
-            answered(3, Ok(Value::Null))
-        ]
-    );
+    assert_eq!(one.addresses.len(), 1);
+    assert_eq!(events, [answered(5, Ok(one)), answered(3, Ok(none))]);
     let error = json!({"jsonrpc": "2.0", "id": 4, "error":
         {"code": -32000, "message": "not yet", "data": {"code": "not-ready"}}});
     let fault = Fault {
@@ -78,14 +110,14 @@ fn wire_04_the_plugins_requests_are_answered_by_id() {
 fn an_answer_to_no_open_request_is_ignored() {
     let mut harness = three_open();
     let events = harness.says(
-        b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":1}\n\
+        b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"candidates\":[]}}\n\
           {\"jsonrpc\":\"2.0\",\"id\":3,\"result\":2}\n\
           {\"jsonrpc\":\"2.0\",\"id\":77,\"result\":3}\n\
           {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":4}\n\
           {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":6}\n\
           {\"jsonrpc\":\"2.0\",\"id\":0,\"result\":5}\n",
     );
-    assert_eq!(events, [answered(3, Ok(json!(1)))]);
+    assert_eq!(events, [answered(3, Ok(Candidates::default()))]);
     assert_eq!(harness.host.state(), &LOADED);
     assert_eq!(harness.heard().len(), 5);
 }
@@ -100,7 +132,7 @@ fn wire_04_a_batch_breaks_the_contract() {
     ] {
         let mut harness = three_open();
         let events = harness.says(format!("{batch}\n").as_bytes());
-        assert!(events.is_empty());
+        assert_eq!(events, [3, 4, 5].map(gone));
         assert_eq!(
             harness.host.state(),
             &State::Broken(Violation::NotJson),
@@ -128,7 +160,7 @@ fn wire_04_an_id_that_is_no_integer_breaks_the_contract() {
             let mut harness = three_open();
             let line = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},{rest}}}\n");
             let events = harness.says(line.as_bytes());
-            assert!(events.is_empty());
+            assert_eq!(events, [3, 4, 5].map(gone));
             assert_eq!(
                 harness.host.state(),
                 &State::Broken(Violation::NotAMessage),
@@ -153,7 +185,7 @@ fn an_answer_that_is_neither_a_result_nor_an_error_breaks_the_contract() {
     ] {
         let mut harness = three_open();
         let events = harness.says(format!("{{\"jsonrpc\":\"2.0\",\"id\":3,{rest}}}\n").as_bytes());
-        assert!(events.is_empty());
+        assert_eq!(events, [3, 4, 5].map(gone));
         assert_eq!(
             harness.host.state(),
             &State::Broken(Violation::NotAMessage),
@@ -202,8 +234,9 @@ fn kept(message: &Value) -> Option<String> {
     let mut harness = three_open();
     let error = json!({"jsonrpc": "2.0", "id": 3, "error": {"message": message}});
     match harness.says(format!("{error}\n").as_bytes()).pop() {
-        Some(Event::Answered {
-            answer: Err(fault), ..
+        Some(Event::Resolved {
+            answer: Err(Unresolved::Refused(fault)),
+            ..
         }) => fault.says,
         other => panic!("{other:?}"),
     }
@@ -243,27 +276,30 @@ fn an_errors_message_is_made_safe_to_show() {
 /// after it was loaded is no longer spoken to.
 #[test]
 fn a_plugin_that_goes_away_is_no_longer_asked() {
-    let mut harness = Harness::start(
-        StandIn::exact(),
-        climon2_plugin_host::Role::Web,
-        "web = true",
-    );
-    assert_eq!(harness.host.request("early", &Value::Null), None);
+    let mut harness = Harness::start(StandIn::exact(), Role::Hub, EVERYTHING);
+    assert!(!harness.asks(7));
     harness.greet();
-    assert_eq!(harness.host.request("early", &Value::Null), None);
+    assert!(!harness.asks(7));
     assert_eq!(harness.heard().len(), 2);
 
     let mut harness = three_open();
     harness.plugin.borrow_mut().exit();
+    assert_eq!(harness.turn(), [3, 4, 5].map(gone));
+    assert_eq!(harness.host.state(), &State::Exited);
+    assert!(harness.killed());
+    assert!(!harness.asks(7));
     assert!(harness.turn().is_empty());
-    assert_eq!(harness.host.state(), &State::Exited);
-    assert!(harness.killed());
-    assert_eq!(harness.host.request("late", &Value::Null), None);
 
-    let mut harness = Harness::loaded(StandIn::exact());
+    // The host learns of it between two turns, when it next writes. The
+    // answer it promised comes in the turn after, and until then the
+    // host is not finished.
+    let mut harness = Harness::loaded_for(StandIn::exact(), Role::Hub);
     harness.plugin.borrow_mut().exit();
-    assert_eq!(harness.host.request("late", &Value::Null), Some(3));
+    assert!(harness.asks(7));
     assert_eq!(harness.host.state(), &State::Exited);
     assert!(harness.killed());
+    assert!(!harness.host.finished());
     assert_eq!(harness.heard().len(), 2);
+    assert_eq!(harness.turn(), [gone(7)]);
+    assert!(harness.host.finished());
 }

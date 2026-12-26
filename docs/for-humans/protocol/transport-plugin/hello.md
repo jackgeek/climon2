@@ -44,11 +44,12 @@ reads a missing field as "any".
 | `capabilities` | Array of strings | No | The capabilities the plugin announces. Absent means none. The host ignores a name it does not know. |
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"tailscale","web":true,"link":["hub","relay"],"capabilities":[]}}
+{"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
 ```
 
-Every plugin has a metadata file beside its executable, which states its roles
-and ends so that climon2 can list the plugin without starting it. `web` and
+Every plugin has a [metadata file](metadata-file.md) beside its executable,
+which states its roles and ends so that climon2 can list the plugin without
+starting it. `web` and
 `link` say the same as that file, in the same words. A reply may offer more
 than the file does. The host never uses the extra.
 
@@ -84,7 +85,7 @@ transport works: nothing has been started yet.
 
 ## Related
 
-- The [shared rules](README.md) cover the lines, the envelope, the errors and
-  how the contract grows.
+- The [shared rules](README.md) cover the lines, the envelope and how the
+  contract grows, and [errors](errors.md) the codes.
 - The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md)
   name the evidence: scenario WIRE-01.

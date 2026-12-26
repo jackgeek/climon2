@@ -1,0 +1,16 @@
+# Contract version 1: states
+#
+# The five states, each replacing the last, and options of several types.
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"web","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"port":8080,"options":{"allow_emails":["ada@example.com"],"public":false}}}
+plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"starting"}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"sign-in-needed"}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"origin":"https://my-pc.tail1234.ts.net"}]}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"retrying","code":"provider-error","message":"service returned 503"}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"failed","code":"provider-error","message":"the account is closed"}}
+host does stop
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes

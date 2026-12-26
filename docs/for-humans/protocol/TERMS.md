@@ -253,7 +253,9 @@ method, carries no id and gets no response.
 
 [Tom's Obvious Minimal Language](https://toml.io/en/v1.0.0), a text format of
 tables and key-value pairs with `#` comments. It is used for local startup
-configuration and the monitor's saved files, not daemon wire bodies.
+configuration, the monitor's saved files and the metadata and options files of
+a [transport plugin](../../../GLOSSARY.md#protocol-and-plugin-concepts), not
+daemon wire bodies.
 
 ## Kitty keyboard protocol
 

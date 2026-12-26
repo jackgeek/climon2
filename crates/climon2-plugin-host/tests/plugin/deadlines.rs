@@ -3,7 +3,7 @@
 //! waits for the plugin, and the plugin is gone afterwards.
 use crate::support::{Kept, MILLISECOND, Scenario, sentence};
 use climon2_plugin_host::{
-    Event, HELLO_WITHIN, MOST_UNSENT, RESOLVE_WITHIN, START_WITHIN, Serving, Standing, State,
+    Event, HELLO_WITHIN, MOST_UNWRITTEN, RESOLVE_WITHIN, START_WITHIN, Serving, Standing, State,
     Unresolved,
 };
 use climon2_plugin_stand_in::{Behaviour, Hello, Resolve, Start};
@@ -63,7 +63,7 @@ fn hst_04_a_resolve_that_is_never_answered_is_given_up_on_at_thirty_seconds() {
     let silent = Behaviour::exact().resolving(Resolve::Silent);
     scenario.stand_in.next(silent);
     let (mut plugin, run) = scenario.loaded_for(Serving::Hub);
-    let host = plugin.host().unwrap();
+    let mut host = plugin.host().unwrap();
     assert!(host.resolve(scenario.now, 7, "relay.example:4455", "a relay"));
     run.wait_for_message("resolve");
 
@@ -83,7 +83,7 @@ fn hst_04_a_resolve_that_is_never_answered_is_given_up_on_at_thirty_seconds() {
 }
 
 /// A plugin that reads no more of its input never holds a turn up. The
-/// host keeps what it has not taken, up to a megabyte; past that the
+/// host keeps what it has not taken, up to 1,048,576 bytes; past that the
 /// plugin is one that takes no input: it is killed, as a crash.
 #[test]
 fn hst_04_a_plugin_that_stops_reading_its_input_never_holds_the_host_up() {
@@ -93,16 +93,16 @@ fn hst_04_a_plugin_that_stops_reading_its_input_never_holds_the_host_up() {
 
     let label = "x".repeat(60_000);
     // More lines than a pipe and the host's megabyte hold together.
-    let lines = 2 * MOST_UNSENT / label.len();
+    let lines = 2 * MOST_UNWRITTEN / label.len();
     let mut asked = 0;
     for relay in 0..lines as u64 {
-        let Some(host) = plugin.host() else { break };
+        let Some(mut host) = plugin.host() else { break };
         if host.resolve(scenario.now, relay, "relay.example:4455", &label) {
             asked += 1;
         }
         scenario.turn(&mut plugin);
     }
-    let most = MOST_UNSENT / label.len();
+    let most = MOST_UNWRITTEN / label.len();
     assert!((most..lines).contains(&asked), "{asked}");
     assert!(matches!(plugin.standing(), Standing::Restarting(_)));
     run.wait_until_gone();

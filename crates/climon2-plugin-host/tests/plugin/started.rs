@@ -42,7 +42,7 @@ fn plg_06_every_variable_value_arrives_in_a_message_body() {
     let start = run.wait_for_message("start");
     assert_eq!(start["params"]["options"]["greeting"], SHELL);
 
-    let host = plugin.host().unwrap();
+    let mut host = plugin.host().unwrap();
     assert!(host.resolve(scenario.now, 1, "relay.example:4455", SHELL));
     let resolve = run.wait_for_message("resolve");
     assert_eq!(resolve["params"]["label"], SHELL);

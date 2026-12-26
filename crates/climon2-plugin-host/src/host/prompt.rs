@@ -7,10 +7,12 @@
 //! before they are kept, and a prompt always names its plugin. A reply's
 //! line is a secret: it is written to the plugin that asked and kept
 //! nowhere.
-use super::{Event, Host, State};
+use super::{Event, Host};
 use crate::{
     Code, Pipes, WebAddress,
+    address::HTTPS,
     envelope::{self, Id},
+    plain,
 };
 use climon2_core::plugin::PluginName;
 use serde::Serialize;
@@ -246,7 +248,7 @@ impl<P: Pipes> Host<P> {
     /// has one at most, and one that is not loaded has none.
     pub fn prompt(&self) -> Option<&Prompt> {
         let open = self.prompts.open.as_ref();
-        open.filter(|_| self.prompting()).map(|open| &open.prompt)
+        open.filter(|_| self.loaded()).map(|open| &open.prompt)
     }
 
     /// Hands the plugin its user's `reply` to the prompt `to`, which is
@@ -335,16 +337,11 @@ impl<P: Pipes> Host<P> {
     /// A plugin that is no longer loaded has no prompt: the one it had
     /// open is dropped, and nothing answers it.
     pub(super) fn end_prompt(&mut self, events: &mut Vec<Event>) {
-        if self.prompting() {
+        if self.loaded() {
             return;
         }
         let open = self.prompts.open.take();
         events.extend(open.map(|open| Event::Unprompted(open.prompt.number)));
-    }
-
-    /// Only a loaded plugin prompts.
-    fn prompting(&self) -> bool {
-        matches!(self.state, State::Loaded(_))
     }
 }
 
@@ -381,8 +378,6 @@ fn optional(given: Option<&Value>, read: fn(&str) -> Option<String>) -> Option<O
     }
 }
 
-const HTTPS: &str = "https://";
-
 /// The host of an address ends where its path, query or fragment begins.
 const AFTER_HOST: [char; 3] = ['/', '?', '#'];
 
@@ -408,43 +403,7 @@ fn code(given: &str) -> Option<String> {
 /// its plugin asked.
 fn text(params: &Value) -> Result<String, &'static str> {
     let given = params.get("text").and_then(Value::as_str);
-    let text = plain(given.ok_or(BAD_TEXT)?);
+    let text = plain::paragraph(given.ok_or(BAD_TEXT)?);
     let fits = (1..=LONGEST_PROMPT_TEXT).contains(&text.chars().count());
     fits.then_some(text).ok_or(BAD_TEXT)
-}
-
-/// A plugin's `words` as one paragraph: each run of white space and line
-/// breaks is one space, and no character is a control character, unseen,
-/// or one that turns the direction of text.
-fn plain(words: &str) -> String {
-    let spaced = words.chars().map(|character| {
-        if character.is_whitespace() {
-            ' '
-        } else {
-            character
-        }
-    });
-    let seen: String = spaced.filter(|character| !unseen(*character)).collect();
-    let words: Vec<&str> = seen.split(' ').filter(|word| !word.is_empty()).collect();
-    words.join(" ")
-}
-
-/// The characters, other than control characters, that draw nothing or
-/// change how the text around them is drawn, as inclusive ranges.
-const UNSEEN: [(char, char); 10] = [
-    ('\u{ad}', '\u{ad}'),
-    ('\u{61c}', '\u{61c}'),
-    ('\u{180b}', '\u{180f}'),
-    ('\u{200b}', '\u{200b}'),
-    ('\u{200e}', '\u{200f}'),
-    ('\u{202a}', '\u{202e}'),
-    ('\u{2060}', '\u{206f}'),
-    ('\u{feff}', '\u{feff}'),
-    ('\u{fff9}', '\u{fffb}'),
-    ('\u{e0000}', '\u{e007f}'),
-];
-
-fn unseen(character: char) -> bool {
-    let within = |(first, last): &(char, char)| (*first..=*last).contains(&character);
-    character.is_control() || UNSEEN.iter().any(within)
 }

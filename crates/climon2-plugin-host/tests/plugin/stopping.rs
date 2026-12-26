@@ -79,8 +79,11 @@ fn wire_11_a_kill_without_warning_leaves_nothing_behind() {
     let child = run.wait_for_child();
 
     plugin.kill();
-    assert!(plugin.finished());
+    // The kill is done; the turn after it hands over what is still owed.
     run.wait_until_gone();
+    assert!(!plugin.finished());
+    scenario.turn(&mut plugin);
+    assert!(plugin.finished());
     child.wait_until_gone();
     assert!(scenario.stand_in.left_running().is_empty());
 }

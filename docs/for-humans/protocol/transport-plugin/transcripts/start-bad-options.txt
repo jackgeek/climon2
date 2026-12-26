@@ -1,0 +1,11 @@
+# Contract version 1: start-bad-options
+#
+# The plugin refuses an option it does not know, here a mistyped one. The
+# host stops it.
+host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"role":"web","capabilities":[]}}
+plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
+host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"port":8080,"options":{"allow_emials":["ada@example.com"]}}}
+plugin sends {"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"unknown option allow_emials","data":{"code":"bad-options"}}}
+host sends {"jsonrpc":"2.0","method":"stop"}
+host closes
+plugin closes

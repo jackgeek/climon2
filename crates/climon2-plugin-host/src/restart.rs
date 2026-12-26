@@ -5,8 +5,9 @@
 //! itself started. Nothing here reads a clock or waits: the host's loop
 //! calls [`Plugin::turn`] with the time it read.
 use crate::{
-    AtHello, Event, Files, HelloRefusal, Host, NotLoaded, Options, Pipes, Places, Report, Serving,
-    Snapshot, Started, State, Violation,
+    AtHello, Event, Files, Host, MOST_DIAGNOSTICS, NotLoaded, Options, Pipes, Places, Prompt,
+    PromptNumber, RelayNumber, Reply, Report, Serving, Snapshot, Started, State, Unloaded,
+    Violation, sentence,
 };
 use climon2_core::plugin::PluginName;
 use std::{fmt, io, time::Duration};
@@ -27,7 +28,9 @@ pub trait Launch {
     type Pipes: Pipes;
 
     /// Starts the plugin whose checked files are `files`, giving its
-    /// standard streams. Each call is a new process.
+    /// standard streams. Each call is a new process. `files` holds the
+    /// paths the check resolved and examined, and the program is started
+    /// by that path and no other.
     fn launch(&mut self, files: &Files) -> io::Result<Self::Pipes>;
 }
 
@@ -43,7 +46,7 @@ pub enum Crash {
 impl fmt::Display for Crash {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Exited => AtHello::Exited.fmt(formatter),
+            Self::Exited => formatter.write_str(sentence::EXITED),
             Self::Broke(violation) => violation.fmt(formatter),
         }
     }
@@ -56,7 +59,7 @@ pub enum Standing {
     /// [`Report::Starting`], from its first start's first message.
     Running(Report),
     /// `Not loaded`, a warning: it is not started again by itself.
-    NotLoaded(HelloRefusal),
+    NotLoaded(Unloaded),
     /// `Restarting`: it crashed after a good start. It reads so through
     /// the delay and until the new process has acknowledged `start`.
     Restarting(Crash),
@@ -71,7 +74,7 @@ enum Course {
     Started,
     /// It crashed, and is started again at this time.
     Waiting(Duration),
-    NotLoaded(HelloRefusal),
+    NotLoaded(Unloaded),
     Stopped,
 }
 
@@ -82,9 +85,10 @@ struct Backoff {
 }
 
 impl Backoff {
-    /// The delay after a crash of a plugin that was up for `up`.
-    fn after(&mut self, up: Duration) -> Duration {
-        if up >= STEADY_AFTER {
+    /// The delay after a crash of a plugin. One that was `steady`, up for
+    /// [`STEADY_AFTER`], begins again at the first delay.
+    fn after(&mut self, steady: bool) -> Duration {
+        if steady {
             self.next = FIRST_DELAY;
         }
         let delay = self.next;
@@ -109,6 +113,49 @@ pub struct Plugin<L: Launch> {
     backoff: Backoff,
     /// Whether its host has nowhere to show a prompt.
     cannot_prompt: bool,
+    /// How many bytes of its standard error its next process may have
+    /// kept: what its processes left since one of them was last steady.
+    diagnostics: usize,
+}
+
+/// The process a plugin has now, as a surface may use it: everything a
+/// [`Host`] does but end the process, which only its [`Plugin`] does, so
+/// that the plugin always knows of it.
+pub struct Talking<'a, P: Pipes>(&'a mut Host<P>);
+
+impl<P: Pipes> Talking<'_, P> {
+    /// As [`Host::state`].
+    pub fn state(&self) -> &State {
+        self.0.state()
+    }
+
+    /// As [`Host::prompt`].
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.0.prompt()
+    }
+
+    /// As [`Host::answer`].
+    #[must_use]
+    pub fn answer(&mut self, to: PromptNumber, reply: Reply) -> bool {
+        self.0.answer(to, reply)
+    }
+
+    /// As [`Host::resolve`].
+    #[must_use]
+    pub fn resolve(
+        &mut self,
+        now: Duration,
+        relay: RelayNumber,
+        address: &str,
+        label: &str,
+    ) -> bool {
+        self.0.resolve(now, relay, address, label)
+    }
+
+    /// As [`Host::release`].
+    pub fn release(&mut self, relay: RelayNumber) {
+        self.0.release(relay);
+    }
 }
 
 impl<L: Launch> Plugin<L> {
@@ -134,6 +181,7 @@ impl<L: Launch> Plugin<L> {
             crashed: None,
             backoff: Backoff { next: FIRST_DELAY },
             cannot_prompt: false,
+            diagnostics: MOST_DIAGNOSTICS,
         };
         plugin.begin(now);
         plugin
@@ -141,10 +189,10 @@ impl<L: Launch> Plugin<L> {
 
     /// The process the host talks to now, to ask it something. There is
     /// none while a restart waits, or once the plugin is not loaded or
-    /// stopped.
-    pub fn host(&mut self) -> Option<&mut Host<L::Pipes>> {
+    /// stopped. Only [`Plugin::stop`] and [`Plugin::kill`] end it.
+    pub fn host(&mut self) -> Option<Talking<'_, L::Pipes>> {
         let talking = self.course == Course::Started;
-        self.host.as_mut().filter(|_| talking)
+        self.host.as_mut().filter(|_| talking).map(Talking)
     }
 
     pub fn standing(&self) -> Standing {
@@ -196,7 +244,8 @@ impl<L: Launch> Plugin<L> {
         }
     }
 
-    /// Kills the plugin and everything it started, at once, for good.
+    /// Kills the plugin and everything it started, at once, for good. The
+    /// events that ends come from the next [`Plugin::turn`].
     pub fn kill(&mut self) {
         self.course = Course::Stopped;
         if let Some(host) = &mut self.host {
@@ -214,8 +263,9 @@ impl<L: Launch> Plugin<L> {
         }
     }
 
-    /// Whether nothing of the plugin runs and nothing will: until then
-    /// the host's loop keeps calling [`Plugin::turn`].
+    /// Whether nothing of the plugin runs, nothing will, and a turn has
+    /// given every event its end owed: until then the host's loop keeps
+    /// calling [`Plugin::turn`].
     pub fn finished(&self) -> bool {
         let over = matches!(self.course, Course::NotLoaded(_) | Course::Stopped);
         over && self.host.as_ref().is_none_or(Host::finished)
@@ -224,12 +274,13 @@ impl<L: Launch> Plugin<L> {
     /// Makes the check before a start and starts the plugin's process.
     fn begin(&mut self, now: Duration) {
         self.course = match self.launched(now) {
-            Ok(host) => {
+            Ok(mut host) => {
+                host.allow_diagnostics(self.diagnostics);
                 self.host = Some(host);
                 self.muted();
                 Course::Started
             }
-            Err(why) => Course::NotLoaded(HelloRefusal { why, says: None }),
+            Err(why) => Course::NotLoaded(Unloaded { why, says: None }),
         };
     }
 
@@ -262,14 +313,25 @@ impl<L: Launch> Plugin<L> {
     /// from now.
     fn watch(&mut self, ended: Option<Ended>, now: Duration) {
         match ended {
-            Some(Ended::Crashed { crash, loaded_at }) => {
-                let delay = self.backoff.after(now - loaded_at);
-                self.crashed = Some(crash);
-                self.course = Course::Waiting(now + delay);
-            }
+            Some(Ended::Crashed(crashed)) => self.crashed(&crashed, now),
             Some(Ended::Refused(refusal)) => self.course = Course::NotLoaded(refusal),
+            Some(Ended::Stopped) => self.course = Course::Stopped,
             None => {}
         }
+    }
+
+    /// Sets the delay before the restart. A clock that stepped back
+    /// since the good start reads as no time up at all.
+    fn crashed(&mut self, crashed: &Crashed, now: Duration) {
+        let steady = now.saturating_sub(crashed.loaded_at) >= STEADY_AFTER;
+        let delay = self.backoff.after(steady);
+        self.diagnostics = if steady {
+            MOST_DIAGNOSTICS
+        } else {
+            crashed.diagnostics
+        };
+        self.crashed = Some(crashed.crash);
+        self.course = Course::Waiting(now + delay);
     }
 }
 
@@ -283,20 +345,37 @@ fn unstarted(error: &io::Error) -> NotLoaded {
 }
 
 /// How a process the host talked to came to its end.
+#[derive(Debug, Eq, PartialEq)]
 enum Ended {
-    /// After its good start, at this time.
-    Crashed { crash: Crash, loaded_at: Duration },
+    /// After its good start.
+    Crashed(Crashed),
     /// Before it: at a first start or at a restart alike.
-    Refused(HelloRefusal),
+    Refused(Unloaded),
+    /// Its host stopped or killed it.
+    Stopped,
+}
+
+/// A crash after a good start.
+#[derive(Debug, Eq, PartialEq)]
+struct Crashed {
+    crash: Crash,
+    /// When the process acknowledged `start`.
+    loaded_at: Duration,
+    /// How many more bytes of standard error it might have had kept.
+    diagnostics: usize,
 }
 
 impl Ended {
     fn of<P: Pipes>(host: &Host<P>) -> Option<Self> {
+        if *host.state() == State::Stopped {
+            return Some(Self::Stopped);
+        }
         match host.loaded_at() {
-            Some(loaded_at) => {
-                let crash = crashed(host.state())?;
-                Some(Self::Crashed { crash, loaded_at })
-            }
+            Some(loaded_at) => Some(Self::Crashed(Crashed {
+                crash: crashed(host.state())?,
+                loaded_at,
+                diagnostics: host.diagnostics_left(),
+            })),
             None => unloaded(host.state()).map(Self::Refused),
         }
     }
@@ -313,13 +392,85 @@ fn crashed(state: &State) -> Option<Crash> {
 
 /// Why a plugin that never acknowledged `start` and is in `state` is not
 /// loaded, if it has ended.
-fn unloaded(state: &State) -> Option<HelloRefusal> {
+fn unloaded(state: &State) -> Option<Unloaded> {
     match state {
         State::NotLoaded(refusal) => Some(refusal.clone()),
-        State::Broken(violation) => Some(HelloRefusal {
+        State::Broken(violation) => Some(Unloaded {
             why: NotLoaded::BrokeContract(*violation),
             says: None,
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Metadata, Read};
+    use climon2_core::layout::HomeLayout;
+
+    /// A process that takes what it is written and says nothing.
+    struct Quiet;
+
+    impl Pipes for Quiet {
+        fn write(&mut self, _: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn read(&mut self) -> Read {
+            Read::Nothing
+        }
+
+        fn kill(&mut self) {}
+
+        fn close(&mut self) {}
+
+        fn diagnostics(&mut self) -> Read {
+            Read::Nothing
+        }
+    }
+
+    struct Launcher;
+
+    impl Launch for Launcher {
+        type Pipes = Quiet;
+
+        fn launch(&mut self, _: &Files) -> io::Result<Quiet> {
+            Ok(Quiet)
+        }
+    }
+
+    /// Nothing outside this module can stop a plugin's process but
+    /// through the plugin. Should a process be stopped in any other way,
+    /// the plugin is stopped too: it does not go on reading as running.
+    #[test]
+    fn a_process_stopped_behind_its_plugin_leaves_the_plugin_stopped() {
+        let folder = tempfile::tempdir().unwrap();
+        let name = PluginName::parse("foo").unwrap();
+        let started = Started {
+            name: name.clone(),
+            serving: Serving::Hub,
+            metadata: Metadata::default(),
+            options: Options::default(),
+        };
+        let mut plugin = Plugin {
+            launch: Launcher,
+            places: Places::new(folder.path(), &HomeLayout::at(folder.path()).unwrap()),
+            name,
+            serving: Serving::Hub,
+            options: Ok(Options::default()),
+            host: Some(Host::open(Quiet, started, Duration::ZERO)),
+            course: Course::Started,
+            crashed: None,
+            backoff: Backoff { next: FIRST_DELAY },
+            cannot_prompt: false,
+            diagnostics: MOST_DIAGNOSTICS,
+        };
+        assert_eq!(plugin.standing(), Standing::Running(Report::Starting));
+        plugin.host.as_mut().unwrap().kill();
+        assert!(plugin.turn(Duration::ZERO).is_empty());
+        assert_eq!(plugin.standing(), Standing::Stopped);
+        assert!(plugin.finished());
+        assert!(plugin.host().is_none());
     }
 }

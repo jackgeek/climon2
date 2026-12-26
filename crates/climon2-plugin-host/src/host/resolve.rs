@@ -2,7 +2,7 @@
 //! host asks its plugin where a relay can be dialled, tells it when the
 //! relay's path is no longer needed, and hears that asking again is worth
 //! it. What the host does with the candidates is its caller's.
-use super::{Event, Host, State};
+use super::{Event, Host};
 use crate::{
     Code, Fault, HostPort, Pipes, Role,
     envelope::{self, Id},
@@ -162,28 +162,23 @@ impl<P: Pipes> Host<P> {
         let Some(path) = self.paths.0.remove(&relay) else {
             return;
         };
-        if let Some(open) = path.open {
-            self.open.remove(&open.id);
-        }
         if self.loaded() {
             let relay = &path.handle;
             self.write(&envelope::notice("release", &Release { relay }));
         }
     }
 
-    /// The event for an answer to the open request `id`: a relay's, if it
-    /// was a `resolve`. One read after its bound is late, however long the
+    /// The event for an answer to the open `resolve` that `id` names, if
+    /// one is open. One read after its bound is late, however long the
     /// host took to come back to the pipe.
-    pub(super) fn answered(&mut self, id: Id, answer: Result<Value, Fault>) -> Event {
-        let Some((relay, open)) = self.paths.answered(id) else {
-            return Event::Answered { id, answer };
-        };
+    pub(super) fn answered(&mut self, id: Id, answer: Result<Value, Fault>) -> Option<Event> {
+        let (relay, open) = self.paths.answered(id)?;
         let answer = if self.now > open.until {
             Err(Unresolved::Late)
         } else {
             candidates(answer).map_err(Unresolved::Refused)
         };
-        Event::Resolved { relay, answer }
+        Some(Event::Resolved { relay, answer })
     }
 
     /// Ends each question whose bound has come. A plugin that is not loaded
@@ -191,8 +186,7 @@ impl<P: Pipes> Host<P> {
     pub(super) fn end_questions(&mut self, events: &mut Vec<Event>) {
         let (loaded, now) = (self.loaded(), self.now);
         let over = self.paths.take(|open| !loaded || now >= open.until);
-        for (relay, open) in over {
-            self.open.remove(&open.id);
+        for (relay, _) in over {
             let why = if loaded {
                 Unresolved::Late
             } else {
@@ -216,10 +210,6 @@ impl<P: Pipes> Host<P> {
 
     fn at_hub_end(&self) -> bool {
         self.started.serving.role() == Role::Hub
-    }
-
-    fn loaded(&self) -> bool {
-        matches!(self.state, State::Loaded(_))
     }
 }
 

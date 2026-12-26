@@ -22,7 +22,7 @@ The host sends `stop` at most once to a plugin process, at any point after
 Straight after `stop` the host closes the plugin's
 [stdin](../TERMS.md#standard-streams). It writes nothing after `stop`.
 
-A plugin that [breaks the contract or crashes](README.md#a-crash-and-the-restart)
+A plugin that [breaks the contract or crashes](starting-and-stopping.md#a-crash-and-the-restart)
 gets no `stop`: the host kills it at once.
 
 ## Fields
@@ -75,7 +75,8 @@ state that a kill leaves broken for its next start.
 
 - [`hello`](hello.md) and [`start`](start.md) say when the host does not go
   on with a plugin.
-- The [shared rules](README.md) cover the lines, the envelope, what happens
-  after a crash, and stderr.
+- [Starting and stopping](starting-and-stopping.md) covers what happens after
+  a crash, and stderr.
+- The [shared rules](README.md) cover the lines and the envelope.
 - The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md)
   name the evidence: scenarios WIRE-08, WIRE-11 and HST-04.

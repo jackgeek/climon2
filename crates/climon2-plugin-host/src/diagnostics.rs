@@ -1,15 +1,18 @@
 //! A plugin's standard error (#905, item 42): diagnostics for the host's
 //! log. They are a plugin's own bytes, so the host keeps them only as
-//! lines without control characters, each of a bounded length, and only a
-//! bounded amount from one plugin process. Nothing else of them leaves
-//! here, and no surface shows them.
+//! plain lines, each of a bounded length, and only a bounded amount: from
+//! one plugin process, and from the processes a plugin has one after
+//! another when it keeps crashing. Nothing else of them leaves here, and
+//! no surface shows them.
+use crate::plain;
 
 /// The most bytes of one line the host reads. What a line has beyond them
 /// is dropped, and a character they cut in two reads as U+FFFD.
 pub const LONGEST_DIAGNOSTIC: usize = 500;
 
-/// The most bytes of lines the host keeps from one plugin process. What a
-/// process writes after them is dropped.
+/// The most bytes of lines the host keeps from one plugin process, and
+/// from every process a restarted plugin has until one of them has stayed
+/// up [`crate::STEADY_AFTER`]. What is written after them is dropped.
 pub const MOST_DIAGNOSTICS: usize = 65_536;
 
 /// Cuts one plugin process's standard error into lines for the log. It
@@ -26,15 +29,25 @@ pub(crate) struct Diagnostics {
 
 impl Default for Diagnostics {
     fn default() -> Self {
-        Self {
-            unfinished: Vec::new(),
-            left: MOST_DIAGNOSTICS,
-            kept: Vec::new(),
-        }
+        Self::allowing(MOST_DIAGNOSTICS)
     }
 }
 
 impl Diagnostics {
+    /// One that keeps no more than `left` bytes of lines.
+    pub(crate) fn allowing(left: usize) -> Self {
+        Self {
+            unfinished: Vec::new(),
+            left,
+            kept: Vec::new(),
+        }
+    }
+
+    /// How many more bytes of lines may be kept.
+    pub(crate) fn left(&self) -> usize {
+        self.left
+    }
+
     /// Reads `bytes` of standard error. A line feed ends a line; every
     /// other control byte is dropped as it comes, and so is what a line
     /// has beyond its longest.
@@ -53,7 +66,7 @@ impl Diagnostics {
     /// left ends the keeping, and an empty one is never kept.
     pub(crate) fn end_line(&mut self) {
         let bytes = std::mem::take(&mut self.unfinished);
-        let line = plain(&String::from_utf8_lossy(&bytes));
+        let line = plain::seen(&String::from_utf8_lossy(&bytes));
         if line.is_empty() {
             return;
         }
@@ -70,10 +83,4 @@ impl Diagnostics {
     pub(crate) fn take(&mut self) -> Vec<String> {
         std::mem::take(&mut self.kept)
     }
-}
-
-/// `text` as the log may hold it: no control character of any kind.
-fn plain(text: &str) -> String {
-    let kept = text.chars().filter(|character| !character.is_control());
-    kept.collect()
 }

@@ -3,7 +3,9 @@
 //! process is started and no real time is read.
 use super::{metadata, name};
 use crate::support::stand_in::{Memory, StandIn};
-use climon2_plugin_host::{Event, Host, Options, Report, Role, Serving, Started, State};
+use climon2_plugin_host::{
+    Event, Host, Options, RelayNumber, Report, Role, Serving, Started, State,
+};
 use serde_json::Value;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -15,6 +17,9 @@ pub const LOADED: State = State::Loaded(Report::Starting);
 
 /// The port the harness names in `start` where the test names none.
 pub const PORT: u16 = 49_152;
+
+/// The address every relay the harness asks about is stored under.
+pub const STORED: &str = "relay.example:7443";
 
 pub struct Harness {
     pub host: Host<Memory>,
@@ -83,6 +88,17 @@ impl Harness {
             State::Loaded(report) => report,
             other => panic!("the plugin is {other:?}"),
         }
+    }
+
+    /// The host asks its plugin where `relay` can be dialled, the one
+    /// thing a host asks a loaded plugin: whether an answer will come.
+    pub fn asks(&mut self, relay: RelayNumber) -> bool {
+        self.host.resolve(self.now, relay, STORED, "office")
+    }
+
+    /// The last line the host wrote, as JSON.
+    pub fn last_heard(&self) -> Value {
+        serde_json::from_str(self.heard().last().unwrap()).unwrap()
     }
 
     /// The host takes one turn at the clock's time.

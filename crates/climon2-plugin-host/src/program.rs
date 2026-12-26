@@ -6,16 +6,12 @@
 //! ([`climon2_platform::plugin_process`]).
 //!
 //! No call here waits for the plugin. A line the plugin does not take at
-//! once is kept and handed over as it reads, up to [`MOST_UNSENT`] bytes:
-//! a plugin further behind than that no longer takes input.
-use crate::{Files, Launch, Pipes, Read};
+//! once is kept and handed over as it reads, up to [`MOST_UNWRITTEN`]
+//! bytes: a plugin further behind than that no longer takes input.
+use crate::{Files, Launch, MOST_UNWRITTEN, Pipes, Read};
 use climon2_core::layout::HomeLayout;
 use climon2_platform::plugin_process::{self, Output, Process};
 use std::{io, path::PathBuf};
-
-/// The most bytes of the host's lines kept for a plugin that has not read
-/// them yet. A write that leaves more than these unread fails.
-pub const MOST_UNSENT: usize = 1 << 20;
 
 /// Starts plugins as processes, each with the climon2 home as its working
 /// directory.
@@ -35,6 +31,8 @@ impl Programs {
 impl Launch for Programs {
     type Pipes = Program;
 
+    /// Runs the file the check before this start examined, as it is named
+    /// in `files`: nothing is resolved again here.
     fn launch(&mut self, files: &Files) -> io::Result<Program> {
         let process = plugin_process::start(&files.executable, &self.home)?;
         Ok(Program {
@@ -63,12 +61,13 @@ impl Program {
 
 impl Pipes for Program {
     fn write(&mut self, line: &[u8]) -> io::Result<()> {
-        self.unsent.extend_from_slice(line);
         self.hand_over()?;
-        if self.unsent.len() > MOST_UNSENT {
+        if self.unsent.len() + line.len() > MOST_UNWRITTEN {
+            // None of the line is kept.
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        Ok(())
+        self.unsent.extend_from_slice(line);
+        self.hand_over()
     }
 
     fn read(&mut self) -> Read {

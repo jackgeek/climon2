@@ -17,7 +17,7 @@ that acknowledgement is a protocol violation.
 Each notice replaces the last one whole: the host keeps one, whatever number a
 plugin sends. A plugin that has sent none yet is shown as `Starting`. When a
 plugin exits or is [stopped](stop.md), what it last said goes with it,
-addresses included. A plugin [restarted after a crash](README.md#a-crash-and-the-restart)
+addresses included. A plugin [restarted after a crash](starting-and-stopping.md#a-crash-and-the-restart)
 starts again from `Starting`.
 
 ## Fields
@@ -26,8 +26,8 @@ starts again from `Starting`.
 |---|---|---|---|
 | `state` | String | Yes | `starting`, `sign-in-needed`, `up`, `retrying` or `failed`. |
 | `addresses` | Array of objects | No | With `up`, in the web role and at the relay end: where the transport is reachable. At most 4. Absent means none. |
-| `code` | String | With `failed` | A code from the [closed list](README.md#errors). Optional with `retrying`. |
-| `message` | String | No | With `failed` or `retrying`, beside a `code`: text for the user, treated as an [error's message](README.md#errors) is. |
+| `code` | String | With `failed` | A code from the [closed list](errors.md#the-codes). Optional with `retrying`. |
+| `message` | String | No | With `failed` or `retrying`, beside a `code`: text for the user, treated as an [error's message](errors.md#what-the-user-reads) is. |
 
 ```json
 {"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"origin":"https://my-pc.tail1234.ts.net"}]}}
@@ -41,10 +41,10 @@ starts again from `Starting`.
 | `starting` | Started, and the transport is not yet up. | `Starting` |
 | `sign-in-needed` | The whole plugin waits for the user to sign in to its provider. | `Sign-in needed` |
 | `up` | The transport works. | `Up` |
-| `retrying` | The transport is not up, and the plugin goes on trying. | `Retrying`, and with a `code` the [sentence for it](README.md#errors). |
+| `retrying` | The transport is not up, and the plugin goes on trying. | `Retrying`, and with a `code` the [sentence for it](errors.md#the-codes). |
 | `failed` | The transport is not up, and the plugin has given up. | `Failed`, and the sentence for its `code`. |
 
-Rules for authors:
+Two [rules for authors](rules.md#states-and-codes) decide which to report:
 
 - A sign-in the whole plugin needs is the state `sign-in-needed`, never an
   error code. The plugin stays in it until the sign-in exists.
@@ -100,13 +100,19 @@ A host name in `origin` has the shape of a DNS name in `host`.
 - An entry of another role's shape is outside the shape.
 - `addresses` that is not an array reads as absent.
 
+Agreed for the web role, and coming with
+[#2411](https://github.com/jackgeek/climon2/issues/2411): while a plugin is
+`retrying`, the web monitor goes on accepting browsers at the addresses it
+last reported. It stops when a new `up` leaves an address out, and when the
+plugin reports `failed` or exits.
+
 An address in `up` tells the host where the transport leads. It proves
 nothing about who can reach it, and the host does not test it.
 
 ## Related
 
 - [`start`](start.md) comes before the first `state`.
-- The [shared rules](README.md) cover the lines, the envelope, the errors and
-  how the contract grows.
+- The [shared rules](README.md) cover the lines, the envelope and how the
+  contract grows, and [errors](errors.md) the codes.
 - The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md)
   name the evidence: scenarios WIRE-06, WIRE-08 and WIRE-10.

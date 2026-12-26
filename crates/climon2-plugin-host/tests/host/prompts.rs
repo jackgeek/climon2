@@ -7,7 +7,8 @@ use crate::support::{
     stand_in::StandIn,
 };
 use climon2_plugin_host::{
-    Answer, Event, LONGEST_ANSWER, Prompt, PromptKind, PromptNumber, Reply, Role, State, Violation,
+    Answer, Event, LONGEST_ANSWER, Prompt, PromptKind, PromptNumber, Reply, Role, State,
+    Unresolved, Violation,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -338,7 +339,7 @@ fn goes(harness: &mut Harness, how: &str) -> Vec<Event> {
         "breaks the contract" => harness.plugin.borrow_mut().say(b"\r\n"),
         _ => {
             harness.plugin.borrow_mut().exit();
-            assert_eq!(harness.host.request("later", &json!({})), Some(3));
+            assert!(harness.asks(7));
             return Vec::new();
         }
     }
@@ -355,7 +356,10 @@ fn a_plugin_that_goes_takes_its_prompt_with_it() {
         ("breaks the contract", State::Broken(Violation::ControlByte)),
         ("is found gone by a request", State::Exited),
     ] {
-        let (mut harness, prompt) = asked(true);
+        let mut harness = Harness::loaded_for(StandIn::exact(), Role::Hub);
+        let params = json!({"text": "Passphrase?", "hidden": true});
+        prompts(&mut harness, 7, "ask", &params);
+        let prompt = harness.host.prompt().expect("a prompt waits").clone();
         let mut events = goes(&mut harness, how);
         assert_eq!(harness.host.state(), &state, "{how}");
         assert_eq!(harness.host.prompt(), None, "{how}");
@@ -363,6 +367,12 @@ fn a_plugin_that_goes_takes_its_prompt_with_it() {
         assert!(!harness.host.answer(prompt.number(), Reply::Cancelled));
         harness.host.cannot_prompt();
         events.extend(harness.turn());
+        // The request that found the plugin gone is over too.
+        let unasked = Event::Resolved {
+            relay: 7,
+            answer: Err(Unresolved::Gone),
+        };
+        events.retain(|event| *event != unasked);
         assert_eq!(events, [Event::Unprompted(prompt.number())], "{how}");
         assert_eq!(harness.turn(), [], "{how}");
         let written = harness.heard().len();

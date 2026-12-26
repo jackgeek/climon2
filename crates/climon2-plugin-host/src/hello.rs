@@ -25,15 +25,16 @@ pub struct Started {
     pub options: Options,
 }
 
-/// Why a plugin was stopped at `hello` or at `start`: the host's sentence,
-/// then the plugin's own words if it sent an error with any.
+/// Why a plugin is `Not loaded`: it failed a check before its start, or
+/// was stopped at `hello` or at `start`. The host's sentence, then the
+/// plugin's own words if it sent an error with any.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HelloRefusal {
+pub struct Unloaded {
     pub why: NotLoaded,
     pub says: Option<String>,
 }
 
-impl From<AtHello> for HelloRefusal {
+impl From<AtHello> for Unloaded {
     fn from(why: AtHello) -> Self {
         Self {
             why: NotLoaded::AtHello(why),
@@ -42,7 +43,7 @@ impl From<AtHello> for HelloRefusal {
     }
 }
 
-impl fmt::Display for HelloRefusal {
+impl fmt::Display for Unloaded {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&said(&self.why.to_string(), self.says.as_deref()))
     }
@@ -74,15 +75,15 @@ pub(crate) fn params(role: Role) -> Params {
 
 /// Whether the host goes on with the plugin that gave `answer`. An error is
 /// a refusal whatever its code; `unsupported-version` has its own sentence.
-pub(crate) fn check(answer: Result<Value, Fault>, started: &Started) -> Result<(), HelloRefusal> {
-    let reply = answer.map_err(|fault| HelloRefusal {
+pub(crate) fn check(answer: Result<Value, Fault>, started: &Started) -> Result<(), Unloaded> {
+    let reply = answer.map_err(|fault| Unloaded {
         why: NotLoaded::AtHello(match fault.code {
             Code::UnsupportedVersion => AtHello::NoVersion,
             _ => AtHello::Failed,
         }),
         says: fault.says,
     })?;
-    accept(&reply, started).map_err(|why| HelloRefusal { why, says: None })
+    accept(&reply, started).map_err(|why| Unloaded { why, says: None })
 }
 
 /// The reply's own checks, in order. A field that is missing or of another

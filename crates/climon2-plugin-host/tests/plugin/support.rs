@@ -135,6 +135,7 @@ impl Scenario {
     /// Takes turns until the plugin's process has acknowledged `start`.
     pub fn load(&self, plugin: &mut Kept) {
         self.until(plugin, "the plugin to be loaded", |plugin, _| {
+            assert!(!plugin.finished(), "the plugin is {:?}", plugin.standing());
             let host = plugin.host();
             host.is_some_and(|host| matches!(host.state(), State::Loaded(_)))
         });
