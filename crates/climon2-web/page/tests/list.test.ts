@@ -243,6 +243,8 @@ test("a row is a circle too: its colour, its letter, and what it stands for in f
     type: "button",
     "data-session": "b/1",
     "data-letter": "N",
+    // What it says is the text of a session and of its machine, in a place of the page's list (WTERM-03).
+    "data-plain-said": "sessions-row-said",
     title: "api • vim\nNeeds attention",
     "aria-label": "api • vim\nNeeds attention",
     "aria-current": "false",
@@ -347,7 +349,13 @@ test("WANN-08: a row can have a button for more beside it, which names its sessi
   expect(cell.outline()).toEqual(["span", ["button", "⋯"]]);
   // A listbox may hold no button: in a grid each is a cell of its row.
   expect([item, button, cell].map(({ attributes }) => attributes.role)).toEqual(["row", "gridcell", "gridcell"]);
-  expect(more.attributes).toEqual({ type: "button", class: "more", title: "Edit annotations", "aria-label": "Edit annotations\napi • vim" });
+  expect(more.attributes).toEqual({
+    type: "button",
+    class: "more",
+    title: "Edit annotations",
+    "aria-label": "Edit annotations\napi • vim",
+    "data-plain-said": "sessions-row-said",
+  });
   more.clicked.forEach((heard) => heard());
   expect([asked, chosen]).toEqual([["1"], []]);
   // The row's session has another name, and the button says so.

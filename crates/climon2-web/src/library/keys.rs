@@ -17,7 +17,7 @@
 use super::{library, saved};
 use crate::{
     asked::{Answer, Code, Refusal},
-    records,
+    board, records,
 };
 use climon2_core::{config::web::WebConfig, layout::HomeLayout};
 use climon2_monitor::command::{
@@ -27,7 +27,8 @@ use climon2_platform::patience::Patience;
 use serde_json::{Value, json};
 use std::io;
 
-/// The most cells of what is said of the file: it may quote an entry.
+/// The most bytes of what is said of the file, as JSON: it may quote an
+/// entry. It is cut as every text for a browser is.
 const NOTICE_MOST: usize = 300;
 
 /// The commands that no web view runs, and why.
@@ -60,8 +61,7 @@ impl Keys {
         let monitor = config.monitor();
         let take = monitor.take_control_key();
         let (bindings, problem) = Bindings::load(opened, monitor.escape_prefix(), take);
-        let problem =
-            problem.map(|problem: String| library::truncate(&problem, NOTICE_MOST).into_owned());
+        let problem = problem.map(|problem: String| board::within(&problem, NOTICE_MOST));
         let mut keys = Self {
             bindings,
             take_control: take.key(),
@@ -431,7 +431,11 @@ pub(crate) mod tests {
             "x".repeat(100_000)
         );
         let (_, problem) = read("", Some(&long));
-        assert_eq!(problem.unwrap().chars().count(), NOTICE_MOST);
+        // Cut where every text for a browser is, and it says so.
+        let problem = problem.unwrap();
+        let bytes = Value::from(problem.as_str()).to_string().len() - 2;
+        assert!(problem.ends_with('…'), "{problem}");
+        assert!((NOTICE_MOST - 3..=NOTICE_MOST).contains(&bytes), "{bytes}");
     }
 
     /// The keys of a home whose saved key bindings file holds `file`, and

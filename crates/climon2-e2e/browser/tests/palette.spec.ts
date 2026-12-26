@@ -375,7 +375,7 @@ test("the palette shows twelve commands at most, and a finger runs one with no o
   await resizeWindow(page, PHONE.width, PHONE.height);
   const touch = await Touch.on(page);
   await touch.primary(true);
-  await touch.taps(await middle(page, "#key-sessions"));
+  await touch.taps(await middle(page, "#strip-sessions"));
   await expect(page.getByRole("dialog", { name: "Sessions" })).toBeVisible();
   await touch.taps(await middle(page, "#tab-commands"));
   await expect(field(page)).toBeVisible();

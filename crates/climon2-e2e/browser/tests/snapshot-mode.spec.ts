@@ -14,7 +14,7 @@ import { shows } from "../drawn";
 import { PREFERENCES, row, sessions, tell } from "../fed";
 import { given, input } from "../given";
 import { type Clocks, expect, test } from "../harness";
-import { PHONE, Touch, inRow } from "../phone";
+import { PHONE, Touch, device, inRow } from "../phone";
 import { resizeWindow } from "../room";
 import { shown } from "../shown";
 import { COPY, KEYS, TOGGLE, freezes, marks, picture } from "../snapshot-mode";
@@ -148,7 +148,7 @@ test("WTERM-10: the picture looks as the page did, and has no text that the page
   await expect(picture(page)).toContainText("a title that is");
   // It has nothing that acts, and what lies beneath it is out of reach.
   await expect(picture(page).locator("button, input, textarea, a, [id]")).toHaveCount(0);
-  expect(await page.evaluate(() => ["sidebar", "header", "terminal"].every((id) => (document.getElementById(id) as HTMLElement).inert))).toBe(true);
+  expect(await page.evaluate(() => ["#sidebar", "#header-items", "#toolbar", "#terminal"].every((part) => document.querySelector(part)?.closest("[inert]") !== null))).toBe(true);
 });
 
 test("WTERM-10: a key for the session and a paste end the mode, and the session gets each once @all", async ({ page, web, clocks, browserName }) => {
@@ -397,11 +397,11 @@ test("WTERM-10: on a phone the strip says it, the sheet's palette copies, and a 
   await page.setViewportSize(PHONE);
   await keepsWrites(page);
   await given(page, web, "ready");
-  await tell(page, [{ ...PREFERENCES, key_row: ["sessions.large", "Esc", "web.settings"] }, sessions(ROWS), LIVE]);
+  await tell(page, [{ ...PREFERENCES, key_row: ["Esc", "web.settings"] }, sessions(ROWS), LIVE]);
   await shows(page, clocks, "ready");
   await touch.primary(true);
   const chooses = async (name: string) => {
-    await page.locator("#key-sessions").click();
+    await page.locator("#strip-sessions").click();
     await page.getByRole("tab", { name: "Commands" }).click();
     await field(page).fill(name);
     await page.locator("#palette-rows").getByRole("option", { name }).first().click();
@@ -418,6 +418,40 @@ test("WTERM-10: on a phone the strip says it, the sheet's palette copies, and a 
   await escape.click();
   await expect(picture(page)).toBeHidden();
   await expect.poll(() => input(page)).toEqual(["input \x1b"]);
+});
+
+test("#2386: in the mode the menu button of a touch device opens the sessions, and nothing beside it is pressed @all", async ({ page, web, clocks }) => {
+  await device(page);
+  await given(page, web, "ready");
+  await tell(page, [{ ...PREFERENCES, key_row: ["Esc", "web.settings"] }, sessions(ROWS), LIVE]);
+  await shows(page, clocks, "ready");
+  const wide = page.viewportSize() as { width: number; height: number };
+  for (const [size, menu, beside] of [
+    [wide, "#header-sessions", "#header-items .label"],
+    [PHONE, "#strip-sessions", "#strip-keyboard"],
+  ] as const) {
+    await page.setViewportSize(size);
+    await expect(page.locator(menu)).toBeVisible();
+    await expect(page.locator(beside)).toBeVisible();
+    // What a finger finds at the middle of each.
+    const found = (part: string) =>
+      page.locator(part).evaluate((one) => {
+        const { x, y, width, height } = one.getBoundingClientRect();
+        return one.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+    expect([await found(menu), await found(beside)], menu).toEqual([true, true]);
+    await runs(page, "Toggle snapshot mode");
+    await expect(picture(page)).toBeVisible();
+    expect([await found(menu), await found(beside)], menu).toEqual([true, false]);
+    await page.locator(menu).click();
+    await expect(page.locator("#list")).toBeVisible();
+    // The open list has the page to itself.
+    expect(await found(menu), menu).toBe(false);
+    await page.locator("#close-list").click();
+    await runs(page, "Toggle snapshot mode");
+    await expect(picture(page)).toBeHidden();
+    expect([await found(menu), await found(beside)], menu).toEqual([true, true]);
+  }
 });
 
 test("WTERM-10: with a real session the program runs on unseen, needs attention, and gets the key that ends the mode @all", async ({ page, web, clocks, used }) => {

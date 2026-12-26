@@ -2251,9 +2251,10 @@ What it promises:
   in it: whatever a label or a status says, the header stays as it is. The
   links slot must keep to that when it is filled.
 - **On a touch device no button is there twice.** The toolbar leaves out each
-  button that the [key row](#the-key-row) has, Commands and Keys too, which
-  are tabs of the row's ☰. One that the user takes out of the row is in the
-  toolbar. The toolbar has a button that brings the on-screen keyboard up, and
+  button that the [key row](#the-key-row) has. One that the user takes out of
+  the row is in the toolbar. ☰ is at the left of the header
+  ([#2386](https://github.com/jackgeek/climon2/issues/2386)), and Commands and
+  Keys, which are tabs of the sheet it opens, are not in the toolbar. The toolbar has a button that brings the on-screen keyboard up, and
   the header folds only below 240 pixels beside it, so a phone on its side
   keeps one line of it.
 - **The status items are the user's to choose.** See
@@ -2421,8 +2422,7 @@ the colour and the note under each other
 
 | Way in | On which session | What has the keyboard then |
 |---|---|---|
-| A tap on the label in the status strip | The selected one | On a touch device the Close button, so that no on-screen keyboard comes up. Else the name. |
-| `⋯` beside a row of the sessions list | That of the row, which is not selected by it | The same |
+| `⋯` beside a row of the sessions list | That of the row, which is not selected by it | On a touch device the Close button, so that no on-screen keyboard comes up. Else the name. |
 | Edit annotations, `Ctrl+E` | That of the command | The same |
 | Rename session, Colour session, Edit session note | That of the command | The field that the command names |
 
@@ -2756,7 +2756,8 @@ What it promises:
 - **It holds what is seen.** A text that the page cuts, hides, or has for a
   screen reader alone is not in it.
 - **No mouse reaches the program.** What lies beneath the picture takes no
-  press, no key and no wheel.
+  press, no key and no wheel. On a touch device ☰ stays in use, for the
+  commands.
 - **The page says that the mode is on.** The control text reads `Snapshot`.
   Where that text is not whole, as with the header hidden, a notice says it.
 - **The session is not viewed** ([When a session is
@@ -2861,7 +2862,7 @@ straight to the session.
 
 | Part | What it shows and does |
 |---|---|
-| Status strip | At the bottom, under the key row. The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A tap on the label opens [the annotations sheet](#the-annotations-sheet). A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
+| Status strip | At the bottom, under the key row. The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. Under them is a band of the session's colour. A tap on the label opens the sessions list, as ☰ does. A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
 | [Key row](#the-key-row) | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is directly under the session, in the wide layout too. It holds the keys that an on-screen keyboard lacks, and the buttons of what a finger needs most. |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
 
@@ -2869,8 +2870,10 @@ The key row is not at the very bottom of a phone, because a finger that goes
 sideways there is taken for a gesture of the system's
 ([#2360](https://github.com/jackgeek/climon2/issues/2360)).
 
-Without a key row the strip has the button that opens the sheet. With one the
-strip has a button that brings the on-screen keyboard up.
+☰, the button that opens the sheet, is at the left end of the strip, where it
+is always in sight ([#2386](https://github.com/jackgeek/climon2/issues/2386)).
+The key row goes sideways and would take it along. With a key row the strip has
+at its right end a button that brings the on-screen keyboard up.
 
 What it promises:
 
@@ -2959,6 +2962,9 @@ What it promises:
   as the finger lifts. A finger that rests on a repeating key for 400 ms
   before it swipes has held it.
 - **A long press opens no menu** and selects no text.
+- **The row itself has the keyboard after a panel closes**, so no on-screen
+  keyboard comes up, and the session counts as viewed. `Tab` goes on to the
+  row's first key.
 - **A tap moves no keyboard.** The session keeps the keyboard focus if it has
   it, so an on-screen keyboard stays up, and one that is down stays down.
 - **The prefix key takes no modifier.** What is armed waits for the key after
@@ -3010,8 +3016,11 @@ open web view.
 
 What it promises:
 
-- **Sessions and Settings move and never leave**, by no way. The web monitor
-  refuses a row without them too, and puts them back when the file lacks them.
+- **Settings moves and never leaves**, by no way. The web monitor refuses a row
+  without it too, and puts it back when the file lacks it.
+- **☰ is no button of the row.** It is in the title bar
+  ([#2386](https://github.com/jackgeek/climon2/issues/2386)). A saved row that
+  names it is loaded without it.
 - **There is no Paste key**, in the row or to add. Text is pasted through the
   [composer](#the-composer).
 - **An added key goes before Settings** where that is the last of the row, and
@@ -3020,7 +3029,7 @@ What it promises:
   `Tab`, in which the arrow keys, `Home` and `End` go from key to key. From a
   picked key of the row, `Tab` leads on to what can be done with it.
 - **One line says what was picked and where it is now**, and a screen reader is
-  told it: `Esc is 3 of 22 in the row.`
+  told it: `Esc is 3 of 21 in the row.`
 - **A drag begins 8 pixels from where the pointer went down**, so a tap may
   slip. The key stays where it is seen when it is let go. If another web view
   changes the row meanwhile, the key falls back.
@@ -4788,6 +4797,50 @@ What it does not do yet:
 - The links slot and the strip's mark are pressed with a pointer. The
   keyboard opens the dialog by the command's key or from the palette.
 
+### Text that another party supplied
+
+A session, a relay, a machine and another browser give the page text: names,
+titles, notes, statuses, addresses, releases, fingerprints, reasons and the
+words of a toast. The page shows each as those characters
+([#1410](https://github.com/jackgeek/climon2/issues/1410), WTERM-03 and
+[THR-07](../../docs/for-humans/threat-model.md#thr-07)):
+
+- **One module writes it.** `page/src/supplied.ts` holds the list of every
+  place that shows such text, and the only functions that write one: `plain`
+  for the text of an element, `filled` for a field, `labelled` for a tooltip
+  and a spoken label, and `sink` for a place whose rows a drawing file writes
+  cell by cell, such as the picture of [Snapshot mode](#snapshot-mode). Each
+  marks its element with the name of its place.
+- **Nothing becomes markup.** The page writes text as text. No statement in
+  it makes markup, script, style or an address from text.
+- **A place keeps its direction to itself.** A text that stands alone is
+  drawn in the direction of its own letters, and no character in it reorders
+  what stands beside its element.
+- **Inside a sentence the characters go.** Where the page, or the web
+  monitor, writes a supplied text into a sentence of its own, such as
+  `Some keys may not have reached build.`, it leaves out the characters that
+  change the direction of writing. `undirected` does that in the page and
+  `board::undirected` in the web monitor, which also takes them out of a
+  notification's title.
+- **A cut ends with `…`.** A place that has less room than its text cuts it
+  and says so.
+
+Three limits are stated:
+
+- The label of a session that has a name and a title is one text,
+  `name • title`, in the toast and in the confirmation of a Delete. Its two
+  parts are not kept apart from each other.
+- The names of commands, their groups and the spellings of keys are the web
+  monitor's own words, from the key bindings file of the user who runs it.
+  They are no supplied text.
+- What a session draws is xterm.js's, under [the rules for a session's
+  bytes](#what-it-promises-and-what-it-does-not).
+
+A place that a later change adds must be written through `supplied.ts`:
+`page/tests/supplied.test.ts` reads the page's source and fails on a
+statement that writes text any other way, unless the file's count of such
+statements, all of the page's own words, is the one the test states.
+
 ### What the document shows by itself
 
 Two things need no script
@@ -5899,6 +5952,22 @@ The licences of the packages, the font and the icons are in
   no session, and holds that the phone layout opens on the sessions list and
   shows the session with nothing over it. `page/tests/layout.test.ts` holds
   when that list opens and closes.
+- `crates/climon2-e2e/browser/tests/supplied.spec.ts` holds WTERM-03 at the
+  Page layer in the three browsers. The page is given text that looks like
+  markup, script, style and an address, with characters that change the
+  direction of writing, in every field that a session, a relay, a machine
+  or another browser fills. Each part of the page is then brought to show
+  its places: the lists of sessions, the header, a toast, the line over the
+  session, what stands in a session's place, the annotations, the
+  confirmation of a Delete, the links dialog, Settings, the pairing of
+  another browser, the palette, the rows for a screen reader, the copy
+  panel and the picture of Snapshot mode. In each, the text stands only in
+  a place of the page's list, no element was made from it, nothing ran or
+  opened, no text reorders what stands beside it, and a text that is cut
+  ends with `…`. A last test holds the parts to show every place of the
+  list in `page/src/supplied.ts`, and `page/tests/supplied.test.ts` holds
+  the page's source to that list, so a place that is forgotten fails one of
+  the two.
 - `crates/climon2-e2e/browser/tests/swallowed.spec.ts` holds the rest of
   WTERM-02 at the Page layer in the three browsers. The page is given
   titles, links, an address written as text, clipboard writes, images,
@@ -6378,7 +6447,7 @@ scenario say `supplement` there instead of a layer.
 | WLOSS-10 Web, beside a terminal's `c2 attach`, on the test's clock: a page that connects again by itself 14.999 seconds after its loss, or before its loss was found, has its session at once and types in it, while another tab that has the session selected is told nothing; after 15 seconds it has it back if nobody controlled it, and shows the take control screen if a terminal's client or another web view took it, also once that has left it; of two tabs the one that had the session has it back though the other comes first, and another paired browser with the same identifier does not; a web monitor started again gives nothing back; a session that ended shows its history, and a deleted one is gone with no error; a hidden tab keeps its session for a minute, and takes nothing as it is seen again | `wloss_10_a_page_that_is_back_within_15_seconds_has_its_session_unseen`, `wloss_10_after_the_15_seconds_a_session_comes_back_only_if_no_client_took_it`, `wloss_10_a_session_that_another_web_view_took_does_not_come_back`, `wloss_10_of_two_tabs_the_one_that_had_the_session_has_it_back`, `wloss_10_a_web_monitor_that_was_started_again_gives_a_page_nothing_back`, `wloss_10_a_page_finds_its_session_ended_or_gone`, `wloss_10_a_hidden_tab_keeps_its_session_and_takes_none_when_it_is_seen_again` (`climon2-e2e/tests/web_resume.rs`) |
 | WLOSS-10 (supplement, #1388), in the crate, against a monitor library the test plays: which library holder a page is once it is back, in time, too late, unknown, or lost again at once; that its session is covered before it has it back; that a page is told its state only once it is known how its session stands; that a choice made meanwhile comes first; how many pages are remembered; which `hello` comes back to its session | `wloss_10_a_page_that_is_back_in_time_is_the_holder_it_was`, `wloss_10_a_page_that_is_back_too_late_is_the_holder_it_was`, `wloss_10_a_page_that_is_not_known_held_nothing`, `wloss_10_a_page_is_what_it_was_on_its_latest_connection`, `wloss_10_a_connection_that_ends_at_once_loses_the_page_nothing`, `wloss_10_another_tab_has_no_part_in_what_a_page_held`, `wloss_10_a_page_gets_no_other_session_than_it_names`, `wloss_10_a_session_is_covered_before_its_page_has_it_back`, `wloss_10_a_page_waits_for_its_session_until_its_user_chooses`, `wloss_10_a_page_comes_back_to_a_listed_session_once_the_monitor_has_looked`, `wloss_10_a_session_that_became_too_large_comes_back_saying_so`, `a_page_that_went_long_ago_is_forgotten` (`src/library/resuming.rs`), `wloss_10_a_page_is_one_of_its_paired_browser_alone`, `wloss_10_the_loop_waits_until_it_is_known_how_a_session_stands` (`src/showing/coming.rs`), `wloss_10_only_a_page_that_connects_by_itself_comes_back_to_its_session` (`src/hello.rs`), `wloss_10_a_page_is_told_its_state_once_its_session_is_known` (`src/views/remembering.rs`), `wloss_10_a_web_view_whose_page_is_back_elsewhere_is_over` (`src/views/lingering.rs`) |
 | WPREF-01 Web: each change reaches a web view of another browser at once; every browser gets the same set when it connects again, and so does one paired later; the set is there after a restart, in a file only the user can read. Its Page layer comes with Settings (#1346) | `wpref_01_one_shared_set_is_applied_at_once_and_kept` (`climon2-e2e/tests/web_preferences.rs`) |
-| WPREF-01 (supplement, #1345): the fields, their values and defaults, and the names of a key row, held to the list of all there ever were | `every_field_ever_added_is_kept_with_its_type_and_values`, `every_default_and_replacement_is_one_there_is` (`climon2-core/tests/preferences_registry.rs`), `a_key_row_skips_what_it_does_not_know_and_keeps_its_fixed_buttons` (`climon2-core/src/web_preferences.rs`) |
+| WPREF-01 (supplement, #1345): the fields, their values and defaults, and the names of a key row, held to the list of all there ever were | `every_field_ever_added_is_kept_with_its_type_and_values`, `every_default_and_replacement_is_one_there_is` (`climon2-core/tests/preferences_registry.rs`), `a_key_row_skips_what_it_does_not_know_and_keeps_its_fixed_button` (`climon2-core/src/web_preferences.rs`) |
 | WPREF-01 (supplement, #1345): every preference is changed, is in the message at once and is there after a restart; a new file holds every value but one a setting decides; a web view can choose nothing but a preference's own values | `wpref_01_each_preference_is_changed_and_kept`, `wpref_01_a_new_file_holds_every_value_but_a_settings`, `a_web_view_can_choose_nothing_but_a_preferences_own_values` (`src/preferences.rs`), `wpref_01_changed_preferences_are_told_once` (`src/telling.rs`), `wpref_01_a_changed_preference_is_told_to_every_web_view`, `requests_sent_at_once_are_answered_one_a_turn`, `a_request_the_protocol_does_not_allow_closes_and_changes_nothing` (`src/views.rs`) |
 | WPREF-02 Web: a missing file, one that is not TOML and one without a version give defaults; a wrong field alone takes its default; the first problem is one line and one record without the file's contents; the file is as it was until a choice changes, and then every other byte is kept | `wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-02 (supplement, #1345): the same cases, each kind of mistake in each field, and a key row that is mended without a problem | `wpref_02_a_file_that_counts_as_missing_gives_defaults`, `wpref_02_a_wrong_field_alone_takes_its_default`, `wpref_02_a_write_changes_one_field_and_nothing_else`, `a_key_row_of_the_file_is_mended` (`src/preferences.rs`), `wpref_02_a_wrong_preferences_file_is_one_record_and_one_line` (`src/records.rs`) |

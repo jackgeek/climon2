@@ -99,9 +99,9 @@ test("WUI-07: an empty list hides all seven, but no way to the sessions with the
 
   await resizeWindow(page, 390, 844);
   expect(await texts(page, STRIP)).toEqual([]);
-  // The strip stays, with its button at the right as before.
+  // The strip stays, with its button at the left as before.
   const button = page.getByRole("button", { name: "Sessions and commands" });
-  expect(await button.evaluate((button) => innerWidth - button.getBoundingClientRect().right)).toBe(4);
+  expect(await button.evaluate((button) => button.getBoundingClientRect().left)).toBe(4);
   await button.click();
   await expect(page.getByRole("tab", { name: "Sessions" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Commands" })).toBeVisible();

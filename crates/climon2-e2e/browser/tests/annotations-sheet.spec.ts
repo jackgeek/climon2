@@ -34,7 +34,7 @@ async function phone(page: Page, web: Parameters<typeof stands>[1]): Promise<Tou
 
 /** Taps the button `⋯` of `session`, in the sessions list that it opens. */
 async function tapsMore(page: Page, touch: Touch, session: string): Promise<void> {
-  await touch.taps(await middle(page, "#key-sessions"));
+  await touch.taps(await middle(page, "#strip-sessions"));
   await expect(page.locator(LIST)).toBeVisible();
   await touch.taps(await middle(page, `#list-rows li:has([data-session="${session}"]) .more`));
   await expect(sheet(page)).toBeVisible();
@@ -45,9 +45,9 @@ async function box(page: Page): Promise<{ y: number; height: number; bottom: num
   return { y, height, bottom: Math.round(y + height) };
 }
 
-test("WANN-08: a tap on the strip's label opens the sheet, which grows with the note up to the keyboard", async ({ page, web }) => {
+test("WANN-08: Edit annotations opens the sheet, which grows with the note up to the keyboard", async ({ page, web }) => {
   const touch = await phone(page, web);
-  await touch.taps(await middle(page, "#strip-label"));
+  await page.keyboard.press("Control+e");
   await expect(sheet(page)).toBeVisible();
   await expect(heading(page)).toHaveText("name alpha • title alpha");
   await expect(sheet(page)).toHaveAttribute("aria-modal", "true");
@@ -220,7 +220,7 @@ test("WANN-08: the sheet never resizes the session, which hears nothing and is c
     return frames.sizes.length;
   };
   const before = await sizes();
-  await touch.taps(await middle(page, "#strip-label"));
+  await page.keyboard.press("Control+e");
   await expect(sheet(page)).toBeVisible();
   expect(frames.presence).toBe("covered");
   await touch.taps(await middle(page, "#annotations-note"));
@@ -235,7 +235,7 @@ test("WANN-08: the sheet never resizes the session, which hears nothing and is c
   expect(await sizes()).toBe(before);
   expect(frames.presence).toBe("viewed");
   // It is stored, and the session has the room of the next change again.
-  await touch.taps(await middle(page, "#strip-label"));
+  await page.keyboard.press("Control+e");
   await expect(field(page, "Note")).toHaveValue("one\ntwo\nthree\nfour\nfive\nsix\nseven");
   await touch.taps(OUTSIDE);
   await expect(sheet(page)).toBeHidden();
@@ -250,7 +250,7 @@ test("WANN-08: the sheet never resizes the session, which hears nothing and is c
 test("WANN-08: the colours wrap onto as many rows as they need, a tap chooses one, and everything is large enough for a finger", async ({ page, web }) => {
   const touch = await phone(page, web);
   await resizeWindow(page, 320, 480);
-  await touch.taps(await middle(page, "#strip-label"));
+  await page.keyboard.press("Control+e");
   await expect(sheet(page)).toBeVisible();
   const swatches = await picker(page).getByRole("option").all();
   expect(swatches).toHaveLength(17);
@@ -338,7 +338,7 @@ test("WANN-08: the sheet is used by the keyboard alone, and nothing else acts wh
   expect(await asked(page, "session_select")).toEqual([]);
 });
 
-test("WANN-08: a swipe along the label opens no sheet, by a mouse too @all", async ({ page, web }) => {
+test("#2386: a tap on the label opens the sessions list, and a swipe along it nothing, by a mouse too @all", async ({ page, web }) => {
   await stands(page, web);
   await resizeWindow(page, PHONE.width, PHONE.height);
   const { x, y } = await middle(page, "#strip-label");
@@ -347,11 +347,11 @@ test("WANN-08: a swipe along the label opens no sheet, by a mouse too @all", asy
   await page.mouse.move(x + 40, y);
   await page.mouse.up();
   await expect.poll(() => asked(page, "session_select")).toHaveLength(1);
-  await expect(sheet(page)).toBeHidden();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.mouse.click(x, y);
-  await expect(sheet(page)).toBeVisible();
-  // A mouse comes with a keyboard, which has the name at once.
-  await expect(field(page, "Name")).toBeFocused();
+  await expect(page.locator(LIST)).toBeVisible();
+  await expect(page.getByRole("tab", { selected: true })).toHaveText("Sessions");
+  await expect(sheet(page)).toBeHidden();
 });
 
 test("the drawer that is open as the window gets narrow is the sheet, and a drawer again, with its text and the keyboard @all", async ({ page, web }) => {

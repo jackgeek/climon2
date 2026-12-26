@@ -12,6 +12,7 @@ import { heir } from "./browsing";
 import { circle, edge, pill } from "./colours";
 import type { Row } from "./messages";
 import { type Cell, full } from "./rows";
+import { labelled, plain } from "./supplied";
 
 /** What the list is told besides its rows. */
 export type Choice = {
@@ -104,7 +105,7 @@ export function painted(pilled: HTMLElement, state: string): void {
 function filled(cells: HTMLElement[], lines: Cell[][], row: Row): void {
   for (const [at, { kind, text }] of lines.flat().entries()) {
     cells[at].setAttribute("class", kind);
-    cells[at].textContent = text;
+    plain(cells[at], "sessions-row", text);
     if (kind === "status") {
       painted(cells[at], row.state);
     }
@@ -118,8 +119,7 @@ function circled(button: HTMLElement, lines: Cell[][], row: Row): void {
   // and the machine is told apart from what a session says.
   const said = [full(row), row.status, ...(row.machine === null ? [] : [row.machine]), ...wrong].join("\n");
   const { fill, letter } = circle(row.colour);
-  button.setAttribute("title", said);
-  button.setAttribute("aria-label", said);
+  labelled(button, "sessions-row-said", said, "title", "aria-label");
   button.setAttribute("data-letter", row.letter ?? "");
   button.style.setProperty("--circle", fill);
   button.style.setProperty("--letter", letter);
@@ -149,7 +149,9 @@ function shown(host: HTMLElement, before: Drawn | undefined, row: Row, choice: C
   circled(drawn.button, texts, row);
   drawn.button.setAttribute("aria-current", `${session === selected}`);
   // On a line of its own what a session says keeps its writing direction to itself.
-  drawn.more?.setAttribute("aria-label", `Edit annotations\n${full(row)}`);
+  if (drawn.more) {
+    labelled(drawn.more, "sessions-row-said", `Edit annotations\n${full(row)}`, "aria-label");
+  }
   if (highlighted !== undefined) {
     option(drawn, session, highlighted);
   }

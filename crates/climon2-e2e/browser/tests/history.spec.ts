@@ -275,7 +275,7 @@ test("WSEL-08: on a phone the history is read above the key row, and a sheet ove
   await page.screenshot({ path: info.outputPath("phone-history.png") });
 
   // The sheet lies over the history, and what is typed or tapped meanwhile moves nothing in it.
-  await touch.taps(await middle(page, "#key-sessions"));
+  await touch.taps(await middle(page, "#strip-sessions"));
   await expect(page.locator("#list")).toBeVisible();
   await expect(page.locator("#list-rows button[data-session]")).toHaveAttribute("title", /Unavailable/);
   expect((await box("#list")).top).toBeGreaterThan(words.bottom);

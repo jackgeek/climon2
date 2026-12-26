@@ -10,6 +10,7 @@ import { Palette } from "./palette";
 import type { Ranked } from "./ranking";
 import { LIMIT, Query } from "./search";
 import { isTaken } from "./typing";
+import { plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -144,7 +145,7 @@ export class PalettePanel {
     item.setAttribute("aria-selected", `${highlighted}`);
     item.setAttribute("aria-disabled", `${why !== undefined}`);
     name.replaceChildren(...marked(command.name, letters), this.around.stands(command));
-    beside.textContent = why ?? this.around.keys(command).join(", ");
+    plain(beside as HTMLElement, "palette", why ?? this.around.keys(command).join(", "));
     return item;
   }
 

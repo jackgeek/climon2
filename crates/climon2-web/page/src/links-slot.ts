@@ -12,6 +12,7 @@
 // the filled mark is seen. So the slot is as wide for one session as for
 // another, and choosing a session never folds the header.
 import type { Mark, Slot } from "./relays";
+import { labelled, plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -34,7 +35,7 @@ function named({ name, source }: Mark): HTMLElement {
   const drawn = document.createElement("bdi");
   drawn.className = name === null ? "local" : "machine";
   drawn.dataset.source = `${source}`;
-  drawn.textContent = name ?? LOCAL;
+  plain(drawn, "links-slot", name ?? LOCAL);
   return drawn;
 }
 
@@ -43,7 +44,7 @@ export function draw(slot: Slot | null, wanted: boolean): void {
   const host = element("links");
   host.hidden = !wanted || slot === null;
   // Nobody is told of the marks one by one: the slot says them in words.
-  host.setAttribute("aria-label", slot?.says ?? "");
+  labelled(host, "links-slot-said", slot?.says ?? "", "aria-label");
   element("links-notice").hidden = !slot?.notice;
   const marks = slot?.marks ?? [];
   const now = JSON.stringify(marks);

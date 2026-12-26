@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Install the climon2 alpha</title>
+  <meta name="description" content="Build and install the climon2 alpha from source on Linux, macOS or Windows." />
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0 auto;
+      max-width: 46rem;
+      padding: 0 1.25rem 3rem;
+      background: #000;
+      color: #dedede;
+      font: 1rem/1.55 system-ui, sans-serif;
+    }
+
+    .logo {
+      display: block;
+      width: min(70vw, 19rem);
+      margin: auto;
+      height: auto;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    h1 {
+      margin: 0;
+      text-align: center;
+      font-size: 1.75rem;
+      color: #fff;
+    }
+
+    .warning {
+      color: #ffd487;
+      text-align: center;
+    }
+
+    h2, a {
+      color: #70df50;
+    }
+
+    h2 {
+      margin: 1.75rem 0 0.5rem;
+      font-size: 1.2rem;
+    }
+
+    pre {
+      padding: 0.85rem 1rem;
+      border: 1px solid #343434;
+      border-radius: 0.5rem;
+      background: #121512;
+      color: #fff;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <img class="logo" src="logo2.png" alt="climon² — CLI Monitoring Tool" />
+    <h1>Install climon2 from source</h1>
+    <p class="warning"><strong>climon2 is in alpha.</strong> Updates may introduce breaking changes.</p>
+
+    <h2>1. Get the source</h2>
+    <p>Install Git and <a href="https://rustup.rs/">Rust via rustup</a> first.
+      Use a terminal on macOS or Linux, or PowerShell on Windows.</p>
+    <pre><code>git clone https://github.com/jackgeek/climon2.git
+cd climon2</code></pre>
+
+    <h2>2. Prepare your platform</h2>
+    <p><strong>Linux</strong> (x86_64, glibc 2.39 or newer): install a C compiler and Clang.</p>
+    <p><strong>Windows 11</strong> (x86_64, build 26100 or newer): install the
+      Visual Studio Build Tools with the Desktop development with C++ workload.</p>
+    <p><strong>macOS 15 or newer</strong> (Apple Silicon or Intel): install the
+      Xcode Command Line Tools, then add both Rust targets:</p>
+    <pre><code>rustup target add aarch64-apple-darwin x86_64-apple-darwin</code></pre>
+
+    <h2>3. Build and install</h2>
+    <p>On all platforms, run this from the <code>climon2</code> folder:</p>
+    <pre><code>cargo xtask install</code></pre>
+
+    <h2>4. Add climon2 to your PATH</h2>
+    <p>Run the line for your current shell. To keep it for new terminals,
+      add the same line to your shell profile.</p>
+    <p><strong>macOS or Linux</strong> (Bash or Zsh)</p>
+    <pre><code>export PATH="$HOME/.local/share/climon2:$PATH"</code></pre>
+    <p><strong>Windows</strong> (PowerShell)</p>
+    <pre><code>$env:Path = "$env:LOCALAPPDATA\climon2;$env:Path"</code></pre>
+    <p>Run <code>c2 -h</code> to check the installation and see the available commands.</p>
+    <a href="https://github.com/jackgeek/climon2/blob/main/docs/for-humans/guide/commands.md">Read the commands guide</a>
+  </main>
+</body>
+</html>

@@ -12,7 +12,7 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 export class Strip {
   private readonly items: Items;
 
-  /** `goes` is told by how many sessions a swipe goes on, and `taps` of a tap on the label. The strip shows `entries`, or its default items. */
+  /** `goes` is told by how many sessions a swipe goes on, and `taps` of a tap on the label, which opens the sessions list. The strip shows `entries`, or its default items. */
   constructor(goes: (by: 1 | -1) => void, taps: () => void, entries: Entry[] | null, signal: AbortSignal) {
     this.items = new Items(element("strip-items"), "strip-", entries ?? STRIP);
     const swipe = new Swipe(goes);

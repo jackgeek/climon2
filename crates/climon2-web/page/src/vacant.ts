@@ -10,6 +10,7 @@
 // The sessions list may lie over that place, on a phone from the start. So
 // it says what the list lacks as well.
 import type { Monitor, Row, Selection } from "./messages";
+import { undirected } from "./supplied";
 
 /** What the web monitor told of what there is to show. */
 export type Known = {
@@ -26,7 +27,7 @@ export type Known = {
 
 /** What is said of a list that may lack sessions, for the reason `why`. */
 export function incompletely(why: string | null): string | null {
-  return why === null ? null : `Discovery incomplete: ${why}`;
+  return why === null ? null : `Discovery incomplete: ${undirected(why)}`;
 }
 
 /** The words that there are, in their order. */

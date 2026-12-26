@@ -37,6 +37,7 @@ import { Colouring } from "./colouring";
 import type { Result, Row } from "./messages";
 import { full } from "./rows";
 import type { Colour } from "./swatches";
+import { undirected } from "./supplied";
 
 type Values = Record<Typed, string>;
 
@@ -81,7 +82,7 @@ function texts(row: Row | undefined): Values {
 /** Why what the page calls `name` was not saved, by the web monitor's words. They never hold the text. */
 function why(name: string, { code, text }: NonNullable<Result["error"]>): string {
   const reason = code === "gone" ? GONE : text;
-  return reason === null ? `${name} not saved` : `${name} not saved: ${reason}`;
+  return reason === null ? `${name} not saved` : `${name} not saved: ${undirected(reason)}`;
 }
 
 export class Annotating {
