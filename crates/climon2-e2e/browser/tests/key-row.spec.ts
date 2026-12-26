@@ -191,7 +191,7 @@ test("#1393: each key sends what a keyboard's does, in the modes of the terminal
   await page.locator("#key-settings").focus();
   await clicks(page, "Esc", "Tab", "Left", "Down", "Up", "Right");
   await sends(page, "\x1b\t\x1b[D\x1b[B\x1b[A\x1b[C");
-  await clicks(page, "Page up", "Page down", "Home", "End", "Delete");
+  await clicks(page, "Page up, PgUp", "Page down, PgDn", "Home", "End", "Delete, Del");
   await sends(page, "\x1b[5~\x1b[6~\x1b[H\x1b[F\x1b[3~");
   await clicks(page, ...functions);
   await sends(page, "\x1bOP\x1bOQ\x1bOR\x1bOS\x1b[15~\x1b[17~\x1b[18~\x1b[19~\x1b[20~\x1b[21~\x1b[23~\x1b[24~");
@@ -259,7 +259,7 @@ test("WLOSS-03: while the connection is lost a tap on a key flashes the bar and 
   });
   const bar = page.locator("#lost");
   await expect(bar).toBeVisible();
-  for (const taps of [["Esc"], ["Ctrl", "Delete"]]) {
+  for (const taps of [["Esc"], ["Ctrl", "Delete, Del"]]) {
     await clicks(page, ...taps);
     await expect(bar).toHaveClass(/flash/);
     await clocks.advance(600);
@@ -347,9 +347,9 @@ test("#2256: a held key repeats as a keyboard's does, and a modifier joins all o
     ["Down", "\x1b[B"],
     ["Up", "\x1b[A"],
     ["Right", "\x1b[C"],
-    ["Page up", "\x1b[5~"],
-    ["Page down", "\x1b[6~"],
-    ["Delete", "\x1b[3~"],
+    ["Page up, PgUp", "\x1b[5~"],
+    ["Page down, PgDn", "\x1b[6~"],
+    ["Delete, Del", "\x1b[3~"],
   ];
   for (const [name, sent] of cases) {
     await test.step(name, async () => {
@@ -439,7 +439,7 @@ test("#2256: a held key stops as the connection is lost, does no more than a tap
   await device(page);
   await opened(page, web, clocks);
   const bar = page.locator("#lost");
-  await holds(page, key(page, "Delete"));
+  await holds(page, key(page, "Delete, Del"));
   await clocks.advance(450);
   await sends(page, "\x1b[3~\x1b[3~");
   await page.evaluate(() => globalThis.ends(1006));
@@ -452,7 +452,7 @@ test("#2256: a held key stops as the connection is lost, does no more than a tap
   await expect(bar).not.toHaveClass(/flash/);
   expect(await input(page)).toEqual([]);
   // Lost already. An arrow would move the user in what they read.
-  await holds(page, key(page, "Delete"));
+  await holds(page, key(page, "Delete, Del"));
   await clocks.advance(1000);
   await expect(bar).not.toHaveClass(/flash/);
   await page.mouse.up();
@@ -460,7 +460,7 @@ test("#2256: a held key stops as the connection is lost, does no more than a tap
   const menu = page.evaluate(
     () => new Promise((done) => addEventListener("contextmenu", (event) => done(event.defaultPrevented), { once: true })),
   );
-  await key(page, "Delete").click({ button: "right" });
+  await key(page, "Delete, Del").click({ button: "right" });
   expect(await menu).toBe(true);
 });
 
@@ -572,10 +572,14 @@ test("#2257: a screen reader is told what the next key or a change released, and
   const selected = { type: "selection", session: "2", view: "live", message: null, older_omitted: false };
   await clicks(page, "Alt", "Alt, armed", "Ctrl");
   await tell(page, [{ ...selected, control: "controlling" }]);
-  await hears("Ctrl released");
+  // What the session that comes in its place is called is said too.
+  await hears("Ctrl released", "bash");
   await clicks(page, "Shift");
   await tell(page, [{ ...selected, view: "placeholder", control: "not_controlling", message: "Elsewhere" }]);
-  expect(await heard(page)).toEqual([["polite", "Shift released"]]);
+  expect(await heard(page)).toEqual([
+    ["polite", "Shift released"],
+    ["polite", "Not controlling"],
+  ]);
   await clicks(page, "Ctrl");
   await page.locator("#key-settings").click();
   expect(await heard(page)).toEqual([["polite", "Ctrl released"]]);

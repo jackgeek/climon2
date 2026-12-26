@@ -229,6 +229,7 @@ test("#2211: a row says what is wrong with its session, for as long as something
   shows([named], null, wrong("Connection lost"));
   expect([cell().attributes.class, cell().textContent]).toEqual(["error", "Connection lost"]);
   expect(host.buttons()[0].attributes["aria-label"]).toBe("api\nIdle\nConnection lost\nlaptop\nvim");
+  expect(host.buttons()[0].attributes.title).toBe("api • vim\nIdle\nlaptop\nConnection lost");
   shows([named], null, wrong(null));
   expect([cell().attributes.class, cell().textContent]).toEqual(["title", "vim"]);
   expect(host.buttons()[0].attributes.title).toBe("api • vim\nIdle\nlaptop");

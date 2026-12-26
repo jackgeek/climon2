@@ -71,7 +71,7 @@ test("wacc_05: that the user reads back in the history is said, and that they ar
 
 test("wacc_05: a prefix that waits is said as it begins to", () => {
   const follows = following();
-  expect(follows({}, true)).toEqual([PREFIX]);
+  expect(follows({}, true)).toEqual(["Prefix. Waiting for its key"]);
   expect(follows({}, true)).toEqual([]);
   expect(follows({})).toEqual([]);
   expect(follows({}, true)).toEqual([PREFIX]);

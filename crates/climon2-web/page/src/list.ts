@@ -118,7 +118,7 @@ function filled(cells: HTMLElement[], lines: Cell[][], row: Row): void {
  */
 function called(lines: Cell[][], { title }: Row): string {
   const texts = lines.flat().map(({ text }) => text);
-  return [...texts, texts.includes(title ?? "") ? "" : title].filter(Boolean).join("\n");
+  return [...texts, new Set<string | null>(texts).has(title) ? "" : title].filter(Boolean).join("\n");
 }
 
 /** Gives a button the colours of `row`, and what it says, with `lines` on it, and shows where it is drawn as a circle. */

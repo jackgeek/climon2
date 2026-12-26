@@ -311,7 +311,7 @@ test("WUI-12: each key and button has a name and room for a finger, in both layo
     // Nothing is wider than the panel.
     expect(await page.locator("#pane-key-row").evaluate((pane) => pane.scrollWidth - pane.clientWidth)).toBe(0);
   }
-  for (const name of ["Settings", "Page up", "Left", "Select and copy", "Larger font", "F12", "|"]) {
+  for (const name of ["Settings", "Page up, PgUp", "Left", "Select and copy", "Larger font", "F12", "|"]) {
     await expect(button(page, name)).toHaveCount(1);
   }
 });

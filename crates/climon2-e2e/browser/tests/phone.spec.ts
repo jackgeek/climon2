@@ -484,7 +484,7 @@ test("#2211: what is wrong with a session is said on its row of the sheet, and n
     expect(await one.evaluate(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth)).toBe(true);
   }
   await expect(option("alpha").locator(".error")).toHaveText(refused);
-  await expect(page.getByRole("gridcell", { name: `alpha • vim Idle ${refused}`, exact: true })).toHaveCount(1);
+  await expect(page.getByRole("gridcell", { name: `alpha Idle ${refused} vim`, exact: true })).toHaveCount(1);
   await expect(option("gamma").locator(".title")).toHaveText("top");
   const heights = await page.locator("#list-rows li").evaluateAll((all) => all.map((one) => one.clientHeight));
   expect(heights).toEqual([60, 60, 60]);

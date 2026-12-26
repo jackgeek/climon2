@@ -244,7 +244,7 @@ test("WUI-02: a circle has its session's colour and its status's letter @all", a
   );
   await fed(page, web, [{ ...PREFERENCES, sidebar: "collapsed" }, sessions(rows)]);
   for (const [at, [status, letter, , fill, ink]] of CIRCLES.entries()) {
-    const circle = page.getByRole("button", { name: `s${at} • vim ${status}`, exact: true });
+    const circle = page.getByRole("button", { name: `s${at} ${status} vim`, exact: true });
     await expect(circle).toHaveAttribute("title", `s${at} • vim\n${status}`);
     await expect(circle).toHaveAttribute("data-letter", letter as string);
     await expect(circle).toHaveCSS("background-color", fill as string);

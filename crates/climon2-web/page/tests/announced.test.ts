@@ -6,7 +6,7 @@ import { Announced, MOST } from "../src/announced";
 
 /** A live region that knows only what it may be used for. */
 function region() {
-  const lines: { textContent: string; remove(): void }[] = [];
+  const lines: { name: string; textContent: string; remove(): void }[] = [];
   const made = {
     children: lines,
     ownerDocument: {
@@ -30,6 +30,7 @@ test("wacc_05: each text is said in an element of its own, also one that says th
   // What was said is not touched, or it would be said again.
   expect(lines[0]).toBe(first);
   expect(lines[1]).not.toBe(first);
+  expect(first.name).toBe("p");
 });
 
 test("wacc_05: the latest few stay, and none once the web view is gone", () => {

@@ -49,11 +49,11 @@ export class Following {
   }
 
   /** Says what `session` is called when it comes to be shown, once its row is there. */
-  private names(session: string | null, rows: readonly Row[] = []): void {
+  private names(session: string | null, rows: readonly Row[] | undefined): void {
     if (session === this.session) {
       return;
     }
-    const row = rows.find((one) => one.session === session);
+    const row = rows?.find((one) => one.session === session);
     this.session = row?.session ?? null;
     this.control = CONTROLLED;
     if (row) {
