@@ -134,18 +134,22 @@ test("WANN-01: every command runs from a field, and every other key is the field
   await page.keyboard.type("Tt/+-");
   await expect(name).toHaveValue("name alphaxTt/+-");
   expect((await asked(page, "session_take_control")).length).toBe(0);
-  // The areas go round: the session, the sidebar, the drawer.
+  // The areas go round: the session, the sidebar, the header, the drawer.
   await page.keyboard.press(PREFIX);
   await page.keyboard.press("Tab");
   await expect(terminal(page)).toBeFocused();
   await page.keyboard.press(PREFIX);
   await page.keyboard.press("Tab");
   await expect(inSidebar(page, "alpha")).toBeFocused();
-  await page.keyboard.press(PREFIX);
-  await page.keyboard.press("Tab");
+  for (const key of ["Tab", "Tab"]) {
+    await page.keyboard.press(PREFIX);
+    await page.keyboard.press(key);
+  }
   await expect(name).toBeFocused();
-  await page.keyboard.press(PREFIX);
-  await page.keyboard.press("Shift+Tab");
+  for (const key of ["Shift+Tab", "Shift+Tab"]) {
+    await page.keyboard.press(PREFIX);
+    await page.keyboard.press(key);
+  }
   await expect(inSidebar(page, "alpha")).toBeFocused();
 });
 

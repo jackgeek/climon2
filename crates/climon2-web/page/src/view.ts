@@ -16,6 +16,7 @@ import { DeletePanel } from "./delete-panel";
 import { DrawerHeight } from "./drawer-height";
 import { type Entry, HEADER } from "./fit";
 import { drawFonts, hearsFonts } from "./font-buttons";
+import { draw as drawFrame } from "./frame";
 import { type KeyboardLock, fullScreen } from "./full-screen";
 import { Gestures } from "./gestures";
 import { cue, fault, type Facts, header, strip } from "./header";
@@ -35,7 +36,7 @@ import { cleared, type Panel } from "./panels";
 import { isMac } from "./pointer";
 import type { Change } from "./rebinding";
 import { slot, trouble } from "./relays";
-import { type Does, type Place as Keyboard, Router } from "./router";
+import { type Does, Router } from "./router";
 import type { Scope } from "./routing";
 import { RowEditor } from "./row-editor";
 import { lines } from "./rows";
@@ -50,6 +51,7 @@ import { title } from "./title";
 import { type Known, unlisted } from "./vacant";
 import { type Between, returned, watched } from "./viewing";
 import { hearsWays } from "./ways";
+import { Whereabouts } from "./whereabouts";
 import { fits, hears as hearsWindow } from "./window";
 import { zooms } from "./zoom";
 
@@ -144,13 +146,14 @@ export class View {
   );
   private readonly sheet = new Sheet(
     {
-      held: () => this.layout.panels.sheet ?? this.drawer.at,
+      held: () => this.layout.panels.sheet ?? this.drawer.at ?? this.where.area,
       tab: (panel) => this.turns(panel),
       close: () => this.closes(),
       outside: () => this.links.typing || this.closes(),
     },
     this.heard.signal,
   );
+  private readonly where: Whereabouts;
   private readonly palette: PalettePanel;
   private readonly jump: Jump;
   /** What a command of the palette is run on: what its key would have been for as the palette opened. */
@@ -161,6 +164,8 @@ export class View {
   private readonly drawer: AnnotationsDrawer;
   /** What had the keyboard before the annotations drawer. */
   private before: Spot | undefined;
+  /** Whether the drawer opened as the keyboard left the session, and goes as it comes back. */
+  private led = false;
   /** Whether the session keeps its size, as it does under the annotations sheet. */
   private keeps = false;
   private readonly items: Items;
@@ -247,6 +252,7 @@ export class View {
     private told: Readonly<Told>,
     private readonly setup: Setup,
   ) {
+    this.where = new Whereabouts(layout, () => this.comes(), this.heard.signal);
     this.router = new Router(choices.now.key_mode, isMac(navigator.platform));
     this.wide = matchMedia(`(min-width: ${setup.wide_from_px}px)`);
     this.items = this.headed(setup.header_items ?? HEADER);
@@ -367,9 +373,9 @@ export class View {
     return this.layout.touch && (this.keyRow.holds || this.router.sentOn);
   }
 
-  /** The key row pressed `press`: the sidebar has it if it has the keyboard, and else the session. */
+  /** The key row pressed `press`: the area that has the keyboard has it, and else the session. */
   private presses(press: KeyboardEvent): void {
-    const at = this.within() ? document.activeElement : null;
+    const at = this.where.roams ? document.activeElement : null;
     if (at ? at.dispatchEvent(press) : this.page.presses(press)) {
       // Nothing took it, as while the connection is lost.
       this.page.thrown();
@@ -454,7 +460,7 @@ export class View {
 
   /** What of the view is between the user and the session. */
   get between(): Omit<Between, "over"> {
-    return { panel: this.layout.panel !== undefined, sidebar: this.within(), annotations: this.drawer.at !== undefined };
+    return { panel: this.layout.panel !== undefined, beside: this.where.away };
   }
 
   /** Discards what it holds of the user's sessions, and hears nothing more. */
@@ -487,11 +493,6 @@ export class View {
     return this.told.rows ?? [];
   }
 
-  /** Whether the keyboard is in the sidebar. */
-  private within(): boolean {
-    return element("sidebar").contains(document.activeElement);
-  }
-
   /** What has the keyboard now. */
   private get spot(): Spot {
     return new Spot((document.activeElement ?? document.body) as HTMLElement);
@@ -502,8 +503,7 @@ export class View {
     document.title = title(this.told.attention);
     this.awake.wants(watched(this.told, document.visibilityState === "visible"));
     const { layout } = this;
-    const { panels, shown, sidebar, wide } = layout;
-    const collapsed = sidebar === "collapsed";
+    const { panels, shown, wide } = layout;
     if (this.told.pairing !== panels.has("pair")) {
       // The dialog of a pairing is open for as long as the web monitor says that one is under way.
       this.moved(this.told.pairing ? layout.open("pair", this.spot) : layout.close());
@@ -521,24 +521,8 @@ export class View {
     element("view").classList.remove("empty");
     element("view").classList.toggle("phone", !wide);
     this.gestures.allows(zooms(layout.touch, { width: innerWidth, height: innerHeight }, this.setup.wide_from_px, this.choices.now.phone_zoom));
-    element("sidebar").hidden = !shown.sidebar;
-    element("sessions").hidden = !this.told.rows;
-    element("sessions").classList.toggle("compact", !collapsed);
-    element("sidebar").classList.toggle("collapsed", collapsed);
-    element("sidebar").style.width = collapsed ? "53px" : `${layout.width(innerWidth)}px`;
-    const swap = collapsed ? "Expand sessions" : "Collapse sessions";
-    element("collapse").title = swap;
-    element("collapse").setAttribute("aria-label", swap);
-    element("header").hidden = !shown.header;
-    element("show-sessions").hidden = sidebar !== "closed";
-    element("show-drawers").hidden = !shown.wayBack;
-    element("strip").hidden = !shown.strip;
+    drawFrame(layout, this.told.rows !== undefined);
     this.keyRow.draw(shown.keyRow, this.choices.now.key_row, this.told.bindings?.prefix ?? "", this.told.lost);
-    // The key row has the way to the sessions where there is one. It needs
-    // no button for a keyboard that a device has by itself.
-    element("strip-sessions").hidden = shown.keyRow;
-    element("strip-keyboard").hidden = !shown.keyRow;
-    element("touch-keyboard").hidden = !shown.keyRow;
     this.fonts();
     this.page.exposes(this.choices.now, this.told);
     this.looks();
@@ -604,6 +588,7 @@ export class View {
     drawSlot(slot(relays, selected, unfollowed), this.slotted);
     this.strip.draw(strip(facts), { row, links: trouble(relays, unfollowed)?.says ?? "" });
     drawInPlace(this.told, this.take.screen(selection));
+    this.where.draw(selection);
   }
 
   /** Draws the session's text at the size that this layout has, and the buttons that change it. */
@@ -634,6 +619,7 @@ export class View {
    */
   private annotates(field: Annotation | undefined, session: string | null): void {
     const row = this.rows.find((row) => row.session === session);
+    this.led = false;
     if (row && !this.drawer.at) {
       this.before = this.spot;
       if (this.layout.wide) {
@@ -670,6 +656,9 @@ export class View {
 
   /** The layout changed, and the keyboard goes to `place`, if it moves. */
   private moved(place?: Place | Spot): void {
+    if (place === "session" || place === "rest") {
+      this.unleads();
+    }
     this.draw();
     this.awaited = place ? place === "session" : this.awaited;
     if (place instanceof Spot) {
@@ -684,6 +673,23 @@ export class View {
       element("key-sessions").focus();
     }
     this.page.presents();
+  }
+
+  /** The drawer that opened as the keyboard left the session goes, once it has saved. One with a text that cannot be saved stays, and is the user's. */
+  private unleads(): void {
+    if (this.led) {
+      this.led = false;
+      this.drawer.leaves();
+    }
+  }
+
+  /** The user goes back to the session from the page around it. */
+  private comes(): void {
+    if (this.where.sidebar) {
+      this.returns("session");
+    } else {
+      this.moved("session");
+    }
   }
 
   /**
@@ -721,6 +727,10 @@ export class View {
     const { layout } = this;
     const focused = document.activeElement;
     layout.arranged(this.wide.matches, this.touch.matches);
+    if (!layout.wide) {
+      // It would be a sheet there, for which nobody asked.
+      this.unleads();
+    }
     this.sizes();
     const lost = focused?.getClientRects().length === 0;
     this.moved(lost ? (layout.panel ? "panel" : layout.home) : undefined);
@@ -753,38 +763,9 @@ export class View {
     document.addEventListener(
       "paste",
       () => {
-        this.routed(() => ({ used: false, types: this.router.pasted(this.keyboard) }));
+        this.routed(() => ({ used: false, types: this.router.pasted(this.where.place) }));
       },
       { capture: true, signal },
-    );
-    // A press on the session while the keyboard is in a drawer brings it
-    // back, and is used up by that: the program hears nothing of it.
-    document.addEventListener(
-      "mousedown",
-      (event) => {
-        const typing = this.drawer.at !== undefined;
-        if ((typing || this.within()) && (event.target as Element).closest("#terminal")) {
-          event.preventDefault();
-          event.stopPropagation();
-          if (typing) {
-            this.moved("session");
-          } else {
-            this.returns("session");
-          }
-        }
-      },
-      { capture: true, signal },
-    );
-    // A click on a button leaves the keyboard where it is, and so does a
-    // touch of the strip, the key row and what lies round a sheet.
-    element("view").addEventListener(
-      "mousedown",
-      (event) => {
-        if ((event.target as Element).closest("button, .palette_hint, #header-items .label, #strip, #key-row, #scrim")) {
-          event.preventDefault();
-        }
-      },
-      { signal },
     );
     // A button pressed by the keyboard has it, and may be gone afterwards.
     // The browser counts no click then.
@@ -812,7 +793,7 @@ export class View {
       // The session may have the keyboard focus while the on-screen
       // keyboard is put away. Only a new focus brings it up then.
       (document.activeElement as HTMLElement | null)?.blur();
-      page.focus();
+      this.moved("session");
     };
     for (const button of ["strip-keyboard", "touch-keyboard"]) {
       element(button).addEventListener("click", raises, { signal });
@@ -834,7 +815,6 @@ export class View {
       layout,
       {
         rows: () => this.rows,
-        returns: () => this.returns("session"),
         searches: () => this.opens("sessions"),
         remove: (session) => this.asksDelete(session),
         holds: page.holds,
@@ -844,37 +824,26 @@ export class View {
     );
   }
 
-  /** A key was pressed, on a keyboard or by the key row. Whether that is used up. A key of the row is the session's wherever the keyboard is, but in the sidebar. */
+  /** A key was pressed, on a keyboard or by the key row. Whether that is used up. A key of the row is the session's wherever the keyboard is, but in an area that has it. */
   private pressed(event: KeyboardEvent): boolean {
-    const { keyRow, keyboard } = this;
+    const { keyRow, where } = this;
     if (this.layout.panel === "keys" && this.keys.captures(event)) {
       return true;
     }
     const made = keyRow.made(event);
-    if (!made && keyboard === "session" && keyRow.joins(event)) {
+    if (!made && where.place === "session" && keyRow.joins(event)) {
       return true;
     }
-    const place = made && keyboard !== "sidebar" ? "session" : keyboard;
+    const place = made && !where.roams ? "session" : where.place;
     return this.routed(() => this.router.press(event, place, this.inside, made));
   }
 
-  /** Where the keyboard is, for the keys. */
-  private get keyboard(): Keyboard {
-    if (element("terminal").contains(document.activeElement)) {
-      return "session";
-    }
-    if (this.within()) {
-      return "sidebar";
-    }
-    return document.activeElement?.matches("textarea, input[type=text]") ? "text" : "elsewhere";
-  }
-
-  /** The element whose own keys act now: the annotations drawer that has the keyboard, or the take control screen while neither a panel nor the sidebar has the keys. */
+  /** The element whose own keys act now: the annotations drawer that has the keyboard, or the take control screen while neither a panel nor an area around it has the keys. */
   private get inside(): Scope | undefined {
     if (this.drawer.at) {
       return "annotations_editor";
     }
-    const asking = this.take.screen(this.told.selection) !== undefined && !this.layout.panel && !this.within();
+    const asking = this.take.screen(this.told.selection) !== undefined && !this.layout.panel && !this.where.roams;
     return asking ? "placeholder" : undefined;
   }
 
@@ -882,7 +851,7 @@ export class View {
   private get aimed(): Aim {
     const at = document.activeElement as HTMLElement | null;
     const selected = this.told.selection?.session ?? null;
-    return { target: this.within() ? (at?.dataset.session ?? null) : selected, selected };
+    return { target: this.where.sidebar ? (at?.dataset.session ?? null) : selected, selected };
   }
 
   /** Why `command` cannot run on `aim` now, if it cannot. */
@@ -905,7 +874,7 @@ export class View {
     const { session, view, control } = this.told.selection ?? {};
     // A session that is drawn anew at another size is controlled all the while.
     const held = control === "restoring" ? "controlling" : control;
-    const target = [session, view, held, this.layout.panel, this.within(), this.drawer.at !== undefined].join(" ");
+    const target = [session, view, held, this.layout.panel, this.where.sidebar, this.drawer.at !== undefined].join(" ");
     if (this.router.at(this.told.bindings, this.choices.now.key_mode, target)) {
       this.keyRow.drops();
     }
@@ -960,7 +929,7 @@ export class View {
 
   /** Open sessions drawer (`sessions.focus`). */
   private browses(): void {
-    const place = this.layout.sessions(this.within(), this.spot);
+    const place = this.layout.sessions(this.where.sidebar, this.spot);
     if (place === "session") {
       this.returns(place);
     } else {
@@ -968,17 +937,38 @@ export class View {
     }
   }
 
-  /** Focus next area (`by` 1) and Focus previous area (-1): round the session, the sidebar and an open annotations drawer. From the session both go to the sidebar. */
+  /** Focus next area (`by` 1) and Focus previous area (-1): round the session and the areas around it (areas.ts). In the wide layout both leave the session for the expanded sidebar. */
   private crosses(by: 1 | -1): void {
-    if (this.within() && by > 0 && this.drawer.shown) {
-      this.drawer.enter();
-    } else if (this.within()) {
-      this.returns("session");
-    } else if (this.drawer.at && by > 0) {
-      this.moved("session");
-    } else {
-      this.goes(this.layout.sessions(false, this.spot));
+    const { where } = this;
+    if (this.layout.wide && !where.area) {
+      this.leaves();
+      return;
     }
+    const to = where.crosses(by);
+    if (!to) {
+      this.comes();
+      return;
+    }
+    this.awaited = false;
+    if (to === "sidebar") {
+      entersSidebar();
+    } else if (to === "annotations") {
+      this.drawer.enter();
+    } else {
+      where.enters(to);
+    }
+  }
+
+  /** The keyboard leaves the session for the sidebar, which expands. The annotations drawer opens, so that Tab reaches it (resolution #1139, item 40). */
+  private leaves(): void {
+    const { selection } = this.told;
+    const row = this.rows.find((row) => row.session === selection?.session);
+    if (row && !this.drawer.shown) {
+      this.before = this.spot;
+      this.led = true;
+      this.drawer.opens(row, true);
+    }
+    this.goes(this.layout.sessions(false, this.spot));
   }
 
   /** Toggle collapsed sessions drawer, which the phone layout has not. The keyboard stays where it is. */

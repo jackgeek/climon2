@@ -8,14 +8,13 @@ import { inSight } from "./large-list";
 import { type Layout, STEP } from "./layout";
 import { enter } from "./list";
 import type { Row } from "./messages";
+import { hearsPlain } from "./plain-keys";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
 /** What the sidebar asks of the view. */
 export type Around = Pick<Dragged, "holds" | "draws"> & {
   rows(): Row[];
-  /** The user goes back to the session. */
-  returns(): void;
   /** The user searches the sessions. */
   searches(): void;
   /** The user asks to delete `session`. */
@@ -40,8 +39,6 @@ function pressed(event: KeyboardEvent, layout: Layout, around: Around): void {
   const at = (event.target as HTMLElement).dataset.session;
   if (ctrlKey || metaKey) {
     // The browser's own, such as its zoom.
-  } else if (key === "Escape") {
-    around.returns();
   } else if (key === "+" || key === "-") {
     layout.widen(key === "+" ? STEP : -STEP, innerWidth);
     around.draws();
@@ -62,6 +59,11 @@ function pressed(event: KeyboardEvent, layout: Layout, around: Around): void {
 export function hears(layout: Layout, around: Around, signal: AbortSignal): void {
   element("sidebar").addEventListener("keydown", (event) => pressed(event, layout, around), { signal });
   const { holds, draws } = around;
+  const widens = (by: number) => () => {
+    layout.widen(by, innerWidth);
+    draws();
+  };
+  hearsPlain(element("edge"), { ArrowLeft: widens(-STEP), ArrowRight: widens(STEP) }, signal);
   const drags = ({ clientX }: PointerEvent) => layout.drag(clientX, innerWidth);
   hearsEdge(element("edge"), { drags, drops: () => layout.drop(), cancels: () => layout.cancel(), holds, draws }, signal);
 }

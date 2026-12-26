@@ -1931,13 +1931,16 @@ What a ticket that puts something over the session does:
 - **A page that connects again** acknowledges nothing by that. It gives the
   keyboard its place with `moved`, and a return that the user made while the
   connection was lost is thrown away.
-- **A part of the page beside the session that takes the keyboard** joins
-  `Between` in `viewing.ts`, as the sidebar and the annotations drawer do.
+- **A part of the page beside the session that takes the keyboard** needs
+  nothing. `away` in `whereabouts.ts` counts all of the web view but the
+  session, and the key row, where the keyboard of a touch device rests.
 - **A new way back to the session** from browsing the sessions calls
   `returns` in `view.ts`. Closing anything else calls `moved`.
 
 A press on the session while the keyboard is in the sidebar is such a way
-back. It is used up by that, and the program hears nothing of it.
+back. It is used up by that, and the program hears nothing of it. So is one
+while the keyboard is elsewhere in the page around the session, which is no
+return from the sessions and acknowledges nothing.
 
 ### Keeping the screen awake
 
@@ -2126,7 +2129,7 @@ narrower page has [the phone layout](#the-phone-layout).
 
 | Part | What it shows and does |
 |---|---|
-| Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard. It is at least 160 pixels wide and leaves the session 320. |
+| Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard, and by the left and right arrow keys while the edge itself has it. It is at least 160 pixels wide and leaves the session 320. |
 | Sidebar, collapsed | A circle for each session, in the session's colour, with the letter of its status. A click switches to it. Its hover title and accessible name are the session's label and status in full. |
 | [Annotations drawer](#the-annotations-drawer) | Under the session, while it is open: the session's name and note, to be edited. |
 | Header | The selected session's label, status and control state, the key mode, what is wrong, [the links slot](#remote-sessions-and-links), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
@@ -2140,7 +2143,7 @@ the layout, with their default keys:
 | `Ctrl+S` | Open sessions drawer: shows the expanded sidebar with the keyboard in it, or collapses it if it has the keyboard already. It never closes it. |
 | `Ctrl+G` | Open sessions list. |
 | `Ctrl+O` | Hide all drawers: the sidebar and the header, or both back as they were. Only this hides the sidebar. |
-| Prefix `Tab`, prefix `Shift+Tab` | Focus next area and Focus previous area: the keyboard goes from the session to the sidebar and back, by way of the annotations drawer while that is open. |
+| Prefix `Tab`, prefix `Shift+Tab` | Focus next area and Focus previous area: the keyboard leaves the session, and goes round [the areas](#where-the-keyboard-is) back to it. |
 | None | Toggle collapsed sessions drawer: collapses the sidebar or expands it. The keyboard stays where it is. |
 
 What `Ctrl+S` does in each state of the sidebar
@@ -2193,6 +2196,51 @@ Nothing in the page closes the sidebar any more. The preference `sidebar` may
 still be `closed`: the value stays valid, and the page shows no sidebar until
 the user opens it.
 
+### Where the keyboard is
+
+The keyboard is in the session, or in the page around it
+([#1425](https://github.com/jackgeek/climon2/issues/1425)). In the session
+every key goes to the session, `Tab` too. Prefix `Tab` and prefix `Shift+Tab`
+leave it.
+
+| Layout | The areas, in the order of prefix `Tab` |
+|---|---|
+| Wide | The session, the sidebar, the header, the annotations drawer |
+| Phone | The session, the status strip, and on a touch device the key row |
+
+What it promises:
+
+- **Either key leads from the session to the expanded sidebar** in the wide
+  layout, on the selected session's row. A collapsed or closed sidebar
+  expands, hidden drawers come back, and both are saved. From there prefix
+  `Tab` goes on round the areas and prefix `Shift+Tab` goes back.
+- **The annotations drawer opens as the keyboard leaves**, so that `Tab`
+  reaches it. It closes when the keyboard is back in the session, once it has
+  saved. One that the user opened stays, and so does one with a text that
+  could not be saved. Opening and closing it each resize the session.
+- **`Tab` and `Shift+Tab` reach every control and wrap.** They never enter the
+  session. The sidebar's rows are one stop, in which the arrow keys move, and
+  so is the colour picker. A toast is none.
+- **`Escape` goes back to the session.** In an annotations drawer that the
+  user opened it closes that first, and the keyboard is where it was before.
+- **Nothing typed or pasted around the session reaches it.** The one exception
+  is the user's own: in the sidebar the prefix twice, and the key after Send
+  next key to session, are sent.
+- **What has the keyboard is marked.** The control has a ring, and a line over
+  the session says `Keys go to the panel · Esc returns to the session`. What
+  the page says of something else, such as a paste, takes the line's place.
+- **A click on a button leaves the keyboard where it is**, and so does one on
+  an empty part of the sidebar, the header or the strip.
+
+`page/src/areas.ts` has the areas and their order, and `whereabouts.ts` says
+where the keyboard is and hears `Tab` and `Escape`. `stops.ts` finds what
+`Tab` reaches, for a [panel](#panels) too.
+
+What it does not promise: while the page shows a session's history or the
+connection is lost, the session takes no `Tab`, and the browser moves the
+keyboard on by itself. `Tab` never leads to the browser's own controls from
+the page around the session; the browser has keys of its own for that.
+
 ### The annotations drawer
 
 The **annotations drawer** is where the wide layout edits a session's
@@ -2207,6 +2255,7 @@ typed into while the drawer is open.
 | Way in, with its default key | Where the keyboard goes |
 |---|---|
 | Edit annotations, `Ctrl+E`, or a click on the header's label | The name |
+| Prefix `Tab` from the session, which [opens it](#where-the-keyboard-is) | The sidebar |
 | Rename session, `Ctrl+R` | The name |
 | Colour session, `Ctrl+U` | The [colour picker](#the-colour-picker) |
 | Edit session note, prefix `N` | The note |
@@ -5145,6 +5194,19 @@ The licences of the packages, the font and the icons are in
   prevented; which keys it never passes on is not tested, because Playwright
   gives those to the page. That a touch device changes nothing is Chromium's
   alone. `page/tests/rebinding.test.ts` holds the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/keyboard.spec.ts` holds WACC-02 and WACC-03
+  at the Page layer in Chromium, Firefox and WebKit. The keyboard leaves the
+  session both ways with the sidebar expanded, collapsed, closed and hidden,
+  and goes round the areas. `Tab` is pressed until it wraps: the test compares
+  the stops with every button that shows, asks the browser whether each is
+  ringed, and types, pastes and presses `Escape` at each. Every way that a
+  pointer has into a panel is taken by the keyboard, in both layouts. A touch
+  device with a keyboard is Chromium's alone. Of the five of the decision's
+  table the sidebar's edge and its circles are here, the drawer's edge in
+  `annotations.spec.ts`, the rectangle in `copy.spec.ts`, the Settings tabs in
+  `settings.spec.ts`, the key row's editor in `key-row-editor.spec.ts`, and
+  the toast in `toasts.spec.ts`. `page/tests/areas.test.ts` holds the order in
+  the page's logic.
 - `crates/climon2-e2e/browser/tests/shared-settings.spec.ts` holds WCMD-10 at
   the Page layer in Chromium, Firefox and WebKit, but for the clipboard limit,
   which is WCLIP-05's. A real web monitor reads each setting from

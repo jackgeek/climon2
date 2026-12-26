@@ -178,6 +178,16 @@ export function enter(host: HTMLElement, session: string | null): void {
   lists.get(host)?.get(String(session))?.button.focus();
 }
 
+/** Makes the rows of the list `host` one stop of Tab: the row that has the keyboard, or else that of `session`, or else the first. The arrow keys go from row to row. */
+export function roves(host: HTMLElement, session: string | null): void {
+  const drawn = lists.get(host) ?? new Map<string, Drawn>();
+  const buttons = [...drawn.values()].map(({ button }) => button);
+  const at = buttons.find((button) => button === host.ownerDocument.activeElement) ?? drawn.get(String(session))?.button ?? buttons[0];
+  for (const button of buttons) {
+    button.setAttribute("tabindex", button === at ? "0" : "-1");
+  }
+}
+
 /**
  * Makes `items` the children of `host`, in order. Nothing is moved when they
  * are that already. One that is taken out, even to be put back, loses the

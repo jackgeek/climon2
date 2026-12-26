@@ -241,9 +241,15 @@ body {
   grid-row: 2 / -1;
 }
 
-#sessions:focus,
 #list-rows:focus {
   outline: none;
+}
+
+/* The list itself has the keyboard when the row that had it is gone. */
+#sessions:focus,
+#edge:focus-visible {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -2px;
 }
 
 #sidebar.collapsed #sessions {
@@ -700,6 +706,33 @@ body {
 
 #said:empty {
   display: none;
+}
+
+/* That the keyboard is in the page around the session, over the last rows of
+   the session. What the page says of something else takes its place. */
+#away {
+  z-index: 2;
+  grid-area: 2 / 2;
+  align-self: end;
+  justify-self: center;
+  margin: 10px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #2a2f3a;
+  color: #d8dbe2;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+#said:not(:empty) + #away {
+  display: none;
+}
+
+/* Above the way back to the newest output. */
+#terminal:has(#history:not([hidden])) ~ #away {
+  margin-bottom: 48px;
 }
 
 #pane-sessions {

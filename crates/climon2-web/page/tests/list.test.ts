@@ -3,7 +3,7 @@
 // attributes, their own style, a click and the keyboard focus. Setting markup, or anything
 // else, throws.
 import { expect, test } from "bun:test";
-import { type Choice, draw, enter } from "../src/list";
+import { type Choice, draw, enter, roves } from "../src/list";
 import type { Row } from "../src/messages";
 import { type Cell, lines } from "../src/rows";
 import { row } from "./row";
@@ -354,4 +354,23 @@ test("WANN-08: a row can have a button for more beside it, which names its sessi
   shows([row("1", { name: "db", title: "vim" })], null, choice);
   expect((host.children[0] as Fake).children[1]).toBe(cell);
   expect(more.attributes["aria-label"]).toBe("Edit annotations\ndb • vim");
+});
+
+test("WACC-02: the rows are one stop of Tab: the one with the keyboard, else the selected one, else the first", () => {
+  const { page, host, shows } = list();
+  const element = host as unknown as HTMLElement;
+  const stops = () => host.buttons().map(({ attributes }) => attributes.tabindex);
+  roves(element, "1");
+  expect(host.buttons()).toEqual([]);
+  shows([row("1"), row("2"), row("3")]);
+  roves(element, "2");
+  expect(stops()).toEqual(["-1", "0", "-1"]);
+  host.buttons()[2].focus();
+  roves(element, "2");
+  expect(stops()).toEqual(["-1", "-1", "0"]);
+  page.activeElement = null;
+  for (const session of ["4", null]) {
+    roves(element, session);
+    expect(stops()).toEqual(["0", "-1", "-1"]);
+  }
 });

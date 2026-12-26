@@ -25,6 +25,7 @@
 // makes it a dialog there.
 import { Held, asks, beyond, layers } from "./modal";
 import { type Panel, SHEETS, turned } from "./panels";
+import { stops } from "./stops";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -77,9 +78,6 @@ const FIELDS: Partial<Record<Panel, { field: string; rest: string }>> = {
   annotations: { field: "annotations-name", rest: "close-annotations" },
 };
 
-/** What may have the keyboard, of which some cannot be reached with Tab. */
-const CONTROLS = "a[href], button, input, select, textarea, [tabindex]";
-
 /** What a panel asks of the view. */
 export type Around = {
   /** What the keys are for: the sheet that is on top, or the part of the page beside the session that has them. */
@@ -91,17 +89,6 @@ export type Around = {
   /** The user tapped outside the top panel, which closes it unless something typed would be lost. */
   outside(): void;
 };
-
-/** The controls that Tab reaches while `dialog` is on top, in their order: its own, and those of the lost-connection bar that lies over it. */
-function stops(dialog: HTMLElement): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>(CONTROLS)].filter(
-    (one) =>
-      (dialog.contains(one) || element("lost").contains(one)) &&
-      one.tabIndex >= 0 &&
-      !one.matches(":disabled") &&
-      one.getClientRects().length > 0,
-  );
-}
 
 export class Sheet {
   private readonly held = new Held();
@@ -156,7 +143,8 @@ export class Sheet {
   /** Does what `event` asks of the panel on top. */
   private key(event: KeyboardEvent, around: Around): void {
     const asked = asks(event);
-    if (!this.top || !asked) {
+    const { top } = this;
+    if (!top || !asked) {
       return;
     }
     event.preventDefault();
@@ -167,7 +155,9 @@ export class Sheet {
       }
     } else {
       const at = document.activeElement ?? document.body;
-      (beyond<Element>(stops(this.top), at, asked === "previous") as HTMLElement | undefined)?.focus();
+      // Its own controls, and those of the lost-connection bar that lies over it.
+      const all = stops((one) => top.contains(one) || element("lost").contains(one));
+      (beyond<Element>(all, at, asked === "previous") as HTMLElement | undefined)?.focus();
     }
   }
 

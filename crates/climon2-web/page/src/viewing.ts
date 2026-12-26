@@ -14,20 +14,18 @@ import type { Report, Selection } from "./messages";
 export type Between = {
   /** A panel is open. It covers the session, whatever of it can still be seen. */
   panel: boolean;
-  /** The keyboard is in the sidebar. */
-  sidebar: boolean;
-  /** The keyboard is in the annotations drawer. */
-  annotations: boolean;
+  /** The keyboard is in the page around the session, such as the sidebar or the annotations drawer. */
+  beside: boolean;
   /** Something small lies over the session's cells, such as what the page says of a paste. */
   over: boolean;
 };
 
 /** How much of the session shows with `between` before it, when the page has room for one. */
-export function presence({ panel, sidebar, annotations, over }: Between): Report["presence"] {
+export function presence({ panel, beside, over }: Between): Report["presence"] {
   if (panel) {
     return "covered";
   }
-  return sidebar || annotations || over ? "glanced" : "viewed";
+  return beside || over ? "glanced" : "viewed";
 }
 
 /**
