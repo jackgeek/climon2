@@ -186,14 +186,17 @@ async function storedIn(page: Page): Promise<string[]> {
 /**
  * Everything that the browser has stored for the pages of `context`, as
  * text: its cookies, and what each open page can read of its origin's
- * storage. While `web` runs, a page that the harness opens at an address
- * of `web` with no document reads the storage of the web monitor's origin
- * too, so it is read even when the test's page has gone elsewhere.
+ * storage. Where none of them is of the web monitor's origin, as when the
+ * test's page has gone elsewhere, and `web` runs, the harness opens one at an
+ * address of `web` with no document, which reads that origin's storage. It
+ * opens none otherwise: every page of an origin reads the same storage, and
+ * each load is one more that WebKit may hang in (#2166).
  */
 export async function stored(context: BrowserContext, web: WebMonitor): Promise<string[]> {
   const found: string[] = [];
   const pages = context.pages().filter((page) => /^https?:/.test(page.url()));
-  if (web.runs()) {
+  const { origin } = new URL(web.address);
+  if (web.runs() && !pages.some((page) => new URL(page.url()).origin === origin)) {
     const reader = await context.newPage();
     await reader.goto(`${web.address}blanket-check`);
     pages.push(reader);
@@ -230,6 +233,21 @@ function checked(args: string[]): Promise<string | undefined> {
 }
 
 /**
+ * What of `used`, and of the secrets that the home of `web` holds, is in
+ * that home where it may not be, or in one of `held`: each a place, in
+ * words, and the file that is all of it. Nothing, when all is well.
+ */
+export async function leaked(
+  web: WebMonitor,
+  used: Used,
+  held: readonly (readonly [place: string, file: string])[],
+): Promise<string | undefined> {
+  const listed = join(web.folder, "blanket-used.json");
+  await writeFile(listed, used.listed());
+  return checked(["search", web.home, listed, ...held.flat()]);
+}
+
+/**
  * The blanket checks at a scenario's end: stops `web`, and returns each
  * thing that is where it may not be, in words. Nothing, when all is well.
  * `sites` are the hosts of the hostile sites that the scenario sent its
@@ -254,21 +272,14 @@ export async function found(
   await web.stop();
 
   const files = {
-    used: join(web.folder, "blanket-used.json"),
     printed: join(web.folder, "blanket-printed"),
     storage: join(web.folder, "blanket-storage"),
   };
-  await writeFile(files.used, used.listed());
   await writeFile(files.printed, web.printed());
   await writeFile(files.storage, storage.join("\n"));
-  const searched = await checked([
-    "search",
-    web.home,
-    files.used,
-    "the web monitor's terminal output",
-    files.printed,
-    "the browser's storage",
-    files.storage,
+  const searched = await leaked(web, used, [
+    ["the web monitor's terminal output", files.printed],
+    ["the browser's storage", files.storage],
   ]);
   return [...faults, contacts, searched].filter((fault) => fault !== undefined);
 }

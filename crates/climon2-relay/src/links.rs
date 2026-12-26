@@ -614,7 +614,7 @@ fn connection(
         held.lapsed(end, &doing);
         keep(end, relay, &mut held)?;
         if let Link::Established(peer) = end.link() {
-            streams.carrying(&peer.shared);
+            streams.carrying(&peer.shared, peer.hello.largest_record());
         }
         place.settled(held.key.is_some());
         doing.turn("advertising sessions");

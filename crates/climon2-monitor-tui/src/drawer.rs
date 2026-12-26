@@ -1,47 +1,54 @@
 //! The small sessions drawer (#857;
 //! docs/for-humans/behaviour/monitor/sessions-drawer.md): the list on the
 //! left that shrinks the session. `Ctrl+S` opens it with the focus in it,
-//! moves the focus into it, then closes it. While it has the focus its keys
+//! moves the focus into it, then collapses it. While it has the focus its keys
 //! move a highlight that never wraps and never switches, Enter switches to
 //! the highlighted row and Escape gives the focus back; `+`, `-` and a drag
 //! of its right border change its width, which the session takes once per
 //! change. A click on a row switches to it, and the wheel scrolls the list
-//! without moving the highlight. Pure.
+//! without moving the highlight. Collapsed (#1478), it shows each session
+//! as one block with its status letter, and does all of that but change its
+//! width; a narrow host shows it so too (#1480), and a short one gives each
+//! row one line (#1481). Pure.
 use crate::{
+    dialog,
     mouse::{Gesture, Mouse},
     router::{Key, Routed},
 };
-use climon2_core::config::tui::Width;
+use climon2_core::{config::tui::Width, protocol::TerminalSize};
 use climon2_monitor::{SessionAt, View};
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Rect;
 
+mod beside;
+mod blocks;
 mod draw;
-mod heights;
+mod keys;
 mod large;
+mod mouse;
+mod out_of_sight;
+mod rows;
 
-use draw::{BRIGHT_BLACK, coloured, frame, marker};
-pub(crate) use draw::{Look, empty};
-use heights::{fitting_back, lines};
+pub(crate) use beside::{Beside, Shape};
+use beside::{Small, chosen};
+pub(crate) use draw::Look;
+use draw::{coloured, frame};
+pub(crate) use keys::keyed;
 use large::{Large, Said};
 
-/// Each row's lines: its status, its title and a separator, and a named
-/// session's name between its status and its title (#861).
-const LINES: u16 = 3;
-
+/// The sessions list's most cells across.
+const WIDEST: u16 = 110;
 /// The least width of the drawer, in cells.
 const LEAST: u16 = 8;
 /// The host columns the session always keeps beside the drawer.
 const KEPT: u16 = 10;
 
-/// What `Ctrl+S` did.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Stepped {
-    /// The drawer opened with the focus in it.
-    Opened,
-    /// The open drawer took the focus.
-    Focused,
-    /// The drawer closed, the focus back in the session.
-    Closed,
+/// What the focus commands changed as the small drawer took the focus.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Entered {
+    /// It was closed.
+    pub(crate) opened: bool,
+    /// It was collapsed, and is no more.
+    pub(crate) restored: bool,
 }
 
 /// What the interface does after the drawer took input.
@@ -62,26 +69,61 @@ pub(crate) enum Asked {
     Large,
     /// Open the Delete confirmation for the highlighted row.
     Delete,
+    /// Give the keys to the next stop, or, if not forward, the one before.
+    Walk(bool),
 }
 
-/// Where the drawer is drawn: its area, and whether chrome draws it a
-/// border.
+/// Where the drawer is drawn: its area, and what sets it apart from the
+/// session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Place {
     pub(crate) area: Rect,
-    pub(crate) bordered: bool,
+    pub(crate) edge: Edge,
+}
+
+/// What sets the drawer apart from the session (chrome.md, "Chrome on and
+/// off", and sessions-drawer.md, "What a row shows").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Edge {
+    /// The large drawer, a [dialog](crate::dialog), with a line round it
+    /// while chrome is on.
+    Dialog { lined: bool },
+    /// The small drawer, or the collapsed one, as its `shape` says: a bright
+    /// black `─` rule along its top, under the band's heading. Beside the
+    /// session frame, which is its edge, nothing else; otherwise the tint or
+    /// the `│` edge as well.
+    Ruled { framed: bool, shape: Shape },
 }
 
 impl Place {
-    /// The rows' area: inside the border with chrome on, otherwise all but
-    /// the right edge.
+    /// Whether it is the large drawer's.
+    pub(crate) fn is_large(self) -> bool {
+        matches!(self.edge, Edge::Dialog { .. })
+    }
+
+    /// How the drawer beside the session shows its rows here.
+    pub(crate) fn shape(self) -> Shape {
+        match self.edge {
+            Edge::Dialog { .. } => Shape::Lines,
+            Edge::Ruled { shape, .. } => shape,
+        }
+    }
+
+    /// The rows' area: inside a dialog's line or under its heading,
+    /// otherwise below the small drawer's rule: up to the session frame, or
+    /// all but the drawer's right edge without one. The collapsed drawer's
+    /// marks take its edge's column too.
     pub(crate) fn list(self) -> Rect {
         let area = self.area;
-        if self.bordered {
-            return area.inner(ratatui::layout::Margin::new(1, 1));
-        }
+        let whole = match self.edge {
+            Edge::Dialog { lined } => return dialog::inside(area, true, lined).across,
+            Edge::Ruled { framed, shape } => framed || shape == Shape::Blocks,
+        };
+        let ruled = area.height.min(1);
         Rect {
-            width: area.width.saturating_sub(1),
+            y: area.y + ruled,
+            width: area.width.saturating_sub(u16::from(!whole)),
+            height: area.height - ruled,
             ..area
         }
     }
@@ -89,8 +131,11 @@ impl Place {
 
 /// The sessions drawer, hidden, small or large.
 pub(crate) struct SessionsDrawer {
-    /// Small, or, while large, whether it came from small.
+    /// Small or collapsed, or, while large, whether it came from there.
     open: bool,
+    /// Whether the user collapsed it, kept while it is hidden or large and
+    /// whatever the host's width. What is drawn is [`Beside::shape`]'s.
+    collapsed: bool,
     /// The small drawer has the focus, or, while large, had it before.
     focused: bool,
     /// The large drawer, while it is open over the small state it came
@@ -105,8 +150,11 @@ pub(crate) struct SessionsDrawer {
     highlight: Option<SessionAt>,
     /// The first row in view.
     top: usize,
+    /// The row last kept in sight, its index and the room it had, so that
+    /// only a change of them scrolls the list back to it.
+    followed: Option<(SessionAt, usize, usize)>,
     /// The small width: the setting's until the user changes it.
-    width: Width,
+    small: Small,
     /// The width the drawer follows while its border is dragged.
     dragging: Option<u16>,
 }
@@ -117,6 +165,7 @@ impl SessionsDrawer {
     pub(crate) fn new(open: bool, width: Width) -> Self {
         Self {
             open,
+            collapsed: false,
             focused: false,
             large: None,
             large_width: Width::Percent(80),
@@ -124,9 +173,20 @@ impl SessionsDrawer {
             strip: false,
             highlight: None,
             top: 0,
-            width,
+            followed: None,
+            small: Small {
+                width,
+                least: LEAST,
+            },
             dragging: None,
         }
+    }
+
+    /// This drawer, a percentage of the host giving its small width at
+    /// `least` cells: `small.min_width`.
+    pub(crate) fn at_least(mut self, least: u16) -> Self {
+        self.small.least = least;
+        self
     }
 
     /// This drawer, opening large at the `large` width setting with a
@@ -137,6 +197,56 @@ impl SessionsDrawer {
             limit,
             ..self
         }
+    }
+
+    /// This drawer as it was saved, `collapsed` or not.
+    pub(crate) fn folded(self, collapsed: bool) -> Self {
+        Self { collapsed, ..self }
+    }
+
+    /// Collapses the drawer, or restores it to its width, open or not, the
+    /// focus and the highlight where they are. Says whether it is collapsed
+    /// now.
+    pub(crate) fn fold(&mut self) -> bool {
+        self.collapsed = !self.collapsed;
+        self.dragging = None;
+        self.collapsed
+    }
+
+    /// Toggle collapsed sessions drawer (#1479), with the drawers not all
+    /// hidden: small and collapsed swap, by the user's choice whatever the
+    /// host's width shows; a closed drawer opens collapsed, without the
+    /// focus; and a large one closes to collapsed, the focus moving into
+    /// it. Says whether the drawer was closed, or large over closed.
+    pub(crate) fn toggle(&mut self, rows: &[View], selected: Option<&SessionAt>) -> bool {
+        let opened = !self.open;
+        let listed = self.large.take().is_some();
+        self.collapsed = opened || listed || !self.collapsed;
+        self.dragging = None;
+        self.open = true;
+        if listed {
+            self.arrive(rows, selected);
+        }
+        opened
+    }
+
+    /// The drawer beside the session as the user left it, open or not.
+    fn beside(&self) -> Beside {
+        Beside {
+            small: self.small,
+            collapsed: self.collapsed,
+        }
+    }
+
+    /// Whether the user collapsed it, so that `≫` restores it.
+    pub(crate) fn is_folded(&self) -> bool {
+        self.collapsed
+    }
+
+    /// How it shows its rows beside the session on a host of `size`, open
+    /// or not.
+    pub(crate) fn shape(&self, size: TerminalSize) -> Shape {
+        self.beside().shape(size)
     }
 
     /// Whether the large drawer is open.
@@ -203,6 +313,11 @@ impl SessionsDrawer {
     }
 
     #[cfg(test)]
+    pub(crate) fn top(&self) -> usize {
+        self.top
+    }
+
+    #[cfg(test)]
     pub(crate) fn is_open(&self) -> bool {
         self.open
     }
@@ -230,25 +345,28 @@ impl SessionsDrawer {
     /// The columns the session gives the drawer on a host `cols` wide:
     /// none while it is hidden, and its width once a drag ends.
     pub(crate) fn cells(&self, cols: u16) -> u16 {
-        [0, clamped(self.width, cols)][usize::from(self.narrows())]
+        [0, self.beside().cells(cols)][usize::from(self.narrows())]
     }
 
-    /// The columns it is drawn across: the dragged width during a drag;
-    /// the large width while large, never less than the small one, opened
-    /// from hidden too.
+    /// The columns it is drawn across: the dragged width during a drag,
+    /// unless the host narrowed so far meanwhile that it shows collapsed;
+    /// while large, the sessions list's width: the large setting's, never
+    /// less than the small one, opened from hidden too, and at most 110, or
+    /// the whole host on one too small for a cell free on each side.
     pub(crate) fn shown(&self, cols: u16) -> u16 {
         let cells = self.cells(cols);
         if self.large.is_some() {
-            return clamped(self.large_width, cols).max(cells);
+            let wanted = clamped(self.large_width, cols).max(cells);
+            return dialog::across(cols, wanted.min(WIDEST));
         }
         self.dragging
-            .filter(|_| cells > 0)
-            .map_or(cells, |width| clamped(Width::Cells(width), cols))
+            .filter(|_| self.narrows() && !self.beside().collapses(cols))
+            .map_or(cells, |width| chosen(width, cols))
     }
 
-    /// The small width while the session gives it to the drawer.
-    pub(crate) fn committed(&self) -> Option<Width> {
-        self.narrows().then_some(self.width)
+    /// The drawer the session gives columns to, while it does.
+    pub(crate) fn committed(&self) -> Option<Beside> {
+        self.narrows().then(|| self.beside())
     }
 
     /// Whether its border is being dragged.
@@ -256,80 +374,47 @@ impl SessionsDrawer {
         self.dragging.is_some()
     }
 
-    /// `Ctrl+S`: opens the drawer with the focus in it, moves the focus
-    /// into it, or closes it. The focus arrives on the selected session's
-    /// row, or the first row; [`SessionsDrawer::reveal`] brings it into
-    /// view once the drawer has its place.
-    pub(crate) fn step(&mut self, rows: &[View], selected: Option<&SessionAt>) -> Stepped {
-        let stepped = match (self.open, self.focused) {
-            (true, true) => Stepped::Closed,
-            (true, false) => Stepped::Focused,
-            (false, _) => Stepped::Opened,
-        };
-        self.open = stepped != Stepped::Closed;
-        self.focused = self.open;
-        self.dragging = None;
-        if self.focused {
-            let row = rows.iter().find(|row| Some(&row.id) == selected);
-            self.highlight = row.or(rows.first()).map(|row| row.id.clone());
+    /// `Ctrl+S` with the focus in the drawer at its width: collapses it, the
+    /// focus back in the session. Says whether it did, which it does not
+    /// from the session or from a collapsed drawer: there `Ctrl+S` does as
+    /// [`SessionsDrawer::focus_small`].
+    pub(crate) fn shrink(&mut self) -> bool {
+        let shrinks = self.focused && !self.collapsed;
+        if shrinks {
+            self.fold();
+            self.focused = false;
         }
-        stepped
+        shrinks
+    }
+
+    /// `Ctrl+S` and the focus commands (#1499) from the session: the focus
+    /// moves into the small drawer, a closed one opening and a collapsed one
+    /// restored to its width. It arrives on the selected session's row, or
+    /// the first row; [`SessionsDrawer::reveal`] brings it into view once
+    /// the drawer has its place.
+    pub(crate) fn focus_small(&mut self, rows: &[View], selected: Option<&SessionAt>) -> Entered {
+        let entered = Entered {
+            opened: !self.open,
+            restored: self.collapsed,
+        };
+        self.collapsed = false;
+        self.arrive(rows, selected);
+        entered
+    }
+
+    /// The open drawer has the focus, on the row `id`, or the first; a drag
+    /// of its border ends.
+    pub(crate) fn arrive(&mut self, rows: &[View], id: Option<&SessionAt>) {
+        self.dragging = None;
+        self.open = true;
+        self.focused = true;
+        let row = rows.iter().find(|row| Some(&row.id) == id);
+        self.highlight = row.or(rows.first()).map(|row| row.id.clone());
     }
 
     /// The focus goes back to the session, the drawer staying open.
     pub(crate) fn unfocus(&mut self) {
         self.focused = false;
-    }
-
-    /// A key while the drawer has the focus, in `place`.
-    pub(crate) fn key(&mut self, key: &Key, rows: &[View], place: Place, cols: u16) -> Asked {
-        let action = match key {
-            Key::Cursor(final_byte) => found(&CURSORS, final_byte),
-            Key::Bytes(bytes) => found(&BYTES, &bytes.as_slice()),
-            Key::Escape => Some(Self::escaped as Action),
-            _ => None,
-        };
-        action.map_or(Asked::Nothing, |action| {
-            action(self, Pressed { rows, place, cols })
-        })
-    }
-
-    /// Escape gives the focus back to the session.
-    fn escaped(&mut self, _: Pressed) -> Asked {
-        self.focused = false;
-        Asked::Returned
-    }
-
-    /// Up, Down, Page Up and Page Down move the highlight `pages` pages,
-    /// or `by` rows, without wrapping.
-    fn moved(&mut self, pressed: Pressed, by: isize, pages: isize) -> Asked {
-        let first = self.first(pressed.rows, pressed.place);
-        let shown = pressed.place.visible(pressed.rows, first);
-        let page = isize::try_from(shown).unwrap_or(isize::MAX);
-        let moved = Move::By(by.saturating_add(pages.saturating_mul(page)));
-        self.navigate(moved, pressed.rows, pressed.place);
-        Asked::Nothing
-    }
-
-    /// Home and End move the highlight to the first or the last row.
-    fn jumped(&mut self, pressed: Pressed, last: bool) -> Asked {
-        let index = if last {
-            pressed.rows.len().saturating_sub(1)
-        } else {
-            0
-        };
-        self.navigate(Move::To(index), pressed.rows, pressed.place);
-        Asked::Nothing
-    }
-
-    /// Enter switches to the highlighted row and gives the focus back;
-    /// with none highlighted it does nothing.
-    fn enter(&mut self, rows: &[View]) -> Asked {
-        let Some(id) = self.highlighted(rows) else {
-            return Asked::Nothing;
-        };
-        self.focused = false;
-        Asked::Switch(id)
     }
 
     /// The highlighted row's identity, while it is listed (and, in the
@@ -338,16 +423,7 @@ impl SessionsDrawer {
         if let Some(large) = &self.large {
             return large.highlighted(rows);
         }
-        let id = self.highlight.as_ref()?;
-        rows.iter().any(|row| &row.id == id).then(|| id.clone())
-    }
-
-    /// Widens the drawer `by` cells within its limits on a host `cols`
-    /// wide; at a limit nothing changes.
-    fn widen(&mut self, cols: u16, by: i32) -> Asked {
-        let cells = clamped(self.width, cols);
-        let wanted = u16::try_from(i32::from(cells) + by).unwrap_or_default();
-        self.resized(clamped(Width::Cells(wanted), cols), cells)
+        self.index(rows).map(|index| rows[index].id.clone())
     }
 
     /// The width is `cells` from `was`: a change, unless they are the same
@@ -356,24 +432,8 @@ impl SessionsDrawer {
         if cells == was || cells == 0 {
             return Asked::Nothing;
         }
-        self.width = Width::Cells(cells);
+        self.small.width = Width::Cells(cells);
         Asked::Width(cells)
-    }
-
-    /// Moves the highlight without wrapping and keeps it in view; with
-    /// nothing highlighted, highlights the first row.
-    fn navigate(&mut self, moved: Move, rows: &[View], place: Place) {
-        let Some(last) = rows.len().checked_sub(1) else {
-            return;
-        };
-        let index = self.index(rows);
-        let target = match (index, moved) {
-            (None, _) => 0,
-            (Some(index), Move::By(by)) => index.saturating_add_signed(by).min(last),
-            (Some(_), Move::To(to)) => to,
-        };
-        self.highlight = Some(rows[target].id.clone());
-        self.reveal(rows, place);
     }
 
     fn index(&self, rows: &[View]) -> Option<usize> {
@@ -381,21 +441,51 @@ impl SessionsDrawer {
         rows.iter().position(|row| &row.id == id)
     }
 
-    /// Scrolls the list so the highlighted row is in view.
-    pub(crate) fn reveal(&mut self, rows: &[View], place: Place) {
+    /// The row the small drawer keeps in sight: the highlighted one, which
+    /// there is only while the drawer has the focus, or else the `selected`
+    /// one.
+    fn target(&self, rows: &[View], selected: Option<&SessionAt>) -> Option<usize> {
+        let highlighted = self.index(rows).filter(|_| self.focused);
+        highlighted.or_else(|| rows.iter().position(|row| Some(&row.id) == selected))
+    }
+
+    /// Scrolls the list so the highlighted row, or else the `selected` one,
+    /// is in view.
+    pub(crate) fn reveal(&mut self, rows: &[View], selected: Option<&SessionAt>, place: Place) {
         if let Some(large) = &mut self.large {
             return large.reveal(rows, place);
         }
-        if let Some(index) = self.index(rows) {
-            let visible = fitting_back(rows, index, place.list().height);
-            self.top = self.top.min(index).max((index + 1).saturating_sub(visible));
+        if let Some(index) = self.target(rows, selected) {
+            self.scroll_to(index, rows.len(), place);
         }
+    }
+
+    /// As [`SessionsDrawer::reveal`] for the small drawer in `place`, but
+    /// only once that row is another one, or has moved in the list, or has
+    /// other room: the wheel may scroll it out of sight meanwhile.
+    pub(crate) fn follow(&mut self, rows: &[View], selected: Option<&SessionAt>, place: Place) {
+        if place.is_large() {
+            return;
+        }
+        let target = self.target(rows, selected);
+        let target = target.map(|at| (rows[at].id.clone(), at, room(at, rows.len(), place)));
+        if target != self.followed {
+            self.reveal(rows, selected, place);
+            self.followed = target;
+        }
+    }
+
+    /// Scrolls the list so row `index` of `count` is in view, clear of a
+    /// `▼`.
+    fn scroll_to(&mut self, index: usize, count: usize, place: Place) {
+        let least = (index + 1).saturating_sub(room(index, count, place));
+        self.top = self.top.min(index).max(least);
     }
 
     /// The first row in view: never so far down that rows could show and
     /// do not.
     fn first(&self, rows: &[View], place: Place) -> usize {
-        self.top.min(place.last_top(rows))
+        self.top.min(place.last_top(rows.len()))
     }
 
     /// After rows changed: a highlighted row that is gone loses the
@@ -422,157 +512,47 @@ impl SessionsDrawer {
             self.highlight = climon2_monitor::fallback(id, &before, &after);
         }
     }
-
-    /// A mouse report on the drawer, or within a drag of its border, in
-    /// `place` on a host `cols` wide: a click on a row switches to it, a
-    /// press on the right border begins a drag that the drawer follows and
-    /// that ends with a width, and the wheel scrolls the list.
-    pub(crate) fn mouse(&mut self, mouse: Mouse, rows: &[View], place: Place, cols: u16) -> Asked {
-        if self.dragging.is_some() {
-            return self.drag(mouse, cols);
-        }
-        if mouse.gesture() == Gesture::Click {
-            return self.click(mouse, rows, place);
-        }
-        self.wheeled(mouse.gesture(), rows, place)
-    }
-
-    /// A wheel notch scrolls the list a row; any other gesture does
-    /// nothing.
-    fn wheeled(&mut self, gesture: Gesture, rows: &[View], place: Place) -> Asked {
-        match gesture {
-            Gesture::WheelUp => self.scroll(rows, place, -1),
-            Gesture::WheelDown => self.scroll(rows, place, 1),
-            _ => Asked::Nothing,
-        }
-    }
-
-    /// A report within a drag of the border: the drawer follows the mouse,
-    /// and the release ends the drag with the width it came to.
-    fn drag(&mut self, mouse: Mouse, cols: u16) -> Asked {
-        let wanted = clamped(Width::Cells(mouse.column), cols);
-        if !mouse.released {
-            self.dragging = Some(wanted);
-            return Asked::Nothing;
-        }
-        self.dragging = None;
-        let was = clamped(self.width, cols);
-        self.resized(wanted, was)
-    }
-
-    /// A click on the drawer's last column starts a drag of its border; a
-    /// click on any line of a row switches to it.
-    fn click(&mut self, mouse: Mouse, rows: &[View], place: Place) -> Asked {
-        let (column, line) = mouse.host_cell();
-        if column + 1 == place.area.right() {
-            self.dragging = Some(place.area.width);
-            return Asked::Nothing;
-        }
-        let list = place.list();
-        if !list.contains(Position::new(column, line)) {
-            return Asked::Nothing;
-        }
-        let first = self.first(rows, place);
-        let mut top = list.y;
-        let found = rows.iter().skip(first).find(|row| {
-            top += lines(row);
-            line < top
-        });
-        let Some(row) = found else {
-            return Asked::Nothing;
-        };
-        self.highlight = Some(row.id.clone());
-        self.focused = false;
-        Asked::Switch(row.id.clone())
-    }
-
-    /// Scrolls the list a row `by`, as far as it goes, leaving the
-    /// highlight where it is.
-    fn scroll(&mut self, rows: &[View], place: Place, by: isize) -> Asked {
-        let most = place.last_top(rows);
-        self.top = self.first(rows, place).saturating_add_signed(by).min(most);
-        Asked::Nothing
-    }
 }
 
-/// A move of the highlight.
-#[derive(Clone, Copy)]
-enum Move {
-    By(isize),
-    To(usize),
+/// How many rows the list in `place` shows with row `index` of `count` as
+/// its last whole one: a `▼` is under it, unless it is the last of them all.
+fn room(index: usize, count: usize, place: Place) -> usize {
+    let last = index + 1 == count;
+    [place.page(), place.visible()][usize::from(last)]
 }
 
-/// What a key acts on: the rows listed, where the drawer is and the
-/// host's columns.
-#[derive(Clone, Copy)]
-struct Pressed<'a> {
-    rows: &'a [View],
-    place: Place,
-    cols: u16,
-}
-
-/// What a key does to the focused drawer.
-type Action = fn(&mut SessionsDrawer, Pressed) -> Asked;
-
-/// The arrows and Home and End as cursor keys, by their final byte.
-const CURSORS: [(u8, Action); 4] = [
-    (b'A', |drawer, pressed| drawer.moved(pressed, -1, 0)),
-    (b'B', |drawer, pressed| drawer.moved(pressed, 1, 0)),
-    (b'H', |drawer, pressed| drawer.jumped(pressed, false)),
-    (b'F', |drawer, pressed| drawer.jumped(pressed, true)),
-];
-
-/// Every other key the drawer acts on, by its bytes; any other does
-/// nothing.
-const BYTES: [(&[u8], Action); 9] = [
-    (b"\x1b[5~", |drawer, pressed| drawer.moved(pressed, 0, -1)),
-    (b"\x1b[6~", |drawer, pressed| drawer.moved(pressed, 0, 1)),
-    (b"\x1b[1~", |drawer, pressed| drawer.jumped(pressed, false)),
-    (b"\x1b[4~", |drawer, pressed| drawer.jumped(pressed, true)),
-    (b"\r", |drawer, pressed| drawer.enter(pressed.rows)),
-    (b"/", |_, _| Asked::Large),
-    (b"\x1b[3~", |_, _| Asked::Delete),
-    (b"+", |drawer, pressed| drawer.widen(pressed.cols, 1)),
-    (b"-", |drawer, pressed| drawer.widen(pressed.cols, -1)),
-];
-
-/// The action `table` gives `key`, if any.
-fn found<K: PartialEq>(table: &[(K, Action)], key: &K) -> Option<Action> {
-    table
-        .iter()
-        .find(|(listed, _)| listed == key)
-        .map(|&(_, action)| action)
-}
-
-/// Whether `input` is for the drawer while it has the focus: keys only;
-/// pastes and everything else reach nothing.
-pub(crate) fn keyed(input: &Routed) -> Option<&Key> {
-    match input {
-        Routed::Key(key) => Some(key),
-        _ => None,
-    }
-}
-
-/// `width` on a host `cols` wide: a percentage of it rounded down, then at
-/// least 8 cells and at most the host less 10; none when that leaves no
-/// room.
-pub(crate) fn clamped(width: Width, cols: u16) -> u16 {
-    let wanted = match width {
+/// The cells `width` asks for on a host `cols` wide: a percentage of it is
+/// rounded down.
+fn wanted(width: Width, cols: u16) -> u16 {
+    match width {
         Width::Cells(cells) => cells,
         Width::Percent(percent) => (u32::from(cols) * u32::from(percent) / 100) as u16,
-    };
+    }
+}
+
+/// `width` on a host `cols` wide, within a drawer's limits.
+fn clamped(width: Width, cols: u16) -> u16 {
+    limited(wanted(width, cols), cols)
+}
+
+/// `cells` on a host `cols` wide: at least 8 and at most the host less 10;
+/// none when that leaves no room.
+fn limited(cells: u16, cols: u16) -> u16 {
     let most = cols.saturating_sub(KEPT);
     if most < LEAST {
         return 0;
     }
-    wanted.clamp(LEAST, most)
+    cells.clamp(LEAST, most)
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::theme::Theme;
-    use climon2_monitor::SessionState;
+    use climon2_monitor::{
+        SessionState,
+        annotations::{Color as Colour, Name},
+    };
     use ratatui::{buffer::Buffer, style::Modifier};
     use std::time::SystemTime;
     use unicode_width::UnicodeWidthStr;
@@ -601,6 +581,23 @@ pub(super) mod tests {
             .collect()
     }
 
+    /// A host `cols` wide with just enough rows for three-line rows.
+    pub(super) fn host(cols: u16) -> TerminalSize {
+        TerminalSize { cols, rows: 14 }
+    }
+
+    /// A drawer `width` wide beside the session frame, whose list of rows
+    /// shown as `shape` has `list` lines.
+    pub(super) fn listing(shape: Shape, width: u16, list: u16) -> Place {
+        Place {
+            area: Rect::new(0, 1, width, 1 + list),
+            edge: Edge::Ruled {
+                framed: true,
+                shape,
+            },
+        }
+    }
+
     /// `count` running rows titled a, b, c and so on.
     pub(crate) fn letters(count: u8) -> Vec<View> {
         let titles: Vec<String> = (b'a'..b'a' + count)
@@ -613,21 +610,30 @@ pub(super) mod tests {
         rows(&shown)
     }
 
-    /// A bordered drawer 20 wide showing two rows (8 lines inside).
+    /// A small drawer 20 wide beside the session frame, showing two rows.
     pub(super) const PLACE: Place = Place {
-        area: Rect::new(0, 1, 20, 8),
-        bordered: true,
+        area: Rect::new(0, 1, 20, 9),
+        edge: Edge::Ruled {
+            framed: true,
+            shape: Shape::Lines,
+        },
     };
 
-    fn key(drawer: &mut SessionsDrawer, key: Key, rows: &[View]) -> Asked {
+    /// A large drawer with its line round it.
+    const LARGE: Place = Place {
+        area: Rect::new(0, 1, 20, 8),
+        edge: Edge::Dialog { lined: true },
+    };
+
+    pub(super) fn key(drawer: &mut SessionsDrawer, key: Key, rows: &[View]) -> Asked {
         drawer.key(&key, rows, PLACE, 120)
     }
 
-    fn bytes(bytes: &[u8]) -> Key {
+    pub(super) fn bytes(bytes: &[u8]) -> Key {
         Key::Bytes(bytes.to_vec())
     }
 
-    fn highlighted(drawer: &SessionsDrawer) -> Option<SessionAt> {
+    pub(super) fn highlighted(drawer: &SessionsDrawer) -> Option<SessionAt> {
         drawer.highlight().cloned()
     }
 
@@ -644,10 +650,33 @@ pub(super) mod tests {
         assert_eq!((drawer.cells(120), drawer.shown(120)), (0, 96));
         assert_eq!(drawer.committed(), None);
         drawer.close_large();
-        let mut small = SessionsDrawer::new(true, Width::Cells(100));
+        let mut small =
+            SessionsDrawer::new(true, Width::Cells(60)).with_large(Width::Cells(20), 64);
         small.enlarge(&rows, None);
-        assert_eq!((small.cells(120), small.shown(120)), (100, 100));
-        assert_eq!(small.committed(), Some(Width::Cells(100)));
+        assert_eq!((small.cells(120), small.shown(120)), (60, 60));
+        assert_eq!(
+            small.committed(),
+            SessionsDrawer::new(true, Width::Cells(60)).committed()
+        );
+    }
+
+    /// DRW-02 (pure supplement, #511): a new drawer opened large lists rows
+    /// down to its last line, keeping none for a hub monitor's strip until
+    /// told there is one.
+    #[test]
+    fn a_new_drawer_keeps_no_line_for_a_strip_until_told() {
+        let rows = letters(7);
+        let place = Place {
+            area: Rect::new(0, 0, 20, 7),
+            edge: Edge::Dialog { lined: true },
+        };
+        let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
+        drawer.enlarge(&rows, None);
+        let listed = lines(&drawn(&drawer, &rows, place, (None, None)));
+        assert!(listed[5].contains(" c"), "{listed:?}");
+        drawer.keep_strip(true);
+        let kept = lines(&drawn(&drawer, &rows, place, (None, None)));
+        assert_eq!(kept[5], format!("│{:18}│", ""), "{kept:?}");
     }
 
     /// DRW-02, DRW-03 and DRW-08 (pure supplement, #858): the large
@@ -661,7 +690,7 @@ pub(super) mod tests {
         let large = |bytes: &[u8]| Routed::Key(Key::Bytes(bytes.to_vec()));
         let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
         let input =
-            |drawer: &mut SessionsDrawer, input: &Routed| drawer.large_input(input, &rows, PLACE);
+            |drawer: &mut SessionsDrawer, input: &Routed| drawer.large_input(input, &rows, LARGE);
         assert_eq!(input(&mut drawer, &large(b"\r")), Asked::Nothing);
         drawer.enlarge(&rows, Some(&id(1)));
         assert_eq!(
@@ -677,7 +706,7 @@ pub(super) mod tests {
             Asked::Returned
         );
         assert!(!drawer.is_large());
-        assert_eq!(drawer.step(&rows, Some(&id(1))), Stepped::Opened);
+        drawer.arrive(&rows, Some(&id(1)));
         drawer.enlarge(&rows, Some(&id(1)));
         assert_eq!(
             input(&mut drawer, &Routed::Key(Key::Escape)),
@@ -686,120 +715,44 @@ pub(super) mod tests {
         assert!(drawer.is_focused());
     }
 
-    /// DRW-01 (pure supplement): `Ctrl+S` opens the hidden drawer with the
-    /// focus in it, on the selected session's row or the first, moves the
-    /// focus into an open drawer, and closes a focused one; Escape and
-    /// Enter give the focus back and leave it open.
+    /// DRW-01 (pure supplement): the hidden drawer opens with the focus in
+    /// it, on the selected session's row or the first; Escape and Enter give
+    /// the focus back and leave it open. `Ctrl+S` collapses the drawer only
+    /// at its width with the focus in it, which goes back to the session.
     #[test]
-    fn ctrl_s_opens_focuses_then_closes_the_drawer() {
+    fn drw_01_the_drawer_opens_focused_and_ctrl_s_in_it_collapses_it() {
         let rows = letters(3);
         let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
-        assert_eq!((drawer.is_open(), drawer.is_focused()), (false, false));
-        assert_eq!(drawer.step(&rows, Some(&id(1))), Stepped::Opened);
-        assert_eq!((drawer.is_open(), drawer.is_focused()), (true, true));
+        let state = |drawer: &SessionsDrawer| {
+            let shape = (drawer.is_open(), drawer.is_folded());
+            (shape, drawer.is_focused())
+        };
+        assert!(!drawer.shrink(), "closed");
+        assert_eq!(state(&drawer), ((false, false), false));
+        drawer.focus_small(&rows, Some(&id(1)));
+        assert_eq!(state(&drawer), ((true, false), true));
         assert_eq!(highlighted(&drawer), Some(id(1)));
         assert_eq!(key(&mut drawer, Key::Escape, &rows), Asked::Returned);
-        assert_eq!((drawer.is_open(), drawer.is_focused()), (true, false));
-        assert_eq!(drawer.step(&rows, None), Stepped::Focused);
+        assert_eq!(state(&drawer), ((true, false), false));
+        assert!(!drawer.shrink(), "the session has the focus");
+        assert_eq!(state(&drawer), ((true, false), false));
+        drawer.focus_small(&rows, None);
         assert_eq!(highlighted(&drawer), Some(id(0)), "the first row");
         assert_eq!(key(&mut drawer, bytes(b"\r"), &rows), Asked::Switch(id(0)));
-        assert!(drawer.is_open() && !drawer.is_focused());
-        drawer.step(&rows, None);
-        assert_eq!(drawer.step(&rows, None), Stepped::Closed);
-        assert_eq!((drawer.is_open(), drawer.is_focused()), (false, false));
+        assert_eq!(state(&drawer), ((true, false), false));
+        drawer.focus_small(&rows, None);
+        assert!(drawer.shrink());
+        assert_eq!(state(&drawer), ((true, true), false));
+        drawer.arrive(&rows, None);
+        assert!(!drawer.shrink(), "collapsed, with the focus in it");
+        assert_eq!(state(&drawer), ((true, true), true));
+        drawer.focus_small(&rows, None);
+        assert_eq!(state(&drawer), ((true, false), true));
         let saved = SessionsDrawer::new(true, Width::Percent(20));
-        assert_eq!((saved.is_open(), saved.is_focused()), (true, false));
+        assert_eq!(state(&saved), ((true, false), false));
     }
 
-    /// DRW-03 (pure supplement): the arrows, PageUp, PageDown, Home and
-    /// End move the highlight without wrapping and never switch; typed
-    /// characters, Tab, Backspace, Left and Right do nothing; `/` asks for
-    /// the large drawer and Delete for the confirmation; Enter with nothing
-    /// highlighted does nothing.
-    #[test]
-    fn keys_move_the_highlight_without_wrapping_or_switching() {
-        let rows = letters(5);
-        let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
-        drawer.step(&rows, Some(&id(0)));
-        let moves = [
-            (Key::Cursor(b'A'), 0),
-            (Key::Cursor(b'B'), 1),
-            (bytes(b"\x1b[6~"), 3),
-            (bytes(b"\x1b[6~"), 4),
-            (Key::Cursor(b'B'), 4),
-            (bytes(b"\x1b[5~"), 2),
-            (Key::Cursor(b'H'), 0),
-            (Key::Cursor(b'F'), 4),
-            (bytes(b"\x1b[1~"), 0),
-            (bytes(b"\x1b[4~"), 4),
-        ];
-        for (pressed, at) in moves {
-            assert_eq!(key(&mut drawer, pressed.clone(), &rows), Asked::Nothing);
-            assert_eq!(highlighted(&drawer), Some(id(at)), "{pressed:?}");
-        }
-        for ignored in [
-            bytes(b"a"),
-            bytes(b"\t"),
-            bytes(b"\x1b[Z"),
-            bytes(b"\x7f"),
-            Key::Cursor(b'C'),
-            Key::Cursor(b'D'),
-            Key::Keypad(b'p'),
-        ] {
-            assert_eq!(key(&mut drawer, ignored, &rows), Asked::Nothing);
-            assert_eq!(highlighted(&drawer), Some(id(4)));
-        }
-        assert!(drawer.is_focused());
-        assert_eq!(key(&mut drawer, bytes(b"/"), &rows), Asked::Large);
-        assert_eq!(key(&mut drawer, bytes(b"\x1b[3~"), &rows), Asked::Delete);
-        drawer.update(&rows[..4]);
-        assert_eq!(highlighted(&drawer), None, "its row went");
-        assert_eq!(key(&mut drawer, bytes(b"\r"), &rows[..4]), Asked::Nothing);
-        assert_eq!(
-            key(&mut drawer, Key::Cursor(b'B'), &rows[..4]),
-            Asked::Nothing
-        );
-        assert_eq!(highlighted(&drawer), Some(id(0)), "moving starts again");
-        let mut empty = SessionsDrawer::new(false, Width::Percent(20));
-        empty.step(&[], None);
-        assert_eq!(key(&mut empty, Key::Cursor(b'B'), &[]), Asked::Nothing);
-        assert_eq!(highlighted(&empty), None);
-    }
-
-    /// DRW-09 (pure supplement; drawers.md, "Widths"): a width is cells or
-    /// a percentage of the host rounded down, at least 8 and at most the
-    /// host less 10, none when the host leaves no room; `+` and `-` change
-    /// it a cell at a time within those limits, and only a change asks for
-    /// it to be saved.
-    #[test]
-    fn the_width_stays_within_its_limits() {
-        assert_eq!(clamped(Width::Percent(20), 120), 24);
-        assert_eq!(clamped(Width::Percent(20), 59), 11);
-        assert_eq!(clamped(Width::Percent(1), 120), 8);
-        assert_eq!(clamped(Width::Percent(100), 120), 110);
-        assert_eq!(clamped(Width::Cells(30), 120), 30);
-        assert_eq!(clamped(Width::Cells(7), 120), 8);
-        assert_eq!(clamped(Width::Cells(65535), 40), 30);
-        assert_eq!(clamped(Width::Cells(8), 18), 8);
-        assert_eq!(clamped(Width::Cells(8), 17), 0);
-        let rows = letters(1);
-        let mut drawer = SessionsDrawer::new(false, Width::Cells(9));
-        assert_eq!(drawer.cells(120), 0, "hidden");
-        drawer.step(&rows, None);
-        assert_eq!(drawer.cells(120), 9);
-        assert_eq!(key(&mut drawer, bytes(b"-"), &rows), Asked::Width(8));
-        assert_eq!(key(&mut drawer, bytes(b"-"), &rows), Asked::Nothing);
-        assert_eq!(key(&mut drawer, bytes(b"+"), &rows), Asked::Width(9));
-        assert_eq!(drawer.cells(120), 9);
-        assert_eq!(drawer.key(&bytes(b"+"), &rows, PLACE, 19), Asked::Nothing);
-        assert_eq!(drawer.key(&bytes(b"+"), &rows, PLACE, 17), Asked::Nothing);
-        let mut wide = SessionsDrawer::new(true, Width::Cells(110));
-        wide.step(&rows, None);
-        assert_eq!(wide.key(&bytes(b"+"), &rows, PLACE, 120), Asked::Nothing);
-        assert_eq!(wide.key(&bytes(b"-"), &rows, PLACE, 120), Asked::Width(109));
-    }
-
-    fn report(code: u16, column: u16, row: u16, released: bool) -> Mouse {
+    pub(super) fn report(code: u16, column: u16, row: u16, released: bool) -> Mouse {
         Mouse {
             code,
             column: column + 1,
@@ -810,86 +763,6 @@ pub(super) mod tests {
 
     pub(super) fn click(column: u16, row: u16) -> Mouse {
         report(0, column, row, false)
-    }
-
-    /// DRW-04 (pure supplement): a click on any line of a row switches to
-    /// it, as Enter does, focused or not; one on the border or below the
-    /// rows does nothing; the wheel scrolls the list without moving the
-    /// highlight, as far as the rows go.
-    #[test]
-    fn a_click_switches_and_the_wheel_scrolls_without_moving_the_highlight() {
-        let rows = letters(4);
-        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
-        let mouse = |drawer: &mut SessionsDrawer, mouse| drawer.mouse(mouse, &rows, PLACE, 120);
-        // Row b's three lines are host rows 5 to 7.
-        for line in 5..8 {
-            assert_eq!(mouse(&mut drawer, click(3, line)), Asked::Switch(id(1)));
-        }
-        assert_eq!(highlighted(&drawer), Some(id(1)));
-        assert_eq!(mouse(&mut drawer, click(3, 1)), Asked::Nothing, "border");
-        assert_eq!(mouse(&mut drawer, click(0, 3)), Asked::Nothing, "border");
-        assert_eq!(
-            mouse(&mut drawer, report(64 + 1, 3, 3, false)),
-            Asked::Nothing
-        );
-        assert_eq!(
-            mouse(&mut drawer, report(64 + 1, 3, 3, false)),
-            Asked::Nothing
-        );
-        assert_eq!(
-            mouse(&mut drawer, report(64 + 1, 3, 3, false)),
-            Asked::Nothing
-        );
-        assert_eq!(
-            mouse(&mut drawer, click(3, 2)),
-            Asked::Switch(id(2)),
-            "scrolled two"
-        );
-        assert_eq!(mouse(&mut drawer, report(64, 3, 3, false)), Asked::Nothing);
-        assert_eq!(mouse(&mut drawer, click(3, 2)), Asked::Switch(id(1)));
-        assert_eq!(mouse(&mut drawer, report(3, 3, 2, true)), Asked::Nothing);
-        let mut few = SessionsDrawer::new(true, Width::Cells(20));
-        assert_eq!(
-            few.mouse(click(3, 5), &rows[..1], PLACE, 120),
-            Asked::Nothing
-        );
-    }
-
-    /// DRW-09 (pure supplement): a drag of the right border moves the
-    /// drawer with the mouse within its limits, keeping the session's
-    /// columns until the release, which asks once for the width it came
-    /// to; a drag back to where it began asks nothing.
-    #[test]
-    fn a_dragged_border_asks_for_its_width_once_at_the_release() {
-        let rows = letters(1);
-        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
-        let mut mouse = |mouse| drawer.mouse(mouse, &rows, PLACE, 120);
-        assert_eq!(mouse(click(19, 4)), Asked::Nothing);
-        assert_eq!(mouse(report(32, 29, 4, false)), Asked::Nothing);
-        assert_eq!(drawer.shown(120), 30);
-        assert_eq!(drawer.cells(120), 20, "the session keeps its columns");
-        let mut mouse = |mouse| drawer.mouse(mouse, &rows, PLACE, 120);
-        assert_eq!(mouse(report(32, 2, 4, false)), Asked::Nothing);
-        assert_eq!(drawer.shown(120), 8);
-        let mut mouse = |mouse| drawer.mouse(mouse, &rows, PLACE, 120);
-        assert_eq!(mouse(report(32, 119, 4, false)), Asked::Nothing);
-        assert_eq!(drawer.shown(120), 110);
-        let mut mouse = |mouse| drawer.mouse(mouse, &rows, PLACE, 120);
-        assert_eq!(mouse(report(0, 24, 4, true)), Asked::Width(25));
-        assert_eq!((drawer.shown(120), drawer.cells(120)), (25, 25));
-        let place = Place {
-            area: Rect::new(0, 1, 25, 8),
-            ..PLACE
-        };
-        assert_eq!(
-            drawer.mouse(click(24, 4), &rows, place, 120),
-            Asked::Nothing
-        );
-        assert_eq!(
-            drawer.mouse(report(0, 24, 4, true), &rows, place, 120),
-            Asked::Nothing
-        );
-        assert!(!drawer.is_focused());
     }
 
     /// The text of `buffer`'s lines, a wide character once.
@@ -925,8 +798,12 @@ pub(super) mod tests {
             rows,
             theme: Theme::new(None),
             tint,
+            line: ratatui::style::Color::DarkGray,
+            track: ratatui::style::Color::DarkGray,
             selected,
+            keys: true,
             strip: None,
+            unsupported: false,
         };
         drawer.render(&look, place, &mut buffer);
         buffer
@@ -934,133 +811,480 @@ pub(super) mod tests {
 
     use ratatui::style::Color;
 
-    /// DRW-02 (pure supplement, small layout): each row is its status
-    /// line, title and a bright black separator; a remote session's
-    /// machine sits on the right one space from the border, a local one's
-    /// nowhere; the machine is cut first, then the label, with `…`;
-    /// inverted labels take their width and a space each side; the border
-    /// is rounded and bright black with ` sessions ` in its top.
-    #[test]
-    fn drw_02_small_rows_are_status_title_and_separator() {
-        let rows = rows(&[
-            (
-                "Running",
-                SessionState::Running,
-                Some("laptop"),
-                "vim notes",
-            ),
-            (
-                "Failed (exit 2)",
-                SessionState::FailedExit,
-                Some("local"),
-                "make test",
-            ),
-            (
-                "Awaiting resources",
-                SessionState::AwaitingResources,
-                Some("build-server"),
-                "a very long title",
-            ),
-            ("Idle", SessionState::Idle, None, "a title too long to fit"),
-            ("Idle", SessionState::Idle, None, "日本語のタイトル"),
-        ]);
-        let drawer = SessionsDrawer::new(true, Width::Cells(20));
-        let place = Place {
-            area: Rect::new(0, 0, 20, 17),
-            bordered: true,
-        };
-        let buffer = drawn(&drawer, &rows, place, (None, None));
-        assert_eq!(
-            lines(&buffer),
-            [
-                "╭─ sessions ───────╮",
-                "│  Running  laptop │",
-                "│ vim notes        │",
-                "│ ─────────────────│",
-                "│ Failed (exit 2)  │",
-                "│ make test        │",
-                "│ ─────────────────│",
-                "│ Awaiting resourc…│",
-                "│ a very long title│",
-                "│ ─────────────────│",
-                "│  Idle            │",
-                "│ a title too long…│",
-                "│ ─────────────────│",
-                "│  Idle            │",
-                "│ 日本語のタイトル │",
-                "│ ─────────────────│",
-                "╰──────────────────╯",
-            ]
-        );
-        assert_eq!(buffer[(0, 0)].fg, Color::DarkGray);
-        assert_eq!(buffer[(3, 3)].fg, Color::DarkGray, "separator");
-        let label = &buffer[(2, 1)];
-        assert!(
-            label.modifier.contains(Modifier::REVERSED),
-            "inverted label"
-        );
-        assert!(!buffer[(11, 1)].modifier.contains(Modifier::REVERSED));
-        let narrow = Place {
-            area: Rect::new(0, 0, 20, 5),
-            bordered: true,
-        };
-        let mut short = rows[..1].to_vec();
-        short[0].machine = Some("a-long-machine".to_owned());
-        let buffer = drawn(&drawer, &short, narrow, (None, None));
-        assert_eq!(lines(&buffer)[1], "│  Running  a-lon… │");
+    /// `rows`, each named and coloured as the entry of `given` at its place
+    /// says.
+    fn named(mut rows: Vec<View>, given: &[(&str, Option<Colour>)]) -> Vec<View> {
+        for (row, (name, colour)) in rows.iter_mut().zip(given) {
+            row.annotations.name = Name::new((*name).to_owned());
+            row.annotations.color = *colour;
+        }
+        rows
     }
 
-    /// DRW-02 (pure supplement): the highlighted row is reversed on all its
-    /// lines but for its status label, which keeps its state's style; the
-    /// selected session's lines carry a magenta `▌` and its title is bold;
-    /// with chrome off the drawer is tinted, or has a bright black edge
-    /// without a tint.
+    /// A small drawer `width` wide beside the session frame, tall enough
+    /// for `rows` rows.
+    fn tall(width: u16, rows: u16) -> Place {
+        Place {
+            area: Rect::new(0, 0, width, 1 + 4 * rows),
+            edge: Edge::Ruled {
+                framed: true,
+                shape: Shape::Lines,
+            },
+        }
+    }
+
+    /// DRW-02 and monitor-link SEL-04's small rows (pure supplement,
+    /// #1476): each row is three lines, whatever it holds: the name, or an
+    /// unnamed session's title, and the status; a blank line; a named
+    /// session's title and a remote session's machine in bright black;
+    /// then a bright black rule. The name is bold in its colour, an
+    /// unnamed session's title bold in the default colour, and the third
+    /// line's title plain. The machine is cut first, then the title.
     #[test]
-    fn drw_02_the_highlight_and_the_selected_marker_are_styled() {
-        let rows = letters(2);
-        let mut drawer = SessionsDrawer::new(false, Width::Cells(12));
-        drawer.step(&rows, Some(&id(1)));
-        let place = Place {
-            area: Rect::new(0, 0, 12, 6),
-            bordered: false,
-        };
-        let buffer = drawn(&drawer, &rows, place, (None, Some(&id(1))));
+    fn drw_02_small_rows_are_three_lines_and_a_rule() {
+        use SessionState::{AwaitingResources, FailedExit, Idle, Running};
+        let rows = named(
+            rows(&[
+                ("Running", Running, Some("laptop"), "npm run dev"),
+                ("Running", Running, None, "cargo test --workspace"),
+                ("Failed (exit 2)", FailedExit, Some("local"), "make test"),
+                ("Idle", Idle, Some("build-server"), "cargo build --all"),
+                (
+                    "Awaiting resources",
+                    AwaitingResources,
+                    Some("build-server"),
+                    "a title much too long to fit",
+                ),
+                ("Idle", Idle, Some("a-machine-with-a-long-name"), "make all"),
+            ]),
+            &[
+                ("web", Some(Colour::Cyan)),
+                ("", None),
+                ("日本語", None),
+                ("deploy", None),
+                ("a long name", None),
+                ("", Some(Colour::Red)),
+            ],
+        );
+        let drawer = SessionsDrawer::new(true, Width::Cells(30));
+        let buffer = drawn(&drawer, &rows, tall(30, 6), (None, None));
         assert_eq!(
             lines(&buffer),
             [
-                "  Running  │",
-                " a         │",
-                " ──────────│",
-                "▌ Running  │",
-                "▌b         │",
-                "▌──────────│",
+                "─".repeat(30).as_str(),
+                " web                 Running  ",
+                "                              ",
+                " npm run dev           laptop ",
+                "─".repeat(30).as_str(),
+                " cargo test --work…  Running  ",
+                "                              ",
+                "                              ",
+                "─".repeat(30).as_str(),
+                " 日本語      Failed (exit 2)  ",
+                "                              ",
+                " make test                    ",
+                "─".repeat(30).as_str(),
+                " deploy                 Idle  ",
+                "                              ",
+                " cargo build --all build-ser… ",
+                "─".repeat(30).as_str(),
+                " a long…  Awaiting resources  ",
+                "                              ",
+                " a title much too long … bui… ",
+                "─".repeat(30).as_str(),
+                " make all               Idle  ",
+                "                              ",
+                "   a-machine-with-a-long-name ",
+                "─".repeat(30).as_str(),
             ]
         );
-        let reversed = |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
-        for y in 3..6 {
-            assert!(reversed(10, y), "highlighted line {y}");
-            assert!(!reversed(0, y), "the marker");
-            assert_eq!(buffer[(0, y)].fg, Color::Magenta);
-            assert!(!reversed(10, y - 3), "not highlighted");
-        }
-        assert_eq!(buffer[(11, 0)].fg, Color::DarkGray, "the edge");
-        let label = theme_status(SessionState::Running);
-        assert_eq!(buffer[(2, 3)].modifier, label.add_modifier, "label alone");
-        assert!(
-            buffer[(1, 4)].modifier.contains(Modifier::BOLD),
-            "selected title"
+        let cell = |x: u16, y: u16| {
+            let cell = &buffer[(x, y)];
+            (cell.fg, cell.modifier)
+        };
+        let (bold, plain) = (Modifier::BOLD, Modifier::empty());
+        assert_eq!(cell(1, 1), (Color::Cyan, bold), "the name");
+        assert_eq!(cell(1, 3), (Color::Reset, plain), "the title");
+        assert_eq!(cell(23, 3), (Color::DarkGray, plain), "the machine");
+        assert_eq!(cell(1, 5), (Color::Reset, bold), "an unnamed session");
+        assert_eq!(
+            cell(1, 21),
+            (Color::Reset, bold),
+            "its colour is its name's"
         );
-        assert!(!buffer[(1, 1)].modifier.contains(Modifier::BOLD));
+        assert_eq!(cell(22, 1), (Color::Green, plain), "the status");
+        assert_eq!(cell(0, 4), (Color::DarkGray, plain), "a rule");
+        // STA-10 (#1474): the machine is plain bright black text, never a
+        // chip, and on a row highlighted by reversing it the whole of the
+        // row's text has the row's own style.
+        let machine = |buffer: &Buffer| {
+            let cells = (23..29).map(|x| &buffer[(x, 3)]);
+            let cells = cells.map(|cell| (cell.fg, cell.modifier.contains(Modifier::REVERSED)));
+            cells.collect::<Vec<_>>()
+        };
+        assert_eq!(machine(&buffer), [(Color::DarkGray, false); 6]);
+        let mut highlighting = SessionsDrawer::new(true, Width::Cells(30));
+        highlighting.arrive(&rows, Some(&rows[0].id));
+        let highlighted = drawn(&highlighting, &rows, tall(30, 6), (None, None));
+        assert_eq!(machine(&highlighted), [(Color::Reset, true); 6]);
+    }
+
+    /// DRW-02 (pure supplement, #1476): on a drawer with too little room the
+    /// status label stays whole and the name gives way; a label too wide
+    /// for the drawer is cut itself, inside its own padding.
+    #[test]
+    fn drw_02_a_narrow_row_keeps_its_status() {
+        let rows = rows(&[("Awaiting resources", SessionState::Running, None, "vim")]);
+        let first = |width| {
+            let drawer = SessionsDrawer::new(true, Width::Cells(width));
+            let buffer = drawn(&drawer, &rows, tall(width, 1), (None, None));
+            lines(&buffer).swap_remove(1)
+        };
+        assert_eq!(first(26), " vim  Awaiting resources  ");
+        assert_eq!(first(24), " …  Awaiting resources  ");
+        assert_eq!(first(22), "  Awaiting resources  ");
+        assert_eq!(first(12), "  Awaitin…  ");
+    }
+
+    /// DRW-02, DRW-10 and STA-09 (pure supplement, #1476): the selected row
+    /// is framed in half blocks in its colour, over the rules above and
+    /// below it and across the drawer, with `▶ ◀` inside on its middle line;
+    /// its text keeps a blank cell from the frame and its title is bold.
+    /// Only `Needs attention` is solid, and no other row changes.
+    #[test]
+    fn drw_02_the_selected_row_is_framed_like_a_tab() {
+        let state = SessionState::NeedsAttention;
+        let given = rows(&[
+            ("Running", SessionState::Running, None, "cargo test"),
+            ("Needs attention", state, Some("laptop"), "vim notes.txt"),
+            ("Running", SessionState::Running, None, "npm run dev"),
+        ]);
+        let given = named(
+            given,
+            &[("", None), ("api", Some(Colour::Cyan)), ("web", None)],
+        );
+        let drawer = SessionsDrawer::new(true, Width::Cells(30));
+        let shown = |selected| drawn(&drawer, &given, tall(30, 3), (None, Some(&id(selected))));
+        let buffer = shown(1);
+        assert_eq!(
+            lines(&buffer),
+            [
+                "─".repeat(30).as_str(),
+                " cargo test          Running  ",
+                "                              ",
+                "                              ",
+                "▄".repeat(30).as_str(),
+                "█ api       Needs attention  █",
+                "█▶                          ◀█",
+                "█ vim notes.txt       laptop █",
+                "▀".repeat(30).as_str(),
+                " web                 Running  ",
+                "                              ",
+                " npm run dev                  ",
+                "─".repeat(30).as_str(),
+            ]
+        );
+        for at in [(0, 4), (29, 4), (0, 5), (29, 7), (1, 6), (28, 6), (0, 8)] {
+            assert_eq!(buffer[at].fg, Color::Cyan, "{at:?}");
+        }
+        assert!(
+            buffer[(2, 7)].modifier.contains(Modifier::BOLD),
+            "the title"
+        );
+        assert!(!buffer[(1, 11)].modifier.contains(Modifier::BOLD));
+        let solid: Vec<_> = (0..13)
+            .flat_map(|y| (0..30).map(move |x| (x, y)))
+            .filter(|at| buffer[*at].modifier.contains(Modifier::REVERSED))
+            .collect();
+        let label: Vec<_> = (11..28).map(|x| (x, 5)).collect();
+        assert_eq!(solid, label, "only Needs attention");
+        // The first row's frame takes the rule under the band.
+        let buffer = shown(0);
+        assert_eq!(lines(&buffer)[0], "▄".repeat(30));
+        assert_eq!(
+            buffer[(0, 0)].fg,
+            Color::DarkGray,
+            "a session with no colour"
+        );
+        assert_eq!(buffer[(3, 1)].fg, Color::Reset, "its title is no line");
+    }
+
+    /// DRW-02 (pure supplement, #1476): a selected row the list cuts off
+    /// keeps what shows of its frame, and one scrolled out above leaves the
+    /// top rule to its cue.
+    #[test]
+    fn drw_02_a_selected_row_cut_off_keeps_the_frame_that_shows() {
+        let rows = letters(3);
+        let mut drawer = SessionsDrawer::new(true, Width::Cells(16));
+        let place = Place {
+            area: Rect::new(0, 0, 16, 7),
+            edge: Edge::Ruled {
+                framed: true,
+                shape: Shape::Lines,
+            },
+        };
+        let shown = |drawer: &SessionsDrawer, selected| {
+            lines(&drawn(drawer, &rows, place, (None, Some(&id(selected)))))
+        };
+        let two = Some(&id(1));
+        let cut = lines(&drawn(&drawer, &rows[..2], place, (None, two)));
+        let frame = ["▄".repeat(16), "█ b   Running  █".to_owned()];
+        assert_eq!(cut[4..6], frame);
+        assert_eq!(cut[6], format!("█▶{:12}◀█", ""));
+        drawer.top = 1;
+        assert_eq!(shown(&drawer, 0)[0], "─── ▲ 1 more ───");
+    }
+
+    /// CHR-02, CHR-03 and CHR-08 (pure supplement; chrome.md, "The band"):
+    /// the small drawer's rows start under a bright black `─` rule along
+    /// its top, under the band's heading; beside the session frame that is
+    /// all that sets it apart, with no edge and no tint, and otherwise it
+    /// keeps its tint, or its `│` edge without one.
+    #[test]
+    fn chr_02_the_small_drawer_starts_under_a_rule() {
+        let rows = letters(1);
+        let drawer = SessionsDrawer::new(true, Width::Cells(13));
+        let place = |framed| Place {
+            area: Rect::new(0, 1, 13, 5),
+            edge: crate::drawer::Edge::Ruled {
+                framed,
+                shape: Shape::Lines,
+            },
+        };
+        assert_eq!(place(true).list(), Rect::new(0, 2, 13, 4));
+        assert_eq!(place(false).list(), Rect::new(0, 2, 12, 4));
+        let framed = drawn(&drawer, &rows, place(true), (None, None));
+        assert_eq!(
+            lines(&framed),
+            [
+                "─────────────",
+                " a  Running  ",
+                "             ",
+                "             ",
+                "─────────────",
+            ]
+        );
+        assert_eq!(framed[(0, 1)].fg, Color::DarkGray, "the rule");
+        let edged = drawn(&drawer, &rows, place(false), (None, None));
+        assert_eq!(lines(&edged)[0], "─────────────");
+        assert_eq!(lines(&edged)[1], "   Running  │");
+        assert_eq!(lines(&edged)[4], "────────────│");
+        let tint = Color::Rgb(20, 20, 20);
+        let tinted = drawn(&drawer, &rows, place(false), (Some(tint), None));
+        assert_eq!((tinted[(0, 1)].bg, tinted[(12, 5)].bg), (tint, tint));
+        assert_eq!(framed[(12, 5)].bg, Color::Reset);
+        let empty = Place {
+            area: Rect::new(0, 1, 13, 0),
+            edge: crate::drawer::Edge::Ruled {
+                framed: true,
+                shape: Shape::Lines,
+            },
+        };
+        assert_eq!(empty.list(), Rect::new(0, 1, 13, 0));
+    }
+
+    /// DRW-02 (pure supplement): the highlighted row is reversed on its
+    /// three lines inside the margins, never on a rule or the frame, but
+    /// for its status label, which keeps its state's style; with chrome off
+    /// the drawer is tinted, or has a bright black edge without a tint,
+    /// beside the selected row's frame.
+    #[test]
+    fn drw_02_the_highlight_fills_a_row_inside_its_margins() {
+        let rows = letters(2);
+        let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
+        drawer.arrive(&rows, Some(&id(1)));
+        let place = Place {
+            area: Rect::new(0, 0, 20, 9),
+            edge: Edge::Ruled {
+                framed: false,
+                shape: Shape::Lines,
+            },
+        };
+        let buffer = drawn(&drawer, &rows, place, (None, Some(&id(0))));
+        assert_eq!(
+            lines(&buffer),
+            [
+                "▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄─",
+                "█ a      Running  █│",
+                "█▶               ◀█│",
+                "█                 █│",
+                "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│",
+                " b        Running  │",
+                "                   │",
+                "                   │",
+                "───────────────────│",
+            ]
+        );
+        let reversed: Vec<_> = (0..9)
+            .flat_map(|y| (0..20).map(move |x| (x, y)))
+            .filter(|at| buffer[*at].modifier.contains(Modifier::REVERSED))
+            .collect();
+        let label = 9..18;
+        let filled: Vec<_> = (5..8)
+            .flat_map(|y| (1..18).map(move |x| (x, y)))
+            .filter(|(x, y)| *y != 5 || !label.contains(x))
+            .collect();
+        assert_eq!(reversed, filled);
+        assert_eq!(buffer[(19, 1)].fg, Color::DarkGray, "the edge");
+        let running = theme_status(SessionState::Running);
+        assert_eq!(
+            buffer[(10, 5)].modifier,
+            running.add_modifier,
+            "label alone"
+        );
         let tinted = drawn(&drawer, &rows, place, (Some(Color::Rgb(1, 2, 3)), None));
-        assert_eq!(tinted[(11, 0)].bg, Color::Rgb(1, 2, 3));
-        assert_eq!(tinted[(11, 0)].symbol(), " ");
-        let hidden = SessionsDrawer::new(false, Width::Cells(12));
+        assert_eq!(tinted[(19, 1)].bg, Color::Rgb(1, 2, 3));
+        assert_eq!(tinted[(19, 1)].symbol(), " ");
+        let hidden = SessionsDrawer::new(false, Width::Cells(20));
         let blank = drawn(&hidden, &rows, place, (None, None));
         assert_eq!(blank, Buffer::empty(place.area));
     }
 
+    /// CHR-09 and CHR-10 (pure supplement, #1210, #1476): a black session's
+    /// name is bright black, to be read, and its frame black; a bright
+    /// black session has bright black for both. On a host whose bright
+    /// black is unreadable the name takes the default foreground, and the
+    /// frame does not change.
+    #[test]
+    fn chr_10_a_black_sessions_name_is_bright_black_and_its_frame_black() {
+        use crate::{
+            palette::{Reply, Slot},
+            theme::Colours,
+        };
+        let drawer = SessionsDrawer::new(true, Width::Cells(20));
+        let unreadable = [(Slot::Index(8), [0x30; 3]), (Slot::Background, [0; 3])];
+        for (replies, text) in [
+            (&unreadable[..0], Color::DarkGray),
+            (&unreadable, Color::Reset),
+        ] {
+            let mut colours = Colours::new(None);
+            for (slot, rgb) in replies.iter().copied() {
+                colours.reply(Reply { slot, rgb });
+            }
+            for (colour, line) in [
+                (Colour::Black, Color::Black),
+                (Colour::BrightBlack, Color::DarkGray),
+            ] {
+                let rows = named(letters(1), &[("api", Some(colour))]);
+                let look = Look {
+                    rows: &rows,
+                    theme: colours.theme(),
+                    tint: None,
+                    line: Color::Rgb(7, 7, 7),
+                    track: Color::DarkGray,
+                    selected: Some(&rows[0].id),
+                    keys: true,
+                    strip: None,
+                    unsupported: false,
+                };
+                let mut buffer = Buffer::empty(PLACE.area);
+                drawer.render(&look, PLACE, &mut buffer);
+                let cell = |x, y| (buffer[(x, y)].symbol(), buffer[(x, y)].fg);
+                assert_eq!(cell(2, 2), ("a", text), "the name");
+                assert_eq!(cell(2, 4), ("a", Color::Reset), "the title");
+                assert_eq!(cell(0, 2), ("█", line), "the frame");
+                assert_eq!(cell(1, 3), ("▶", line), "its mark");
+            }
+        }
+    }
+
     fn theme_status(state: SessionState) -> ratatui::style::Style {
         Theme::new(None).status(state)
+    }
+
+    /// DRW-02 (pure supplement): a row the list has no room for whole is
+    /// drawn as far as the list goes, and no further: its title, on its
+    /// third line, waits below.
+    #[test]
+    fn drw_02_the_last_row_is_cut_where_the_list_ends() {
+        let rows = named(letters(2), &[("x", None), ("y", None)]);
+        let drawer = SessionsDrawer::new(true, Width::Cells(15));
+        let place = Place {
+            area: Rect::new(0, 0, 15, 7),
+            edge: Edge::Ruled {
+                framed: false,
+                shape: Shape::Lines,
+            },
+        };
+        assert_eq!(
+            lines(&drawn(&drawer, &rows, place, (None, None))),
+            [
+                "───────────────",
+                " x   Running  │",
+                "              │",
+                " a            │",
+                "──────────────│",
+                " y   Running  │",
+                "              │",
+            ]
+        );
+    }
+
+    /// DRW-09 (pure supplement): any new width is a change to save, but not
+    /// the width it has nor that of a host with no room for the drawer.
+    #[test]
+    fn only_a_new_width_with_room_is_a_change() {
+        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+        assert_eq!(drawer.resized(20, 20), Asked::Nothing);
+        assert_eq!(drawer.resized(0, 20), Asked::Nothing);
+        assert_eq!(
+            drawer.committed(),
+            SessionsDrawer::new(true, Width::Cells(20)).committed()
+        );
+        assert_eq!(drawer.resized(1, 20), Asked::Width(1));
+        assert_eq!(
+            drawer.committed(),
+            SessionsDrawer::new(true, Width::Cells(1)).committed()
+        );
+    }
+
+    /// DRW-13 (pure supplement, #1481): the list keeps the highlighted row
+    /// in sight while the drawer has the focus, and otherwise, or with none
+    /// highlighted, the selected one.
+    #[test]
+    fn drw_13_the_list_keeps_the_highlighted_or_else_the_selected_row_in_sight() {
+        let rows = letters(6);
+        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+        let top = |drawer: &mut SessionsDrawer, selected: usize| {
+            drawer.reveal(&rows, Some(&id(selected)), PLACE);
+            drawer.top()
+        };
+        assert_eq!(top(&mut drawer, 3), 2);
+        drawer.arrive(&rows, Some(&id(5)));
+        assert_eq!(top(&mut drawer, 0), 4, "the highlight");
+        drawer.unfocus();
+        assert_eq!(top(&mut drawer, 0), 0, "the highlight is not shown");
+        drawer.arrive(&rows, Some(&id(5)));
+        drawer.update(&rows[..5]);
+        assert_eq!(top(&mut drawer, 2), 1, "none highlighted");
+        drawer.reveal(&rows, None, PLACE);
+        assert_eq!(drawer.top(), 1, "nor selected");
+    }
+
+    /// DRW-13 and DRW-04 (pure supplement, #1481): before a frame the list
+    /// goes back to that row only once it is another one, has moved or has
+    /// other room, so the wheel may scroll it out of sight; a large drawer
+    /// leaves the list as it is.
+    #[test]
+    fn drw_13_the_list_goes_back_to_its_row_once_that_changes() {
+        let rows = letters(6);
+        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+        let followed = |drawer: &mut SessionsDrawer, rows: &[View], selected, place| {
+            drawer.top = 0;
+            drawer.follow(rows, Some(&id(selected)), place);
+            drawer.top()
+        };
+        assert_eq!(followed(&mut drawer, &rows, 5, LARGE), 0);
+        assert_eq!(followed(&mut drawer, &rows, 5, PLACE), 4);
+        assert_eq!(followed(&mut drawer, &rows, 5, PLACE), 0, "scrolled away");
+        let shorter = listing(Shape::Lines, 20, 4);
+        assert_eq!(followed(&mut drawer, &rows, 5, shorter), 5, "less room");
+        assert_eq!(followed(&mut drawer, &rows, 3, shorter), 3, "another row");
+        assert_eq!(followed(&mut drawer, &rows[1..], 3, shorter), 2, "it moved");
+        // The last block needs no line after it until another follows it.
+        let blocks = listing(Shape::Blocks, 5, 5);
+        assert_eq!(followed(&mut drawer, &rows[..3], 2, blocks), 0);
+        assert_eq!(followed(&mut drawer, &rows[..4], 2, blocks), 1);
     }
 
     /// DRW-02 and DSC-05 (pure supplement): the list scrolls to keep the
@@ -1070,11 +1294,11 @@ pub(super) mod tests {
     fn the_list_follows_the_highlight_and_a_delete_moves_it() {
         let rows = letters(4);
         let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
-        drawer.step(&rows, Some(&id(3)));
-        drawer.reveal(&rows, PLACE);
+        drawer.arrive(&rows, Some(&id(3)));
+        drawer.reveal(&rows, None, PLACE);
         let shown = lines(&drawn(&drawer, &rows, PLACE, (None, None)));
-        assert_eq!(shown[2].trim_matches(['│', ' ']), "c");
-        assert_eq!(shown[5].trim_matches(['│', ' ']), "d");
+        assert!(shown[1].starts_with(" c "), "{shown:?}");
+        assert!(shown[5].starts_with(" d "), "{shown:?}");
         drawer.dismissed(&id(3), &rows, &rows[..3]);
         assert_eq!(highlighted(&drawer), Some(id(2)));
         drawer.dismissed(&id(0), &rows, &rows[1..]);

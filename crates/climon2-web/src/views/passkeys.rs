@@ -68,22 +68,14 @@ fn refusal(refused: Refused) -> Refusal {
 /// Removes every passkey with the passkey ID `id`, for a web view of
 /// `browser` in the turn of `news`. Refused with `gone` when no passkey
 /// has that ID, and with `unavailable` and the reason when the file could
-/// not be changed: none is removed then.
-fn revokes(id: &str, browser: &Member, news: &News<'_>) -> Answer {
+/// not be changed: none is removed then. A removal is a change to who can
+/// get in, which the turn notes.
+fn revokes(id: &str, browser: &Member, news: &mut News<'_>) -> Answer {
     let refused = |code, text| Err(Refusal { code, text });
-    let by = &browser.paired.browser;
     match news.passkeys.remove(id, &mut crate::lock::briefly()) {
         Ok(gone) if gone.is_empty() => refused(Code::Gone, None),
         Ok(gone) => {
-            for gone in &gone {
-                tracing::info!(
-                    passkey = %gone.name,
-                    id,
-                    by = %by.name,
-                    browser = by.key.browser_id(),
-                    "passkey removed"
-                );
-            }
+            news.access.passkeys_removed(&gone, &browser.paired.browser);
             Ok(())
         }
         Err(error) => refused(Code::Unavailable, Some(error.to_string())),
@@ -100,7 +92,7 @@ impl Begun {
         message: Message,
         requests: &mut Requests,
         browser: &Member,
-        news: &News<'_>,
+        news: &mut News<'_>,
     ) -> Result<Message, bool> {
         match message {
             Message::PasskeyBegin { id } => {
@@ -150,8 +142,16 @@ impl Begun {
     }
 
     /// Adds, under `name`, the passkey that `sent` holds, for a web view
-    /// of `browser` in the turn of `news`. It spends the challenge.
-    fn adds(&mut self, name: &str, sent: Sent<'_>, browser: &Member, news: &News<'_>) -> Answer {
+    /// of `browser` in the turn of `news`. It spends the challenge. A
+    /// passkey that is added is a change to who can get in, which the
+    /// turn notes.
+    fn adds(
+        &mut self,
+        name: &str,
+        sent: Sent<'_>,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Answer {
         let challenge = self.0.take();
         let challenge = challenge.filter(|given| news.now.monotonic <= given.1);
         let by = &browser.paired.browser;
@@ -171,19 +171,12 @@ impl Begun {
         let passkey = Passkey {
             credential,
             key,
-            name: name.clone(),
+            name,
             address: by.address.clone(),
             added: news.now.wall.as_secs(),
         };
-        news.passkeys.add(passkey).map_err(refusal)?;
-        tracing::info!(
-            passkey = %name,
-            id = key.passkey_id(),
-            by = %by.name,
-            browser = by.key.browser_id(),
-            address = by.address,
-            "passkey added"
-        );
+        news.passkeys.add(passkey.clone()).map_err(refusal)?;
+        news.access.passkey_added(&passkey, by);
         Ok(())
     }
 }
@@ -687,40 +680,42 @@ mod tests {
         assert_eq!(hall.views.len(), 1, "it stays connected");
     }
 
-    /// D: a removed passkey is one record, with its name, its ID, and the
-    /// name and the browser ID of the browser that removed it. A request
-    /// that removed none is no record.
-    #[test]
-    fn a_removed_passkey_is_one_record() {
-        let (mut hall, mut view) = one();
-        let [made, _] = two_added(&mut hall, &mut view);
-        let held = Held::with_room(usize::MAX);
-        logged(&held, |_| {
-            let unknown = answer(&mut hall, &mut view, &revoke(5, "00000000"));
-            assert_eq!(unknown, refused(5, "gone"));
-            let removed = answer(&mut hall, &mut view, &revoke(6, &id_of(&made)));
-            assert_eq!(removed, done(6));
-        });
-        let log = held.text();
-        let records: Vec<&str> = log.lines().collect();
-        assert_eq!(records.len(), 1, "{log}");
-        let by = paired_at(HERE, "Phone").browser.key.browser_id();
-        let record = format!(
-            "passkey removed passkey=\"One\" id=\"{}\" by=\"Phone\" browser=\"{by}\"",
-            id_of(&made)
-        );
-        assert!(
-            records[0].contains(" INFO ") && records[0].ends_with(&record),
-            "{log}"
-        );
+    /// The changes to who can get in that the web views of `hall` made
+    /// since this was last asked, each as it is said.
+    fn changes(hall: &mut Hall) -> Vec<String> {
+        let changes = hall.access.changes();
+        changes.iter().map(crate::access::Change::said).collect()
     }
 
-    /// D: an added passkey is one record, with its name, its ID, and the
-    /// name, the browser ID and the address of the browser that added it.
-    /// A passkey that is begun or refused is none, and no record holds a
-    /// challenge, a credential ID or a key.
+    /// WTOAST-03 (D18): a removed passkey is one change to who can get
+    /// in, with its name, its passkey ID, and the name and the browser ID
+    /// of the browser that removed it. A request that removed none is no
+    /// change.
     #[test]
-    fn an_added_passkey_is_one_record_that_holds_nothing_of_it() {
+    fn wtoast_03_a_removed_passkey_is_one_change_to_who_can_get_in() {
+        let (mut hall, mut view) = one();
+        let [made, _] = two_added(&mut hall, &mut view);
+        changes(&mut hall);
+        let unknown = answer(&mut hall, &mut view, &revoke(5, "00000000"));
+        assert_eq!(unknown, refused(5, "gone"));
+        assert_eq!(changes(&mut hall), [""; 0]);
+        let removed = answer(&mut hall, &mut view, &revoke(6, &id_of(&made)));
+        assert_eq!(removed, done(6));
+        let by = paired_at(HERE, "Phone").browser.key.browser_id();
+        let said = format!(
+            "passkey removed: \"One\" ({}), in \"Phone\" ({by})",
+            id_of(&made)
+        );
+        assert_eq!(changes(&mut hall), [said]);
+    }
+
+    /// WSIGN-10, WTOAST-03 (D18): an added passkey is one change to who
+    /// can get in, with its name, its passkey ID, the address and the
+    /// name and the browser ID of the browser that added it. A passkey
+    /// that is begun or refused is none, and no record holds a challenge,
+    /// a credential ID or a key.
+    #[test]
+    fn wsign_10_an_added_passkey_is_one_change_and_no_record_holds_anything_of_it() {
         let (mut hall, mut view) = one();
         let held = Held::with_room(usize::MAX);
         let (made, challenges) = logged(&held, |_| {
@@ -733,6 +728,7 @@ mod tests {
             answer(&mut hall, &mut view, &refused.request(2, "Phone"));
             let begun = answer(&mut hall, &mut view, &begin(3));
             let second = challenge(&begun);
+            assert_eq!(changes(&mut hall), [""; 0], "none was added yet");
             let made = VERIFYING.create(&second, HERE);
             assert_eq!(
                 answer(&mut hall, &mut view, &made.request(4, "My \"key\"")),
@@ -741,19 +737,13 @@ mod tests {
             (made, [first, second])
         });
         let log = held.text();
-        let records: Vec<&str> = log.lines().collect();
-        assert_eq!(records.len(), 1, "{log}");
         let key = PublicKey::read(&URL_SAFE_NO_PAD.encode(&made.public)).unwrap();
         let by = paired_at(HERE, "Phone").browser.key.browser_id();
-        let record = format!(
-            "passkey added passkey=\"My \\\"key\\\"\" id=\"{}\" by=\"Phone\" browser=\"{by}\" \
-             address=\"{HERE}\"",
+        let said = format!(
+            "passkey added: \"My \\\"key\\\"\" ({}) for {HERE}, in \"Phone\" ({by})",
             key.passkey_id()
         );
-        assert!(
-            records[0].contains(" INFO ") && records[0].ends_with(&record),
-            "{log}"
-        );
+        assert_eq!(changes(&mut hall), [said]);
         let hex =
             |bytes: &[u8]| -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() };
         for secret in [

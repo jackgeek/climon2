@@ -190,12 +190,16 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
     assert_eq!(now.len(), before.len() + 1);
     let saved = now.last().unwrap().as_object().unwrap();
     let members: Vec<_> = saved.keys().map(String::as_str).collect();
-    assert_eq!(members, ["address", "key", "name", "paired", "used"]);
+    assert_eq!(
+        members,
+        ["address", "key", "name", "paired", "shown", "used"]
+    );
     assert_eq!(saved["key"], json!(browser.key_text()));
     assert_eq!(saved["name"], json!(name));
     assert_eq!(saved["address"], json!(address));
     assert!(saved["paired"].is_u64());
     assert_eq!(saved["used"], saved["paired"], "not used since");
+    assert_eq!(saved["shown"], Value::Null, "it showed no session");
 
     // The record names the browser, its ID, the address and the method,
     // and no record holds the code or the check number.

@@ -159,7 +159,7 @@ mod tests {
     use super::*;
     use crate::{
         annotating::Save,
-        showing::{Ask, Request, tests::VIEWED},
+        showing::{Ask, Listed, Request, tests::VIEWED},
     };
 
     fn session(last: u8) -> SessionAt {
@@ -319,10 +319,10 @@ mod tests {
             session: SESSION.to_owned(),
             change: named("api"),
         };
-        let asked = shown.asks([Ask::Request(Request::Save(save.clone()))]);
+        let asked = shown.asks([Ask::Request(Request::Listed(Listed::Save(save.clone())))]);
         assert_eq!(asked, [format!("save 1 {SESSION}")]);
         assert_eq!(shown.line.answer(), None, "the library has not answered");
-        other.ask(Ask::Request(Request::Save(save)));
+        other.ask(Ask::Request(Request::Listed(Listed::Save(save))));
         shown.turn();
         assert_eq!(shown.played.asked(), [format!("save 2 {SESSION}")]);
         shown.played.saved = vec![(2, unavailable("Not connected")), (7, Ok(()))];

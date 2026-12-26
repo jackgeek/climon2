@@ -5,7 +5,9 @@
 //! docs/for-humans/behaviour/web-monitor/preferences.md. Rewrite the tables
 //! with
 //! `CLIMON2_SAVED_FILES=write cargo test -p climon2-core --test preferences_registry`
-//! and commit the diff.
+//! and commit the diff. The same command writes `key-row-names.json` beside
+//! the crate's manifest: the default key row and the names outside it, to
+//! which the web view's page holds the lists of its editor (#1394).
 //!
 //! That the terminal interface reads and writes exactly these fields is
 //! proven beside its reader (`crates/climon2-monitor-tui/src/preferences.rs`),
@@ -26,7 +28,7 @@ use std::{collections::BTreeSet, env, fs, path::PathBuf};
 /// values may only widen in the registry. A field climon2 stops using is
 /// retired there and keeps its line. Defaults are not listed: they may
 /// change.
-const EVER_ADDED: [(&str, Kind); 7] = [
+const EVER_ADDED: [(&str, Kind); 13] = [
     ("key_mode", Kind::Choice(&["direct", "prefixed"])),
     ("sessions_drawer", Kind::Choice(&["hidden", "small"])),
     ("small_width", Kind::Integer { min: 8, max: 65535 }),
@@ -34,6 +36,12 @@ const EVER_ADDED: [(&str, Kind); 7] = [
     ("drawers_hidden", Kind::Boolean),
     ("bell", Kind::Boolean),
     ("first_run_hint_shown", Kind::Boolean),
+    ("sessions_drawer_collapsed", Kind::Boolean),
+    ("tip_attention_jump_shown", COUNT),
+    ("tip_name_and_colour_shown", COUNT),
+    ("tip_snapshot_mode_shown", COUNT),
+    ("tip_machine_links_shown", COUNT),
+    ("tip_vscode_title_shown", COUNT),
 ];
 
 /// Every field ever added to the web preferences file, under the same rule.
@@ -58,7 +66,7 @@ const EVER_ADDED_TO_THE_WEB: [(&str, Kind); 14] = [
 ];
 
 /// Every name a key row could ever hold: a list like the ones above.
-const EVER_IN_A_KEY_ROW: [&str; 38] = [
+const EVER_IN_A_KEY_ROW: [&str; 39] = [
     "sessions.large",
     "Esc",
     "Tab",
@@ -79,6 +87,7 @@ const EVER_IN_A_KEY_ROW: [&str; 38] = [
     "web.copy",
     "web.font_smaller",
     "web.font_larger",
+    "web.full_screen",
     "web.settings",
     "F1",
     "F2",
@@ -98,6 +107,9 @@ const EVER_IN_A_KEY_ROW: [&str; 38] = [
     "~",
     ":",
 ];
+
+/// How often a tip has shown.
+const COUNT: Kind = Kind::Integer { min: 0, max: 65535 };
 
 /// Whether `now` accepts every value `then` did.
 fn accepts_at_least(then: Kind, now: Kind) -> bool {
@@ -185,17 +197,17 @@ fn a_field_dropped_changed_narrowed_or_reused_is_a_fault() {
         ["bell was true or false, is now a whole number from 0 to 1"]
     );
     let last = Retired {
-        name: "first_run_hint_shown",
-        kind: Kind::Boolean,
+        name: "tip_vscode_title_shown",
+        kind: COUNT,
         retired_in: "0.1.0",
         replaced_by: None,
     };
     let rest = &fields()[..fields().len() - 1];
-    assert_eq!(faults(rest, &[]), ["first_run_hint_shown was dropped"]);
+    assert_eq!(faults(rest, &[]), ["tip_vscode_title_shown was dropped"]);
     assert!(faults(rest, &[last]).is_empty());
     assert_eq!(
         faults(fields(), &[last]),
-        ["first_run_hint_shown is listed twice"]
+        ["tip_vscode_title_shown is listed twice"]
     );
 }
 
@@ -250,7 +262,7 @@ fn table(version: i64, fields: &[Field]) -> String {
         let missing = match field.default {
             FieldDefault::Text(text) => format!("`\"{text}\"`"),
             FieldDefault::Boolean(on) => format!("`{on}`"),
-            FieldDefault::Integer(number) => format!("{number}"),
+            FieldDefault::Integer(number) => format!("`{number}`"),
             FieldDefault::KeyRow(_) => "[The default row](#the-key-row)".to_owned(),
             FieldDefault::Setting(path) => format!("The setting `{path}`"),
         };
@@ -291,4 +303,32 @@ fn the_specifications_table_is_the_registrys() {
     holds("monitor/saved-files.md", TABLE, &monitor);
     let web = table(web_preferences::VERSION, web_preferences::fields());
     holds("web-monitor/preferences.md", WEB_TABLE, &web);
+}
+
+#[test]
+fn the_pages_file_of_key_row_names_is_the_registrys() {
+    let field = web_preferences::fields().iter();
+    let default = field
+        .filter_map(|field| match field.default {
+            FieldDefault::KeyRow(names) => Some(names),
+            _ => None,
+        })
+        .next()
+        .expect("the default key row");
+    let outside: Vec<_> = web_preferences::key_row_names()
+        .filter(|name| !default.contains(name))
+        .collect();
+    let names = serde_json::json!({ "default": default, "outside": outside });
+    let generated = format!("{names:#}\n");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("key-row-names.json");
+    if env::var_os("CLIMON2_SAVED_FILES").is_some_and(|mode| mode == "write") {
+        fs::write(&path, generated).unwrap();
+        return;
+    }
+    let text = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+    assert!(
+        text == generated,
+        "key-row-names.json is not the registry's; run \
+         CLIMON2_SAVED_FILES=write cargo test -p climon2-core --test preferences_registry"
+    );
 }

@@ -1,10 +1,25 @@
 /* The page's one stylesheet: xterm.js's own styles, the terminal's font and
-   the page's layout. The rows of the sessions are in rows.css, and what the
-   phone layout has of its own in phone.css. A font is named by its plain name under /assets/, and
-   the build writes the name with its content hash in its place. */
+   the page's layout. The rows of the sessions are in rows.css, how a panel
+   lies over the view in panels.css, the command palette in palette.css, what
+   the phone layout has of its own in phone.css, the key row in key-row.css
+   and its editor in row-editor.css, the annotations drawer in
+   annotations.css, a toast in toasts.css, and the
+   lost-connection bar in
+   lost.css. A font is named by
+   its plain name under /assets/, and the build writes the name with its
+   content hash in its place. */
 @import "@xterm/xterm/css/xterm.css";
 @import "./rows.css";
+@import "./panels.css";
+@import "./palette.css";
+@import "./keys-panel.css";
+@import "./links-dialog.css";
 @import "./phone.css";
+@import "./key-row.css";
+@import "./row-editor.css";
+@import "./annotations.css";
+@import "./toasts.css";
+@import "./lost.css";
 
 @font-face {
   font-family: "JetBrains Mono";
@@ -117,11 +132,12 @@ body {
   font: inherit;
 }
 
-#view button:disabled {
+#view button:disabled,
+#view button[aria-disabled="true"] {
   opacity: 0.4;
 }
 
-#view button:enabled:hover {
+#view button:enabled:not([aria-disabled="true"]):hover {
   background: #2a2f3a;
 }
 
@@ -138,8 +154,7 @@ body {
   fill: currentcolor;
 }
 
-#sidebar,
-#list {
+#sidebar {
   display: grid;
   grid-template-rows: subgrid;
   background: #1c1f26;
@@ -256,12 +271,14 @@ body {
   outline-offset: 4px;
 }
 
+/* Half of it lies over the session's place, and so over whatever stands there
+   in place of a session. */
 #edge {
   position: absolute;
   top: 0;
   right: -4px;
   bottom: 0;
-  z-index: 1;
+  z-index: 2;
   width: 8px;
   cursor: col-resize;
   touch-action: none;
@@ -303,37 +320,58 @@ body {
   flex: 9999 1 480px;
   gap: 12px;
   min-width: 0;
-  white-space: nowrap;
 }
 
 #header .tools {
   flex: 1 0 auto;
   gap: 12px;
-  justify-content: space-between;
 }
 
-#header .items > * {
+/* The status items of the header or of the strip. The script gives each its
+   width and hides those with no room (fit.ts): the space between them is
+   read from here. A text that is cut has its beginning in sight, whichever
+   way it is written. */
+.status-items {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.status-items > * {
   flex: none;
 }
 
-#header .items > :empty {
-  display: none;
-}
-
-#header #label,
-#header #error {
-  flex: 0 1 auto;
-  min-width: 0;
+.status-items bdi {
+  display: block;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-#label {
+.status-items bdi:empty {
+  display: none;
+}
+
+.status-items .label {
   font-weight: 600;
 }
 
-#error {
+.status-items .error {
   color: #d58b91;
+}
+
+/* The cue that a prefix waits for its key, beside the items of either row. */
+.prefix {
+  flex: none;
+  margin: 0;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 #header button {
@@ -341,8 +379,119 @@ body {
   height: 36px;
 }
 
+/* The button for full screen shows what a press does: fill the screen, or
+   leave it. */
+#view .full-screen[aria-pressed="false"] svg:last-child,
+#view .full-screen[aria-pressed="true"] svg:first-child {
+  display: none;
+}
+/* The links slot: a mark for this machine and one for each relay, and the
+   name of the machine that the selected session comes from. Every name lies
+   in one place, and only that of the filled mark is seen, so that the slot
+   is as wide for one session as for another. */
+#links {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  align-self: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+
+#links-marks {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 180px;
+  overflow: hidden;
+}
+
+#links .mark {
+  flex: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentcolor;
+  border-radius: 50%;
+  color: #c8ccd6;
+}
+
+#links .mark[data-source="true"] {
+  background: currentcolor;
+}
+
+/* A link that is down: red, and struck through, which says it where the
+   colour does not. The stroke keeps apart from a filled mark by its edge. */
+#links .mark[data-down="true"] {
+  position: relative;
+  color: #e06c75;
+}
+
+#links .mark[data-down="true"]::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 2px;
+  background: currentcolor;
+  box-shadow: 0 0 0 1px #14161b;
+  content: "";
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+
+#links-names {
+  display: grid;
+  justify-items: start;
+}
+
+#links-names > * {
+  grid-area: 1 / 1;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  visibility: hidden;
+}
+
+#links-names > [data-source="true"] {
+  visibility: visible;
+}
+
+#links-names .local,
+#links-notice {
+  color: #a9aebb;
+  font-size: 12px;
+}
+
+/* The machine of the selected session before its label, in the header and
+   in the strip. Both are cut before either is gone. */
+.status-items > :has(> .machine:not(:empty)) {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.status-items .machine {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.status-items .machine + .label {
+  flex: 0 9999 auto;
+  min-width: 22px;
+}
+
+/* The one mark of the phone's strip, which shows only while a link is down
+   or changes are not followed. */
+.status-items .links {
+  color: #e06c75;
+  font-weight: 600;
+}
+
+/* At the right, whether or not the links slot shows. */
 #toolbar {
   display: flex;
+  margin-inline-start: auto;
 }
 
 /* The terminal is as large as its session, which may be more than there is
@@ -350,11 +499,47 @@ body {
 #terminal {
   grid-area: 2 / 2;
   position: relative;
+  /* Nothing in it is over what lies over it: its scroll bar has a layer of its own. */
+  isolation: isolate;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   /* One finger is the page's: it scrolls the history. */
   touch-action: pinch-zoom;
+}
+
+/* What was kept of a session: the banner, and under it the terminal at the
+   size the history has, which the user pans where it does not fit. The room
+   of the terminal is the same as without the banner. */
+#banner {
+  flex: none;
+  margin: 0;
+  padding: 4px 12px;
+  background: #3a3f4b;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#banner:empty {
+  display: none;
+}
+
+#terminal.retained {
+  display: flex;
+  flex-direction: column;
+}
+
+#terminal.retained .xterm {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  /* One finger pans across. Up and down the page scrolls the history. */
+  touch-action: pan-x pinch-zoom;
+}
+
+#terminal.retained .xterm-scrollable-element {
+  width: max-content;
+  min-width: 100%;
 }
 
 /* What the page says over a session that is scrolled back, or whose older
@@ -384,9 +569,11 @@ body {
   pointer-events: auto;
 }
 
-/* What is said in place of a session that is too large. It lies over the
-   terminal, which keeps its size under it and shows nothing of the session. */
-#too-large {
+/* What is said in place of a session that is too large, and where there is
+   none to draw. It lies over the terminal, which keeps its size under it and
+   shows nothing of a session. */
+#too-large,
+#vacant {
   display: flex;
   z-index: 1;
   grid-area: 2 / 2;
@@ -400,8 +587,24 @@ body {
   text-align: center;
 }
 
-#too-large p {
+#too-large p,
+#vacant p {
   margin: 0;
+}
+
+/* With too little room for a session there is little for these words too.
+   Where they do not fit, their beginning is seen. */
+#vacant.small {
+  align-items: safe center;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+/* Each of its lines is one of the monitor's. */
+#vacant p {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 /* The take control screen lies over the terminal, which keeps its size
@@ -433,9 +636,10 @@ body {
 }
 
 /* What the page tells the user of what they just did. It lies over the
-   bottom of the session, and takes no click from it. */
+   bottom of the session and over a panel that covers it, and takes no click
+   from either. */
 #said {
-  z-index: 1;
+  z-index: 3;
   grid-area: 2 / 2;
   align-self: end;
   justify-self: center;
@@ -450,52 +654,6 @@ body {
 
 #said:empty {
   display: none;
-}
-
-/* What stands for a panel that is still to come. */
-.later {
-  padding: 16px;
-  color: #a9aebb;
-}
-
-.later p {
-  margin: 0;
-}
-
-/* The key row lies under the session in both layouts, and shortens it. */
-#key-row {
-  display: flex;
-  grid-area: 4 / 2;
-  gap: 6px;
-  padding: 6px;
-  overflow-x: auto;
-  border-top: 1px solid #3a3f4b;
-  background: #1c1f26;
-}
-
-#key-row button {
-  width: 44px;
-  height: 40px;
-}
-
-/* A panel lies over the whole view, which keeps its size under it. The scrim
-   is all of the view that a sheet leaves, and takes every touch there. */
-#scrim {
-  z-index: 2;
-  grid-area: 1 / 1 / -1 / -1;
-  background: rgb(0 0 0 / 50%);
-  touch-action: none;
-}
-
-#list {
-  z-index: 2;
-  grid-area: 1 / 1 / -1 / -1;
-  grid-template-columns: minmax(0, 1fr);
-  position: relative;
-}
-
-#list > :not(.heading) {
-  grid-row: 2 / -1;
 }
 
 #pane-sessions {
@@ -526,12 +684,14 @@ body {
   outline-offset: -1px;
 }
 
-/* It has a place of its own, so that the rows stay where they are. */
+/* It has a place of its own, so that the rows stay where they are. Only why
+   a list is incomplete may be longer than its line. */
 #search-said {
   flex: none;
-  height: 20px;
+  min-height: 20px;
   margin: 4px 22px;
   color: #a9aebb;
+  overflow-wrap: anywhere;
 }
 
 #annotations {
@@ -568,10 +728,19 @@ body {
   unicode-bidi: bidi-override;
 }
 
-/* The pairing page, and what a page says that is out of date or has no
-   secure context: each is one card in the middle of the page. */
+/* xterm.js spaces the letters by what it measures them short of a cell, and
+   measures to 1/32 of a pixel: over 200 columns the text was 3 pixels off
+   its cells. A letter of the page's font is as wide as its cell. Where a
+   character is not, xterm.js gives it a space of its own, which stays. */
+#terminal .xterm-rows {
+  letter-spacing: 0 !important;
+}
+
+/* The pairing page, and what a page says that is out of date, cannot draw or
+   has no secure context: each is one card in the middle of the page. */
 #pairing,
 #out-of-date,
+#cannot-draw,
 #not-secure {
   display: flex;
   flex: 1;
@@ -584,6 +753,7 @@ body {
 
 #pairing[hidden],
 #out-of-date[hidden],
+#cannot-draw[hidden],
 #not-secure[hidden],
 #pairing [hidden] {
   display: none;
@@ -591,6 +761,7 @@ body {
 
 #pairing .card,
 #out-of-date .card,
+#cannot-draw .card,
 #not-secure .card {
   box-sizing: border-box;
   width: 100%;
@@ -603,6 +774,7 @@ body {
 
 #pairing h1,
 #out-of-date h1,
+#cannot-draw h1,
 #not-secure h1 {
   margin: 0 0 1rem;
   font-size: 1.25rem;
@@ -644,13 +816,15 @@ body {
 
 #pairing .box:focus-visible,
 #pairing button:focus-visible,
-#out-of-date button:focus-visible {
+#out-of-date button:focus-visible,
+#cannot-draw button:focus-visible {
   outline: 2px solid #7aa2f7;
   outline-offset: 1px;
 }
 
 #pairing button,
-#out-of-date button {
+#out-of-date button,
+#cannot-draw button {
   padding: 0.5rem 1.5rem;
   border: 1px solid #7aa2f7;
   border-radius: 0.25rem;
@@ -658,6 +832,11 @@ body {
   color: #14161b;
   font: inherit;
   font-weight: 700;
+}
+
+/* A thumb reaches it on a phone. */
+#cannot-draw button {
+  min-height: 44px;
 }
 
 #pairing button:disabled,
@@ -675,4 +854,28 @@ body {
 #pairing-said {
   min-height: 1.5em;
   margin: 1rem 0 0;
+}
+
+#pairing-lost {
+  margin: 1rem 0 0;
+}
+
+/* It reads as a link, and is a button: it does something and leads nowhere. */
+#pairing #pairing-passkey {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #7aa2f7;
+  font-weight: 400;
+  text-decoration: underline;
+}
+
+#pairing #pairing-forget {
+  margin-top: 1rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #7aa2f7;
+  font-weight: 400;
+  text-decoration: underline;
 }

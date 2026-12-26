@@ -33,11 +33,11 @@ const REACH_UNKNOWN: &str = "The web monitor cannot tell whether this address is
     anyone; only a paired browser gets in.";
 
 /// Before an address.
-const ADDRESS: &str = "  ";
+pub(crate) const ADDRESS: &str = "  ";
 /// Before a sentence about the address above it.
-const SENTENCE: &str = "      ";
+pub(crate) const SENTENCE: &str = "      ";
 /// Between an address and the transport that reported it.
-const TAG: &str = "        ";
+pub(crate) const TAG: &str = "        ";
 
 /// The lines about the addresses of a web monitor on `port`: `localhost`,
 /// each of the `listed` public addresses, each of the `reported` ones,

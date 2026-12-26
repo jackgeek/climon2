@@ -13,28 +13,18 @@
   padding: 0 4px 0 12px;
   border-top: 2px solid var(--edge, #3a3f4b);
   background: #1c1f26;
-  white-space: nowrap;
   user-select: none;
   -webkit-user-select: none;
   touch-action: pinch-zoom;
 }
 
+#strip-items {
+  gap: 8px;
+}
+
+/* What follows the label is at the right, beside the button. */
 #strip-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-}
-
-#strip-status,
-#strip-control {
-  flex: none;
-}
-
-#strip-status:empty,
-#strip-control:empty {
-  display: none;
+  margin-inline-end: auto;
 }
 
 #strip button {
@@ -42,9 +32,9 @@
   height: 44px;
 }
 
-/* The sheet has one height for all of its tabs, so that they stay where they
+/* A sheet has one height for all of its tabs, so that they stay where they
    are under the thumb. */
-.phone #list {
+#view.phone > [role="dialog"]:not([hidden]) {
   display: flex;
   flex-direction: column;
   align-self: end;
@@ -54,35 +44,94 @@
   border-radius: 14px 14px 0 0;
 }
 
-.phone #list .heading {
+/* A confirmation is as high as what it says, and so is the pairing's dialog. */
+#view.phone > #delete-panel:not([hidden]),
+#view.phone > #forget-panel:not([hidden]),
+#view.phone > #pair-panel:not([hidden]) {
+  height: auto;
+}
+
+/* Two buttons for a thumb, side by side where there is room. */
+#view.phone .buttons button {
+  flex: 1;
+  min-height: 48px;
+}
+
+#view.phone .acts button,
+#view.phone :is(.renaming input, #pair-name) {
+  min-height: 44px;
+}
+
+#view.phone > [role="dialog"] .heading {
   flex: none;
   align-items: center;
   padding: 0 4px;
 }
 
-.phone #list .heading button {
+#view.phone > [role="dialog"] .heading button {
   height: 48px;
   margin: 0;
 }
 
-.phone #close-list {
+#view.phone > [role="dialog"] .close {
   width: 48px;
 }
 
+.phone #settings-title,
+.phone #compose-title,
+.phone #copy-title,
+.phone #delete-title,
+.phone #links-title,
+.phone #forget-title,
+.phone #pair-title {
+  padding-left: 12px;
+}
+
+/* The four buttons of the composer have one line on a phone, and its field a font at
+   which a phone does not zoom in on it. */
+.phone #compose-text {
+  font-size: 16px;
+}
+
+#view.phone #compose-panel .buttons {
+  gap: 6px;
+  padding: 12px;
+}
+
+#view.phone #compose-panel .buttons button {
+  padding: 0 8px;
+}
+
+/* A phone zooms in on a text field whose text is smaller than this. */
+.phone #copy-text {
+  font-size: 16px;
+}
+
+#view.phone #copy-panel .buttons {
+  gap: 4px 16px;
+  justify-content: start;
+  padding: 8px 12px 12px;
+}
+
+/* What is marked has a line of its own, above the buttons. */
+.phone #copy-marked:not(:empty) {
+  flex: 1 0 100%;
+}
+
+#view.phone #copy-panel label {
+  min-height: 44px;
+}
+
+.phone #settings-panel .body {
+  flex: 1;
+}
+
 #tabs {
-  display: flex;
   flex: 1;
 }
 
-.phone #tabs button {
+#view #tabs button {
   flex: 1;
-  border-radius: 0;
-  color: #a9aebb;
-}
-
-.phone #tabs button[aria-selected="true"] {
-  box-shadow: inset 0 -3px 0 #7aa2f7;
-  color: inherit;
 }
 
 /* The search is at the bottom, within reach of the thumb. */

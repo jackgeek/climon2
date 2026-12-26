@@ -10,6 +10,12 @@ The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issu
 (2026-12-11) retired **Annotations drawer** in favour of **Annotations
 editor**, because annotations are no longer edited in a drawer of their own.
 
+Specifying the TUI's web view look
+([#1455](https://github.com/jackgeek/climon2/issues/1455)) renamed
+**Placeholder** to **Take control screen**, redefined **Placeholder** as an
+empty field's text, and added **Area**, **Text selection** and **Snapshot
+mode**. Those are applied to `/GLOSSARY.md` already.
+
 Layout and implementation words stay out of the glossary: viewport, layer,
 z value, chrome, prefix command and "keys in one place".
 
@@ -25,7 +31,7 @@ Under "Attachment and control":
 
 ```markdown
 **Take-control key**:
-The configurable key that takes control of the selected session while the placeholder shows, in the monitor and in `c2 attach`; a plain t by default.
+The configurable key that takes control of the selected session while the take control screen shows, in the monitor and in `c2 attach`; a plain t by default.
 _Avoid_: Space-to-control, hotkey
 ```
 
