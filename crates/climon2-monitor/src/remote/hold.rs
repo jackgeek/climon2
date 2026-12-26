@@ -4,7 +4,7 @@
 //! on its own reading of them: a record that is gone closes its link, and
 //! the thread waits to be told to end.
 use super::{
-    Heard, Held, Report, Shared,
+    Heard, Held, Reached, Report, Shared,
     counted::Counters,
     watch::Snapshots,
     withdrawn::{self, Leave, Withdrawn},
@@ -116,6 +116,7 @@ fn start(
         contradicted: Cell::default(),
         transports: shared.transports.clone(),
         path: RefCell::default(),
+        reached: RefCell::default(),
         base: clock.now(),
         clock,
     };
@@ -180,6 +181,9 @@ struct Linking {
     /// The plugin that holds a path for its relay: the one it last
     /// asked, until that path is released.
     path: RefCell<Option<PluginName>>,
+    /// How the connection under way was reached, for a relay whose record
+    /// names a plugin.
+    reached: RefCell<Option<Reached>>,
     /// The links' clock, and the moment its times count from.
     clock: super::LinkClock,
     base: Instant,
@@ -463,6 +467,7 @@ mod tests {
             contradicted: Cell::default(),
             transports: Asking::nowhere(),
             path: RefCell::default(),
+            reached: RefCell::default(),
             base: clock.now(),
             clock,
             dials: Cell::new(0),

@@ -55,6 +55,7 @@ mod subject;
 mod supervisor;
 mod terminal;
 pub mod toast;
+mod transport_line;
 mod transports;
 mod unconfirmed;
 
@@ -63,6 +64,8 @@ pub use attention::NO_ATTENTION;
 /// A one-line diagnostic for a consumer to print with the climon2 error
 /// code.
 pub use climon2_core::failure::Failure as Error;
+/// What a [`TransportView`] is made of.
+pub use climon2_core::{monitor_status::Through, plugin::Condition};
 /// The client library loader a monitor is given.
 pub use climon2_embed::load;
 /// A relay's public key, by which a consumer names it, and the PIN of a
@@ -87,6 +90,7 @@ pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};
 pub use state::SessionState;
 pub use terminal::{Authority, Control, Restoration, Unrestored};
+pub use transport_line::TransportView;
 pub use transports::Transports;
 
 /// The integration tests' give-up code, for the unit tests' waits: the one

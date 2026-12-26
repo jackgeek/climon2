@@ -14,6 +14,8 @@ mod common;
 mod owner;
 #[path = "transport/plugins.rs"]
 mod plugins;
+#[path = "transport/shown.rs"]
+mod shown;
 
 use climon2_core::{pairing::Relay, plugin::PluginName};
 use climon2_link::{Ended, Link, Opening, PublicKey, RelayClose, Revisions};

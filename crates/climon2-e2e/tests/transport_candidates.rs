@@ -15,6 +15,11 @@ mod support;
 #[path = "transport_candidates/ownership.rs"]
 mod ownership;
 
+/// #2404: what the packaged monitor and `c2 monitor list` show of a
+/// transport (TLK-07, TLK-14 and WIRE-09).
+#[path = "transport_candidates/shown.rs"]
+mod shown;
+
 use climon2_plugin_stand_in::{Behaviour, EVERYTHING, PluginStandIn, Resolve, Run};
 use climon2_test_term::{Terminal, give_up, refusing::Refusing};
 use serde_json::{Value, json};

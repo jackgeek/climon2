@@ -32,6 +32,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod standings;
+
+pub(crate) use standings::{Standings, Stands, Stood};
+
 /// The wait for a plugin's answer, as the links' clock hears it kept.
 const RESOLVE_WAIT: &str = "resolve wait";
 
@@ -65,6 +69,7 @@ impl Transports {
     {
         Self(Box::new(move |clock, dispatch| {
             let (ask, asked) = mpsc::channel();
+            let standings = Standings::default();
             let owner = Owner {
                 launch,
                 places,
@@ -72,6 +77,7 @@ impl Transports {
                 plugins: BTreeMap::new(),
                 open: Vec::new(),
                 now: Duration::ZERO,
+                standings: standings.clone(),
             };
             let run = move || {
                 tracing::dispatcher::with_default(&dispatch, || owner.run(&asked, &*clock));
@@ -81,6 +87,7 @@ impl Transports {
                 .spawn(run)?;
             Ok(Running {
                 asking: Asking(ask),
+                standings,
                 thread,
             })
         }))
@@ -101,6 +108,8 @@ impl Transports {
 pub(crate) struct Running {
     /// How the link threads ask them.
     pub(crate) asking: Asking,
+    /// How they stand.
+    pub(crate) standings: Standings,
     /// Their thread, which ends once every plugin has stopped.
     pub(crate) thread: JoinHandle<()>,
 }
@@ -266,6 +275,8 @@ struct Owner<L: Launch> {
     open: Vec<Question>,
     /// The time of the turn in hand.
     now: Duration,
+    /// Where each turn leaves how every plugin stands.
+    standings: Standings,
 }
 
 impl<L: Launch + Clone> Owner<L> {
@@ -292,7 +303,18 @@ impl<L: Launch + Clone> Owner<L> {
         self.now = now.saturating_duration_since(base);
         act(self);
         self.turned();
+        self.standings.leave(self.stands());
         self.kept(clock, now);
+    }
+
+    /// How each plugin that something needs stands.
+    fn stands(&self) -> Stands {
+        let plugins = self.plugins.iter();
+        let stood = plugins.filter_map(|(name, kept)| {
+            let stood = Stood::of(name, &kept.plugin.standing())?;
+            Some((name.clone(), stood))
+        });
+        stood.collect()
     }
 
     /// How long until a plugin next needs a turn, as `clock` is waited on;

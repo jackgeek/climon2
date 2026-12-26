@@ -355,6 +355,7 @@ mod tests {
             fingerprint: relay.fingerprint(),
             paired: "2026-11-27".to_owned(),
             down: None,
+            transport: None,
             offers,
         }
     }
