@@ -4,7 +4,6 @@
 use climon2_core::protocol::{Frame, write_frame};
 use std::sync::mpsc::channel;
 
-#[path = "support/probed.rs"]
 mod probed;
 use probed::{Home, serve};
 

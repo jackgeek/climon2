@@ -6,7 +6,6 @@ use climon2_core::{
 };
 use std::{fs, net::Shutdown, path::Path};
 
-#[path = "support/probed.rs"]
 mod probed;
 use probed::{Home, Peer, serve};
 
