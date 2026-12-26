@@ -2,7 +2,7 @@
 
 The choices that the web monitor remembers for its user, and the file it
 keeps them in. The scenarios are
-[WPREF-01 to WPREF-03](acceptance-interface.md#preferences).
+[WPREF-01 to WPREF-04](acceptance-interface.md#preferences).
 
 **Status: the web monitor reads, saves and sends them
 ([#1345](https://github.com/jackgeek/climon2/issues/1345)). The page acts on

@@ -14,7 +14,7 @@ declare global {
   var ends: (code?: number) => void;
 }
 
-/** The preferences of a user who chose none, as the web monitor tells them. */
+/** The preferences of a user who chose none and has seen the first-run hint, as the web monitor tells them. */
 export const PREFERENCES = {
   type: "preferences",
   key_mode: "direct",
@@ -26,7 +26,7 @@ export const PREFERENCES = {
   font_size_phone: 12,
   key_row: ["sessions.large", "web.settings"],
   bell: false,
-  first_run_hint_shown: false,
+  first_run_hint_shown: true,
   strip_decorations: true,
   screen_reader_mode: false,
   minimum_contrast: false,

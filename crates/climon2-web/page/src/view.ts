@@ -229,6 +229,7 @@ export class View {
     "web.copy": () => this.opens("copy"),
     "web.font_smaller": () => this.enlarges(-1),
     "web.font_larger": () => this.enlarges(1),
+    "web.settings": () => this.opens("this-browser"),
   };
 
   constructor(

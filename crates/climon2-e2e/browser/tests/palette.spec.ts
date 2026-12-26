@@ -147,10 +147,10 @@ test("WUI-06: the commands that were run come first the next time, and the highl
     await page.keyboard.press("PageDown");
   }
   // The web view's own commands are the last.
-  await expect(highlighted(page)).toHaveText("Toggle screen reader mode");
+  await expect(highlighted(page)).toHaveText("Settings");
   await expect(highlighted(page)).toBeInViewport();
   const active = await field(page).getAttribute("aria-activedescendant");
-  await expect(page.locator(`[id="${active}"] .name`)).toHaveText("Toggle screen reader mode");
+  await expect(page.locator(`[id="${active}"] .name`)).toHaveText("Settings");
 
   await chooses(page, "Next session");
   await opens(page);
@@ -174,7 +174,7 @@ test("WKEY-06: the palette names every command, its keys, and why one cannot run
   const named = new Map(listed.map((one) => [one.name, one]));
   expect(listed.slice(0, BINDINGS.commands.length).map(({ id }) => id)).toEqual(BINDINGS.commands.map(({ id }) => id));
   expect(listed.slice(BINDINGS.commands.length).map(({ name }) => name)).toEqual([
-    ...["Compose", "Select and copy", "Smaller font", "Larger font", "Toggle screen reader mode"],
+    ...["Compose", "Select and copy", "Smaller font", "Larger font", "Toggle screen reader mode", "Settings"],
   ]);
   expect(named.get("Command palette")).toMatchObject({ runs: true, beside: expect.stringMatching(/^Ctrl\+P/) });
   expect(named.get("Send prefix to session")).toMatchObject({ runs: true, beside: "Ctrl+5 then Ctrl+5" });
@@ -287,6 +287,28 @@ test("WKEY-06: a key that is sent goes to the selected session, and the web view
   await chooses(page, "Focus next area");
   await expect(page.locator("#sidebar :focus")).toHaveCount(1);
 });
+
+for (const [layout, size] of Object.entries({ wide: { width: 1280, height: 720 }, phone: PHONE })) {
+  test(`the palette opens Settings in the ${layout} layout, with no touch @all`, async ({ page, web }) => {
+    await fed(page, web, THREE);
+    await resizeWindow(page, size.width, size.height);
+    // In the narrow window neither of the buttons that open it shows.
+    const button = page.getByRole("button", { name: "Settings", exact: true });
+    await expect(button).toHaveCount(layout === "wide" ? 1 : 0);
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    for (const from of [terminal(page), page.getByRole("button", { name: "Sessions" }).locator("visible=true").first()]) {
+      await from.focus();
+      await opens(page);
+      await chooses(page, "Settings");
+      await expect(dialog(page)).toBeHidden();
+      await expect(settings).toBeVisible();
+      await expect(page.locator("#tab-this-browser")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(from).toBeFocused();
+    }
+  });
+}
 
 test("the palette opens from the toolbar, from its hint and from the other tabs of its sheet @all", async ({ page, web }) => {
   const items = [{ item: "label" }, { item: "palette_hint" }];

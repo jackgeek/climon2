@@ -75,7 +75,9 @@ impl Message {
     /// Whether it takes the place of `other`: both are about one session, or
     /// both are the same notification about none.
     fn replaces(&self, other: &Self) -> bool {
-        self.session == other.session && (self.session.is_some() || self.kind == other.kind)
+        // A warning says what is left of a pairing: the newer one is right.
+        let same = || self.kind.word() == other.kind.word();
+        self.session == other.session && (self.session.is_some() || same())
     }
 
     fn is_about(&self, session: &str) -> bool {
@@ -272,7 +274,7 @@ impl Lane {
     /// `sent` counts from when it was handed over.
     fn counts(&mut self, sent: &Sending) {
         match sent.message.kind {
-            Kind::Test | Kind::Paired | Kind::Expiry => {}
+            Kind::Test | Kind::Paired | Kind::Expiry(_) => {}
             Kind::More => self.more = Some(sent.since),
             Kind::Attention | Kind::Succeeded | Kind::Failed => self.sent.push(sent.since),
         }
@@ -342,7 +344,10 @@ pub(super) mod tests {
     // browser. Each expectation is written from those rows and from
     // resolution #1134, items 33 to 36.
     use super::*;
-    use crate::key::PublicKey;
+    use crate::{
+        browsers::DaysLeft::{ThreeDays, Today},
+        key::PublicKey,
+    };
     use Kind::{Attention, Expiry, Failed, More, Paired, Succeeded, Test};
     use Outcome::{Accepted, AskedToWait, Gone, Refused, TooSlow, Unreachable};
 
@@ -435,7 +440,7 @@ pub(super) mod tests {
         assert_eq!(lane.goes(at(0)), Some(about("0", Failed)));
         let taken = (1..100).filter(|event| {
             let event = about(&event.to_string(), Failed);
-            for alone in [Test, Paired, Expiry] {
+            for alone in [Test, Paired, Expiry(ThreeDays), Expiry(Today)] {
                 assert_eq!(lane.takes(Message::alone(alone), at(1)), Ok(()));
             }
             lane.takes(event, at(1)).is_ok()
@@ -485,7 +490,7 @@ pub(super) mod tests {
         }
         assert_eq!(lane.takes(about("f", Failed), at(0)), MANY);
         lane.sends(at(0), Accepted);
-        let alone = [Paired, Expiry].map(Message::alone);
+        let alone = [Paired, Expiry(ThreeDays)].map(Message::alone);
         for alone in &alone {
             (0..9).for_each(|_| lane.told(alone, at(0)));
         }
@@ -495,7 +500,7 @@ pub(super) mod tests {
         }
         assert_eq!(lane.waiting.len(), 2, "one of each waits");
         assert_eq!(lane.sends(at(0), Accepted).0.kind, Paired);
-        assert_eq!(lane.sends(at(0), Accepted).0.kind, Expiry);
+        assert_eq!(lane.sends(at(0), Accepted).0.kind, Expiry(ThreeDays));
         assert!(lane.is_idle(at(0)));
         // None of them counted: when the five are a minute old, five more go.
         assert_eq!(lane.takes(about("g", Failed), at(59_999)), MANY);

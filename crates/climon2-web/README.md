@@ -1383,8 +1383,12 @@ What it promises:
   was sent to it before. It names nobody. The new browser is not sent it.
 - **One warning.** Three days before a pairing would end unused, its
   browser is sent `This browser's pairing ends in 3 days. Open climon2 to
-  keep it`, once. That it was warned is written to the file, with the last
-  use it was warned for, before the warning is handed over, so no web
+  keep it`, once. A web monitor that did not run then sends it when it
+  starts, with the whole days that are left: `in 2 days`, `in 1 day` or
+  `today`. A day still counts as whole in its first hour, so one that ran
+  all the time says 3 days, also when it looks a moment late. A pairing that
+  has ended gets none. That it was warned is written to the file, with the
+  last use it was warned for, before the warning is handed over, so no web
   monitor warns twice for one end. A browser that is used afterwards is
   warned again for its later end.
 - **Off from anywhere, on only by the browser.** `c2 web edit
@@ -1405,8 +1409,11 @@ What it does not promise:
   and is not sent a second time after that. A browser whose address is not
   served, or whose push host is not sent to, on the day of the warning is
   warned when that is so no longer, if its pairing has not ended.
-- Where `web.pairing_days` is 3 or less no warning is sent: it would say
-  what is not so.
+- Where `web.pairing_days` is 3 or less no warning is sent: such a pairing
+  has no time that is three days before its end.
+- `today` means that less than 23 hours are left, which can reach into the
+  next date. What is left is not judged anew when a send is tried again
+  within the minute.
 - The browser keeps its own subscription at its push service when the web
   monitor deletes its copy. Nothing is sent to it. A page of that browser
   that opens removes it when it learns that its notifications are off.
@@ -2370,7 +2377,7 @@ reads them when it starts:
 | `client.escape_prefix` | The prefix |
 | `client.take_control_key` | The key of Take control on the take control screen |
 | `tui.keys.mode` | The key mode until the user chooses one. The choice is a [preference](#preferences) and holds from then on, whatever the setting says. |
-| `tui.show_key_hints` | Whether the page may name keys as a reminder, as the palette hint does. The first-run hint comes with [#1402](https://github.com/jackgeek/climon2/issues/1402). |
+| `tui.show_key_hints` | Whether the page may name keys as a reminder, as the palette hint does, and whether it shows [the first-run hint](#the-first-run-hint). |
 | `monitor.limits`, with `payload.clipboard_kib` | What the web monitor may hold, and the largest [copy](#a-sessions-clipboard-copy) it fetches |
 
 **No other `tui` setting changes a web view.** The web monitor's read of the
@@ -2548,9 +2555,11 @@ Close button, so the composer keeps its text. A confirmation, of a Delete, of
 a change to the keys or of a pairing, stays, and the key does nothing there.
 
 It holds the commands of the monitor library in the order of its table, and
-then the web view's own: Compose, Select and copy, Smaller font, Larger font
-and Toggle screen reader mode. Those have no key, and no other monitor has
-them.
+then the web view's own: Compose, Select and copy, Smaller font, Larger font,
+Toggle screen reader mode and Settings. Those have no key, and no other
+monitor has them. Settings is the way to that panel in a narrow window of a
+device without touch, where neither the toolbar nor the key row shows
+([#2286](https://github.com/jackgeek/climon2/issues/2286)).
 
 What it promises:
 
@@ -3715,6 +3724,44 @@ What it does not do yet:
   back, for it shows for its whole time anew.
 - News that comes while no web view is connected is told in no toast later.
   The session's status in the sessions list says it.
+
+### The first-run hint
+
+The first web view of a climon2 home that has room for it says once how to
+open the commands and how to leave the session
+([#1402](https://github.com/jackgeek/climon2/issues/1402)). It is the web
+view's [first-run toast](../../GLOSSARY.md#status-and-attention):
+
+| The device is used by | It says |
+|---|---|
+| A keyboard | `Press Ctrl+P for commands, and Ctrl+5 then Tab to leave the session`, with the prefix and the keys as they are bound now, spelled for the key mode. A command with no key is left out. |
+| A finger, in the phone layout | `Tap ☰ (Sessions and commands) for commands and to leave the session` |
+| A finger, in the wide layout | `Tap Commands, the first button of the toolbar, or ☰ (Sessions and commands) to leave the session` |
+
+What it promises:
+
+- **It has shown once it was drawn in full**, and not before: not while the
+  load screen may lie over it, in a page that cannot be seen, or with no clear
+  place for it. Then the page saves the preference `first_run_hint_shown`, and
+  no browser shows it again.
+- **It goes by the page's clock, and shows for eight seconds**, as long as the
+  terminal monitor's tips. A tap or its button dismisses it.
+- **Every toast of the web monitor goes first.** One that comes while the hint
+  shows takes its place, and the hint has its whole time again after it.
+- **With `tui.show_key_hints = false` there is none**, on a touch device
+  neither, and nothing is saved.
+
+What it does not promise:
+
+- Two pages that are opened at the same moment may both show it.
+- It is not kept from showing again if the preference could not be saved and
+  the web monitor starts again. A toast says that it could not.
+- While the user has hidden the drawers, the wide layout has no toolbar until
+  they are shown again, and the hint for a finger names it all the same.
+
+The page makes it (`page/src/first-run.ts`), because only the page knows the
+layout and the device, and draws it as it draws any toast. The web monitor
+numbers no toast for it and is told of none.
 
 ### Announcements
 
@@ -5105,6 +5152,15 @@ The licences of the packages, the font and the icons are in
   far: `sidebar`, `sidebar_width`, `drawers_hidden` and `font_size_wide`. A
   ticket that lets the page change another preference adds it to `CHANGES`
   there.
+- `crates/climon2-e2e/browser/tests/first-run.spec.ts` holds WPREF-04. With a
+  real web monitor, in the three browsers: the first page draws the hint, the
+  file has it saved, and neither a reload nor a second paired browser shows it
+  again. With pages that the test feeds, in both layouts: the keys as they are
+  bound, which then do what it says, its words whole and over no control, none
+  with key hints off, one that waits for room and does not count meanwhile, and
+  one that gives way to a toast of the web monitor's. What it says to a finger
+  is held in Chromium, which simulates one. `page/tests/first-run.test.ts`
+  holds its words and its times.
 - `crates/climon2-e2e/browser/tests/font-size.spec.ts` holds WUI-13 at the
   Page layer in Chromium, Firefox and WebKit. On real sessions the size is
   changed by the mouse and by the keyboard, both layouts are reloaded, and
@@ -5915,8 +5971,8 @@ scenario say `supplement` there instead of a layer.
 | WPUSH-05 (supplement, #1423): a pairing and the warning of an end are held back by no count, and one of each waits at most | `wpush_05_a_pairing_and_the_expiry_warning_are_never_held_back` (`src/push/lane.rs`), `wpush_05_a_pairing_is_told_whatever_was_sent_before` (`src/push/outbox/pairing.rs`) |
 | WPUSH-07 Web, on the test's clock: of four browsers with notifications on, one is revoked by the command, one from a web view and one forgets itself, and each subscription is deleted from the file, which stays owner-only; the next event is told to the one that is left; "revoke all" deletes the file and the key, and the next event is told to nobody. Stopped: a revoked browser's subscription is deleted by the command, and the pairings that end unused while nothing runs have theirs deleted by the web monitor that starts, which tells them nothing. A browser that was paired at an address that is not served is sent nothing, keeps its pairing and its subscription, and is told nothing of it when the address is served again. On a test build alone | `wpush_07_a_pairing_that_ends_takes_its_subscription_with_it`, `wpush_07_a_pairing_that_ends_while_nothing_runs_leaves_no_subscription`, `wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later` (`climon2-e2e/tests/web_following.rs`) |
 | WPUSH-07 (supplement, #1423): every change of the file keeps only what is of a paired browser, under the lock, and writes nothing that is no change; what the loop deletes and what it cannot; the addresses told to the thread that sends; who is sent nothing; what a command deletes by itself; what a start deletes, and that it leaves a home with nothing to delete as it was; each pairing made and ended is followed once | `wpush_07_every_change_keeps_only_what_is_of_a_paired_browser`, `wpush_07_a_start_deletes_what_is_of_no_paired_browser_and_no_more`, `a_change_that_changes_nothing_writes_nothing`, `nothing_is_changed_without_the_lock_or_what_the_files_hold` (`src/push/subscriptions.rs`), `wpush_07_the_subscription_of_a_pairing_that_ended_is_deleted`, `wpush_07_a_subscription_that_cannot_be_deleted_is_recorded`, `wpush_07_the_served_addresses_are_told_when_they_change` (`src/push/subscribers/pairing.rs`), `wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later`, `wpush_07_a_browser_whose_pairing_expired_is_sent_nothing` (`src/push/outbox/pairing.rs`), `wpush_07_each_pairing_made_and_ended_is_given_once_to_be_followed` (`src/access.rs`), `wpush_07_a_turn_has_the_notifications_follow_the_pairings` (`src/serve/following.rs`), the tests of `src/push/commanded.rs` |
-| WPUSH-08 Web, on the test's clock: a browser is warned 27 days after its last use and not a second before, once; it ends at 30 days all the same and is told nothing more; a browser that was used meanwhile is warned for its own end, and again for the end after its next use. A pairing is told to every browser that has notifications on, in fixed words, and not to one that has them off or to the new one. On a test build alone | `wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends`, `wpush_08_a_completed_pairing_is_told_to_the_other_browsers` (`climon2-e2e/tests/web_following.rs`) |
-| WPUSH-08 (supplement, #1423): the three days to the second, and a life too short for a warning; the words; who is told of a pairing; the mark that is written first, kept across a restart and for one end only; who is not warned | `wpush_08_a_pairing_is_close_to_its_end_three_days_before_it`, `wpush_08_a_pairing_of_three_days_or_less_is_never_close_to_its_end` (`src/browsers/ending.rs`), `wpush_08_a_pairing_and_the_end_of_one_are_said_in_fixed_words` (`src/push/text.rs`), `what_a_browser_was_warned_for_is_kept_with_its_subscription` (`src/push/subscriptions.rs`), `wpush_08_a_pairing_is_told_to_every_other_subscribed_browser`, `wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends`, `wpush_08_a_warning_is_for_one_end_of_a_pairing`, `wpush_08_a_browser_that_would_be_sent_nothing_is_not_warned`, `wpush_08_a_warning_that_cannot_be_marked_is_not_sent` (`src/push/subscribers/pairing.rs`), `wpush_08_the_named_browsers_alone_are_told_of_a_pairing_and_of_an_end` (`src/push/outbox/pairing.rs`) |
+| WPUSH-08 Web, on the test's clock: a browser is warned 27 days after its last use and not a second before, once; it ends at 30 days all the same and is told nothing more; a browser that was used meanwhile is warned for its own end, and again for the end after its next use. A web monitor that starts late warns each browser once, with the days that are left of its own pairing (#2285). A pairing is told to every browser that has notifications on, in fixed words, and not to one that has them off or to the new one. On a test build alone | `wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends`, `wpush_08_a_web_monitor_that_starts_late_says_the_days_that_are_left`, `wpush_08_a_completed_pairing_is_told_to_the_other_browsers` (`climon2-e2e/tests/web_following.rs`) |
+| WPUSH-08 (supplement, #1423, #2285): the three days to the second, what is left in whole days, and a life too short for a warning; the words; who is told of a pairing; the mark that is written first, kept across a restart and for one end only; who is not warned | `wpush_08_a_pairing_is_close_to_its_end_three_days_before_it`, `wpush_08_what_is_left_is_said_in_whole_days`, `wpush_08_a_pairing_of_three_days_or_less_is_never_close_to_its_end` (`src/browsers/ending.rs`), `wpush_08_a_pairing_and_the_end_of_one_are_said_in_fixed_words` (`src/push/text.rs`), `what_a_browser_was_warned_for_is_kept_with_its_subscription` (`src/push/subscriptions.rs`), `wpush_08_a_pairing_is_told_to_every_other_subscribed_browser`, `wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends`, `wpush_08_a_warning_is_for_one_end_of_a_pairing`, `wpush_08_a_late_warning_says_what_is_left_of_each_pairing`, `wpush_08_a_browser_that_would_be_sent_nothing_is_not_warned`, `wpush_08_a_warning_that_cannot_be_marked_is_not_sent` (`src/push/subscribers/pairing.rs`), `wpush_08_the_named_browsers_alone_are_told_of_a_pairing_and_of_an_end` (`src/push/outbox/pairing.rs`) |
 | WPUSH-06 Web, on the test's clock: a send that cannot reach the push service, or that it asks to wait with, is tried again after 5 and 30 seconds, not a millisecond sooner, and no more; not once its session was viewed; one with no answer is given up after 10 seconds, and one that is refused is over; a subscription that is gone is deleted from the file, its browser is told, and is notified again once it subscribes again; with ten sends waiting at most four are under way, and one that hangs holds up no other browser. On a test build alone | `wpush_06_a_send_is_tried_again_only_when_the_push_service_is_out_of_reach_or_asks_to_wait`, `wpush_06_at_most_four_sends_run_at_once_and_one_that_hangs_holds_up_no_other_browser` (`climon2-e2e/tests/web_sending.rs`) |
 | WPUSH-06 Web, the renewal (#1423), on the test's clock: a browser whose subscription the push service ended hands on another as a renewal; it is kept, the next event is sent to it, and no test notification is; a user who turns notifications on where the subscription ended gets the test notification. On a test build alone | `wpush_06_a_renewal_gets_no_test_notification_and_a_press_does` (`climon2-e2e/tests/web_following.rs`) |
 | WPUSH-06 (supplement, #1423): the request says whether it is a renewal, and is refused without that; a renewal is kept and tested by nobody; the page says so only where nobody pressed | `the_requests_of_notifications_are_read_as_the_protocol_says` (`src/hello.rs`), `wpush_06_a_renewal_is_kept_and_is_sent_no_test_notification` (`src/push/subscribers.rs`), `wpush_06_a_renewal_keeps_the_subscription_and_a_press_is_tested` (`src/views/notifications.rs`), `wpush_06: a user who turns them on where the subscription ended is renewing nothing` (`page/tests/notifications.test.ts`), `WPUSH-06: a browser whose subscription is gone subscribes again when it next opens, with no press` (`climon2-e2e/browser/tests/notifications.spec.ts`) |

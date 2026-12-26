@@ -44,7 +44,7 @@ mod tests {
 
     /// WPUSH-07, WPUSH-08 (N12, N13, N22): the turn that finds a browser
     /// paired tells the other subscribed browsers, the turn in whose time a
-    /// pairing is three days from its end warns its browser once, and the turn
+    /// pairing is two days from its end warns its browser once, and the turn
     /// that finds a pairing ended deletes its subscription.
     #[test]
     fn wpush_07_a_turn_has_the_notifications_follow_the_pairings() {
@@ -97,7 +97,7 @@ mod tests {
         assert_eq!(posts[1], "A browser was paired");
         assert_eq!(
             posts[2],
-            "This browser's pairing ends in 3 days. Open climon2 to keep it"
+            "This browser's pairing ends in 2 days. Open climon2 to keep it"
         );
         // Each is said once: the next turns add nothing.
         let later = Now {

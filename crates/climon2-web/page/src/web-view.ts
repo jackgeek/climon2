@@ -38,6 +38,7 @@ import { Choices } from "./choices";
 import { Composer } from "./composer";
 import { type Live, type Wire, begin } from "./connection";
 import { Emulator } from "./emulator";
+import { FirstRun, HINT, LOADED, words } from "./first-run";
 import { HistoryView } from "./history";
 import { HistoryPane } from "./history-pane";
 import { Layout } from "./layout";
@@ -114,6 +115,7 @@ type Parts = {
   history: HistoryView;
   said: Said;
   toasts: Toasts;
+  first: FirstRun;
   toast: ToastBox;
   settled: Settled<Fitted>;
   browsers: BrowsersPanel;
@@ -231,7 +233,8 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       scrolled: told.back,
     });
   const says = () => {
-    // What changed what the page shows may have changed where a toast can be.
+    // What changed what the page shows may have changed what the first-run hint says, and where a toast can be.
+    parts.first.looks();
     parts.toasts.places();
     if (link?.loss.there) {
       link.reports.now(report());
@@ -286,11 +289,28 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     const toasts: Toasts = new Toasts(toast, {
       visible: () => document.visibilityState === "visible",
       thrown,
-      answers: (type, id) => link?.send(JSON.stringify({ type, toast: id })),
+      answers(type, id) {
+        if (id !== HINT) {
+          link?.send(JSON.stringify({ type, toast: id }));
+        } else if (type === "toast_shown") {
+          first.appears();
+        } else if (type === "toast_dismissed") {
+          first.stops();
+        }
+      },
       again: () => link?.loss.there && link.reports.again(report()),
       changed: says,
       goes: (session) => shown?.view.visits(session),
       links: (name) => shown?.view.linked(name ?? ""),
+    });
+    const first = new FirstRun({
+      words: () => shown && words({ ...shown, now: shown.choices.now, bindings: told.bindings }),
+      shows: (toast) => toasts.tells(toast),
+      shown() {
+        shown?.choices.choose("first_run_hint_shown", true);
+        // A toast of the web monitor's may have found no room before it.
+        link?.reports.again(report());
+      },
     });
     return {
       emulator,
@@ -299,6 +319,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       said: new Said(element("said"), says),
       toasts,
       toast,
+      first,
       settled: new Settled<Fitted>((fitted) => {
         size = room(fitted);
         told.small = tooSmall(fitted);
@@ -317,11 +338,12 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
 
   /** Discards what the web view has on the page, with all that it shows and holds. */
   const discards = () => {
-    const { settled, history, pane, said, toasts, toast, screen, browsers, passkeys, notifications, dialog } = parts;
+    const { settled, history, pane, said, toasts, toast, first, screen, browsers, passkeys, notifications, dialog } = parts;
     settled.stop();
     history.close();
     pane.close();
     said.clear();
+    first.stops();
     toasts.clear();
     toast.close();
     screen.close();
@@ -532,6 +554,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     } else {
       show(preferences, link.setup);
     }
+    parts.first.begins(Math.max(0, LOADED - performance.now()));
     // After the view: what had the keyboard in the bar gave it back.
     bar.clear();
     violations.connected(link.send);
@@ -621,7 +644,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       case "toast":
         // None comes before the web view is there: it is for one that shows.
         if (link.loss.there) {
-          parts.toasts.tells(message.toast);
+          parts.first.tells(message.toast);
         }
         return;
       case "notice":

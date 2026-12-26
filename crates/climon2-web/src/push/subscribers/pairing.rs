@@ -22,12 +22,20 @@
 //!   paired at another.
 use super::{Offered, Refused, Subscribers, Told};
 use crate::{
-    browsers::{self, Life, Paired},
+    browsers::{self, DaysLeft, Life, Paired},
     pairing::Whose,
     push::{subscriptions::Kept, text::Kind},
     request::Addresses,
 };
 use std::time::Duration;
+
+/// A browser that is to be warned that its pairing ends.
+struct Due {
+    whose: Whose,
+    /// Its last use, which its end follows from.
+    used: u64,
+    left: DaysLeft,
+}
 
 impl Offered {
     /// Judges the pairings at the date `now`, unless they were judged in
@@ -47,11 +55,13 @@ impl Offered {
 
     /// Marks each of `due` as warned for its end, and then has it warned.
     /// One that cannot be marked is not warned.
-    fn warn(&mut self, due: &[(Whose, u64)]) {
+    fn warn(&mut self, due: &[Due]) {
         match self.keep(|kept| warned(kept, due)) {
             Ok(warned) => {
                 self.tells(None);
-                self.says(Kind::Expiry, warned);
+                for (whose, left) in warned {
+                    self.says(Kind::Expiry(left), vec![whose]);
+                }
             }
             Err(error) => tracing::warn!(?error, "the end of a pairing not warned of"),
         }
@@ -82,31 +92,28 @@ impl Offered {
 
     /// The pairings of `paired` whose browser is to be warned at the date
     /// `now` that its pairing ends, where one lasts `life` without use.
-    fn due(&self, paired: &[Paired], life: Life, now: Duration) -> Vec<(Whose, u64)> {
-        let due = |paired: &&Paired| {
+    fn due(&self, paired: &[Paired], life: Life, now: Duration) -> Vec<Due> {
+        let due = |paired: &Paired| {
             let whose = paired.browser.whose();
-            let held = self.kept.held.iter().find(|held| held.whose() == whose);
-            held.is_some_and(|held| {
-                held.warned != Some(paired.last_used())
-                    && paired.ends_soon(life, now)
-                    && self.served.serves(&held.address)
-                    && self.hosts.allow(held.endpoint.host())
-            })
+            let held = self.kept.held.iter().find(|held| held.whose() == whose)?;
+            let (used, left) = (paired.last_used(), paired.ends_soon(life, now)?);
+            let warns = held.warned != Some(used)
+                && self.served.serves(&held.address)
+                && self.hosts.allow(held.endpoint.host());
+            warns.then_some(Due { whose, used, left })
         };
-        let due = paired.iter().filter(due);
-        due.map(|paired| (paired.browser.whose(), paired.last_used()))
-            .collect()
+        paired.iter().filter_map(due).collect()
     }
 }
 
-/// Notes in `kept` that each browser of `due` was warned for the last use
-/// beside it, and gives those that have a subscription there.
-fn warned(kept: &mut Kept, due: &[(Whose, u64)]) -> Vec<Whose> {
+/// Notes in `kept` that each browser of `due` was warned for its last use,
+/// and gives those that have a subscription there, with what is left.
+fn warned(kept: &mut Kept, due: &[Due]) -> Vec<(Whose, DaysLeft)> {
     let mut warned = Vec::new();
-    for (whose, used) in due {
+    for Due { whose, used, left } in due {
         for held in kept.held.iter_mut().filter(|held| held.whose() == *whose) {
             held.warned = Some(*used);
-            warned.push(whose.clone());
+            warned.push((whose.clone(), *left));
         }
     }
     warned
@@ -425,8 +432,10 @@ mod tests {
             .map(|one| (one.endpoint.text(), one.hide_names))
             .collect();
         assert_eq!(all, subscribed);
-        let everybody = vec![whose(HERE), whose(THERE)];
-        assert_eq!(alone(&home), Some((Kind::Expiry, everybody)));
+        for address in [HERE, THERE] {
+            let three = Kind::Expiry(DaysLeft::ThreeDays);
+            assert_eq!(alone(&home), Some((three, vec![whose(address)])));
+        }
         assert!(home.untold());
 
         for later in [27 * DAY + 1, 28 * DAY, 30 * DAY - 1, 30 * DAY, 40 * DAY] {
@@ -455,8 +464,31 @@ mod tests {
         later["warned"] = json!(5);
         assert_eq!(home.file(), Some(json!([warned, later])));
         assert!(matches!(home.told.try_recv(), Ok(Told::Subscribed { .. })));
-        assert_eq!(alone(&home), Some((Kind::Expiry, vec![whose(THERE)])));
+        let two = Kind::Expiry(DaysLeft::TwoDays);
+        assert_eq!(alone(&home), Some((two, vec![whose(THERE)])));
         assert!(home.untold());
+    }
+
+    /// WPUSH-08 (#2285): a web monitor that starts late warns each browser
+    /// once, with what is left of its own pairing, and none whose pairing
+    /// has ended.
+    #[test]
+    fn wpush_08_a_late_warning_says_what_is_left_of_each_pairing() {
+        let mut home = subscribed();
+        // It was used a day later than the other.
+        browsers::add(&home.web, &paired(THERE).browser, at(DAY)).unwrap();
+        home.subscribers.warns(LIFE, at(30 * DAY - 1));
+        assert!(matches!(home.told.try_recv(), Ok(Told::Subscribed { .. })));
+        let today = Kind::Expiry(DaysLeft::Today);
+        assert_eq!(alone(&home), Some((today, vec![whose(HERE)])));
+        let one = Kind::Expiry(DaysLeft::OneDay);
+        assert_eq!(alone(&home), Some((one, vec![whose(THERE)])));
+        home.subscribers.warns(LIFE, at(30 * DAY));
+        assert!(home.untold(), "each was warned");
+
+        let mut home = subscribed();
+        home.subscribers.warns(LIFE, at(30 * DAY));
+        assert!(home.untold(), "both have ended");
     }
 
     /// N24, K14: a browser whose address is not served, or whose push host
@@ -489,7 +521,8 @@ mod tests {
             Some(json!([warned, sent_to(THERE, gone, false)]))
         );
         assert!(matches!(home.told.try_recv(), Ok(Told::Subscribed { .. })));
-        assert_eq!(alone(&home), Some((Kind::Expiry, vec![whose(HERE)])));
+        let three = Kind::Expiry(DaysLeft::ThreeDays);
+        assert_eq!(alone(&home), Some((three, vec![whose(HERE)])));
         assert!(home.untold());
     }
 

@@ -41,6 +41,7 @@ use std::{
 mod ending;
 mod shown;
 
+pub(crate) use ending::DaysLeft;
 pub(crate) use shown::{last_shown, shows};
 
 /// The file of paired browsers.
