@@ -8,7 +8,7 @@ use climon2_plugin_host::{Places, Plugin, Programs, Serving, Snapshot, State};
 use climon2_plugin_stand_in::{Behaviour, EVERYTHING, Stop, wait_for};
 use std::{
     env,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{Child, ChildStdout, Command, Stdio},
     time::Duration,
@@ -18,8 +18,8 @@ use std::{
 /// home and the plugins it starts, with a tab between each two.
 const HOSTS: &str = "CLIMON2_TEST_PLUGIN_HOST";
 
-/// Set for a host that exits once its plugins run, without a word to
-/// them.
+/// Set for a host that exits when its standard input closes, without a
+/// word to its plugins.
 const EXITS: &str = "CLIMON2_TEST_PLUGIN_HOST_EXITS";
 
 /// The host of the tests below, and nothing when run as a test. It starts
@@ -53,6 +53,7 @@ fn a_host_of_plugins() {
     println!("ready");
     std::io::stdout().flush().unwrap();
     if env::var_os(EXITS).is_some() {
+        let _ = std::io::stdin().read(&mut [0]);
         std::process::exit(0);
     }
     loop {
@@ -91,7 +92,7 @@ impl Host {
             .args(["--exact", "host_gone::a_host_of_plugins", "--ignored"])
             .arg("--nocapture")
             .env(HOSTS, told.join("\t"))
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped());
         command
     }
@@ -115,6 +116,13 @@ impl Host {
             _output: output,
             said,
         }
+    }
+
+    /// Lets a host that waits for its standard input to close exit, and
+    /// waits for that.
+    fn exit(&mut self) {
+        drop(self.child.stdin.take());
+        assert!(self.child.wait().unwrap().success());
     }
 
     fn signal(&self, signal: &str) {
@@ -156,7 +164,7 @@ fn everything_ends(behaviour: Behaviour, end: End) {
     let run = scenario.stand_in.wait_for_run(1);
     let child = run.wait_for_child();
     match end {
-        End::Exit => assert!(host.child.wait().unwrap().success()),
+        End::Exit => host.exit(),
         End::Signal => host.signal("-TERM"),
         End::Kill => host.signal("-KILL"),
     }
@@ -207,7 +215,7 @@ fn plg_01_no_misplaced_file_is_ever_started() {
         .current_dir(&elsewhere)
         .env(EXITS, "1");
     let mut host = Host::start(command);
-    assert!(host.child.wait().unwrap().success());
+    host.exit();
     let said = [
         "tailscale: not installed",
         "x: not installed",

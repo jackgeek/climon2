@@ -521,7 +521,7 @@ fn admit(shared: &Shared, program: TcpStream, first: Option<FromProgram>) -> Opt
         FromProgram::Run(started) => Kind::Run(started),
         FromProgram::Child { of, pid } => Kind::Child { of, pid },
         FromProgram::Recorded(number) => {
-            state.recorded = number;
+            state.recorded = state.recorded.max(number);
             shared.changed.notify_all();
             return None;
         }
