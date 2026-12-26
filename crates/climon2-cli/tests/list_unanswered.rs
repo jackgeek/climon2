@@ -14,7 +14,8 @@ use std::{
     io::Read,
     net::Shutdown,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Output, Stdio},
+    sync::mpsc::{Receiver, channel},
     thread::{JoinHandle, spawn},
 };
 
@@ -61,9 +62,9 @@ impl Home {
         self.path().join("sessions").join(name)
     }
 
-    /// What `c2 list` prints when the sessions `others` serve have had their
-    /// say and two seconds then pass. It still waits 1 ms before that.
-    fn list_after_two_seconds(&self, arguments: &[&str], others: Vec<JoinHandle<()>>) -> String {
+    /// What `c2 list` prints when `silent` has had its hello, `other`'s probe
+    /// is over, and two seconds then pass. It still waits 1 ms before that.
+    fn list_after_two_seconds(&self, arguments: &[&str], silent: &Peer, other: Peer) -> String {
         let logs = self.path().join("logs").join("general");
         // The logs say what an earlier list kept, so each has its own.
         let _ = fs::remove_dir_all(&logs);
@@ -83,19 +84,63 @@ impl Home {
             command.env("LOCALAPPDATA", local.path());
             local
         };
-        let mut listing = command.spawn().unwrap();
-        for other in others {
-            other.join().unwrap();
-        }
+        let mut listing = Listing(command.spawn().unwrap());
+        // A probe sets its deadline before it sends its hello, so only now can
+        // the clock move and leave the silent session's deadline at 2,000.
+        give_up::received("the silent session's hello", &silent.heard);
+        other.end();
         clock.set(1_999);
         let kept = "session probe kept at 1999 ms on a clock standing still";
         give_up::wait_for(kept, || logged(&logs).contains(kept).then_some(()));
-        assert!(listing.try_wait().unwrap().is_none(), "ended early");
+        assert!(listing.0.try_wait().unwrap().is_none(), "ended early");
         clock.set(2_000);
-        let output = listing.wait_with_output().unwrap();
+        let output = listing.end();
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
+    }
+}
+
+/// A running `c2 list`, ended with the test if the test fails.
+struct Listing(Child);
+
+impl Listing {
+    /// Its status and output, once it has ended by itself.
+    fn end(mut self) -> Output {
+        let status = give_up::wait_for("c2 list's end", || self.0.try_wait().unwrap());
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let pipes = (self.0.stdout.take(), self.0.stderr.take());
+        pipes.0.unwrap().read_to_end(&mut stdout).unwrap();
+        pipes.1.unwrap().read_to_end(&mut stderr).unwrap();
+        Output {
+            status,
+            stdout,
+            stderr,
+        }
+    }
+}
+
+impl Drop for Listing {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A session's daemon, as one probe sees it.
+struct Peer {
+    /// Says when the probe's hello has come.
+    heard: Receiver<()>,
+    serving: JoinHandle<()>,
+}
+
+impl Peer {
+    /// Waits until the probe has closed its connection.
+    fn end(self) {
+        give_up::wait_for("the probe's end", || {
+            self.serving.is_finished().then_some(())
+        });
+        self.serving.join().unwrap();
     }
 }
 
@@ -112,19 +157,23 @@ fn logged(folder: &Path) -> String {
 fn serve(
     session: &SessionMetadata,
     react: impl FnOnce(&mut SocketStream) + Send + 'static,
-) -> JoinHandle<()> {
+) -> Peer {
     let listener = runtime::bind(Path::new(session.socket_path.as_str())).unwrap();
-    spawn(move || {
+    let (hello, heard) = channel();
+    let serving = spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         read_frame(&mut stream).unwrap();
+        // A test that has failed no longer listens.
+        let _ = hello.send(());
         react(&mut stream);
         // Windows may reset a connection where Unix ends it.
         let _ = stream.read_to_end(&mut Vec::new());
-    })
+    });
+    Peer { heard, serving }
 }
 
 /// Serves `session` with a hello reply that carries a state and a name.
-fn answering(session: &SessionMetadata) -> JoinHandle<()> {
+fn answering(session: &SessionMetadata) -> Peer {
     let reply = serde_json::json!({
         "session_id": session.session_id, "climon2_version": "0.1.0", "protocol": 1,
         "capabilities": ["state-v1"],
@@ -144,8 +193,8 @@ fn a_session_that_does_not_answer_in_two_seconds_is_listed_as_unanswered() {
     let ids = [&silent, &live].map(|session| session.session_id.as_str());
 
     let held = serve(&silent, |_| {});
-    let table = home.list_after_two_seconds(&[], vec![answering(&live)]);
-    held.join().unwrap();
+    let table = home.list_after_two_seconds(&[], &held, answering(&live));
+    held.end();
     fs::remove_file(silent.socket_path.as_str()).unwrap();
     fs::remove_file(live.socket_path.as_str()).unwrap();
     let rows: Vec<Vec<&str>> = table
@@ -159,8 +208,8 @@ fn a_session_that_does_not_answer_in_two_seconds_is_listed_as_unanswered() {
     assert_eq!(rows[2][3..], ["0.1.0", "detached", "0", "api", "bash"]);
 
     let held = serve(&silent, |_| {});
-    let json = home.list_after_two_seconds(&["--json"], vec![answering(&live)]);
-    held.join().unwrap();
+    let json = home.list_after_two_seconds(&["--json"], &held, answering(&live));
+    held.end();
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     let mut expected = [&silent, &live].map(|session| serde_json::to_value(session).unwrap());
     for (session, answered) in expected.iter_mut().zip([false, true]) {
@@ -194,8 +243,8 @@ fn a_session_that_has_ended_is_not_listed_as_unanswered() {
 
     let held = serve(&silent, |_| {});
     let ended = serve(&ending, |stream| stream.shutdown(Shutdown::Write).unwrap());
-    let table = home.list_after_two_seconds(&[], vec![ended]);
-    held.join().unwrap();
+    let table = home.list_after_two_seconds(&[], &held, ended);
+    held.end();
 
     assert_eq!(table.lines().count(), 2, "{table}");
     assert!(table.contains(silent.session_id.as_str()), "{table}");
