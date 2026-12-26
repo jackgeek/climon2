@@ -4742,6 +4742,50 @@ What it does not do yet:
 - The links slot and the strip's mark are pressed with a pointer. The
   keyboard opens the dialog by the command's key or from the palette.
 
+### Text that another party supplied
+
+A session, a relay, a machine and another browser give the page text: names,
+titles, notes, statuses, addresses, releases, fingerprints, reasons and the
+words of a toast. The page shows each as those characters
+([#1410](https://github.com/jackgeek/climon2/issues/1410), WTERM-03 and
+[THR-07](../../docs/for-humans/threat-model.md#thr-07)):
+
+- **One module writes it.** `page/src/supplied.ts` holds the list of every
+  place that shows such text, and the only functions that write one: `plain`
+  for the text of an element, `filled` for a field, `labelled` for a tooltip
+  and a spoken label, and `sink` for a place whose rows a drawing file writes
+  cell by cell, such as the picture of [Snapshot mode](#snapshot-mode). Each
+  marks its element with the name of its place.
+- **Nothing becomes markup.** The page writes text as text. No statement in
+  it makes markup, script, style or an address from text.
+- **A place keeps its direction to itself.** A text that stands alone is
+  drawn in the direction of its own letters, and no character in it reorders
+  what stands beside its element.
+- **Inside a sentence the characters go.** Where the page, or the web
+  monitor, writes a supplied text into a sentence of its own, such as
+  `Some keys may not have reached build.`, it leaves out the characters that
+  change the direction of writing. `undirected` does that in the page and
+  `board::undirected` in the web monitor, which also takes them out of a
+  notification's title.
+- **A cut ends with `…`.** A place that has less room than its text cuts it
+  and says so.
+
+Three limits are stated:
+
+- The label of a session that has a name and a title is one text,
+  `name • title`, in the toast and in the confirmation of a Delete. Its two
+  parts are not kept apart from each other.
+- The names of commands, their groups and the spellings of keys are the web
+  monitor's own words, from the key bindings file of the user who runs it.
+  They are no supplied text.
+- What a session draws is xterm.js's, under [the rules for a session's
+  bytes](#what-it-promises-and-what-it-does-not).
+
+A place that a later change adds must be written through `supplied.ts`:
+`page/tests/supplied.test.ts` reads the page's source and fails on a
+statement that writes text any other way, unless the file's count of such
+statements, all of the page's own words, is the one the test states.
+
 ### What the document shows by itself
 
 Two things need no script
@@ -5844,6 +5888,22 @@ The licences of the packages, the font and the icons are in
   no session, and holds that the phone layout opens on the sessions list and
   shows the session with nothing over it. `page/tests/layout.test.ts` holds
   when that list opens and closes.
+- `crates/climon2-e2e/browser/tests/supplied.spec.ts` holds WTERM-03 at the
+  Page layer in the three browsers. The page is given text that looks like
+  markup, script, style and an address, with characters that change the
+  direction of writing, in every field that a session, a relay, a machine
+  or another browser fills. Each part of the page is then brought to show
+  its places: the lists of sessions, the header, a toast, the line over the
+  session, what stands in a session's place, the annotations, the
+  confirmation of a Delete, the links dialog, Settings, the pairing of
+  another browser, the palette, the rows for a screen reader, the copy
+  panel and the picture of Snapshot mode. In each, the text stands only in
+  a place of the page's list, no element was made from it, nothing ran or
+  opened, no text reorders what stands beside it, and a text that is cut
+  ends with `…`. A last test holds the parts to show every place of the
+  list in `page/src/supplied.ts`, and `page/tests/supplied.test.ts` holds
+  the page's source to that list, so a place that is forgotten fails one of
+  the two.
 - `crates/climon2-e2e/browser/tests/swallowed.spec.ts` holds the rest of
   WTERM-02 at the Page layer in the three browsers. The page is given
   titles, links, an address written as text, clipboard writes, images,

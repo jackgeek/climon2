@@ -906,7 +906,12 @@ always means a browser's.
   run on this one ([THR-07](#thr-07)).
 - A name, an address, a release, a title or a note that a relay or a session
   supplies is shown as plain text, cut to the space it has. It cannot change
-  the order of the text beside it ([THR-07](#thr-07)).
+  the order of the text beside it ([THR-07](#thr-07)). The same holds for
+  what another browser or a passkey is called, and for every other place a
+  web view shows such text: the page keeps one list of those places, and a
+  test fails when a place is not on it. One limit is stated: a session's
+  name and title together, `name • title`, are one text, and are not kept
+  apart from each other.
 
 One limit is stated: a PIN typed into a web view travels to the web monitor
 over the chosen transport, so a transport provider can see it. A
