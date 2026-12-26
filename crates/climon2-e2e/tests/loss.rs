@@ -125,8 +125,9 @@ impl Cutting {
 
     /// Sends on, late, what the proxy kept back, and keeps back no more.
     fn send_kept(&self) {
-        let kept = self.kept.lock().unwrap().take();
-        let (connection, direction, bytes) = kept.expect("something kept back");
+        // Held until all of it is sent, so nothing newer overtakes it.
+        let mut kept = self.kept.lock().unwrap();
+        let (connection, direction, bytes) = kept.take().expect("something kept back");
         self.proxy.inject(connection, direction, &bytes);
     }
 
@@ -1189,6 +1190,83 @@ fn loss_06_only_the_selected_session_is_taken_back_whoever_took_it() {
     hub.assert_clean();
 }
 
+/// `c2 attach` to the [`watched`] session `id` on `package`'s machine, once
+/// it shows the session at its own size: it took control of it.
+fn attached(package: &Package, id: &str) -> Terminal {
+    let mut command = package.command("c2");
+    command.args(["attach", id]);
+    let mut local = Terminal::spawn(command, 24, 80).unwrap();
+    shows(&mut local, "SIZE 24 80");
+    local
+}
+
+/// The order the scenario below must not leave open (#2379): the hub
+/// monitor shows and controls Alpha already when its user presses Enter on
+/// it, so its screen says nothing of that request, which the proxy keeps
+/// back. A local client that takes control meanwhile loses it once the
+/// request arrives, as the last takeover wins. A key typed after the Enter
+/// arrives only once the request has ([`settled`]): a local client that
+/// takes control then keeps it. In a test build only: on clocks that move,
+/// the relay would find a link silent whose units are kept back too long.
+#[test]
+fn loss_06_an_enter_still_on_its_way_takes_control_as_it_arrives() {
+    if archive() {
+        return;
+    }
+    let clocks = Clocks::new();
+    let (hub, relay) = linked_on(&clocks);
+    let alpha = watched(&relay.package, "Alpha");
+    let cutting = Cutting::new(&relay);
+    readdress(&hub, &cutting.proxy.address().to_string());
+    let mut monitor = hub_monitor_in(&hub, json!({}), &clocks.hub_hook());
+    lists(
+        &mut monitor,
+        &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
+    );
+    chosen(&mut monitor, "Alpha");
+    settled(
+        &relay.package,
+        &mut monitor,
+        ("Alpha", &hub_size()),
+        ("a", b"a"),
+    );
+
+    let enter_kept_back = |monitor: &mut Terminal| {
+        cutting.keep_back(0, Direction::ToRelay);
+        chosen(monitor, "Alpha");
+        shows(monitor, &hub_size());
+        give_up::wait_for("the Enter's request kept back", || {
+            (cutting.kept_back() != 0).then_some(())
+        });
+    };
+    enter_kept_back(&mut monitor);
+    let mut local = attached(&relay.package, &alpha);
+    shows(&mut monitor, VIEWED_ELSEWHERE);
+    cutting.send_kept();
+    shows(&mut local, VIEWED_ELSEWHERE);
+    shows(&mut monitor, &hub_size());
+    shows(&mut monitor, "   Controlling");
+
+    enter_kept_back(&mut monitor);
+    monitor.send("b").unwrap();
+    received_by(&relay.package, "Alpha", b"a");
+    cutting.send_kept();
+    received_by(&relay.package, "Alpha", b"ab");
+    local.send(TAKE_CONTROL).unwrap();
+    shows(&mut local, "SIZE 24 80");
+    shows(&mut monitor, VIEWED_ELSEWHERE);
+    past_restoration(&relay.package, &mut local, "Alpha", "LIVE-local");
+    local.send("c").unwrap();
+    received_by(&relay.package, "Alpha", b"abc");
+
+    leave(monitor);
+    finish(&relay.package);
+    assert_eq!(local.wait_exit().unwrap(), 0);
+    drop(cutting);
+    relay.stop();
+    hub.assert_clean();
+}
+
 /// LOSS-06 at the Pair and Fault layers: a local client takes control of
 /// Alpha from the hub monitor and holds it through the drop, then
 /// detaches during the gap, so nobody controls Alpha at the reconnect.
@@ -1205,11 +1283,13 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
     let mut monitor = gapped(&hub, &clocks);
     lists(&mut monitor, &rows());
     chosen(&mut monitor, "Alpha");
-    shows(&mut monitor, &hub_size());
-    let mut command = relay.package.command("c2");
-    command.args(["attach", &alpha]);
-    let mut local = Terminal::spawn(command, 24, 80).unwrap();
-    shows(&mut local, "SIZE 24 80");
+    settled(
+        &relay.package,
+        &mut monitor,
+        ("Alpha", &hub_size()),
+        ("k", b"k"),
+    );
+    let mut local = attached(&relay.package, &alpha);
     shows(&mut monitor, TAKE_CONTROL_SCREEN);
 
     gap(
