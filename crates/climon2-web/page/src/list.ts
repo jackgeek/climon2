@@ -178,12 +178,17 @@ export function enter(host: HTMLElement, session: string | null): void {
   lists.get(host)?.get(String(session))?.button.focus();
 }
 
-/** Makes the rows of the list `host` one stop of Tab: the row that has the keyboard, or else that of `session`, or else the first. The arrow keys go from row to row. */
+/** Of the rows `drawn` the one that Tab goes to: the row that has the keyboard, or else that of `session`, or else the first. */
+function stop(host: HTMLElement, drawn: Map<string, Drawn>, session: string | null): HTMLElement | undefined {
+  const buttons = [...drawn.values()].map(({ button }) => button);
+  return buttons.find((button) => button === host.ownerDocument.activeElement) ?? drawn.get(String(session))?.button ?? buttons[0];
+}
+
+/** Makes the rows of the list `host`, of which that of `session` is selected, one stop of Tab. The arrow keys go from row to row. */
 export function roves(host: HTMLElement, session: string | null): void {
   const drawn = lists.get(host) ?? new Map<string, Drawn>();
-  const buttons = [...drawn.values()].map(({ button }) => button);
-  const at = buttons.find((button) => button === host.ownerDocument.activeElement) ?? drawn.get(String(session))?.button ?? buttons[0];
-  for (const button of buttons) {
+  const at = stop(host, drawn, session);
+  for (const { button } of drawn.values()) {
     button.setAttribute("tabindex", button === at ? "0" : "-1");
   }
 }
