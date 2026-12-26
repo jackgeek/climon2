@@ -312,6 +312,7 @@ dependencies = [
  "climon2-link-peers",
  "climon2-monitor",
  "climon2-platform",
+ "climon2-plugin-stand-in",
  "climon2-second-release",
  "climon2-test-term",
  "climon2-vt",
