@@ -4,7 +4,7 @@
 //
 // A ticket that adds a panel or a state adds it to a walk here. If it does
 // not, `accessibility.spec.ts` fails and names it (looks.ts).
-import { type BrowserContextOptions, type Page, expect } from "@playwright/test";
+import { type Browser, type BrowserContextOptions, type Page, expect } from "@playwright/test";
 import { cut } from "./attempts";
 import type { Used } from "./blanket";
 import { opensCopy, snaps } from "./copying";
@@ -37,6 +37,13 @@ export type Visit = {
   device: Device;
   look(place: string): Promise<void>;
 };
+
+/** A page of `browser` on `device`, whose clock stands still with the others of `clocks`. */
+export async function on(browser: Browser, clocks: Clocks, { use }: Device): Promise<Page> {
+  const page = await (await browser.newContext(use)).newPage();
+  await clocks.joins(page);
+  return page;
+}
 
 const [YAK, LAPTOP, OLD] = ["aa".repeat(32), "bb".repeat(32), "cc".repeat(32)];
 const ADDRESS = "http://localhost:7280";

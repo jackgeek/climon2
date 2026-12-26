@@ -7,12 +7,12 @@
 // none out is held here too: every part of the document and every state that
 // the stylesheet knows has to be in sight on the way (looks.ts). A ticket
 // that adds one adds it to a walk.
-import type { Browser, Locator, Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { relay, row, sessions, tell } from "../fed";
-import { type Clocks, expect, test } from "../harness";
+import { expect, test } from "../harness";
 import { Seen, told, uncoloured } from "../looks";
 import { PHONE } from "../phone";
-import { DEVICES, DIALOGS, type Device, type Visit, WALKS, begins, reaches, selection } from "../places";
+import { DEVICES, DIALOGS, type Visit, WALKS, begins, on, reaches, selection } from "../places";
 import { resizeWindow } from "../room";
 import { type Fault, broken, unnamed } from "../rules";
 
@@ -28,11 +28,6 @@ const PASSED: { rule: string; part: RegExp; when?: string; on: string[] }[] = [
   // The name of a row begins with the command, which is its label, and says of
   // each of its keys which of the columns it is in.
   { rule: "label-content-name-mismatch", part: /^#binding-/, on: ["wide", "phone"] },
-  // #1428: what is out of date is dimmed, and how much is for that ticket. The
-  // engine cannot tell what is behind the texts of the strip, which are dimmed too.
-  { rule: "color-contrast", part: /^(\.links|#links-notice)$/, when: "#view.stale", on: ["wide"] },
-  // The bar of a lost connection lies over the button, and lets every press through.
-  { rule: "target-size", part: /^#commands$/, when: "#view.stale", on: ["wide"] },
 ];
 
 /** Parts that are never to be seen: the words that describe the session's field to a screen reader, and what takes a part out of sight. */
@@ -43,13 +38,6 @@ const ABSENT = {
   wide: ["#strip", "#tabs", ".more", ".phone", ".no-zoom"],
   phone: ["#sidebar", "#header", "#show-drawers", "#annotations-edge", "#annotations", "#away", "#list-title", "#keys-heads", "#links-heads"],
 };
-
-/** A page on `device`, whose clock stands still with the others. */
-async function on(browser: Browser, clocks: Clocks, { use }: Device): Promise<Page> {
-  const page = await (await browser.newContext(use)).newPage();
-  await clocks.joins(page);
-  return page;
-}
 
 for (const [layout, absent] of Object.entries(ABSENT)) {
   test(`WACC-01: no panel or state breaks a rule of WCAG 2.2 AA, and each control has a name and a role: ${layout} layout`, async ({ browser, web, clocks, used }) => {
