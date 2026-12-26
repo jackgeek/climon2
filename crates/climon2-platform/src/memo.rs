@@ -21,9 +21,9 @@
 //! that nobody writes to any more, and the value is the number of the
 //! descriptor that reads it, which stays open across the exec that makes
 //! this process the new program and closes on every other. Windows
-//! (`memo.windows.rs`) has no memo yet: the web monitor, the one program
-//! that gives one, does not run there
-//! ([#1433](https://github.com/jackgeek/climon2/issues/1433)).
+//! (`memo.windows.rs`) has no memo yet: the upgrade restart of the web
+//! monitor, the one program that gives one, is
+//! [#1438](https://github.com/jackgeek/climon2/issues/1438)'s to build there.
 
 use std::{
     ffi::{OsStr, OsString},

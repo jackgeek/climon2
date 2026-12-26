@@ -262,7 +262,8 @@ mod tests {
     use super::*;
     use crate::key_files;
 
-    const SOCKET: &str = "/tmp/climon2-1000-0a1b2c3d/web.sock";
+    /// An absolute path on every platform: to Windows it names a share.
+    const SOCKET: &str = "//climon2/run/web.sock";
 
     fn running() -> Running {
         Running {
@@ -352,21 +353,21 @@ mod tests {
             "",
             "{",
             "[]",
-            "{\"since\":5,\"port\":1,\"socket\":\"/s\",\"addresses\":[]}",
-            "{\"pid\":1,\"port\":1,\"socket\":\"/s\",\"addresses\":[]}",
-            "{\"pid\":4294967296,\"since\":5,\"port\":1,\"socket\":\"/s\",\"addresses\":[]}",
+            "{\"since\":5,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
+            "{\"pid\":1,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
+            "{\"pid\":4294967296,\"since\":5,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
             "{\"pid\":1,\"since\":5,\"port\":7280}",
-            "{\"pid\":1,\"since\":5,\"socket\":\"/tmp/web.sock\"}",
-            "{\"pid\":1,\"since\":5,\"port\":0,\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
-            "{\"pid\":1,\"since\":5,\"port\":65536,\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
-            "{\"pid\":1,\"since\":5,\"port\":\"7280\",\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"socket\":\"//climon2/run/web.sock\"}",
+            "{\"pid\":1,\"since\":5,\"port\":0,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"port\":65536,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"port\":\"7280\",\"socket\":\"//climon2/run/web.sock\",\"addresses\":[]}",
             "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"web.sock\",\"addresses\":[]}",
             "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":7,\"addresses\":[]}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"/tmp/web.sock\"}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":\"https://a.example\"}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":[7]}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":[\"http://a.example\"]}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"/tmp/web.sock\",\
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\"}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\"addresses\":\"https://a.example\"}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[7]}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[\"http://a.example\"]}",
+            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\
              \"addresses\":[\"https://a.example\",\"http://localhost:7280\"]}",
         ] {
             fs::write(&path, damaged).unwrap();
@@ -374,11 +375,13 @@ mod tests {
             assert_eq!(failed.kind(), io::ErrorKind::InvalidData, "{damaged}");
             assert_eq!(failed.to_string(), "the state file is damaged");
         }
-        let later =
-            "{\"pid\":1,\"since\":5,\"port\":1,\"socket\":\"/s\",\"addresses\":[],\"later\":true}";
+        let later = "{\"pid\":1,\"since\":5,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[],\"later\":true}";
         fs::write(&path, later).unwrap();
         let named = found(folder.path()).unwrap().unwrap();
-        assert_eq!((named.port, named.socket), (1, PathBuf::from("/s")));
+        assert_eq!(
+            (named.port, named.socket),
+            (1, PathBuf::from("//climon2/run/s"))
+        );
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(found(folder.path()).is_err());

@@ -5,8 +5,8 @@
 //! building `climon2-web` needs Bun: this fetches the pinned one, or uses
 //! the one `CLIMON2_BUN` names if it is the pinned one.
 //!
-//! On Windows the web monitor serves nothing yet (#1433), and no page is
-//! built for it: the table is empty there.
+//! The page is the same on every system, byte for byte (#1432), so the
+//! web monitor of each serves the same files.
 //!
 //! The modules are in `builder`, not `build`: the mutator leaves a folder
 //! named `build` out of the copy of the workspace that it tests a mutant
@@ -31,11 +31,7 @@ fn main() -> ExitCode {
     for variable in [bun::NAMED_VARIABLE, bun::CACHE_VARIABLE] {
         println!("cargo::rerun-if-env-changed={variable}");
     }
-    let written = match env::var_os("CARGO_CFG_UNIX") {
-        Some(_) => built(),
-        None => unbuilt(),
-    };
-    match written {
+    match built() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("climon2-web: the page could not be built: {error}");
@@ -49,11 +45,6 @@ fn folder(variable: &str) -> io::Result<PathBuf> {
     env::var_os(variable)
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other(format!("Cargo set no {variable}")))
-}
-
-/// Writes the empty table of a target that no page is built for.
-fn unbuilt() -> io::Result<()> {
-    fs::write(folder("OUT_DIR")?.join("page.rs"), page::EMPTY_TABLE)
 }
 
 fn built() -> io::Result<()> {

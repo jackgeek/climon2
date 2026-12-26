@@ -28,21 +28,22 @@ use climon2_core::{
 use climon2_platform::{
     descriptor_limit, home,
     home_lock::Held,
-    loopback::{self, Loopback},
+    loopback::Loopback,
     presentation, process,
     terminal::{self, Signals},
     upgrade::{Restart, Watch},
 };
-use std::{ffi::OsString, io, net::TcpListener, path::Path, sync::Arc, time::Duration};
+use std::{ffi::OsString, fs::File, io, net::TcpListener, path::Path, sync::Arc, time::Duration};
 
 /// Runs a web monitor in the foreground until it is stopped. Arguments
 /// exclude argv[0]: the CLI passes on what `c2 web` was given. Returns the
 /// exit status of a stop: 128 + signal for Ctrl+C (130), a termination
-/// (143) or a hang-up (129). A usage error fails with 2, before the climon2
-/// home is touched; any other failure with the climon2 error code. Where
-/// climon2 does not serve yet it only says so, whatever the arguments.
+/// (143) or a hang-up (129). On Windows Ctrl+Break stops it as Ctrl+C
+/// does, a console that closes, a sign-out and a shutdown are the hang-up,
+/// and nothing gives 143 (ADR 0025, decision 7). A usage error fails with
+/// 2, before the climon2 home is touched; any other failure with the
+/// climon2 error code.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
-    available(loopback::served())?;
     let arguments = WebArgs::parse(arguments).map_err(|_| Usage::wrong("web"))?;
     carry_out(arguments, &home::canonical()?)
 }
@@ -86,19 +87,6 @@ fn browsers(asked: Browsers, home: &Path) -> Result<u32, Error> {
         }
         Browsers::Revoke(revoked) => revoking(&revoked, home),
     }
-}
-
-/// Refuses, with the climon2 error code, on a system where climon2 does not
-/// serve yet: on Windows, until
-/// [#1433](https://github.com/jackgeek/climon2/issues/1433).
-fn available(served: bool) -> Result<(), Error> {
-    if served {
-        return Ok(());
-    }
-    Err(Error::new(
-        climon2_core::exit::CLIMON2_ERROR,
-        "the web monitor is not yet available on Windows",
-    ))
 }
 
 /// Runs `work` with the log of this run as the subscriber of every thread,
@@ -154,6 +142,11 @@ struct Begun<'a> {
 type Sockets = (Vec<TcpListener>, Held);
 
 impl Begun<'_> {
+    /// The signal that stops this run, if one came since the last look.
+    fn stopping(&self) -> Option<u32> {
+        stopping(self.signals.termination_signal(), self.signals.take_break())
+    }
+
     /// Starts the web monitor of the home `home`, says so, and serves until
     /// a signal stops it, which it returns. A new version that is
     /// installed is restarted into at once: nothing holds that back but
@@ -185,17 +178,28 @@ impl Begun<'_> {
             // What the start says of notifications is said before the
             // first turn, so that a stop cannot come before it.
             records.notifications(self.started, &doors.notifications.lines());
-            let stopped = || self.signals.termination_signal();
+            let stopped = || self.stopping();
             let due = |now: Now| upgrade.turn(now.monotonic);
             serve::until_ended(doors, clock, records, stopped, due)
         };
         let monitor = monitor(home, executables, recalled);
         served(serving, monitor, serve, |restart, sockets, remembered| {
-            left(self.signals.termination_signal(), || {
+            left(self.stopping(), || {
                 restart::restarted(&restart, self.replaced, sockets, &remembered)
             })
         })
     }
+}
+
+/// The signal number of an interrupt, which Ctrl+C sends.
+const INTERRUPT: u32 = 2;
+
+/// What stops the web monitor, if anything came: the `signal` that was
+/// heard, or a Ctrl+Break, which only a Windows console has and which
+/// stops the web monitor as Ctrl+C does (ADR 0025, decision 7). A signal
+/// comes first.
+fn stopping(signal: Option<u32>, broke: bool) -> Option<u32> {
+    signal.or(broke.then_some(INTERRUPT))
 }
 
 /// What a web monitor that gave its place up ends with: a signal that
@@ -315,9 +319,19 @@ fn fail_stop(error: io::Error) -> io::Error {
 
 /// The lines printed on standard output.
 fn printed() -> io::Result<Lines> {
-    let output = terminal::output()?;
-    let takes = move || terminal::takes_output(&output);
+    let takes = room(terminal::output().ok(), terminal::takes_output);
     Lines::new(io::stdout(), takes, presentation::utc_offset)
+}
+
+/// Says, each time it is asked, whether `output` takes a line now, as
+/// `takes` answers for one that is there. With
+/// no output to ask, every line counts as taken, as it does for an output
+/// that cannot answer: standard output that is closed, or on Windows one
+/// that is no console, which the platform gives no copy of. A write to
+/// either never holds the web monitor up, since a thread of their own
+/// writes the lines (`terminal.rs`).
+fn room(output: Option<File>, takes: impl Fn(&File) -> bool) -> impl Fn() -> bool {
+    move || output.as_ref().is_none_or(&takes)
 }
 
 #[cfg(test)]
@@ -345,6 +359,28 @@ mod tests {
         assert_eq!(said(Ok(2), left()), (Err("not left".to_owned()), false));
         let both = "no turn; still runs".to_owned();
         assert_eq!(said(failed(), runs()), (Err(both), true));
+    }
+
+    /// ADR 0025, decision 7: a Ctrl+Break stops the web monitor as a
+    /// Ctrl+C does, with 130. A signal that was heard comes first, and
+    /// with neither nothing stops it.
+    #[test]
+    fn a_break_stops_the_web_monitor_as_an_interrupt_does() {
+        assert_eq!(stopping(None, true), Some(2));
+        assert_eq!(stopping(Some(1), true), Some(1));
+        assert_eq!(stopping(Some(15), false), Some(15));
+        assert_eq!(stopping(None, false), None);
+    }
+
+    /// An output is asked whether it takes a line, and one that is not
+    /// there to ask counts as taking every line.
+    #[test]
+    fn an_output_that_cannot_be_asked_counts_as_taking_lines() {
+        assert!(room(None, |_| false)());
+        for answer in [true, false] {
+            let file = tempfile::tempfile().unwrap();
+            assert_eq!(room(Some(file), |_| answer)(), answer);
+        }
     }
 
     /// A monitor on the home at `home`, as a run starts it.
@@ -409,18 +445,5 @@ mod tests {
         assert_eq!(left(Some(15), never).unwrap(), 15);
         let failed = left(None, || io::Error::other("no launcher"));
         assert_eq!(failed.unwrap_err().to_string(), "no launcher");
-    }
-
-    /// Where climon2 does not serve yet, the run is refused before
-    /// anything else.
-    #[test]
-    fn a_system_climon2_does_not_serve_on_refuses_the_run() {
-        assert!(available(true).is_ok());
-        let refused = available(false).unwrap_err();
-        assert_eq!(refused.code, 125);
-        assert_eq!(
-            refused.to_string(),
-            "the web monitor is not yet available on Windows"
-        );
     }
 }

@@ -22,10 +22,9 @@
 //! it through one seam (`transport.rs`), which no shipped build drives
 //! yet.
 //!
-//! The web monitor runs on macOS and Linux. On Windows its executable only
-//! says that it is not available there yet
-//! (`climon2_platform::loopback::served`), until
-//! [#1433](https://github.com/jackgeek/climon2/issues/1433).
+//! The web monitor runs on macOS, Linux and Windows. The crate holds no
+//! platform code: what differs is behind the seams of `climon2-platform`
+//! (ADR 0003).
 
 mod access;
 mod annotating;

@@ -68,8 +68,8 @@ pub fn output() -> io::Result<File> {
 /// not. One that is lost does, since a write to it fails at once. It is a
 /// moment's answer and no promise: a blocking write can still wait, for
 /// more room than there is or because the output stopped since. On Windows
-/// it is always true: a console has no such state to ask for, though a
-/// write to one waits while its user selects text.
+/// a console does not while its user selects text in it, which is all it
+/// can be asked: one that Ctrl+S paused counts as taking.
 pub fn takes_output(output: &File) -> bool {
     os::takes_output(output)
 }

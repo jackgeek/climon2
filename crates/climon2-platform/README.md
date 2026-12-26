@@ -323,10 +323,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
 - `loopback::Loopback` is one of the machine's two loopback addresses, for
   the web monitor (#1325). `Loopback::listen(port)` binds and listens there,
   on exactly that port, as `link_socket` binds: exclusively on Windows. A
-  machine without the address gives no listener. `loopback::served()` is false
-  on Windows until #1433, so the web monitor refuses to run there. Tests:
-  `tests/seam_loopback.rs`, `tests/loopback_unix.rs` and
-  `tests/loopback_windows.rs`.
+  machine without the address gives no listener. Tests:
+  `tests/seam_loopback.rs`, and `tests/loopback_windows.rs`, which shows on
+  both addresses that no other socket binds a port while a listener has it.
 - `upgrade::Watch` is the watch on the installation's `current` that the
   relay shares with the web monitor (#1324). It reads `current` every half
   second and says when a restart into another version is due: at once,
@@ -541,7 +540,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
 - `takes_output(&File)` says whether an output takes something now, without
   waiting: false for a terminal that is stopped or full. On Unix it is one
   `poll` with no wait; a lost terminal counts as taking, since a write to it
-  fails at once. On Windows it is always true (#1433).
+  fails at once. On Windows it is false while the user selects text in the
+  console, and that is all a console can be asked: one paused by Ctrl+S
+  counts as taking.
 - `RawModeGuard::new(&File)` enters raw mode only after Attached.
   Drop and a chained panic hook restore termios only. One raw-mode
   owner is permitted in a process. No screen reset sequences are emitted.
