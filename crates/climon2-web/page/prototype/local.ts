@@ -5,6 +5,7 @@ import { Outage } from "../src/loss";
 import { Violations } from "../src/violations";
 import type { Wire } from "../src/connection";
 import { ShellActivity } from "./activity";
+import { mouseSwipe } from "./mouse-swipe";
 
 declare const FIXTURE: any;
 const { setup, preferences, bindings, row } = FIXTURE;
@@ -19,6 +20,7 @@ window.matchMedia = query => {
   return media(query);
 };
 const element = (id: string) => document.getElementById(id)!;
+mouseSwipe(element("key-row"));
 element("not-started").remove();
 const view = webView({
   bar: new Bar({
