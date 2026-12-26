@@ -255,7 +255,7 @@ for (const [layout, size] of Object.entries({ wide: { width: 1280, height: 720 }
   });
 }
 
-test("WACC-06: the switch in Settings turns the mode on for real sessions in every web view, and a reload keeps it @all", async ({ page, browser, web, clocks, used }) => {
+test("WACC-06: the switch in Settings turns the mode on for real sessions in every web view, and a reload keeps it @all", async ({ page, browser, web, clocks, used }, info) => {
   const program = await shown(page, web, clocks, used);
   const other = await another(browser, clocks);
   await pair(other, web, clocks, used);
@@ -265,6 +265,7 @@ test("WACC-06: the switch in Settings turns the mode on for real sessions in eve
   await expect(turn).not.toBeChecked();
   await turn.click();
   await expect(turn).toBeChecked();
+  await page.screenshot({ path: info.outputPath("switch.png") });
   await expect(other.locator("#screen-reader")).toHaveAttribute("aria-checked", "true");
   // It shows no session yet.
   await expect(list(other)).toHaveCount(0);
