@@ -737,7 +737,7 @@ plugin's two files in it: the program, `climon2-transport-<name>`
 | `KIND` | Always `transport`. |
 | `SUPPORTS` | What the metadata file says: `web`, for reaching the web monitor from a browser, and `link hub` and `link relay`, for the two ends of a [link between machines](links.md). |
 | `CHECK` | `ok`, or why the plugin cannot be used. |
-| `USED BY` | The settings in `config.toml` that name it: `web` for `web.transport`, `relay` for `relay.transport`. |
+| `USED BY` | What names it: `web` for the setting `web.transport` and `relay` for `relay.transport`, both in `config.toml`, and `link <name>` for each relay this machine's monitors remember as reached through it, by the name you gave that relay. |
 | `OPTIONS` | `yes` when the climon2 home holds the plugin's options file, `transport-<name>.toml`. |
 | `PATH` | The plugin's program, or where it would be. |
 

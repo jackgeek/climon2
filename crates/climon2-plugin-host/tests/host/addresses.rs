@@ -341,3 +341,44 @@ fn wire_10_a_dropped_value_is_shown_until_the_next_notice() {
     assert_eq!(harness.report().why(&name("foo")), None);
     assert!(!harness.killed());
 }
+
+/// #2399 (#901, items 2 and 3): a stored address is one a hub may dial as
+/// it is only when it writes a host and a port in the shape a candidate
+/// has. Anything else, a transport address among them, is not.
+#[test]
+fn a_typed_address_is_dialable_only_as_a_host_and_a_port() {
+    for (typed, host, port) in [
+        ("relay.example:7420", "relay.example", 7420),
+        ("buildbox:1", "buildbox", 1),
+        ("10.0.0.7:65535", "10.0.0.7", 65_535),
+        ("[::1]:7222", "::1", 7222),
+        ("[fe80::1]:7", "fe80::1", 7),
+    ] {
+        let dialable = HostPort::typed(typed).unwrap_or_else(|| panic!("{typed}"));
+        assert_eq!((dialable.host(), dialable.port()), (host, port));
+        assert_eq!(dialable.to_string(), typed);
+    }
+    let long = format!("{}:7420", long_name(254));
+    for typed in [
+        "",
+        "relay.example",
+        "tunnel-7f3a.euw",
+        "me@buildbox:7222",
+        "relay.example:0",
+        "relay.example:65536",
+        "relay.example:+7",
+        "relay.example:",
+        ":7420",
+        "::1:7222",
+        "[::1]",
+        "[relay.example]:7420",
+        "[10.0.0.7]:7420",
+        "relay example:7420",
+        "relay.example:7420 ",
+        "https://relay.example:7420",
+        long.as_str(),
+    ] {
+        assert_eq!(HostPort::typed(typed), None, "{typed}");
+    }
+    assert!(HostPort::typed(&format!("{}:7420", long_name(253))).is_some());
+}

@@ -53,6 +53,7 @@ flowchart TB
     monitor --> embed
     monitor --> link
     monitor --> platform
+    monitor --> plugin_host
     monitor --> vt
     relay --> core
     relay --> discovery

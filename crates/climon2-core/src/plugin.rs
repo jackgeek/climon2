@@ -1,6 +1,7 @@
 //! A plugin's kind (#977, item 25) and its name (#902, item 2): the word the user's settings, a flag or a
 //! relay's record names a plugin by. The host's plugin code
 //! (`climon2-plugin-host`) alone turns one into a file name.
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
 /// What a plugin extends. Its word in commands and output is a compiled-in
@@ -59,6 +60,21 @@ impl PluginName {
 impl fmt::Display for PluginName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
+    }
+}
+
+/// In a saved file a name is its text.
+impl Serialize for PluginName {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+/// Text in a saved file that is no plugin's name is refused, `none` too.
+impl<'de> Deserialize<'de> for PluginName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| serde::de::Error::custom("not a plugin name"))
     }
 }
 
