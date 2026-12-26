@@ -139,7 +139,8 @@ impl<H: Copy + Eq> Viewers<H> {
             return;
         };
         if let Some(Puller { view, id, session }) = self.puller.take() {
-            let size = fetched.as_ref().map_or(0, |bytes| bytes.len());
+            let size = fetched.as_ref().map(|bytes| bytes.len());
+            let size = size.unwrap_or_default();
             let copy = fetched.and_then(text);
             let whole = copy.is_ok();
             // What is handed over is recorded, and nothing of the copy.
