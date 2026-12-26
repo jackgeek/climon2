@@ -5939,6 +5939,9 @@ The licences of the packages, the font and the icons are in
   and the bar's flash on its way. Minimum contrast is held on some 300 pairs
   of colours that a program draws dim. A zoom to 200% is a window of half as
   many pixels: no real browser zoom and no real phone has a part in it.
+  Three small windows are looked at a second time with text as wide as a wide
+  system font has it, in a font of the page's own, so that this does not hang
+  on the fonts of the computer that runs the test (`browser/wider-text.ts`).
   `phone.spec.ts` holds more of WACC-09, and `page/tests/lifting.test.ts` and
   `page/tests/colours.test.ts` hold WACC-07 in the page's logic.
 - `crates/climon2-e2e/browser/tests/links-dialog.spec.ts` holds the Page

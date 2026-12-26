@@ -14,6 +14,7 @@ import { told, uncoloured } from "../looks";
 import { Touch, middle } from "../phone";
 import { DEVICES, DIALOGS, type Device, type Visit, WALKS, begins, on, reaches, selection } from "../places";
 import { tiny, unreachable } from "../room-for";
+import { lettered, widensText } from "../wider-text";
 
 const touch = { hasTouch: true, isMobile: true };
 /** Windows that are zoomed to 200%, and the narrowest that the page is made for. */
@@ -31,12 +32,26 @@ const EDGES = /^#(edge|annotations-edge) /;
 const smallFields = (page: Page) =>
   page.locator("input:not([type=checkbox]), textarea").evaluateAll((fields) => fields.filter((field) => field.checkVisibility() && Number.parseFloat(getComputedStyle(field).fontSize) < 16).map((field) => field.id || field.className));
 
-for (const device of [...DEVICES, ...SMALL]) {
-  test(`WACC-07, WACC-09, WACC-10: in every panel and state all can be told apart, reached and hit: ${device.name}`, async ({ browser, web, clocks, used }) => {
+/**
+ * Each device, and those with the least room with wider text too: of the wide
+ * layout, of a low window and of a narrow one. A window of 320 pixels has all
+ * that a phone of that width has but the key row.
+ */
+const LOOKED: { device: Device; wider: boolean }[] = [
+  ...[...DEVICES, ...SMALL].map((device) => ({ device, wider: false })),
+  ...SMALL.slice(0, 3).map((device) => ({ device, wider: true })),
+];
+
+for (const { device, wider } of LOOKED) {
+  test(`WACC-07, WACC-09, WACC-10: in every panel and state all can be told apart, reached and hit: ${device.name}${wider ? ", with wider text" : ""}`, async ({ browser, web, clocks, used }) => {
     const faults = new Set<string>();
     for (const [name, walk] of Object.entries(WALKS)) {
       const page = await on(browser, clocks, device);
+      if (wider) {
+        await widensText(page);
+      }
       const look = async (place: string) => {
+        await lettered(page);
         const small = (await tiny(page)).filter((part) => device.touch || !EDGES.test(part));
         // The room of a session is as good as none there, and so is that of what lies over it.
         const gone = place === "a window that is too small for a session" ? [] : await unreachable(page);
@@ -52,6 +67,23 @@ for (const device of [...DEVICES, ...SMALL]) {
     expect([...faults]).toEqual([]);
   });
 }
+
+test("WACC-09: a confirmation and the pairing's dialog scroll to all that they have in a window that is lower than they are", async ({ browser, web, clocks, used }) => {
+  const device: Device = { name: "low window", phone: true, touch: false, use: { viewport: { width: 640, height: 400 } } };
+  const page = await on(browser, clocks, device);
+  await widensText(page);
+  const visit: Visit = { page, web, clocks, used, device, look: () => Promise.resolve() };
+  for (const id of ["delete-panel", "forget-panel", "pair-panel"]) {
+    await page.setViewportSize({ width: 640, height: 400 });
+    await begins(visit);
+    await reaches(visit, id);
+    await page.setViewportSize({ width: 640, height: 150 });
+    await lettered(page);
+    expect(await page.locator(`#${id}`).evaluate((panel) => panel.scrollHeight > panel.clientHeight), id).toBe(true);
+    expect(await unreachable(page), id).toEqual([]);
+  }
+  await page.close();
+});
 
 test("WACC-10: an edge that a finger drags takes its room from its drawer: a session's first column and last row, and the drawer's buttons, are not under it", async ({ browser, web, clocks, used }) => {
   const [, tablet] = DEVICES;

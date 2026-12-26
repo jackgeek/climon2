@@ -16,6 +16,7 @@ import { PREFERENCES, fed, relay, row, sessions, tell } from "../fed";
 import { given } from "../given";
 import { expect, test } from "../harness";
 import { CONFIRMATION } from "../panels";
+import { lettered, widensText } from "../wider-text";
 
 const WIDE = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 844 };
@@ -236,6 +237,25 @@ test("WLINK-01: a long machine name is cut by the layout and the session's own t
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`${layout}-long-machine-name.png`) });
   }
+});
+
+test("WLINK-01: the links slot gives way to the tools where a line has no room for both, and by as much for one session as for another", async ({ page, web }) => {
+  await widensText(page);
+  await page.setViewportSize({ width: 800, height: 500 });
+  await fed(page, web, [PREFERENCES, relays([], true), sessions(ROWS), selection(MINE)]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  const slots = new Set<string>();
+  for (const [at, session] of SESSIONS.entries()) {
+    await tell(page, [selection(session)]);
+    await expect(page.locator("#label .label")).toHaveText(LABELS[at]);
+    await lettered(page);
+    // What it says of the links is whole: the name, which the label has too, is cut.
+    const cut = await page.locator("#links-names, #links-notice").evaluateAll((all) => all.map((one) => one.scrollWidth > one.clientWidth));
+    expect(cut).toEqual([true, false]);
+    await expect(page.locator("#settings")).toBeInViewport({ ratio: 1 });
+    slots.add(JSON.stringify([await page.locator("#links").boundingBox(), await page.locator("#header").boundingBox()]));
+  }
+  expect(slots.size).toBe(1);
 });
 
 for (const [layout, size] of [

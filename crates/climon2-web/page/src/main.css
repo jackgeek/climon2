@@ -377,9 +377,12 @@ body {
   flex-basis: 240px;
 }
 
+/* In a line of its own that is too short for them, the tools stay in sight
+   and the links slot gives way. */
 #header .tools {
-  flex: 1 0 auto;
+  flex: 1 1 auto;
   gap: 12px;
+  min-width: 0;
 }
 
 /* The status items of the header or of the strip. The script gives each its
@@ -467,6 +470,7 @@ body {
 
 #links-marks {
   display: flex;
+  flex: none;
   gap: 4px;
   align-items: center;
   max-width: 180px;
@@ -506,9 +510,18 @@ body {
   transform: translate(-50%, -50%) rotate(-45deg);
 }
 
+/* The name is cut first: the label of the session has it too. */
 #links-names {
   display: grid;
+  flex: 0 9999 auto;
   justify-items: start;
+  min-width: 0;
+}
+
+#links-notice {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #links-names > * {
@@ -557,6 +570,7 @@ body {
 /* At the right, whether or not the links slot shows. */
 #toolbar {
   display: flex;
+  flex: none;
   margin-inline-start: auto;
 }
 
