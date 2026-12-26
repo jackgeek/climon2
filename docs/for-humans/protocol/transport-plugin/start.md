@@ -41,31 +41,11 @@ key, and nothing of any session.
 
 ## The options
 
-The options file is `transport-<name>.toml` in the
-[climon2 home](../../../../GLOSSARY.md#installation), written by the user in
-[TOML](../TERMS.md#toml). climon2 never creates or changes it. A plugin never
-reads the file itself: `options` is its only source.
-
-- Each table becomes an object, each array an array, and each string, boolean
-  and number the same value in JSON. Keys are in no promised order.
-- The host does not read into the options and checks them against nothing.
-  The plugin is their only judge.
-- The host reads every options file once, when the host itself starts. Every
-  `start` it sends afterwards, to a restarted plugin too, carries what it read
-  then. An edit takes effect when the monitor, web monitor or relay is next
-  started.
-- A file within its size limit always fits in the one line of `start`.
-
-The host does not start the plugin at all, and shows it as `Not loaded` with
-`its options in transport-<name>.toml were not accepted`, when the file:
-
-- is larger than 16,384 bytes;
-- cannot be read, or is not valid TOML;
-- holds a value JSON cannot carry exactly: a date or a time, `nan`, `inf`, or
-  a whole number beyond 9,007,199,254,740,992 either side of zero.
-
-The host shows the same when it cannot list the climon2 home to look for
-options files.
+`options` holds the user's whole options file, and it is the plugin's only
+source of them. The host checks nothing in it: the plugin is its only judge.
+A restarted plugin gets the same options again. The keys come in no promised
+order. The [options file](options-file.md) page says how the file becomes this
+object, and for which files the host does not start the plugin at all.
 
 ## Answer
 
@@ -82,16 +62,8 @@ transport comes up afterwards, with no deadline, and the plugin reports it in
 `state`.
 
 A plugin that does not accept its options answers with the error
-`bad-options`. These rules bind every plugin's options:
-
-- An option the plugin does not know is refused with `bad-options`, and the
-  message names the key. An option can widen who reaches the transport, so a
-  mistyped one must not be ignored.
-- An option's name, type and meaning never change.
-- An option is never dropped. One the plugin stops using is still accepted and
-  ignored, unless ignoring it could leave the transport more open than the
-  user wrote. Such an option keeps working, or the plugin refuses to start
-  while it is set.
+`bad-options`. An option it does not know is one of them, and the message
+then names the key: the [rules on options](rules.md#options) say why.
 
 ```json
 {"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"unknown option allow_emials","data":{"code":"bad-options"}}}
@@ -110,7 +82,7 @@ plugin is next wanted.
 |---|---|
 | Has not come within 10 seconds of `start`. | `it did not answer within 10 seconds` |
 | Is the error `bad-options`. | `its options in transport-<name>.toml were not accepted` |
-| Is any other error. | The [sentence for its code](README.md#errors). |
+| Is any other error. | The [sentence for its code](errors.md#the-codes). |
 
 A plugin that exits before it acknowledges is `Not loaded` too, with
 `it exited unexpectedly`. When the error has a message, the host adds it in
@@ -126,7 +98,8 @@ that the transport is up, or that it ever will be.
 ## Related
 
 - [`hello`](hello.md) comes before `start`, and [`state`](state.md) after it.
-- The [shared rules](README.md) cover the lines, the envelope, the errors and
-  how the contract grows.
+- The [options file](options-file.md) is where `options` comes from.
+- The [shared rules](README.md) cover the lines, the envelope and how the
+  contract grows, and [errors](errors.md) the codes.
 - The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md)
   name the evidence: scenarios WIRE-05, WIRE-08 and PLG-08.

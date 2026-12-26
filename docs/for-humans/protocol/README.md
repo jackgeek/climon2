@@ -6,7 +6,8 @@ interfaces. The [monitor](../../../GLOSSARY.md#sessions) implements its side of
 these interfaces ([#106](https://github.com/jackgeek/climon2/issues/106) to
 [#120](https://github.com/jackgeek/climon2/issues/120)), except plugin
 extensions and library snapshots.
-Plugin implementation is deferred. Title and terminal-signal detection and
+Implementing any plugin but a [transport plugin](transport-plugin/README.md) is
+deferred. Title and terminal-signal detection and
 [session status](../../../GLOSSARY.md#status-and-attention) belong in
 [session daemon](../../../GLOSSARY.md#sessions) core;
 the session daemon implements the agreed
@@ -38,7 +39,7 @@ and daemon wire pages assign exact agreed schemas, separately from implementatio
 | [monitor-link/](monitor-link/README.md) | The agreed link revision 1 between a hub monitor and a relay, implemented as far as pairing, the handshake, Hello, Close and units in a crate no release ships. |
 | [web-view/](web-view/README.md) | The agreed, unimplemented HTTP paths and messages between a web monitor and a browser. |
 | [web-control/](web-control/README.md) | The agreed, unimplemented private socket between the `c2 web` commands and a running web monitor. |
-| [transport-plugin/](transport-plugin/README.md) | The agreed contract, version 1, between climon2 and a transport plugin. The host's code holds `hello` and `start`, reads `state`, asks a hub-end plugin for candidates, holds and answers a plugin's prompt, and stops and restarts a plugin; no climon2 program starts a plugin yet. |
+| [transport-plugin/](transport-plugin/README.md) | The agreed contract, version 1, between climon2 and a transport plugin, with a plugin's files, its options, the errors, the limits and the rules for authors. The host's code holds `hello` and `start`, reads `state`, asks a hub-end plugin for candidates, holds and answers a plugin's prompt, and stops and restarts a plugin; no climon2 program starts a plugin yet. |
 
 ## Status and scope
 

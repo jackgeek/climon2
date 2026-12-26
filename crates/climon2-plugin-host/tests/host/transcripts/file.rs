@@ -1,13 +1,8 @@
 //! A transcript's file, as `transcripts/README.md` of the contract
 //! reference describes it, read strictly: a line of no known form fails.
+use crate::support::reference::folder;
 use serde_json::Value;
 use std::{fs, path::PathBuf};
-
-/// The contract reference's folder.
-pub fn reference() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/for-humans/protocol/transport-plugin")
-}
 
 /// Something the host does that no line of the plugin's caused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -114,7 +109,7 @@ fn step(line: &str) -> Step {
 
 /// Every transcript of contract version 1, by name.
 pub fn all() -> Vec<Transcript> {
-    let entries = fs::read_dir(reference().join("transcripts")).unwrap();
+    let entries = fs::read_dir(folder().join("transcripts")).unwrap();
     let paths = entries.map(|entry| entry.unwrap().path());
     let mut files: Vec<PathBuf> = paths
         .filter(|path| path.file_name().unwrap() != "README.md")

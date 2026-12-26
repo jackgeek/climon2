@@ -127,7 +127,7 @@ killed. After `stop` the host answers no open prompt.
 
 - [`ask`](ask.md) asks for a line of text, and
   [`prompt-done`](prompt-done.md) withdraws the open prompt.
-- The [shared rules](README.md) cover the lines, the envelope, the errors and
-  how the contract grows.
+- The [shared rules](README.md) cover the lines, the envelope and how the
+  contract grows, and [errors](errors.md) the codes.
 - The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md)
   name the evidence: scenarios PRM-01, PRM-06 and HST-05.

@@ -2,6 +2,7 @@
 //! At this layer the test supplies each file's owner and mode (PLG-03).
 pub mod harness;
 pub mod kept;
+pub mod reference;
 pub mod stand_in;
 
 use climon2_core::{layout::HomeLayout, plugin::PluginName};

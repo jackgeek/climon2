@@ -9,9 +9,10 @@
 mod file;
 mod replay;
 
-use file::{Transcript, all, reference};
+use crate::support::reference::{bare, examples, page, pages, rows};
+use file::{Transcript, all};
 use serde_json::Value;
-use std::{collections::BTreeSet, fs};
+use std::collections::BTreeSet;
 
 /// WIRE-14: the host writes every transcript's recorded lines exactly, and
 /// takes every recorded line of the plugin's as the contract means it.
@@ -48,15 +49,14 @@ fn wire_14_a_changed_line_fails_its_replay() {
 /// What the contract reference says there is, in the words [`shown`] uses.
 fn promised() -> BTreeSet<String> {
     let mut promised = BTreeSet::new();
-    let contents = page("README.md");
-    for row in rows(&contents, "## Contents") {
+    let contents = rows(&page("README.md"), "## Contents");
+    for (row, method) in contents.iter().zip(messages()) {
         let sender = row[2].split(" -> ").next().unwrap().to_lowercase();
-        let method = row[0].trim_start_matches('[').split(']').next().unwrap();
         let kind = row[1].to_lowercase();
-        promised.insert(format!("{sender} {kind} {}", bare(method)));
+        promised.insert(format!("{sender} {kind} {method}"));
     }
     assert_eq!(promised.len(), 10, "{promised:?}");
-    let codes = rows(&contents, "The host has one sentence of its own");
+    let codes = rows(&page("errors.md"), "## The codes");
     let codes = codes.iter().map(|row| row[0].split(',').next().unwrap());
     let codes: Vec<String> = codes.map(|code| format!("error {}", bare(code))).collect();
     assert_eq!(codes.len(), 9, "{codes:?}");
@@ -177,59 +177,32 @@ fn wire_14_a_message_without_a_transcript_is_missed() {
     }
 }
 
+/// The names of the contract's messages, from the reference's own table.
+fn messages() -> Vec<String> {
+    let rows = rows(&page("README.md"), "## Contents");
+    let method = |row: &Vec<String>| {
+        let method = row[0].trim_start_matches('[').split(']').next().unwrap();
+        bare(method).to_owned()
+    };
+    rows.iter().map(method).collect()
+}
+
 /// WIRE-14: every example of the contract reference is a line of a
-/// transcript, to the byte, and every message's page has an example of it.
+/// transcript, to the byte, and every message has a page with an example of
+/// it.
 #[test]
 fn wire_14_every_example_of_the_reference_is_in_a_transcript() {
     let transcripts = all();
     let recorded: BTreeSet<&str> = transcripts.iter().flat_map(Transcript::lines).collect();
-    for entry in fs::read_dir(reference()).unwrap() {
-        let file = entry.unwrap().file_name().into_string().unwrap();
-        let Some(message) = file.strip_suffix(".md") else {
-            continue;
-        };
-        let examples = examples(&page(&file));
-        for example in &examples {
+    for file in pages() {
+        for example in examples(&page(&file)) {
             assert!(recorded.contains(example.as_str()), "{file}: {example}");
         }
+    }
+    for message in messages() {
         let own = format!("\"method\":\"{message}\"");
+        let examples = examples(&page(&format!("{message}.md")));
         let shows = examples.iter().any(|example| example.contains(&own));
-        assert!(shows || message == "README", "{file} has no example");
+        assert!(shows, "{message} has no example");
     }
-}
-
-fn page(file: &str) -> String {
-    fs::read_to_string(reference().join(file)).unwrap()
-}
-
-/// Every line of the JSON blocks of `page`, indented or not.
-fn examples(page: &str) -> Vec<String> {
-    let mut examples = Vec::new();
-    let mut within = false;
-    for line in page.lines().map(str::trim) {
-        match line {
-            "```json" => within = true,
-            _ if line.starts_with("```") => within = false,
-            _ if within => examples.push(line.to_owned()),
-            _ => {}
-        }
-    }
-    examples
-}
-
-/// The cells of each row of the first table after `mark` in `page`.
-fn rows(page: &str, mark: &str) -> Vec<Vec<String>> {
-    let after = page.split_once(mark).expect(mark).1;
-    let table = after.lines().skip_while(|line| !line.starts_with('|'));
-    let rows = table.take_while(|line| line.starts_with('|')).skip(2);
-    let cells = |row: &str| {
-        let cells = row.trim_matches('|').split('|');
-        cells.map(|cell| cell.trim().to_owned()).collect()
-    };
-    rows.map(cells).collect()
-}
-
-/// A word written as code, without its marks.
-fn bare(code: &str) -> &str {
-    code.trim().trim_matches('`')
 }

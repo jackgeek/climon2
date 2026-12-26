@@ -14,6 +14,7 @@ mod places;
 mod prompts;
 mod prompts_ending;
 mod prompts_hostile;
+mod reference;
 mod resolve;
 mod restart;
 mod roles;

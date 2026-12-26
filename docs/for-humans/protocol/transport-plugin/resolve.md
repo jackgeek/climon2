@@ -75,7 +75,9 @@ How the host reads them:
 
 - It reads the first 4 entries, in the plugin's order, and nothing after them.
 - An entry outside its shape is dropped, and the good ones stay. This is not a
-  protocol violation.
+  protocol violation. The agreed sentence for the user is
+  `it reported an address climon2 cannot use`, as for an address in
+  [`state`](state.md#addresses).
 - A result with no `candidates`, or one that is not an array, reads as the
   error `internal`.
 
@@ -93,7 +95,7 @@ A plugin that cannot answer yet says so at once with `not-ready`, and sends
 | `not-ready` | The provider is not up, the user has not signed in, or this relay's path is still coming up. |
 | `not-signed-in` | A login of this one relay's own was refused. A sign-in the whole plugin needs is the state `sign-in-needed`, and `resolve` answers `not-ready` meanwhile. |
 | `unsupported` | The address is not one this plugin can use. |
-| Any other | As the [closed list](README.md#errors) says. |
+| Any other | As the [closed list](errors.md#the-codes) says. |
 
 ```json
 {"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"","data":{"code":"not-ready"}}}
@@ -122,7 +124,7 @@ before it dials it.
 
 - [`release`](release.md) ends a relay's path, and [`ready`](ready.md) asks
   the host to try again.
-- The [shared rules](README.md) cover the lines, the envelope, the errors and
-  how the contract grows.
+- The [shared rules](README.md) cover the lines, the envelope and how the
+  contract grows, and [errors](errors.md) the codes.
 - The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md)
   name the evidence: scenarios WIRE-07, WIRE-10 and TLK-01.
