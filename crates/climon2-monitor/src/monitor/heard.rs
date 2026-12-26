@@ -271,13 +271,13 @@ impl Monitor {
     /// next client takes it back. The control period of a session shown
     /// until now is remembered for that.
     fn held_at_the_end(&mut self, id: &SessionAt) -> bool {
-        let shown = self.holders.showing(id).is_some();
+        let shown = self.holders.showing(id);
         let terminal = self.terminals.get_mut(id);
         let Some(terminal) = terminal.filter(|terminal| terminal.takes_back()) else {
             return false;
         };
-        if shown {
-            terminal.remember();
+        if let Some(holder) = shown {
+            terminal.remember(holder);
         }
         true
     }
@@ -337,9 +337,13 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Presence, consumer::Consumer, redial, terminal::Authority, toast::Toast};
+    use crate::{
+        Presence, consumer::Consumer, monitor::showing::tests::now, redial, terminal::Authority,
+        toast::Toast,
+    };
     use climon2_core::{layout::ExecutableHome, protocol::TerminalSize};
     use climon2_embed::load;
+    use climon2_test_home::temp_home;
 
     const RELAY: PublicKey = PublicKey::from_bytes([1; 32]);
     const AT: SystemTime = SystemTime::UNIX_EPOCH;
@@ -437,7 +441,7 @@ mod tests {
     /// Selects `last`, and asks for control of it while its row is
     /// connected, as Enter does.
     fn selects(monitor: &mut Monitor, last: u8) {
-        monitor.choose(HolderId::SOLE, &remote(last));
+        monitor.choose(HolderId::SOLE, &remote(last), now());
         if monitor.registry.connected(&remote(last)) {
             monitor.acquire(&remote(last), &Viewing);
         }
@@ -490,7 +494,7 @@ mod tests {
     /// controlled and had selected, once `steps` have come in their order
     /// and the session's new client opens.
     fn taken_back(steps: &[Step]) -> bool {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
         advertises(&mut monitor);
         opens(&mut monitor, 1);
@@ -505,6 +509,46 @@ mod tests {
         opens(&mut monitor, 1);
         assert_eq!(monitor.selected(), Some(&remote(1)));
         monitor.control(&remote(1)) == Control::Acquiring
+    }
+
+    /// DEL-02 (#117, #1373): why a Delete ended no session is said of its
+    /// row while that holds: with the offer made again once its Kill was
+    /// refused, and with none while its outcome is not known. A row with no
+    /// Delete, and a session with no row, say nothing.
+    #[test]
+    fn a_delete_that_ended_no_session_says_why() {
+        use crate::{
+            monitor::choosing::tests::{discovered, local, monitor},
+            registry::Termination,
+        };
+        for (termination, why, offered) in [
+            (
+                Termination::Refused("busy".to_owned()),
+                "Termination refused: busy",
+                true,
+            ),
+            (
+                Termination::Unconfirmed("lost".to_owned()),
+                "Termination not confirmed: lost",
+                false,
+            ),
+        ] {
+            let (_home, mut monitor) = monitor();
+            let alpha = discovered(&mut monitor, 1);
+            assert_eq!(monitor.undeleted(&alpha), None);
+            monitor.act(
+                Action::Choose(Choice::Delete(alpha.clone())),
+                crate::clipboard::tests::epoch(),
+                &Viewing,
+            );
+            assert_eq!(monitor.offer(&alpha), None);
+            assert_eq!(monitor.undeleted(&alpha), None);
+            let ended = ClientEvent::Termination(termination);
+            monitor.report(&alpha, ended, AT, &Viewing);
+            assert_eq!(monitor.undeleted(&alpha), Some(why));
+            assert_eq!(monitor.offer(&alpha).is_some(), offered);
+            assert_eq!(monitor.undeleted(&local(2)), None);
+        }
     }
 
     /// LOSS-06 (#1963): a session the selection moved away from and back to
@@ -551,13 +595,13 @@ mod tests {
     #[test]
     fn loss_06_a_holder_that_retakes_has_back_only_what_was_controlled() {
         for controlled in [true, false] {
-            let home = tempfile::tempdir().unwrap();
+            let home = temp_home();
             let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
             monitor.part(HolderId::SOLE);
             let holder = monitor.join(Returning::Retake);
             advertises(&mut monitor);
             opens(&mut monitor, 1);
-            monitor.choose(holder, &remote(1));
+            monitor.choose(holder, &remote(1), now());
             if controlled {
                 granted(&mut monitor, 1);
             }
@@ -578,7 +622,7 @@ mod tests {
     #[test]
     fn lim_15_a_holder_that_retakes_has_back_a_session_whose_stream_fell_behind() {
         for behind in [true, false] {
-            let home = tempfile::tempdir().unwrap();
+            let home = temp_home();
             let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
             monitor.part(HolderId::SOLE);
             let holder = monitor.join(Returning::Retake);
@@ -586,7 +630,7 @@ mod tests {
             advertises(&mut monitor);
             says(&mut monitor, 1, yielding());
             opens(&mut monitor, 1);
-            monitor.choose(holder, &remote(1));
+            monitor.choose(holder, &remote(1), now());
             granted(&mut monitor, 1);
             if behind {
                 says(&mut monitor, 1, ClientEvent::FellBehind);

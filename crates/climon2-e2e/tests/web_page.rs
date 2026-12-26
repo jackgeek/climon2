@@ -70,9 +70,13 @@ fn assets_named(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The one path of the notification worker's script.
+const WORKER: &str = "/notify/worker.js";
+
 /// Every file of the page, by its path, plain: the document, the manifest
-/// it names, and each asset that the document, the stylesheet and the
-/// manifest name.
+/// it names, each asset that the document, the stylesheet and the
+/// manifest name, and the notification worker's script, which nothing
+/// names.
 fn page(address: SocketAddr) -> BTreeMap<String, Vec<u8>> {
     let document = String::from_utf8(file(address, "/").body).expect("a UTF-8 document");
     assert!(
@@ -94,6 +98,7 @@ fn page(address: SocketAddr) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::from([
         ("/".to_owned(), document.into_bytes()),
         (MANIFEST.to_owned(), manifest.into_bytes()),
+        (WORKER.to_owned(), file(address, WORKER).body),
     ]);
     for path in assets {
         let body = file(address, &path).body;
@@ -154,12 +159,11 @@ fn decoded(coding: &str, bytes: &[u8]) -> Vec<u8> {
     plain
 }
 
-/// WREQ-15 (A16): the document and the manifest are never stored. Every
-/// other file of the page has a hash of its content in its name, so a
-/// changed file has a new name, and is kept for a year. `HEAD` is answered
-/// as `GET` is, without the file. The page is the files the ticket lists
-/// and no other. (The notification worker's script, which the row also
-/// names, arrives with the worker.)
+/// WREQ-15 (A16, A25): the document, the manifest and the notification
+/// worker's script are never stored. Every other file of the page has a
+/// hash of its content in its name, so a changed file has a new name, and
+/// is kept for a year. `HEAD` is answered as `GET` is, without the file.
+/// The page is the files the ticket lists and no other.
 #[test]
 fn wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_kept_a_year() {
     let package = Package::new();
@@ -184,7 +188,7 @@ fn wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_ke
             ]
         );
         assert_eq!(names.len(), assets.len(), "{assets:?}");
-        assert_eq!(files.len(), assets.len() + 2, "{:?}", files.keys());
+        assert_eq!(files.len(), assets.len() + 3, "{:?}", files.keys());
         for (path, plain) in &files {
             let got = asked(address, "GET", path, None);
             let stored = got.header("Cache-Control").expect("one Cache-Control");
@@ -291,8 +295,8 @@ fn wreq_15_each_file_comes_plain_or_as_a_compressed_copy_that_decodes_to_it() {
         }
     }
     assert_eq!(
-        text, 4,
-        "the document, the manifest, the script and the stylesheet"
+        text, 5,
+        "the document, the manifest, the script, the stylesheet and the notification worker"
     );
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     package.isolation.assert_clean();

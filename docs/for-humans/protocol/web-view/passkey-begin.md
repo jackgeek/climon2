@@ -9,7 +9,8 @@ It is the first step of [adding a passkey](sign-in.md#adding-a-passkey), and
 [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1361](https://github.com/jackgeek/climon2/issues/1361)).**
+([#1361](https://github.com/jackgeek/climon2/issues/1361)), and in the page
+([#1363](https://github.com/jackgeek/climon2/issues/1363)).**
 
 ## The web view sends
 
@@ -67,8 +68,21 @@ as the user ID and `exclude` as the credentials to exclude. It asks for the
 algorithm ES256 alone, a passkey the device can find by itself, user
 verification required and no attestation. The
 [relying party](../TERMS.md#passkey-structures) is the host name of the
-address the page was loaded from. What the browser returns goes into
-[`passkey_add`](passkey-add.md).
+address the page was loaded from. It asks the browser to wait for the device
+no longer than the challenge is good for. What the browser returns goes into
+[`passkey_add`](passkey-add.md), unchanged.
+
+- The page asks for a challenge only when its user chose to add a passkey
+  and gave it a name, and asks the device at once when the challenge comes.
+  It keeps neither the challenge nor what the browser returned.
+- A connection that is lost ends the adding: the page tells the browser to
+  stop asking the device, and hands nothing over on another connection. A
+  device that made a passkey all the same holds one that the web monitor
+  does not know. The page says so, and that the user should remove it from
+  the device.
+- A `result` with these three fields is taken only when each is text and
+  `error` is null. Any other shape closes the socket with code 4007, as
+  [Framing](README.md#framing) says.
 
 ## Example
 

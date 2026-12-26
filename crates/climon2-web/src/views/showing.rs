@@ -1,6 +1,6 @@
 //! What a web view asks and is told of the session it shows (web view
-//! protocol, `session_select`, `session_take_control`, `report`, `ack`,
-//! `show` and Terminal bytes). What it asks goes to the thread that owns the monitor library,
+//! protocol, `session_select`, `attention_jump`, `session_take_control`, `session_acknowledge`,
+//! `report`, `ack`, `show` and Terminal bytes). What it asks goes to the thread that owns the monitor library,
 //! and what that thread answers is said here ([`crate::showing`]).
 //!
 //! Here a message is only held to what the web view can know. It can have
@@ -8,10 +8,10 @@
 //! that it was not sent. A message that says otherwise is a protocol
 //! violation. Whether what the user typed reaches the session is decided
 //! where the session is ([`crate::library`]).
-use super::{Open, window::Window};
+use super::{Member, News, Open, window::Window};
 use crate::{
     hello::Message,
-    showing::{Ask, Drew, Line, Request, Said, Typed},
+    showing::{Act, Ask, Drew, Line, Request, Said, Typed},
     typed,
 };
 
@@ -21,6 +21,9 @@ use crate::{
 pub(super) struct Shows {
     line: Line,
     window: Window,
+    /// The session that its user chose, or asked for control of, until the
+    /// library's thread has answered.
+    chosen: Option<String>,
 }
 
 impl Shows {
@@ -28,6 +31,7 @@ impl Shows {
         Self {
             line,
             window: Window::default(),
+            chosen: None,
         }
     }
 
@@ -108,6 +112,7 @@ impl Open {
     /// `ack`. Gives whether it was taken, as an error, and otherwise the
     /// message back.
     pub(super) fn shows(&mut self, message: Message) -> Result<Message, bool> {
+        let message = self.jumps(message)?;
         match self.asked_of_a_session(message)? {
             Message::Report(report) => {
                 self.shows.line.ask(Ask::Report(report.shown()));
@@ -118,22 +123,44 @@ impl Open {
         }
     }
 
-    /// Takes `message` when it is a `session_select` or a
-    /// `session_take_control`, whose `result` comes once the library's
-    /// thread has answered. Gives whether it was taken, as an error, and
+    /// Takes `message` when it is an `attention_jump`, whose `result` comes
+    /// once the library's thread has answered. That thread says which
+    /// session it went to. Gives whether it was taken, as an error, and
     /// otherwise the message back.
+    fn jumps(&mut self, message: Message) -> Result<Message, bool> {
+        if let Message::AttentionJump { id } = message {
+            return Err(self.asks(id, Ask::Request(Request::Jump)));
+        }
+        Ok(message)
+    }
+
+    /// Takes `message` when it is a `session_select`, a
+    /// `session_take_control` or a `session_acknowledge`, whose `result`
+    /// comes once the library's thread has answered. The first two choose
+    /// the session, and the last one does not. Gives whether it was taken,
+    /// as an error, and otherwise the message back.
     fn asked_of_a_session(&mut self, message: Message) -> Result<Message, bool> {
-        let (id, request) = match message {
-            Message::SessionSelect { id, session } => (id, Request::Select(session)),
-            Message::SessionTakeControl { id, session } => (id, Request::TakeControl(session)),
+        let (id, session, request) = match message {
+            Message::SessionSelect { id, session } => {
+                (id, session.clone(), Request::Select(session))
+            }
+            Message::SessionTakeControl { id, session } => {
+                let takes = Request::OfSelected(Act::TakeControl, session.clone());
+                (id, session, takes)
+            }
+            Message::SessionAcknowledge { id, session } => {
+                let back = Request::OfSelected(Act::Acknowledge, session);
+                return Err(self.asks(id, Ask::Request(back)));
+            }
             other => return Ok(other),
         };
+        self.shows.chosen = Some(session);
         Err(self.asks(id, Ask::Request(request)))
     }
 
     /// Takes the request with the number `id` that asks `ask` about a
-    /// session, a `session_select`, a `session_take_control` or an
-    /// `annotations_set`: the library's thread is asked, and its answer
+    /// session, a `session_select`, a `session_take_control`, an
+    /// `annotations_set` or a `session_delete`: the library's thread is asked, and its answer
     /// is awaited. False for a number that does not rise, which asks
     /// nothing.
     pub(super) fn asks(&mut self, id: u64, ask: Ask) -> bool {
@@ -145,14 +172,21 @@ impl Open {
     }
 
     /// The answer of the library's thread to the web view's
-    /// `session_select`, `session_take_control`, `paste` or
-    /// `annotations_set`, when it waits for one and the answer is there,
-    /// is its `result` from now on.
-    pub(super) fn answered(&mut self) {
+    /// `session_select`, `attention_jump`, `session_take_control`, `paste`,
+    /// `annotations_set`, `session_delete` or `snapshot_take`, when it waits for one and the answer is there,
+    /// is its `result` from now on, but for a snapshot that is there, which goes first. A session that its user has so is the
+    /// one that its `browser` showed last, before the web view is told.
+    pub(super) fn answered(&mut self, browser: &Member, news: &News<'_>) {
         if self.requests.is_awaiting()
             && let Some(answer) = self.shows.line.answer()
         {
-            self.requests.settles(&answer);
+            let jumped = self.shows.line.jumped();
+            let chosen = self.shows.chosen.take().filter(|_| answer.is_ok());
+            let chosen = chosen.or(jumped);
+            news.revoking.remembers(&browser.paired, chosen);
+            if !self.sends_copy(&answer) {
+                self.requests.settles(&answer);
+            }
         }
     }
 }
@@ -171,7 +205,10 @@ mod tests {
             Asked, Kind, Presence, Report,
             tests::{VIEWED, show},
         },
-        socket::{MESSAGE_MOST, tests::framed},
+        socket::{
+            MESSAGE_MOST,
+            tests::{framed, roomy},
+        },
     };
     use climon2_test_term::give_up;
     use serde_json::json;
@@ -195,8 +232,10 @@ mod tests {
             presence: Presence::Viewed,
             focused: true,
             size: Some((120, 40)),
+            visible: true,
         };
-        assert_eq!(first.asks, [Ask::Report(report)]);
+        assert_eq!(first.asks[0], Ask::Report(report));
+        assert!(matches!(first.asks[1..], [Ask::Page(_)]), "{first:?}");
         assert!(!first.gone);
         (browser, first.view)
     }
@@ -284,6 +323,7 @@ mod tests {
     fn wlim_07_a_restoration_larger_than_the_window_is_sent_as_it_is_acknowledged() {
         let mut hall = Hall::new();
         let (mut browser, view) = opened(&mut hall);
+        roomy(browser.get_ref());
         hall.lines.show(view, show(1, &vec![b'r'; 589_829]));
         hall.turn(&[false], AT);
         assert_eq!(browser.read().unwrap(), Message::text("show 1"));
@@ -359,6 +399,7 @@ mod tests {
     fn wlim_07_a_new_show_waits_for_no_ack_and_its_bytes_do() {
         let mut hall = Hall::new();
         let (mut browser, view) = opened(&mut hall);
+        roomy(browser.get_ref());
         hall.lines.show(view, show(1, &vec![b'r'; 524_288]));
         hall.turn(&[false], AT);
         assert_eq!(browser.read().unwrap(), Message::text("show 1"));
@@ -530,6 +571,7 @@ mod tests {
             presence: Presence::Glanced,
             focused: false,
             size: Some((80, 24)),
+            visible: true,
         };
         assert_eq!(asked(&hall).asks, [Ask::Report(reported)]);
         assert_ne!(reported, VIEWED);
@@ -611,7 +653,10 @@ mod tests {
         sends(&mut hall, &browser, text(&take));
         assert_eq!(
             asked(&hall).asks,
-            [Ask::Request(Request::TakeControl("0b7c".to_owned()))]
+            [Ask::Request(Request::OfSelected(
+                Act::TakeControl,
+                "0b7c".to_owned()
+            ))]
         );
         hall.turn(&[false], AT);
         assert!(
@@ -623,6 +668,22 @@ mod tests {
         assert_eq!(
             told(&mut browser),
             json!({ "type": "result", "id": 5, "error": null })
+        );
+        // So is `session_acknowledge`.
+        let back = json!({ "type": "session_acknowledge", "id": 6, "session": "0b7c" });
+        sends(&mut hall, &browser, text(&back));
+        assert_eq!(
+            asked(&hall).asks,
+            [Ask::Request(Request::OfSelected(
+                Act::Acknowledge,
+                "0b7c".to_owned()
+            ))]
+        );
+        hall.lines.answer(view, Ok(()));
+        hall.turn(&[false], AT);
+        assert_eq!(
+            told(&mut browser),
+            json!({ "type": "result", "id": 6, "error": null })
         );
         // A number that does not rise is a violation, and asks nothing.
         asked(&hall);

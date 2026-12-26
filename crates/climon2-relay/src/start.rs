@@ -434,6 +434,7 @@ fn listen(addresses: &[SocketAddr]) -> io::Result<(Vec<LinkListener>, Vec<Socket
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_test_home::{TempHome, temp_home};
     use std::{
         fs,
         net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
@@ -445,8 +446,8 @@ mod tests {
         include!("../../climon2-platform/tests/support/unreadable.rs");
     }
 
-    fn home() -> tempfile::TempDir {
-        tempfile::tempdir().unwrap()
+    fn home() -> TempHome {
+        temp_home()
     }
 
     fn any_port() -> RelayArgs {

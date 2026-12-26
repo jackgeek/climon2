@@ -224,6 +224,13 @@ mod tests {
         }
     }
 
+    /// Whether `failure` ends with the path of `place`, whichever way this
+    /// system writes one.
+    fn names(failure: &str, place: &str) -> bool {
+        let (_, path) = failure.rsplit_once(" is in ").unwrap();
+        Path::new(path).ends_with(place)
+    }
+
     #[test]
     fn session_text_may_be_under_sessions_and_nowhere_else() {
         session_text("zebra-crossing-71");
@@ -246,7 +253,7 @@ mod tests {
                 failure.contains("session text the run used is in"),
                 "{failure}"
             );
-            assert!(failure.ends_with(place), "{failure}");
+            assert!(names(&failure, place), "{failure}");
         }
         assert!(fails(|| session_text("abc")).contains("fewer than 4 bytes"));
         session_text("abcd");
@@ -269,7 +276,7 @@ mod tests {
             let leaked = home(&[(&key_file, private), (place, held)]);
             let failure = fails(|| check(leaked.path()));
             assert!(failure.starts_with(what), "{failure}");
-            assert!(failure.ends_with(place), "{failure}");
+            assert!(names(&failure, place), "{failure}");
         }
     }
 

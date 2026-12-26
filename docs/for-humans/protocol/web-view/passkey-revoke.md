@@ -6,11 +6,9 @@ A web view removes one [passkey](../TERMS.md#passkey) of the
 [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1361](https://github.com/jackgeek/climon2/issues/1361)). A passkey cannot
-be used to pair yet
-([#1362](https://github.com/jackgeek/climon2/issues/1362)), and no message
-lists the passkeys yet
-([#1356](https://github.com/jackgeek/climon2/issues/1356)).**
+([#1361](https://github.com/jackgeek/climon2/issues/1361)), and in the page
+([#1363](https://github.com/jackgeek/climon2/issues/1363)), which offers
+Remove beside each passkey that [`browsers`](browsers.md) lists.**
 
 ## The web view sends
 

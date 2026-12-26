@@ -3,7 +3,7 @@
 //! keeps the rules that belong to no device. The set has no wildcard
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
-use crate::{annotations::Change as Annotation, machine::SessionAt, toast::Kind};
+use crate::{SessionState, annotations::Change as Annotation, machine::SessionAt, toast::Kind};
 use climon2_link::{Pin, PublicKey};
 
 /// One action, by what it acts on: which row is chosen, what drives the
@@ -33,6 +33,11 @@ pub enum Toasting {
     /// the first-run toast or `Bell on`. One the same as a toast queued or
     /// shown is dropped. It is for the view that asks alone.
     Notice(Kind, String),
+    /// A notice about the relay named first, saying the label of the state
+    /// its link is now in: a link toast (#1474). Its consumer shows the
+    /// relay apart from the label, and the border in the label's colour
+    /// (#1492).
+    Link(String, SessionState),
     /// A layout change left the shown toast no room or no clear spot: it
     /// is erased, and shows again in full later without a second bell. With
     /// several views it goes once none of them has room.
@@ -52,17 +57,24 @@ pub enum Choice {
     Select(SessionAt),
     /// The session is shown again without its user choosing it, as after a
     /// view's connection came back (ADR 0019): it is selected, and taken
-    /// back only if this monitor held it while it was shown and nobody has
-    /// controlled it since. Otherwise it shows the placeholder. The
+    /// back only if this view was the last of this monitor's to hold it and
+    /// nobody has controlled it since. Otherwise it shows the take control screen. The
     /// terminal interface never asks for this: it takes control of every
     /// session it comes to show.
     Return(SessionAt),
+    /// The user opened a view, which goes to this session because the user
+    /// left off there (#1370): between [`Self::Select`] and
+    /// [`Self::Return`]. It is taken from another view of this consumer's,
+    /// as by a choice, and never from another client: this monitor takes
+    /// control only as an automatic return does. Otherwise it shows the
+    /// placeholder. The terminal interface never asks for this.
+    Reopen(SessionAt),
     /// The attention jump (spec #73, "Attention jump target").
     Jump,
     /// A confirmed Delete (#117): kills the session first while its row
     /// offers that, then removes it.
     Delete(SessionAt),
-    /// Prefix+c (#476): the active session's held clipboard copy goes to
+    /// Ctrl+Y (#476): the active session's held clipboard copy goes to
     /// the user's clipboard, as an [`Event::Clipboard`](crate::Event::Clipboard).
     /// The active session is the row its consumer's session list highlights
     /// while the list is open, else the selected one. With none held,
@@ -75,7 +87,7 @@ pub enum Choice {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Drive {
     /// Takes control of the selected session while it shows the
-    /// non-controller placeholder.
+    /// take control screen.
     TakeControl,
     /// Application input for the current target, as opaque bytes. It is
     /// refused without control.

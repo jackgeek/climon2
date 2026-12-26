@@ -1,0 +1,122 @@
+/* The command palette. Its field stays where it is while the query filters
+   the list, which shows twelve entries at most. */
+#pane-commands:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#palette-search {
+  flex: none;
+  margin: 12px 12px 0;
+  padding: 7px 10px;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font: inherit;
+}
+
+#palette-search::placeholder {
+  color: #9ba1ae;
+  opacity: 1;
+}
+
+#palette-search:focus {
+  outline: 2px solid #7aa2f7;
+  outline-offset: -1px;
+}
+
+/* It has a place of its own, so that the entries stay where they are. */
+#palette-said {
+  flex: none;
+  min-height: 20px;
+  margin: 4px 22px;
+  font-style: italic;
+}
+
+#palette-rows {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+/* Twelve entries, or as many as the dialog has room for under its field. */
+#view:not(.phone) #palette-rows {
+  max-height: min(432px, calc(80vh - 130px));
+  margin-bottom: 12px;
+}
+
+#palette-rows:focus {
+  outline: none;
+}
+
+#palette-rows li {
+  display: flex;
+  box-sizing: border-box;
+  gap: 4px 16px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 4px 22px;
+  cursor: pointer;
+}
+
+/* The keys go under a name that leaves them no room beside it. */
+.phone #palette-rows li {
+  flex-wrap: wrap;
+  min-height: 48px;
+}
+
+#palette-rows li:hover {
+  background: #262a33;
+}
+
+#palette-rows [aria-selected="true"],
+#palette-rows [aria-selected="true"]:hover {
+  background: #343b4a;
+}
+
+#palette-rows [aria-disabled="true"] {
+  font-style: italic;
+  cursor: default;
+}
+
+#palette-rows .beside {
+  text-align: end;
+}
+
+#palette-rows mark {
+  background: none;
+  color: #e5c07b;
+  font-weight: 700;
+}
+
+/* In the phone layout the field is at the bottom, within reach of the thumb,
+   and its text large enough for a phone not to zoom in on it. */
+.phone #pane-commands {
+  flex: 1;
+}
+
+.phone #palette-rows {
+  flex: 1;
+  overscroll-behavior: contain;
+}
+
+.phone #palette-said {
+  order: 1;
+}
+
+.phone #palette-search {
+  order: 2;
+  margin: 0 12px 12px;
+  padding: 10px 12px;
+  font-size: 16px;
+}
+
+/* The hint of the palette opens it. */
+.palette_hint {
+  cursor: pointer;
+}

@@ -1,7 +1,8 @@
 //! The paired browsers a web monitor remembers (resolution #236, items 1
 //! and 14): one owner-only file in the home's `web` folder, which holds
-//! each browser's public key, name, address, pairing date and last use,
-//! and nothing that proves a pairing. Whoever reads it can check a
+//! each browser's public key, name, address, pairing date, last use and
+//! the session it showed last (`shown`), and nothing that proves a
+//! pairing. Whoever reads it can check a
 //! browser and cannot pose as one.
 //!
 //! A pairing's last use (resolution #1132, item 16) is the last moment
@@ -15,7 +16,7 @@
 //! never through a link, and replaced whole under a new name.
 //!
 //! The file is changed by the web monitor, which adds a browser it pairs,
-//! saves a last use, renames a browser and removes one that a web view
+//! saves a last use and the session shown last, renames a browser and removes one that a web view
 //! revokes or whose pairing ended without use, and by `c2 web edit` and
 //! `c2 web revoke`, which
 //! works whether a web monitor runs or not (resolution #1142, item 5). So
@@ -36,6 +37,12 @@ use std::{
     path::Path,
     time::Duration,
 };
+
+mod ending;
+mod shown;
+
+pub(crate) use ending::DaysLeft;
+pub(crate) use shown::{last_shown, shows};
 
 /// The file of paired browsers.
 const FILE: &str = "browsers.json";
@@ -67,6 +74,13 @@ impl Life {
     }
 }
 
+/// The lock of the `web` folder `folder` that whoever changes the file of
+/// paired browsers holds while it does. What follows the pairings is
+/// changed under it too ([`crate::push`]).
+pub(crate) fn lock(folder: &Path) -> std::path::PathBuf {
+    folder.join(LOCK)
+}
+
 /// A paired browser, as the file holds it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Paired {
@@ -75,6 +89,8 @@ pub(crate) struct Paired {
     pub(crate) paired: u64,
     /// Its last use, in seconds since the Unix epoch.
     used: u64,
+    /// The session reference of the session it showed last (`shown`).
+    shown: Option<String>,
 }
 
 impl Paired {
@@ -85,6 +101,7 @@ impl Paired {
             browser,
             paired,
             used: paired,
+            shown: None,
         }
     }
 
@@ -120,6 +137,7 @@ impl Paired {
             "address": self.browser.address,
             "paired": self.paired,
             "used": self.used,
+            "shown": self.shown,
         })
     }
 
@@ -127,10 +145,12 @@ impl Paired {
         let browser = Self::browser(entry)?;
         let paired = json::number(entry, "paired")?;
         let used = Self::last_use(entry, paired)?;
+        let shown = Self::shown(entry)?;
         Some(Self {
             browser,
             paired,
             used,
+            shown,
         })
     }
 
@@ -201,7 +221,7 @@ fn changed<T>(
     waits: &mut dyn FnMut() -> bool,
     change: impl FnOnce(&mut Vec<Paired>) -> T,
 ) -> io::Result<T> {
-    let _alone = lock::had(&folder.join(LOCK), waits)?;
+    let _alone = lock::had(&lock(folder), waits)?;
     let were = read(folder)?;
     let mut browsers = were.clone();
     let made = change(&mut browsers);
@@ -230,18 +250,23 @@ pub(crate) enum Pairs {
     Full,
 }
 
-/// Whether as many of `browsers` are paired as may be, at the wall-clock
-/// time `now`. A pairing that was not used for `life` has ended and does
-/// not count, whether or not the file still holds it.
-fn full<'a>(browsers: impl Iterator<Item = &'a Paired>, life: Life, now: Duration) -> bool {
-    let live = browsers.filter(|paired| !paired.ended(life, now));
-    live.count() >= MOST
+/// How many of `browsers` count against [`MOST`] at the wall-clock time
+/// `now`. A pairing that was not used for `life` has ended and does not
+/// count, whether or not the file still holds it.
+fn counted<'a>(browsers: impl Iterator<Item = &'a Paired>, life: Life, now: Duration) -> usize {
+    browsers.filter(|paired| !paired.ended(life, now)).count()
+}
+
+/// How many browsers are paired in `folder`, of the [`MOST`] that may be,
+/// at the wall-clock time `now`.
+pub(crate) fn count(folder: &Path, life: Life, now: Duration) -> io::Result<usize> {
+    Ok(counted(read(folder)?.iter(), life, now))
 }
 
 /// Whether as many browsers are paired in `folder` as may be, at the
 /// wall-clock time `now`: one more pairing is not started then.
 pub(crate) fn filled(folder: &Path, life: Life, now: Duration) -> io::Result<bool> {
-    Ok(full(read(folder)?.iter(), life, now))
+    Ok(count(folder, life, now)? >= MOST)
 }
 
 /// Puts `anew` among `browsers` at the wall-clock time `now`, where a
@@ -263,7 +288,7 @@ fn placed(
         return Pairs::Already;
     }
     let others = browsers.iter().filter(|paired| !paired.is(&anew));
-    if full(others, life, now) {
+    if counted(others, life, now) >= MOST {
         return Pairs::Full;
     }
     browsers.retain(|paired| !paired.is(&anew));
@@ -355,7 +380,7 @@ pub(crate) fn clear(folder: &Path, waits: &mut dyn FnMut() -> bool) -> io::Resul
     if !folder.exists() {
         return Ok(false);
     }
-    state::remove(&folder.join(FILE), &folder.join(LOCK), waits)
+    state::remove(&folder.join(FILE), &lock(folder), waits)
 }
 
 /// Gives the paired browser with the browser ID `id` the name `name`, at
@@ -451,7 +476,8 @@ pub(crate) mod tests {
         add(folder.path(), &phone, THEN).unwrap();
         let expected = format!(
             "{{\"browsers\":[{{\"address\":\"http://localhost:7280\",\"key\":\"{}\",\
-             \"name\":\"My \\\"phone\\\"\",\"paired\":1797498720,\"used\":1797498720}}],\
+             \"name\":\"My \\\"phone\\\"\",\"paired\":1797498720,\
+             \"shown\":null,\"used\":1797498720}}],\
              \"version\":1}}\n",
             key_text(BASE_POINT)
         );

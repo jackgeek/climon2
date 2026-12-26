@@ -20,8 +20,8 @@ use std::{
 /// A hub monitor's terminal: wide enough that its status bar shows the
 /// control beside a remote session's machine and long command label
 /// (#855: a bar too narrow drops its items from the end), and that its
-/// large sessions drawer's list, left of the annotations (#858), shows
-/// those labels whole. The packaged suites' hub monitor is as wide.
+/// large sessions drawer is as wide as it gets, 110 cells (#1484), and
+/// shows those labels whole. The packaged suites' hub monitor is as wide.
 const ROWS: u16 = 30;
 const COLS: u16 = 300;
 
@@ -32,9 +32,24 @@ pub fn hub_size() -> String {
 }
 
 /// The cells inside a framed hub monitor's links dialog, between the
-/// spaces that pad its border: the box is 80% of the host's width (#863).
+/// spaces beside its line: at most 92 cells wide (#1484).
 pub fn dialog_room() -> usize {
-    usize::from(COLS) * 4 / 5 - 4
+    usize::from(COLS - 2).min(92) - 4
+}
+
+/// A links table row whose cells are `cells`, padded as a framed hub
+/// monitor's dialog pads them: NAME takes 20 cells, STATE 14, VERSION 14
+/// and LAST LINKED 11, two apart, and ADDRESS the rest. Every state but
+/// `Linked` is a status label, padded one space each side (#1473).
+pub fn table_row(cells: &[&str]) -> String {
+    let widths = [20, 14, 14, dialog_room() - (20 + 14 + 14 + 11 + 4 * 2), 11];
+    let shown = |(at, (cell, width)): (usize, (&&str, usize))| {
+        let label = at == 1 && !["Linked", "STATE"].contains(cell);
+        let pad = ["", " "][usize::from(label)];
+        format!("{:width$}", format!("{pad}{cell}{pad}"))
+    };
+    let padded: Vec<_> = cells.iter().zip(widths).enumerate().map(shown).collect();
+    padded.join("  ").trim_end().to_owned()
 }
 
 /// The preference file a release writes once Don't show again is checked,
@@ -125,7 +140,7 @@ impl Hub {
         let home = self.home.home();
         let preferences = SUPPRESSED[usize::from(chrome)];
         fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
-        let tui = serde_json::json!({ "show_key_hints": chrome });
+        let tui = serde_json::json!({ "show_key_hints": chrome, "show_tips": false });
         let config = serde_json::json!({ "monitor": *self.monitor.borrow(), "tui": tui });
         fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     }
@@ -317,10 +332,10 @@ pub fn names(top: &str, label: &str) -> bool {
     top.starts_with(label) || remote
 }
 
-/// Whether `row` holds each of `texts`, in order.
+/// Whether `row` holds each of `texts`, the last one first.
 fn holds(row: &str, texts: &[&str]) -> bool {
     let mut rest = row;
-    texts.iter().all(|text| match rest.find(text) {
+    texts.iter().rev().all(|text| match rest.find(text) {
         Some(at) => {
             rest = &rest[at + text.len()..];
             true
@@ -330,8 +345,10 @@ fn holds(row: &str, texts: &[&str]) -> bool {
 }
 
 /// Waits until the large drawer lists exactly one row with each of `wanted`'s
-/// texts, each row's texts in order, and no other row, and gives the rows
-/// of the screen that listed them (#1170).
+/// texts and no other row, and gives the rows of the screen that listed them
+/// (#1170). A row's texts are its status, its machine and its title, those
+/// that matter: the row draws them the other way about, from its title to
+/// its status (#1490).
 pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     let listed = |screen: &str| {
         rows(screen).filter(|rows| {
@@ -343,9 +360,9 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     };
     // The links dialog does not open over the large drawer (KEY-04, #851),
     // so once it closes the drawer is opened again; over an open drawer or
-    // dialog prefix+g does nothing.
+    // dialog Ctrl+G does nothing.
     if rows(&terminal.screen()).is_none() {
-        terminal.send("\x1dg").unwrap();
+        terminal.send("\x07").unwrap();
     }
     super::found(terminal, listed).unwrap_or_else(|_| {
         panic!(
