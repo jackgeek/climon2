@@ -5,7 +5,8 @@ A [web view](../../../../GLOSSARY.md#web-monitor) has no clear spot for its
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1399](https://github.com/jackgeek/climon2/issues/1399)).**
+([#1399](https://github.com/jackgeek/climon2/issues/1399),
+[#1401](https://github.com/jackgeek/climon2/issues/1401)).**
 
 ## The web view sends
 
@@ -20,6 +21,7 @@ It is one text message that holds a
 |---|---|---|
 | `type` | text | `toast_blocked` |
 | `toast` | whole number from 0 | The `id` of the [`toast`](toast.md). |
+| `held` | true or false | True when Snapshot mode is why, so that every such toast waits. False when there is no clear spot. |
 
 ## The web monitor answers
 
@@ -39,6 +41,11 @@ Nothing at once. When no other web view has room for the toast either, a
   [`report`](report.md), but for an [announcement](toast.md#announcements).
   One that had no spot for an announcement is sent neither. When it has room
   again and nothing else to report, it sends its last report once more.
+- After `held` true, a [`bell`](bell.md) comes for each toast that waits for
+  this web view and rings, until its next `report` or its next answer about a
+  toast.
+- When what the toast waits for changes, the web view sends `toast_blocked`
+  again with the other `held`.
 - About a toast that is not the one this web view is to show now, it changes
   nothing. That toast can be over by the time the message arrives.
 - A field that is missing, unknown, given twice or of another type, and a
@@ -48,7 +55,7 @@ Nothing at once. When no other web view has room for the toast either, a
 
 ```text
 <- {"type":"toast","toast":{"id":7,"kind":"notice",…,"remaining_ms":3000}}
--> {"type":"toast_blocked","toast":7}
+-> {"type":"toast_blocked","toast":7,"held":false}
 <- {"type":"toast","toast":null}
 -> {"type":"report",…}
 <- {"type":"toast","toast":{"id":8,"kind":"notice",…,"remaining_ms":3000}}

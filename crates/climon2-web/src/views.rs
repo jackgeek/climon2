@@ -563,9 +563,11 @@ impl Open {
             &toast,
         ];
         let told = self.told.next(news.shown, lists, &pairing, setup);
+        // A bell rings for a toast that the web view was told of before.
         // After everything else there is to tell: a copy and a snapshot
         // are long. The copy goes first: its user waits for it.
-        told.or_else(|| self.paired())
+        told.or_else(|| self.shows.line().bell())
+            .or_else(|| self.paired())
             .or_else(|| self.pulled())
             .or_else(|| self.copied())
     }

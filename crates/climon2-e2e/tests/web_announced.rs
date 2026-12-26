@@ -281,8 +281,8 @@ fn wsign_09_a_pairing_is_announced_in_every_web_view_ahead_of_a_full_queue() {
 /// toast that shows, in every web view that is still entitled to one. Each
 /// names what changed and the paired browser that did it. A browser that
 /// is revoked is closed, and is told nothing of it. Each time the
-/// interrupted toast comes back for its full three seconds, and its turn
-/// in the queue is kept.
+/// interrupted toast comes back for its full three seconds, with no second
+/// bell, and its turn in the queue is kept.
 #[test]
 fn wtoast_03_a_revocation_a_passkey_and_an_expiry_interrupt_and_the_toast_returns_in_full() {
     if archive() {
@@ -307,6 +307,7 @@ fn wtoast_03_a_revocation_a_passkey_and_an_expiry_interrupt_and_the_toast_return
 
     // A revocation, from a web view of another paired browser.
     let interrupted = first.toast.clone();
+    let rang = interrupted["id"].clone();
     ids += 1;
     asks(
         &mut first,
@@ -391,6 +392,10 @@ fn wtoast_03_a_revocation_a_passkey_and_an_expiry_interrupt_and_the_toast_return
     web.move_clock(&clock, DAY + 2 * SHOWN - 1);
     settled(&mut first, &mut ids);
     assert_eq!(first.toast["text"], "Amber");
+    settled(&mut second, &mut others);
+    // Its bell rang as it showed first, and at none of its returns.
+    let rang = vec![rang];
+    assert_eq!((&first.bells, &second.bells), (&rang, &rang));
     web.move_clock(&clock, DAY + 2 * SHOWN);
     first.is_shown_toast("Beryl");
     second.is_shown_toast("Beryl");
