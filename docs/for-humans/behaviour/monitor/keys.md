@@ -138,7 +138,12 @@ These rules are older than the key modes, and unchanged:
   goes to it at once, with no timer, but only when no more input waits at that
   moment. If more waits, the monitor reads on first, so the Escape that begins
   a mouse report or a key never reaches the session as a key of its own
-  ([#2316](https://github.com/jackgeek/climon2/issues/2316)).
+  ([#2316](https://github.com/jackgeek/climon2/issues/2316)). A read of 1,022
+  bytes or more, as much as a full macOS terminal holds, was cut short: the
+  terminal's writer goes on only once the monitor has read, so an Escape that
+  ends such a read waits for the next byte. Where a terminal sends the two
+  halves of a sequence apart in any other way, and the monitor reads between
+  them, the session still gets the Escape: only a timer could tell.
 - Host replies never become keys.
 - Bytes for the session in one read are sent before a command in that read
   runs.

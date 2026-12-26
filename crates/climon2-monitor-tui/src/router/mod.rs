@@ -15,7 +15,8 @@
 //! applications do their own Escape timing, and the rest of a sequence that
 //! follows goes after it. The host's reads end with an Escape only when no
 //! more input waits behind it ([`crate::host`], #2316), so the Escape of a
-//! sequence that has arrived is never released.
+//! sequence that has arrived is never released. Nor is one that ends a read
+//! which emptied a full terminal: its writer is still at work.
 use crate::{
     click_paste::ClickPaste,
     keys::{decode, same_byte},

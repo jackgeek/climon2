@@ -44,13 +44,16 @@ impl Gathered {
 
 impl Interface {
     /// Routes one host read; a lone Escape that ends it then goes at once
-    /// to a session taking input, while a modal waits for the next byte.
+    /// to a session taking input, while a modal waits for the next byte. So
+    /// does a session after a read that was cut short, whose next byte is
+    /// on its way (#2316).
     /// A resize the read caused goes after everything typed (#929).
     pub(super) fn input(&mut self, bytes: &[u8]) -> io::Result<Option<Ending>> {
         self.read = self.clock.now();
         let routed = self.router.read(bytes);
         let ending = self.route(routed)?;
-        if ending.is_none() && self.accepting().is_some() {
+        let whole = !host::cut_short(bytes);
+        if ending.is_none() && whole && self.accepting().is_some() {
             let released = self.router.release();
             self.route(released.into_iter().collect())?;
         }

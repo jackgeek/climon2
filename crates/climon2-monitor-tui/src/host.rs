@@ -28,6 +28,9 @@ const TICK: Duration = Duration::from_millis(20);
 /// The most one read of host input takes, before [`read_on`] goes on.
 const READ_BYTES: usize = 4096;
 const ESC: u8 = 0x1b;
+/// The least input that fills a host's terminal: macOS holds `TTYHOG - 2`
+/// bytes unread, Linux 4,095.
+const FULL: usize = 1022;
 
 /// Why the monitor leaves through its clean path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -275,6 +278,13 @@ fn read_on(input: &mut impl Read, buffer: &mut [u8], most: usize) -> io::Result<
         }
     }
     Ok(count)
+}
+
+/// Whether the rest of what `read` ends in is still to come although none
+/// waited: a read this long emptied a full terminal, whose writer goes on
+/// only once there is room (#2316).
+pub(crate) fn cut_short(read: &[u8]) -> bool {
+    read.len() >= FULL
 }
 
 /// A `read` of host input, dropped: one that would block read nothing, and
@@ -552,6 +562,16 @@ mod tests {
         }
         assert_eq!(reads(&[b"abcd"], 2, blocked), [b"ab", b"cd"]);
         assert_eq!(reads(&[&[ESC; 9]], 4, blocked), [&[ESC; 8][..], &[ESC][..]]);
+    }
+
+    /// INP-02 (pure supplement, #2316): a read as long as what a macOS
+    /// terminal holds may have cut its writer short, and no shorter one.
+    #[test]
+    fn inp_02_only_a_read_that_emptied_a_full_terminal_is_cut_short() {
+        assert!(!cut_short(b"\x1b"));
+        assert!(!cut_short(&[ESC; 1021]));
+        assert!(cut_short(&[ESC; 1022]));
+        assert!(cut_short(&[ESC; 4096]));
     }
 
     /// #285 (pure supplement): any other failure to write is the host's
