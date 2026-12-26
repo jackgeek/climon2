@@ -1,11 +1,11 @@
 //! The pinned tools of the page tests: Node, Playwright and its browsers,
-//! as `pins/page-tests.txt` names them. All are unpacked together into one
-//! folder under `target/page-tools`, named after the pin file's hash. The
-//! folder appears whole or not at all, and only from archives that match
-//! their pins. It holds a list of its files, and one that has lost any of
-//! them since is fetched again: CI keeps `target` from run to run, but not
-//! every file of it. A changed pin names another folder, and the old one
-//! goes.
+//! and axe-core, as `pins/page-tests.txt` names them. All are unpacked
+//! together into one folder under `target/page-tools`, named after the pin
+//! file's hash. The folder appears whole or not at all, and only from
+//! archives that match their pins. It holds a list of its files, and one
+//! that has lost any of them since is fetched again: CI keeps `target` from
+//! run to run, but not every file of it. A changed pin names another folder,
+//! and the old one goes.
 use sha2::{Digest, Sha256};
 use std::{
     fs, io,
@@ -313,7 +313,7 @@ mod tests {
     /// The pin file itself: the tools' folders are the ones the page tests
     /// are started from, and Playwright's three packages are one version.
     #[test]
-    fn the_pin_file_names_node_playwright_and_three_browsers() {
+    fn the_pin_file_names_node_playwright_axe_core_and_three_browsers() {
         let tools = parse(super::super::PINS).unwrap();
         let folders: Vec<_> = tools
             .iter()
@@ -324,6 +324,7 @@ mod tests {
             "node_modules/@playwright/test",
             "node_modules/playwright",
             "node_modules/playwright-core",
+            "node_modules/axe-core",
             "browsers/chromium_headless_shell-",
             "browsers/firefox-",
             "browsers/webkit-",
