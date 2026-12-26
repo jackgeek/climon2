@@ -131,15 +131,17 @@ loop iteration reads at most 32 KiB from the PTY and feeds it to the VT,
 whether or not any client is attached; a slow or absent client never stops the
 command's output. Between iterations the loop sleeps until its next turn has
 work (#1461): it waits, through the platform waiting seam and without reading,
-on the PTY, the listener, each connection (frames while it receives, room while
-output is queued) and the self-pipe that SIGTERM and SIGCHLD write. While work
+on the PTY (output, and room while it takes none of the input it is owed), the
+listener, each connection (frames while it receives, room while output is
+queued) and the self-pipe that SIGTERM and SIGCHLD write. While work
 is under way that it looks at every turn (the command's end, a synchronized
-update, a restoration, input owed to the PTY, queued output, a connection
+update, a restoration, input the PTY still takes, queued output, a connection
 without its hello or closing, and a clipboard copy still on its way) the wait
 lasts at most 2 ms; otherwise it lasts until the next deadline: the next job
-look, the status detector's next sample or user-window end, or the end of the
-initial attach window. The loop empties the self-pipe before a turn looks for
-signals, so a signal that comes after that look, even just before the wait
+look, the status detector's next sample or user-window end, the end of the
+initial attach window, or the end of the five seconds that input left behind
+may hold a client's up (#2251). The loop empties the self-pipe before a turn
+looks for signals, so a signal that comes after that look, even just before the wait
 begins, ends the wait. A session whose command prints nothing so wakes its
 daemon about twice a second, not 500 times. On Linux a running command whose
 terminal every process closed would end each wait at once; the platform then
@@ -147,8 +149,8 @@ holds the command's side open until the command ends, so its daemon sleeps too,
 and what is printed once the terminal is opened again still arrives (#1909).
 On Windows the platform's output thread and a thread that waits for the
 command's end raise a socket that the same wait watches, so the loop sleeps
-there too, and a command that left its console and goes on ends no wait
-(#1926, #1921). The VT's terminal replies go to the
+there too; the input thread raises it once a full queue has room again. A
+command that left its console and goes on ends no wait (#1926, #1921). The VT's terminal replies go to the
 PTY; its filtered live output goes to the controller only.
 
 Authenticated connections use core's typed protocol messages and connection
@@ -712,6 +714,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | HUP, INT and PIPE ignored by the daemon | `the_daemon_ignores_hup_int_and_pipe_and_its_controller_goes_on` |
 | A quiet session's daemon sleeps between turns ([#1461](https://github.com/jackgeek/climon2/issues/1461)): watched by a monitor over a minute of 250 ms clock steps, each step costs exactly one turn, which ends in a sleep with nothing under way | `a_quiet_sessions_daemon_takes_one_turn_per_clock_step_and_none_between`; what comes between a turn's look and its wait still ends the wait: `sigterm_…`, `the_commands_end_…`, `a_client_…` and `a_clock_step_just_before_an_idle_wait_…` in `tests/revision1/idle.rs`; the unit tests `the_next_due_work_is_the_next_sample_or_the_user_windows_end` in `src/status.rs` and the job-look pacing tests in `src/pty.rs` |
 | A command that closed its terminal and goes on leaves its daemon asleep ([#1909](https://github.com/jackgeek/climon2/issues/1909)): one turn per clock step, its end noticed at once with its status, and its output once it opens the terminal again | `a_command_that_closed_its_terminal_leaves_its_daemon_asleep_until_something_happens`, `a_command_that_opens_its_closed_terminal_again_is_heard` |
+| Input that a command does not read keeps no daemon awake ([#2251](https://github.com/jackgeek/climon2/issues/2251)): once the terminal takes no more, each clock step costs one turn, and all of the input arrives once the command reads; with a client's input behind it, the daemon sleeps no longer than until the five seconds are over | `input_that_waits_for_the_command_leaves_the_daemon_asleep_until_it_reads` and `a_daemon_that_waits_for_the_command_sleeps_until_the_five_seconds_are_over` (`tests/revision1/leaving.rs`); `climon2-platform`'s `a_wait_for_room_ends_once_the_command_reads` (`tests/pty_hosted_unix.rs`) and the tests of `src/pty.input.windows.rs` |
 | On Windows a quiet session's daemon sleeps between turns ([#1926](https://github.com/jackgeek/climon2/issues/1926)), and so does that of a command that left its console and goes on ([#1921](https://github.com/jackgeek/climon2/issues/1921)): over a minute of 250 ms clock steps each costs one turn, and the command's end is noticed at once | `climon2-cli`'s `tests/idle_windows.rs`; what comes between a look and the wait still ends the wait: `climon2-platform`'s `the_leaders_end_just_before_a_wait_ends_it` (`tests/pty_windows.rs`) and `output_queued_just_before_the_wait_sleeps_ends_it` (`src/pty.output.windows.rs`) |
 | Concurrent probes, the absolute two-second hello deadline and a second attach | `probes_and_an_unfinished_hello_never_hold_a_revision1_controller` |
 | Exact exit and signal delivery | `command_final_reports_each_exit_and_signal_once` |
@@ -911,7 +914,8 @@ start its next turn and writes `PATH.held`; whatever it receives meanwhile is
 served in the turn that follows, at the clock set before `PATH.hold` is
 removed. Just before `PATH.ack` the daemon writes `PATH.turns`: the turns
 it has started and the sleeps it took with nothing under way, separated by a
-space. The daemon listens at `PATH.wake`; a test that connects to it whenever
+space, and `PATH.rest`: how many milliseconds away the next deadline on this
+clock was at the last of those sleeps. The daemon listens at `PATH.wake`; a test that connects to it whenever
 it changes PATH or creates `PATH.hold` makes the daemon sleep, once idle, until
 the next connection, as time moves only when the test sets it. Until its first
 connection, or when it cannot listen there, the daemon reads PATH every 2 ms,

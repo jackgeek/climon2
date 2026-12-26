@@ -190,6 +190,13 @@ impl Hosted {
         self.0.wait(others, timeout);
     }
 
+    /// As [`Self::wait`], and ends too once the terminal has room again for
+    /// input: the caller's last [`Self::write`] was `WouldBlock`. So input
+    /// that the command does not read costs its caller no turn until then.
+    pub fn wait_for_room<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+        self.0.wait_for_room(others, timeout);
+    }
+
     /// The command's status once its leader has exited, without waiting.
     /// Windows only ever reports a plain exit, of all 32 bits.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {

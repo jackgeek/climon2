@@ -218,7 +218,7 @@ fn open_tick() -> Duration {
 
 /// How far from `now` the turn clock's earliest deadline in `due` is:
 /// nothing once it passed, and for ever when there is none.
-fn earliest(due: [Option<Duration>; 2], now: Duration) -> Duration {
+fn earliest(due: [Option<Duration>; 3], now: Duration) -> Duration {
     due.into_iter()
         .flatten()
         .min()
@@ -325,8 +325,8 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     /// Sleeps until the next turn has work (#1461): the command has output,
     /// a client connects, a connection has a frame or room for queued
-    /// output, a termination signal or the command's exit was heard since
-    /// the turn began, or the session's next deadline came. A session whose
+    /// output, the terminal has room again for input it had none for, a
+    /// termination signal or the command's exit was heard since the turn began, or the session's next deadline came. A session whose
     /// command prints nothing so sleeps until its next job look or status
     /// sample, not a tick at a time.
     fn wait(&mut self, now: Instant) {
@@ -342,19 +342,21 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         ];
         watches.extend(self.clock.wake());
         watches.extend(self.connections.values().filter_map(Connection::watch));
-        self.pty.wait(watches, rest);
+        self.pty.wait(watches, self.pty_writes.stalled(), rest);
     }
 
     /// How long the loop may sleep after the turn at `now`: a tick while
     /// work is under way, otherwise until the earliest deadline of a
     /// session at rest, never less than a tick: the status detector's next
-    /// work, the end of the wait for a first client, and the next job look.
+    /// work, the end of the wait for a first client, the end of the time that
+    /// input a client left behind may hold the controller's up, and the next
+    /// job look.
     fn rest(&mut self, now: Instant) -> Duration {
         if self.busy(now) {
             return TICK;
         }
         let first_client = self.unattached().then_some(self.initial_deadline);
-        let due = [self.status.next_due(), first_client];
+        let due = [self.status.next_due(), first_client, self.pty_writes.due()];
         let rest = self.clock.rest(earliest(due, self.moment.monotonic));
         let look = crate::timers::left(self.pty.next_look());
         rest.min(look).max(TICK)
@@ -376,11 +378,11 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         !self.running() || self.final_flush.is_some()
     }
 
-    /// Input on its way to the command; a restoration, a resize or a
+    /// Input that the command's terminal takes; a restoration, a resize or a
     /// clipboard copy on its way to a connection; or a connection with
     /// output queued, still without its hello, or closing.
     fn delivering(&self) -> bool {
-        !self.pty_writes.idle()
+        self.pty_writes.moving()
             || !self.pending_restorations.is_empty()
             || self.deliveries.values().any(Delivery::timed)
             || self.opened.values().any(wire::Opened::pulling)
@@ -1333,9 +1335,12 @@ mod tests {
     #[test]
     fn a_resting_session_sleeps_until_its_earliest_deadline() {
         let seconds = Duration::from_secs;
-        assert_eq!(earliest([None, None], seconds(5)), Duration::MAX);
-        assert_eq!(earliest([Some(seconds(7)), None], seconds(5)), seconds(2));
-        let both = [Some(seconds(9)), Some(seconds(6))];
+        assert_eq!(earliest([None; 3], seconds(5)), Duration::MAX);
+        assert_eq!(
+            earliest([Some(seconds(7)), None, None], seconds(5)),
+            seconds(2)
+        );
+        let both = [Some(seconds(9)), None, Some(seconds(6))];
         assert_eq!(earliest(both, seconds(5)), seconds(1));
         assert_eq!(earliest(both, seconds(8)), Duration::ZERO, "past");
     }

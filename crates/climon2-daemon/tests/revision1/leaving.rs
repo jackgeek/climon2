@@ -4,15 +4,16 @@
 //! controller's input up for five seconds at most. The daemon's turn clock
 //! stands still, and moves only where a test says so.
 use super::{
-    advance, assert_final_then_closed, clocked, encoded, exited, hold,
+    advance, assert_final_then_closed, clocked, encoded, end_by_kill, exited, hold, idle,
     interactive::{Attached, geometry},
-    release_at,
+    last_rest, release_at, turns,
     yielding::yielding,
 };
 use crate::Session;
 use climon2_core::wire::{
     ControlRecord, Counter, Frame, Input, Leave, Outcome, RevocationReason, Success, Yield,
 };
+use climon2_test_term::give_up;
 use std::{fs, io::Write};
 
 /// More than a terminal holds for a command that does not read.
@@ -153,4 +154,76 @@ fn a_takeover_drops_only_the_input_of_the_controller_it_revokes() {
     let expected = [open_paste(), b"\x1b[201~END".to_vec()].concat();
     assert!(read == expected, "{} bytes read", read.len());
     assert_final_then_closed(&mut second.stream, &exited(0));
+}
+
+/// Moves the clock of `session` on from `ms`, a millisecond at a time, until
+/// a step cost its daemon the one turn that read it, with a sleep behind it.
+/// The time it then is.
+fn asleep(session: &Session, mut ms: u64) -> u64 {
+    advance(session, ms);
+    let mut before = turns(session);
+    give_up::wait_for("the daemon to sleep between turns", || {
+        ms += 1;
+        advance(session, ms);
+        let after = turns(session);
+        let one = after == (before.0 + 1, before.1 + 1);
+        before = after;
+        one.then_some(ms)
+    })
+}
+
+/// #1461: input that was left and that the command does not read keeps no
+/// daemon awake: with nobody attached, each step of the clock costs the one
+/// turn that read it. The clocks then stand still, so only the terminal's
+/// room can wake the daemon once the command reads, and all of the input
+/// arrives.
+#[test]
+fn input_that_waits_for_the_command_leaves_the_daemon_asleep_until_it_reads() {
+    let (session, timers) = idle::resting("reads-late");
+    let mut first = controlling(&session);
+    first.typed(&open_paste());
+    first.typed(b"last");
+    first.leave();
+    let from = asleep(&session, 2);
+    let (turned, slept) = turns(&session);
+    for step in 1..=60 {
+        timers.set(step * 250);
+        advance(&session, from + step * 250);
+        let expected = (turned + step, slept + step);
+        assert_eq!(turns(&session), expected, "turns and sleeps by step {step}");
+    }
+    reads(&session);
+    let expected = [open_paste(), b"last\x1b[201~".to_vec()].concat();
+    let pasted = session.directory.path().join("pasted");
+    let read = give_up::wait_for("the command to read all of it", || {
+        let read = fs::read(&pasted).ok()?;
+        (read.len() >= expected.len()).then_some(read)
+    });
+    assert!(read == expected, "{} bytes read", read.len());
+    end_by_kill(session);
+}
+
+/// While the next controller's input waits behind it, the daemon sleeps too,
+/// and no longer than until the five seconds are over.
+#[test]
+fn a_daemon_that_waits_for_the_command_sleeps_until_the_five_seconds_are_over() {
+    let (session, _timers) = idle::resting("reads-late");
+    let mut first = controlling(&session);
+    first.typed(&open_paste());
+    first.leave();
+    let mut next = controlling(&session);
+    let from = asleep(&session, 60_000);
+    next.typed(b"next ");
+    for waited in [1, 4_321] {
+        advance(&session, from + waited);
+    }
+    for (left, now) in [(679, 4_999), (1, 5_000)] {
+        advance(&session, from + now);
+        assert_eq!(last_rest(&session), left);
+    }
+    next.typed(b"END");
+    reads(&session);
+    let read = read_in_all(session, &mut next);
+    assert!(read.ends_with(b"\x1b[201~next END"));
+    assert!(read.len() < MUCH, "{} bytes read", read.len());
 }

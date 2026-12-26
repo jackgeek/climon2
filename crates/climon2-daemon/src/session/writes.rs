@@ -22,8 +22,11 @@ pub(super) struct PtyWrites {
     input: VecDeque<Queued>,
     /// Follows the input as it is written.
     paste: PasteTracker,
-    /// When a client's input was first seen to wait, since a client left.
+    /// When a client's input was first seen to wait behind what one that
+    /// left had typed, since a client left.
     held_up: Option<Duration>,
+    /// The PTY took nothing of the last write.
+    full: bool,
 }
 
 /// Whose bytes they are.
@@ -118,23 +121,45 @@ impl PtyWrites {
     /// Drops what clients that left had typed once the controller's input
     /// has waited behind it for [`HELD_UP`]. Asked once a turn, with the
     /// turn clock's reading. The time runs for any client's input that waits,
-    /// and begins again whenever a client leaves: with nothing left ahead
-    /// there is nothing to drop.
+    /// and begins again whenever a client leaves.
     pub fn expire(&mut self, now: Duration) {
-        let waits = self.owners().any(|owner| matches!(owner, Owner::Client(_)));
-        if !waits {
+        if !self.holds_up() {
             self.held_up = None;
             return;
         }
         let since = *self.held_up.get_or_insert(now);
         if now.saturating_sub(since) >= HELD_UP {
             self.drop_input(Owner::Left);
+            self.held_up = None;
         }
     }
 
-    /// Nothing is owed to the PTY.
-    pub fn idle(&self) -> bool {
-        self.writing.is_none() && self.daemon.is_empty() && self.input.is_empty()
+    /// Whether a client's input waits behind what one that left had typed.
+    fn holds_up(&mut self) -> bool {
+        let left = self.owners().any(|owner| *owner == Owner::Left);
+        left && self.owners().any(|owner| matches!(owner, Owner::Client(_)))
+    }
+
+    /// When [`Self::expire`] next has something to drop, on the turn clock.
+    pub fn due(&self) -> Option<Duration> {
+        self.held_up.map(|since| since + HELD_UP)
+    }
+
+    /// Something is owed to the PTY.
+    fn owed(&self) -> bool {
+        self.writing.is_some() || !self.daemon.is_empty() || !self.input.is_empty()
+    }
+
+    /// Something is owed to a PTY that takes it: the next write follows a
+    /// tick later.
+    pub fn moving(&self) -> bool {
+        self.owed() && !self.full
+    }
+
+    /// Something is owed to a PTY that took nothing of the last write: the
+    /// next one waits for room.
+    pub fn stalled(&self) -> bool {
+        self.owed() && self.full
     }
 
     /// Offers bytes in order until `write` takes less than offered. A paste
@@ -144,6 +169,7 @@ impl PtyWrites {
         bracketed_paste: bool,
         mut write: impl FnMut(&[u8]) -> io::Result<usize>,
     ) -> io::Result<()> {
+        self.full = false;
         while let Some(unit) = self.next(bracketed_paste) {
             let written = unit.bytes.write_with(&mut write)?;
             let whole = unit.bytes.is_empty();
@@ -151,6 +177,7 @@ impl PtyWrites {
                 self.paste.written(&written);
             }
             if !whole {
+                self.full = written.is_empty();
                 break;
             }
             self.writing = None;
@@ -206,28 +233,49 @@ mod tests {
     /// Everything still owed.
     fn rest(writes: &mut PtyWrites) -> Vec<u8> {
         let taken = takes(writes, usize::MAX, usize::MAX);
-        assert!(writes.idle());
+        assert!(!writes.owed());
         taken
     }
 
-    /// #1461: the session loop looks every tick while anything is owed to
-    /// the PTY: queued input, a reply, or the rest of a started write.
+    /// #1461, #2251: the session loop looks every tick while the PTY takes
+    /// what it is owed: queued input, a reply, or the rest of a started
+    /// write. Once it took nothing, the loop waits for room.
     #[test]
-    fn the_writes_are_idle_only_with_nothing_owed() {
+    fn the_writes_move_until_the_pty_takes_nothing_and_again_once_it_does() {
+        let states = |writes: &PtyWrites| (writes.moving(), writes.stalled());
+        let (idle, moving, stalled) = ((false, false), (true, false), (false, true));
         let mut writes = PtyWrites::default();
-        assert!(writes.idle());
-        writes.input(1, b"ab");
-        assert!(!writes.idle());
+        assert_eq!(states(&writes), idle);
+        writes.input(1, b"abc");
+        assert_eq!(states(&writes), moving);
         assert_eq!(takes(&mut writes, 1, 1), b"a");
-        assert!(!writes.idle());
-        assert_eq!(takes(&mut writes, 1, 1), b"b");
-        assert!(writes.idle());
-        writes.daemon(b"R");
-        assert!(!writes.idle());
+        assert_eq!(states(&writes), moving);
         assert_eq!(takes(&mut writes, 1, 0), b"");
-        assert!(!writes.idle());
+        assert_eq!(states(&writes), stalled);
+        assert_eq!(takes(&mut writes, 1, 1), b"b");
+        assert_eq!(states(&writes), moving);
+        assert_eq!(takes(&mut writes, 1, 1), b"c");
+        assert_eq!(states(&writes), idle);
+        writes.daemon(b"R");
+        assert_eq!(states(&writes), moving);
+        assert_eq!(takes(&mut writes, 1, 0), b"");
+        assert_eq!(states(&writes), stalled);
         assert_eq!(takes(&mut writes, 1, 1), b"R");
-        assert!(writes.idle());
+        assert_eq!(states(&writes), idle);
+    }
+
+    /// Input dropped from a full PTY leaves nothing to wait for, and what
+    /// comes later is not taken for stalled.
+    #[test]
+    fn dropped_input_waits_for_no_room() {
+        let mut writes = PtyWrites::default();
+        writes.input(1, b"a");
+        assert_eq!(takes(&mut writes, 1, 0), b"");
+        writes.discard(1);
+        assert!(!writes.stalled());
+        assert_eq!(takes(&mut writes, 1, 0), b"");
+        writes.input(2, b"b");
+        assert!(writes.moving());
     }
 
     #[test]
@@ -305,7 +353,7 @@ mod tests {
             };
             writes.write_with(bracketed_paste, write).unwrap();
             assert_eq!(taken, expected.as_bytes());
-            assert!(writes.idle());
+            assert!(!writes.owed());
         }
     }
 
@@ -346,13 +394,18 @@ mod tests {
         writes.expire(second + HELD_UP);
         writes.input(2, b"next");
         let from = 100 * second;
+        assert_eq!(writes.due(), None);
         writes.expire(from);
+        assert_eq!(writes.due(), Some(from + HELD_UP));
         writes.expire(from + HELD_UP - Duration::from_nanos(1));
         assert_eq!(takes(&mut writes, 1, 1), b"b");
         writes.leave(3);
         writes.expire(from + HELD_UP);
         assert_eq!(takes(&mut writes, 1, 1), b"c", "one more left meanwhile");
         writes.expire(from + 2 * HELD_UP);
+        assert_eq!(writes.due(), None, "nothing is left to drop");
+        writes.expire(from + 3 * HELD_UP);
+        assert_eq!(writes.due(), None, "the client waits for the PTY alone");
         assert_eq!(rest(&mut writes), b"next");
     }
 
