@@ -134,7 +134,11 @@ These rules are older than the key modes, and unchanged:
   keys typed while the session is redrawn at its new size reach it.
 - A paste after a pending prefix gives a session that takes input one literal
   prefix, then the paste. A paste never runs or completes a command.
-- A lone Escape is classified by the byte after it.
+- A lone Escape is classified by the byte after it. One typed for the session
+  goes to it at once, with no timer, but only when no more input waits at that
+  moment. If more waits, the monitor reads on first, so the Escape that begins
+  a mouse report or a key never reaches the session as a key of its own
+  ([#2316](https://github.com/jackgeek/climon2/issues/2316)).
 - Host replies never become keys.
 - Bytes for the session in one read are sent before a command in that read
   runs.

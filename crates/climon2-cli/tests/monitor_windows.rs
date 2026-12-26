@@ -478,6 +478,51 @@ fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break_under_an_older_windows_te
     }
 }
 
+/// INP-02 (#2316), on Windows: `count` cursor keys typed in one write to the
+/// monitor started by `command` each arrive once, whole, with no Escape
+/// (27) of their own, and an Escape with nothing behind it then arrives
+/// with no key after it. A cursor key has no character: its code is 0.
+///
+/// Windows Terminal before 1.25 is the one host model without the kitty
+/// keyboard protocol, whose Escape key is a sequence of its own.
+fn inp_02_no_escape_of_a_cursor_key_arrives_alone(command: &str, count: usize) {
+    let Some((package, home, pwsh)) = setup() else {
+        return;
+    };
+    kept(&package, &home, &pwsh, "Alpha");
+    let model = HostModel::OlderWindowsTerminal;
+    let mut terminal = outer(&package, &home, &pwsh, model, command);
+    select(&mut terminal, &home, "Alpha");
+    takes_keys(&mut terminal, &home);
+    terminal.send("\x1b[A".repeat(count)).unwrap();
+    let keys = "0 ".repeat(count);
+    got_exactly(&terminal, &home, "Alpha", &keys);
+    terminal.send("\x1b").unwrap();
+    got_exactly(&terminal, &home, "Alpha", &format!("{keys}27 "));
+    exit_monitor(&mut terminal, &home);
+    finish(&home);
+}
+
+/// Every read of host input ends after one byte: a test build's hook, which
+/// the release zip's monitor does not read.
+const READS_OF_ONE: &str = "$env:CLIMON2_MONITOR_HOST_READ = 1; c2 m";
+
+#[test]
+fn inp_02_a_read_cut_after_a_keys_escape_sends_none_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        inp_02_no_escape_of_a_cursor_key_arrives_alone(READS_OF_ONE, 1);
+    }
+}
+
+/// More keys than the console gives in one read: some read of its records
+/// ends inside a key's.
+#[test]
+fn inp_02_a_burst_of_cursor_keys_sends_no_escape_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        inp_02_no_escape_of_a_cursor_key_arrives_alone("c2 m", 100);
+    }
+}
+
 /// LIM-06 (Monitor: a host that stops reading; #285), on Windows: the
 /// console's output goes through its writer thread, so a host that reads
 /// nothing until the console's output pipe is full, while the selected

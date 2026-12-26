@@ -631,6 +631,7 @@ models, with chrome on:
 | DRW-03 | Every key of the drawer's table arrives as itself in the small drawer and in the sessions list, Delete and the page keys among them, and no session reads any |
 | KEY-14 | Tab and Shift+Tab arrive apart: after the prefix each moves the keys between the session and the small drawer, which is saved as small; plain, they reach the program only while the session has the keys |
 | INP-06 | On a host a size record made too short, a key record and a paste each flash `Terminal too small` for one beat and reach no program |
+| INP-02 | A cursor key read a byte at a time, and 100 of them typed in one write, reach the program whole with no Escape of their own; an Escape alone then arrives with no key after it. Under Windows Terminal before 1.25, the one host model without the kitty keyboard protocol |
 | INP-07 | Ctrl+Break in the monitor gives the session's console Ctrl+Break once and its program no `0x03`, as the kitty key of Windows Terminal 1.25 and as the console event of an older one |
 | TST-10 | A tip's count is saved in the Windows home and kept by a restart with the count of an unknown tip; a broken file is replaced, with a backup beside it; with a file that cannot be read the monitor says so, shows no tip and leaves it alone |
 | ANN-04 | Every key of the editor's table arrives as itself in the name and the note; `Ctrl+R` and a click on the Revert cue revert; clicks move the keys and save; the wheel scrolls the note |

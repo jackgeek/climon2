@@ -212,15 +212,17 @@ impl Reader {
                 self.typed.set(true);
                 return;
             };
-            if self.forward(&records, &mut decoder).is_err() {
+            // A console that fails here fails the next look too.
+            let more = || self.look(Duration::ZERO).unwrap_or_default();
+            if self.forward(whole(records, more), &mut decoder).is_err() {
                 return;
             }
         }
     }
 
-    fn forward(&self, records: &[INPUT_RECORD], decoder: &mut Keys) -> Result<(), ()> {
-        RESIZED.fetch_or(resized(records), Ordering::SeqCst);
-        let bytes = decoder.feed(records);
+    fn forward(&self, records: Vec<INPUT_RECORD>, decoder: &mut Keys) -> Result<(), ()> {
+        RESIZED.fetch_or(resized(&records), Ordering::SeqCst);
+        let bytes = decoder.feed(&records);
         if !bytes.is_empty() {
             self.keys.send(bytes).map_err(drop)?;
             self.typed.set(true);
@@ -229,8 +231,35 @@ impl Reader {
     }
 
     fn records(&self) -> io::Result<Vec<INPUT_RECORD>> {
-        wait_records(self.console.as_handle(), RECORDS)
+        self.look(INPUT_POLL)
     }
+
+    fn look(&self, wait: Duration) -> io::Result<Vec<INPUT_RECORD>> {
+        records_within(self.console.as_handle(), RECORDS, wait)
+    }
+}
+
+/// `records`, and `more` after them while they type an Escape last and more
+/// wait: a read cut after the Escape of a mouse report or a key would let
+/// it be taken for a pressed one (#2316).
+fn whole(
+    mut records: Vec<INPUT_RECORD>,
+    mut more: impl FnMut() -> Vec<INPUT_RECORD>,
+) -> Vec<INPUT_RECORD> {
+    while ends_with_escape(&records) {
+        let next = more();
+        if next.is_empty() {
+            break;
+        }
+        records.extend(next);
+    }
+    records
+}
+
+/// Whether the last character `records` type is an Escape.
+fn ends_with_escape(records: &[INPUT_RECORD]) -> bool {
+    let last = records.iter().rev().find_map(|record| typed(record).pop());
+    last == Some(0x1b)
 }
 
 /// Up to `most` of the records waiting, after waiting up to `INPUT_POLL`
@@ -239,8 +268,17 @@ pub(in crate::terminal) fn wait_records(
     console: BorrowedHandle<'_>,
     most: usize,
 ) -> io::Result<Vec<INPUT_RECORD>> {
+    records_within(console, most, INPUT_POLL)
+}
+
+/// Up to `most` of the records waiting, after waiting up to `wait` for any.
+fn records_within(
+    console: BorrowedHandle<'_>,
+    most: usize,
+    wait: Duration,
+) -> io::Result<Vec<INPUT_RECORD>> {
     let handle = raw(console);
-    let milliseconds = u32::try_from(INPUT_POLL.as_millis()).unwrap_or_default();
+    let milliseconds = u32::try_from(wait.as_millis()).unwrap_or_default();
     // SAFETY: a console input handle the caller owns.
     match unsafe { WaitForSingleObject(handle, milliseconds) } {
         WAIT_OBJECT_0 => read_records(handle, most),
@@ -456,6 +494,27 @@ mod tests {
         assert_eq!(keys.feed(&[key(0xDBFF, true, 1)]), b"");
         assert_eq!(keys.feed(&[key(0xDFFF, true, 1)]), "\u{10FFFF}".as_bytes());
         assert_eq!(keys.feed(&[key(0xDC00, true, 1)]), "\u{FFFD}".as_bytes());
+    }
+
+    /// #2316: records whose last character is an Escape are read on from,
+    /// past records that type nothing, until another character follows it
+    /// or none wait; any others are left as they are.
+    #[test]
+    fn records_end_with_an_escape_only_when_none_wait_behind_it() {
+        let escape = || [key(0x1b, true, 1), key(0x1b, false, 1)].to_vec();
+        let wholly = |first: Vec<INPUT_RECORD>, waiting: Vec<Vec<INPUT_RECORD>>| {
+            let mut waiting = waiting.into_iter();
+            let records = whole(first, || waiting.next().unwrap_or_default());
+            (Keys::default().feed(&records), waiting.count())
+        };
+        let typed = |unit: u8| vec![key(u16::from(unit), true, 1)];
+        assert_eq!(
+            wholly(escape(), vec![vec![resize()], typed(b'['), typed(b'A')]),
+            (b"\x1b[".to_vec(), 1)
+        );
+        assert_eq!(wholly(escape(), vec![]), (b"\x1b".to_vec(), 0));
+        assert_eq!(wholly(typed(b'a'), vec![typed(b'b')]), (b"a".to_vec(), 1));
+        assert_eq!(wholly(vec![resize()], vec![typed(b'b')]), (vec![], 1));
     }
 
     #[test]

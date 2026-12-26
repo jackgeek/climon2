@@ -25,7 +25,9 @@ const LEAVE: &[u8] = b"\x1b[?1049l";
 /// How long one wait for host input, or room for host output, lasts before
 /// signals are checked again.
 const TICK: Duration = Duration::from_millis(20);
+/// The most one read of host input takes, before [`read_on`] goes on.
 const READ_BYTES: usize = 4096;
+const ESC: u8 = 0x1b;
 
 /// Why the monitor leaves through its clean path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,7 +71,8 @@ pub(crate) struct Host {
     /// the release of a presentation that never entered an alternate
     /// screen.
     baseline: Vec<u8>,
-    buffer: [u8; READ_BYTES],
+    /// One read, and room for what [`read_on`] adds to it.
+    buffer: [u8; 2 * READ_BYTES],
     /// When the monitor's own queries went (#854).
     asked: Asked,
     /// Whether host input read so far held the last answer to them.
@@ -111,7 +114,7 @@ impl Host {
             signals,
             terminal: Bridged::new(terminal)?,
             baseline: climon2_monitor::baseline(size),
-            buffer: [0u8; READ_BYTES],
+            buffer: [0u8; 2 * READ_BYTES],
             asked: Asked::now(queries::clock()),
             attributes: Attributes::default(),
             // No signal yet. Spelled `bool::default()`, false: a line
@@ -242,7 +245,10 @@ impl Host {
     }
 
     fn read(&mut self) -> io::Result<&[u8]> {
-        let count = self.terminal.read(&mut self.buffer)?;
+        let most = READ_BYTES;
+        #[cfg(feature = "test-hooks")]
+        let most = climon2_monitor::hooks::host_read(most);
+        let count = read_on(&mut self.terminal, &mut self.buffer, most)?;
         self.attributes.read(&self.buffer[..count]);
         match &self.buffer[..count] {
             [] => Err(io::Error::new(
@@ -252,6 +258,23 @@ impl Host {
             bytes => Ok(bytes),
         }
     }
+}
+
+/// Reads up to `most` bytes of host input into `buffer`, then on, a byte at
+/// a time, while they end with an Escape and more input waits: the byte
+/// after an Escape says whether it was pressed or begins a sequence, so an
+/// Escape ends what is read only when nothing waits behind it (#2316). It
+/// never waits for more. A failure to read on is met again by the next read.
+fn read_on(input: &mut impl Read, buffer: &mut [u8], most: usize) -> io::Result<usize> {
+    let mut count = input.read(&mut buffer[..most])?;
+    while buffer[..count].ends_with(&[ESC]) {
+        let next = buffer.get_mut(count..=count).unwrap_or_default();
+        match input.read(next) {
+            Ok(1) => count += 1,
+            _ => break,
+        }
+    }
+    Ok(count)
 }
 
 /// A `read` of host input, dropped: one that would block read nothing, and
@@ -379,6 +402,7 @@ pub(crate) fn write_host(bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
 
     /// A host with room for `room` more bytes, taking at most `chunk` a
     /// write, then refusing with `refusal`.
@@ -464,6 +488,70 @@ mod tests {
         assert!(dropped(Err(io::ErrorKind::WouldBlock.into())).is_ok());
         let failed = dropped(Err(io::ErrorKind::UnexpectedEof.into())).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    /// Host input that arrives as `chunks`, none of which one read crosses;
+    /// then a read would block, or fails with `end`.
+    struct Typed {
+        chunks: VecDeque<&'static [u8]>,
+        end: io::ErrorKind,
+    }
+
+    impl Read for Typed {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            let Some(chunk) = self.chunks.front_mut() else {
+                return Err(self.end.into());
+            };
+            let count = chunk.read(bytes)?;
+            if chunk.is_empty() {
+                self.chunks.pop_front();
+            }
+            Ok(count)
+        }
+    }
+
+    /// Everything the reads of `chunks` give, at most `most` bytes and the
+    /// bytes read on each, until one fails with `end`.
+    fn reads(chunks: &[&'static [u8]], most: usize, end: io::ErrorKind) -> Vec<Vec<u8>> {
+        let mut input = Typed {
+            chunks: chunks.iter().copied().collect(),
+            end,
+        };
+        let mut buffer = [0u8; 8];
+        let mut reads = Vec::new();
+        loop {
+            match read_on(&mut input, &mut buffer, most) {
+                Ok(count) => reads.push(buffer[..count].to_vec()),
+                Err(error) => {
+                    assert_eq!(error.kind(), end);
+                    return reads;
+                }
+            }
+        }
+    }
+
+    /// INP-02 (pure supplement, #2316): a read that ends with an Escape
+    /// goes on while more input waits, so no Escape of a report or a key is
+    /// taken for a pressed one; with nothing behind it, or a host that
+    /// failed, the Escape is given at once. Any other read stays as it is,
+    /// and a run of Escapes longer than the buffer ends with it.
+    #[test]
+    fn inp_02_a_read_ends_with_an_escape_only_when_nothing_waits_behind_it() {
+        let blocked = io::ErrorKind::WouldBlock;
+        assert_eq!(
+            reads(&[b"ab\x1b[<65;1;2M"], 3, blocked),
+            [&b"ab\x1b["[..], b"<65", b";1;", b"2M"]
+        );
+        assert_eq!(
+            reads(&[b"a\x1b", b"[A"], 4, blocked),
+            [&b"a\x1b["[..], b"A"]
+        );
+        assert_eq!(reads(&[b"\x1b\x1bq"], 1, blocked), [b"\x1b\x1bq"]);
+        for end in [blocked, io::ErrorKind::UnexpectedEof] {
+            assert_eq!(reads(&[b"a\x1b"], 4, end), [b"a\x1b"]);
+        }
+        assert_eq!(reads(&[b"abcd"], 2, blocked), [b"ab", b"cd"]);
+        assert_eq!(reads(&[&[ESC; 9]], 4, blocked), [&[ESC; 8][..], &[ESC][..]]);
     }
 
     /// #285 (pure supplement): any other failure to write is the host's
