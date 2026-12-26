@@ -44,8 +44,8 @@ section { height:75dvh }
 <button id="restart">Restart demo</button>
 <output id="state">Loading monitor...</output>
 <details><summary>Things to try</summary>
-<p>Use the session title or sidebar to switch. Ask Coding assistant to <code>fix the parser</code>, <code>review my code</code> or <code>tell me a joke</code>.</p>
-<p>In Shell try <code>ls</code> or <code>sleep 3 &amp;&amp; echo Done!</code>. Switch views while it runs. Ctrl+C cancels work.</p>
+<p>Use Sessions and commands or the sidebar to switch. Ask Coding assistant to <code>fix the parser</code>, <code>review my code</code> or <code>tell me a joke</code>.</p>
+<p>In Shell try <code>sleep 3 &amp;&amp; echo Done!</code>. Switch to Build logs while it runs. After about ten seconds of quiet following the output, Shell asks for attention. Ctrl+C cancels work.</p>
 <p>Local prototype only. Settings, administration and advanced terminal features are not simulated.</p>
 </details>
 </aside>
@@ -111,7 +111,7 @@ button("back").onclick = () => {
 button("skip").onclick = () => {
   restore();
   demo().explore();
-  hint.textContent = "Switch sessions using the title or sidebar. Try Shell, then request attention.";
+  hint.textContent = "Use Sessions and commands or the sidebar to switch. Try Shell, then request attention.";
 };
 frame.srcdoc = PRODUCT_DOCUMENT;
 </script>

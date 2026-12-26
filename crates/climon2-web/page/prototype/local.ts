@@ -4,6 +4,7 @@ import { Bar } from "../src/bar";
 import { Outage } from "../src/loss";
 import { Violations } from "../src/violations";
 import type { Wire } from "../src/connection";
+import { ShellActivity } from "./activity";
 
 declare const FIXTURE: any;
 const { setup, preferences, bindings, row } = FIXTURE;
@@ -27,14 +28,27 @@ const sessions = [
 const [logs, assistant, shell] = sessions;
 let current = logs;
 let phase = "editing";
-let attention = false;
+const pending = new Set<typeof current>();
+const acknowledged = new Set<typeof current>();
 let acknowledge = false;
+let viewed = false;
 let work: number | undefined;
 let sleep: number | undefined;
 let restoration = 0;
 let required = 0;
 let ready = false;
 let size = { columns: 44, rows: 25 };
+let shellSize = size;
+const activity = new ShellActivity(() => {
+  const { columns, rows } = shellSize;
+  const lines = (shell.text + shell.draft).split("\r\n").slice(-rows);
+  const screen = lines.flatMap(line => {
+    const wrapped = [];
+    for (let i = 0; i < line.length; i += columns) wrapped.push(line.slice(i, i + columns));
+    return wrapped.length ? wrapped : [""];
+  });
+  return { columns, rows, text: screen.slice(-rows).join("\n") };
+}, expired => expired ? alertSession(shell) : list());
 let paste: { id: number; restoration: number; text: string } | undefined;
 const encode = new TextEncoder();
 const wire: Wire = {
@@ -58,35 +72,41 @@ function bytes(text: string) {
 }
 function status() {
   parent.document.getElementById("state")!.textContent =
-    `${current.name} · ${ready ? "ready" : "drawing"} / Assistant: ${phase}${attention ? " · needs attention" : ""}${sleep ? " / Shell sleeping" : ""}`;
+    `${current.name} · ${ready ? "ready" : "drawing"} / Assistant: ${phase}${pending.has(assistant) ? " · needs attention" : ""} / Shell: ${sessionStatus(shell).status}${sleep ? " · sleeping" : ""}`;
   parent.document.getElementById("skip")!.toggleAttribute("disabled", phase !== "idle" && phase !== "editing");
+}
+function sessionStatus(s: typeof current) {
+  if (pending.has(s)) return {state:"needs_attention", letter:"!", status:"Needs attention"};
+  if (acknowledged.has(s)) return {state:"acknowledged", letter:"A", status:"Acknowledged"};
+  const running = s === assistant ? !["idle", "question"].includes(phase) : s === shell && activity.running;
+  return running ? {state:"running", letter:"R", status:"Running"} : {state:"idle", letter:"I", status:"Idle"};
 }
 function list() {
   say({ type: "sessions", complete: true, gone: [], rows: sessions.map(s => {
-    const waiting = s === assistant && attention;
-    const running = s === assistant ? !["idle", "question"].includes(phase) : s === shell && sleep;
     return { ...row, session: s.id, name: s.name, colour: s.colour, title: s === assistant ? "Editing parser.rs" : "parser-playground",
-      state: waiting ? "needs_attention" : running ? "running" : "idle",
-      letter: waiting ? "!" : running ? "R" : "I", status: waiting ? "Needs attention" : running ? "Running" : "Idle" };
+      ...sessionStatus(s) };
   }) });
-  say({type:"monitor", starting:null, discovery_error:null, attention: Number(attention)});
+  say({type:"monitor", starting:null, discovery_error:null, attention: pending.size});
   status();
 }
 function show() {
   ready = false;
+  if (current === shell) shellSize = size;
   say({type:"show", session:current.id, restoration: ++restoration, ...size});
   required = bytes(current.text + current.draft);
   status();
 }
 function select(id: string) {
   current = sessions.find(s => s.id === id)!;
-  acknowledge = current === assistant && attention;
+  acknowledge = pending.has(current);
+  if (toastSession === current) dismissToast();
   say({type:"selection", session:id, view:"live", control:"controlling", message:null, older_omitted:false});
   show();
 }
-function clearAttention() {
-  attention = acknowledge = false;
-  say({type:"toast", toast:null});
+function acknowledgeViewed() {
+  if (!acknowledge || !ready || !viewed) return;
+  acknowledge = false;
+  if (pending.delete(current)) acknowledged.add(current);
   list();
 }
 function append(s: typeof current, text: string) {
@@ -94,17 +114,26 @@ function append(s: typeof current, text: string) {
   if (s === current) bytes(text);
 }
 let toast = 0;
+let toastSession: typeof current | undefined;
+function dismissToast() {
+  toastSession = undefined;
+  say({type:"toast", toast:null});
+}
+function alertSession(session: typeof current, preview = false) {
+  acknowledged.delete(session);
+  pending.add(session);
+  list();
+  if (preview || current === session) return;
+  toastSession = session;
+  const id = ++toast;
+  say({type:"toast", toast:{id, kind:"attention", session:session.id, machine:null, state:null,
+    text:`${session.name} · Needs attention`, detail:null, remaining_ms:6000}});
+  setTimeout(() => { if (id === toast) dismissToast(); }, 6000);
+}
 function finish(text: string, question = false, preview = false) {
   phase = question ? "question" : "idle";
   append(assistant, text + "\r\n> ");
-  attention = true;
-  list();
-  if (!preview && current !== assistant) {
-    const id = ++toast;
-    say({type:"toast", toast:{id, kind:"attention", session:"2", machine:null, state:null,
-      text:"Coding assistant · Needs attention", detail:null, remaining_ms:6000}});
-    setTimeout(() => { if (id === toast) say({type:"toast", toast:null}); }, 6000);
-  }
+  alertSession(assistant, preview);
 }
 function edit() {
   if (phase !== "idle") return;
@@ -155,7 +184,10 @@ function run(commands: string[]) {
 }
 function input(text: string) {
   if (current === logs || text.startsWith("\x1b")) return;
-  if (current === assistant && attention) clearAttention();
+  const wasRunning = activity.running;
+  if (current === shell) activity.input();
+  acknowledge = false;
+  if (pending.delete(current) || acknowledged.delete(current) || wasRunning !== activity.running) list();
   for (const key of text) {
     if (key === "\x03") {
       current.draft = "";
@@ -188,17 +220,25 @@ function request(m: any) {
     case "ack":
       if (m.restoration === restoration && !ready && m.bytes >= required) {
         ready = true;
-        if (acknowledge) clearAttention();
+        acknowledgeViewed();
         status();
       }
       return;
     case "report":
+      viewed = m.visible && m.focused && m.presence === "viewed" && !m.scrolled;
       if (m.size && (size.columns !== m.size.columns || size.rows !== m.size.rows)) { size = m.size; show(); }
+      acknowledgeViewed();
       return;
     case "session_select": select(m.session); return success();
-    case "session_acknowledge": if (m.session === "2" && ready) clearAttention(); return success();
-    case "attention_jump": if (attention) select("2"); return success();
-    case "toast_dismissed": return say({type:"toast", toast:null});
+    case "session_acknowledge":
+      if (m.session === current.id && pending.has(current)) { acknowledge = true; acknowledgeViewed(); }
+      return success();
+    case "attention_jump": {
+      const latest = [...pending].at(-1);
+      if (latest) select(latest.id);
+      return success();
+    }
+    case "toast_dismissed": if (m.toast === toast) dismissToast(); return;
     case "preference_set":
       preferences[m.name] = m.value;
       say(preferences);
@@ -230,6 +270,8 @@ setInterval(() => say({type:"ping"}), 5000);
   select,
   guide() {
     clearTimeout(work);
+    pending.delete(assistant);
+    if (toastSession === assistant) dismissToast();
     select("1");
     assistant.text = opening;
     assistant.draft = "";
