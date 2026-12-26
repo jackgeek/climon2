@@ -488,17 +488,23 @@ impl Monitor {
         }
     }
 
-    /// Queues the toast `toasting` asks for, if any: a notice, or one about
-    /// input that may not have arrived, for `holder`'s
-    /// view, a link toast for every view, or an announcement for those it
-    /// names.
+    /// Queues the toast `toasting` asks for, if any: a link toast for every
+    /// view, an announcement for those it names, or one for `holder`'s own.
     fn raise(&mut self, holder: HolderId, toasting: Toasting) {
         match toasting {
-            Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
             Toasting::Link(machine, state) => self.toasts.link(machine, state),
             Toasting::Announce(views, text) => self.toasts.announcement(&views, text),
+            own => self.raise_in(holder, own),
+        }
+    }
+
+    /// Queues the toast `toasting` asks for in `holder`'s view alone, if any:
+    /// a notice, or one about input that may not have arrived.
+    fn raise_in(&mut self, holder: HolderId, toasting: Toasting) {
+        match toasting {
+            Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
             Toasting::Unconfirmed(id) => self.doubt(holder, id),
-            Toasting::Dismiss | Toasting::Requeue => {}
+            _ => {}
         }
     }
 

@@ -1154,26 +1154,28 @@ impl State {
     }
 
     /// A Kill-only instance for each Delete waiting for one whose
-    /// admission interval has passed, ahead of every waiting client, as its
-    /// release and the start lane allow; a refused release refuses its
-    /// Kill.
+    /// admission interval has passed, ahead of every waiting client.
     fn kill_only(&mut self, now: Instant) {
         let due = self.killing.iter().filter(|(_, from)| passed(**from, now));
         let killing: Vec<_> = due.map(|(id, _)| id.clone()).collect();
         for id in killing {
-            let subject = self.removing[&id].subject.clone();
-            match self.readiness(&subject) {
-                Readiness::Refused(why) => {
-                    self.killing.remove(&id);
-                    self.killed(&id, rejected(why));
-                }
-                Readiness::Ready(spawn, amount)
-                    if room(self.starting(), self.context.lanes.starts) =>
-                {
-                    self.start_kill(subject, spawn, amount, now);
-                }
-                Readiness::Ready(..) | Readiness::Waiting => {}
+            self.kill_due(&id, now);
+        }
+    }
+
+    /// The Kill-only instance of the Delete of `id`, as its release and the
+    /// start lane allow; a refused release refuses its Kill.
+    fn kill_due(&mut self, id: &SessionAt, now: Instant) {
+        let subject = self.removing[id].subject.clone();
+        match self.readiness(&subject) {
+            Readiness::Refused(why) => {
+                self.killing.remove(id);
+                self.killed(id, rejected(why));
             }
+            Readiness::Ready(spawn, amount) if room(self.starting(), self.context.lanes.starts) => {
+                self.start_kill(subject, spawn, amount, now);
+            }
+            Readiness::Ready(..) | Readiness::Waiting => {}
         }
     }
 

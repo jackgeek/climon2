@@ -222,21 +222,30 @@ fn pulled(response: &native::Response) -> Option<ClientEvent> {
 /// indeterminate, with the command's result when it carries one. A
 /// declined Retake is a success of the library's that grants nothing
 /// (`CM1_RETAKE_DECLINED`, ADR 0019): it is refused without effect, never
-/// accepted. A request [`cancelled`] was refused by nobody.
+/// accepted.
 fn answer(response: &native::Response) -> Answer {
-    let why = || text(response.error.message);
-    let rejected = |why: String| Verdict::Rejected(Declined::rejected(why));
     let verdict = match (response.outcome, response.result_tag) {
-        (native::OK, native::RETAKE_DECLINED) => rejected(DECLINED.to_owned()),
+        (native::OK, native::RETAKE_DECLINED) => {
+            Verdict::Rejected(Declined::rejected(DECLINED.to_owned()))
+        }
         (native::OK, _) => Verdict::Accepted,
-        (native::REJECTED, _) if cancelled(response) => Verdict::Rejected(why().into()),
-        (native::REJECTED, _) => rejected(why()),
-        _ => Verdict::Uncertain(why()),
+        (native::REJECTED, _) => Verdict::Rejected(rejection(response)),
+        _ => Verdict::Uncertain(text(response.error.message)),
     };
     Answer {
         verdict,
         ended: carried(response),
     }
+}
+
+/// Why a rejected request had no effect: the daemon or the library refused
+/// it, or nobody did and it was [`cancelled`].
+fn rejection(response: &native::Response) -> Declined {
+    let why = text(response.error.message);
+    if cancelled(response) {
+        return why.into();
+    }
+    Declined::rejected(why)
 }
 
 /// Whether the request was still queued in the library as its stream ended:

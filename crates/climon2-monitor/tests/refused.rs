@@ -10,8 +10,8 @@ mod common;
 use climon2_core::{native, protocol::TerminalSize};
 use climon2_link::{HubStream, PublicKey, RelayStream, RequestRefused, client, client::Arguments};
 use climon2_monitor::{
-    Action, Choice, Clock, Consumer, Drive, Event, Look, Monitor, Paste, Presence, SessionAt,
-    Verdict, annotations::Change, toast::Toast,
+    Action, Canvas, Choice, Clock, Consumer, Drive, Event, Look, Monitor, Paste, Presence,
+    SessionAt, Verdict, annotations::Change, toast::Toast,
 };
 use common::{give_up::wait_for, leaving::left_on, *};
 use std::cell::Cell;
@@ -322,6 +322,15 @@ impl Held {
         self.act(Action::Drive(Drive::Pointer(bytes.to_vec())));
     }
 
+    /// How many rows back the selected session's view is scrolled.
+    fn scrolled(&self) -> usize {
+        let rows = self.monitor.rows();
+        match self.monitor.session(&rows).unwrap().canvas {
+            Canvas::View(view) => view.scrolled(),
+            _ => panic!("the session is not shown"),
+        }
+    }
+
     /// The selected session's error slot.
     fn error(&self) -> Option<String> {
         let rows = self.monitor.rows();
@@ -390,6 +399,7 @@ fn named(request: &client::Request) -> String {
         Arguments::Viewing(flag) => format!("Viewing {}", flag.value),
         Arguments::Input(input) => format!("Input {}", input.bytes.escape_ascii()),
         Arguments::Acknowledge(_) => "Acknowledge".into(),
+        Arguments::Break(_) => "Break".into(),
         Arguments::SetAnnotations(_) => "Set annotations".into(),
         other => format!("{other:?}"),
     }
@@ -941,4 +951,74 @@ fn a_loss_is_said_until_the_session_is_selected_again_or_its_period_ends() {
         assert_eq!(held.error(), None, "{loss:?}");
         held.leave();
     }
+}
+
+/// INP-07 (#2295): Ctrl+Break goes to the session taking input, after the
+/// keys typed before it and before those typed after, under the authority
+/// they went under. Its answer leaves nothing in the session's error slot,
+/// a refusal included: a console without Ctrl+Break has nothing to do.
+#[test]
+fn inp_07_ctrl_break_goes_to_the_session_between_the_keys_around_it() {
+    let mut held = Held::new();
+    held.settled();
+    held.typed(b"a");
+    held.act(Action::Drive(Drive::Break));
+    held.typed(b"b");
+    let [before, stop, after] = ["Input a", "Break", "Input b"].map(|name| held.next(name));
+    let (Arguments::Input(input), Arguments::Break(authority)) =
+        (&before.arguments, &stop.arguments)
+    else {
+        unreachable!("named as an input and a Break");
+    };
+    assert_eq!(*authority, input.authority);
+    held.accept(&before);
+    held.refuse(&stop);
+    held.accept(&after);
+    held.nothing_sent();
+    assert_eq!(held.error(), None);
+    held.leave();
+}
+
+/// INP-07 (#2295): while no session takes input, because a dialog covers it
+/// or its restoration is under way, Ctrl+Break is dropped and never kept
+/// for later.
+#[test]
+fn inp_07_ctrl_break_without_a_session_taking_input_is_dropped() {
+    let mut held = Held::new();
+    held.settled();
+    held.consumer.presence.set(Presence::Covered);
+    held.act(Action::Drive(Drive::Break));
+    held.consumer.presence.set(Presence::Viewed);
+    held.nothing_sent();
+    held.restores(80, 23);
+    held.accepts("Viewing 0");
+    held.act(Action::Drive(Drive::Break));
+    held.restored();
+    held.accepts("Focus 1");
+    held.accepts("Viewing 1");
+    held.nothing_sent();
+    held.leave();
+}
+
+/// INP-07 (#2295): Ctrl+Break over scrolled-back history returns the view
+/// to the live screen, as a key does.
+#[test]
+fn inp_07_ctrl_break_returns_scrolled_history_to_the_live_screen() {
+    let mut held = Held::new();
+    held.settled();
+    held.data(client::Data::Display(client::Display {
+        authority: client::Barrier {
+            period: 1,
+            restoration_id: 1,
+        },
+        bytes: b"line\r\n".repeat(40),
+    }));
+    held.nothing_sent();
+    held.act(Action::Look(Look::Scroll(3)));
+    assert_eq!(held.scrolled(), 3);
+    held.act(Action::Drive(Drive::Break));
+    assert_eq!(held.scrolled(), 0);
+    held.accepts("Break");
+    held.nothing_sent();
+    held.leave();
 }

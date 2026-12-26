@@ -499,21 +499,33 @@ impl Interface {
     fn handle(&mut self, event: Event<'_>) -> io::Result<Option<Ending>> {
         match event {
             Event::End(ending) => Ok(Some(ending)),
-            Event::Resize(size) => {
-                self.thaw();
-                self.selecting.end();
-                self.device.screen.resize(size);
-                self.shrunk();
-                self.placed();
-                // The drawer may show another form, with other room for rows.
-                self.reveal(&self.monitor.rows());
-                self.ask(library::Action::Drive(Drive::Resize));
-                self.show().map(|()| None)
-            }
-            Event::Break => self.routed(Routed::Break, &mut Default::default()),
             Event::Input(bytes) => self.input(bytes),
-            Event::Idle => Ok(None),
+            beside => self.signalled(beside),
         }
+    }
+
+    /// What the host says beside its input, if anything: its new size, or
+    /// Ctrl+Break, from a console that reports the key as an event.
+    fn signalled(&mut self, event: Event<'_>) -> io::Result<Option<Ending>> {
+        match event {
+            Event::Resize(size) => self.sized(size).map(|()| None),
+            Event::Break => self.routed(Routed::Break, &mut Default::default()),
+            _ => Ok(None),
+        }
+    }
+
+    /// The host has `size` now: everything is laid out for it, and the
+    /// selected session resized.
+    fn sized(&mut self, size: climon2_core::protocol::TerminalSize) -> io::Result<()> {
+        self.thaw();
+        self.selecting.end();
+        self.device.screen.resize(size);
+        self.shrunk();
+        self.placed();
+        // The drawer may show another form, with other room for rows.
+        self.reveal(&self.monitor.rows());
+        self.ask(library::Action::Drive(Drive::Resize));
+        self.show()
     }
 
     /// Each step's frame: at once after a host read, so input, the large

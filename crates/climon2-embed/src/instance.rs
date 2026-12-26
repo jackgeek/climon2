@@ -546,9 +546,16 @@ fn authorized(request: &Request, held: Authority) -> (u32, native::RequestArgs) 
     match *request {
         Request::Focus(_, focused) => flag(native::FOCUS, authority, focused),
         Request::Viewing(_, viewing) => flag(native::VIEWING, authority, viewing),
-        Request::Acknowledge(_) => (native::ACKNOWLEDGE, native::RequestArgs { authority }),
-        Request::Break(_) => (native::BREAK, native::RequestArgs { authority }),
-        _ => (native::READY, native::RequestArgs { authority }),
+        _ => (bare(request), native::RequestArgs { authority }),
+    }
+}
+
+/// The tag of a request that carries its authority alone.
+fn bare(request: &Request) -> u32 {
+    match request {
+        Request::Acknowledge(_) => native::ACKNOWLEDGE,
+        Request::Break(_) => native::BREAK,
+        _ => native::READY,
     }
 }
 

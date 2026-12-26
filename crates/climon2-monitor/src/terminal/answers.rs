@@ -1,15 +1,21 @@
 //! What a session terminal makes of the answers to its requests.
 use super::{Acquiring, Declined, Failure, Readiness, Request, Terminal, failure::input};
 
-/// How a refusal of `request` is shown: refused input says how much was not
-/// sent, and that the input before it was accepted; a refused paste that
+/// What a refusal of `request` for `error` says: refused input how much was
+/// not sent, and that the input before it was accepted; a refused paste that
 /// it was cut short (owner decision on #111).
-fn refusal(request: &Request, Declined { why: error, .. }: Declined) -> Failure {
-    let why = match request {
+fn said(request: &Request, error: String) -> String {
+    match request {
         Request::Input(_, unsent) | Request::Pointer(_, unsent) => not_sent(unsent.len(), &error),
         Request::Paste(..) => PASTE_TRUNCATED.to_owned(),
         _ => error,
-    };
+    }
+}
+
+/// How a refusal of `request` is shown: what it [says](said), and for input
+/// that it was lost, in the control period it was sent in (#2244).
+fn refusal(request: &Request, declined: Declined) -> Failure {
+    let why = said(request, declined.why);
     match input(request) {
         Some(authority) => Failure::lost(why, authority),
         None => why.into(),

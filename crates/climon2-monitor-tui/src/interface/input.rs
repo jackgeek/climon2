@@ -43,23 +43,30 @@ impl Gathered {
 }
 
 impl Interface {
-    /// Routes one host read; a lone Escape that ends it then goes at once
-    /// to a session taking input, while a modal waits for the next byte. So
-    /// does a session after a read that was cut short, whose next byte is
-    /// on its way (#2316).
-    /// A resize the read caused goes after everything typed (#929).
+    /// Routes one host read, then a lone Escape that ends it
+    /// ([`Interface::release`]). A resize the read caused goes after
+    /// everything typed (#929).
     pub(super) fn input(&mut self, bytes: &[u8]) -> io::Result<Option<Ending>> {
         self.read = self.clock.now();
         let routed = self.router.read(bytes);
         let ending = self.route(routed)?;
-        let whole = !host::cut_short(bytes);
-        if ending.is_none() && whole && self.accepting().is_some() {
-            let released = self.router.release();
-            self.route(released.into_iter().collect())?;
+        if ending.is_none() {
+            self.release(bytes)?;
         }
         self.read_resized();
         self.context = self.context();
         Ok(ending)
+    }
+
+    /// A lone Escape that ends `read` goes at once to a session taking
+    /// input, while a modal waits for the next byte. So does a session after
+    /// a read that was cut short, whose next byte is on its way (#2316).
+    fn release(&mut self, read: &[u8]) -> io::Result<()> {
+        if host::cut_short(read) || self.accepting().is_none() {
+            return Ok(());
+        }
+        let released = self.router.release();
+        self.route(released.into_iter().collect()).map(drop)
     }
 
     /// Acts on each routed input in turn until one ends the monitor, each
@@ -80,23 +87,15 @@ impl Interface {
         Ok(ending)
     }
 
-    /// Pastes, mouse reports, host focus reports and the answers to the
-    /// monitor's own queries bypass keys. A colour answer after the wait
-    /// for them is dropped, as any late answer is (#854). In Snapshot mode
-    /// a mouse report is the frozen picture's and goes no further (#1508).
-    /// The paste a host makes of a right-click that copied is dropped before
-    /// anything hears of it (#2048).
+    /// Acts on one routed input, unless something before the interface's
+    /// elements and commands [took it](Interface::untaken). Pastes, mouse
+    /// reports and Ctrl+Break bypass keys.
     pub(super) fn routed(
         &mut self,
         routed: Routed,
         typed: &mut Gathered,
     ) -> io::Result<Option<Ending>> {
-        if self.router.click_paste.drops(&routed) {
-            return Ok(None);
-        }
-        let routed = self.unanswered(routed);
-        let routed = routed.and_then(|routed| self.device.reported(routed));
-        let Some(routed) = routed.and_then(|routed| self.pictured(routed)) else {
+        let Some(routed) = self.untaken(routed) else {
             return Ok(None);
         };
         match routed {
@@ -105,6 +104,21 @@ impl Interface {
             Routed::Break => self.broken(typed),
             keyed => self.keyed(keyed, typed),
         }
+    }
+
+    /// Gives back `routed` unless it is taken here. Host focus reports and
+    /// the answers to the monitor's own queries are; a colour answer after
+    /// the wait for them is dropped, as any late answer is (#854). In
+    /// Snapshot mode a mouse report is the frozen picture's and goes no
+    /// further (#1508). The paste a host makes of a right-click that copied
+    /// is dropped before anything hears of it (#2048).
+    fn untaken(&mut self, routed: Routed) -> Option<Routed> {
+        if self.router.click_paste.drops(&routed) {
+            return None;
+        }
+        let routed = self.unanswered(routed)?;
+        let routed = self.device.reported(routed)?;
+        self.pictured(routed)
     }
 
     /// Takes an answer to the monitor's own queries, and drops a colour
