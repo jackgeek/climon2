@@ -1,16 +1,86 @@
 //! One pass over a relay's candidates (#2398; resolution #901): the
 //! addresses it may be reached at, each connected to and linked with in
 //! turn, with a connect bound and a handshake deadline of its own.
+//!
+//! A relay whose record names a transport plugin has its candidates from
+//! that plugin, asked afresh at every pass (#2399): nothing a plugin said
+//! is kept from one pass to the next, and nothing of it is stored. The
+//! plugin's words are only places to dial: what answers there still has
+//! to complete the handshake with the key pinned for the relay.
 use super::*;
 use crate::redial::Outcome;
+use climon2_plugin_host::HostPort;
+use std::sync::mpsc::RecvTimeoutError;
 
-/// The addresses a pass over `relay` tries, in order: today the stored one
-/// alone.
-pub(super) fn candidates(relay: &Relay) -> Vec<String> {
-    vec![relay.address.clone()]
+/// The addresses a pass tries for a relay stored at `stored` whose plugin
+/// `contributed` these candidates: those alone, in the plugin's order.
+/// When it contributed none, the stored address, if it is a host and a
+/// port to dial as it is; an address only a plugin can use is never
+/// dialled (#901, items 1 to 3).
+fn dialled(stored: &str, contributed: &[HostPort]) -> Vec<String> {
+    if contributed.is_empty() {
+        let dialable = HostPort::typed(stored).map(|_| stored.to_owned());
+        return dialable.into_iter().collect();
+    }
+    contributed.iter().map(HostPort::to_string).collect()
 }
 
 impl Linking {
+    /// The addresses this pass over `relay` tries, in order: the stored
+    /// one alone, or for a relay whose record names a transport plugin
+    /// what [`dialled`] makes of that plugin's answer. Nothing once the
+    /// monitor stops or the store withdraws the relay while the plugin is
+    /// waited for.
+    pub(super) fn candidates(&self, relay: &Relay) -> Option<Vec<String>> {
+        let Some(plugin) = &relay.transport else {
+            self.release();
+            return Some(vec![relay.address.clone()]);
+        };
+        self.held_by(plugin);
+        let contributed = self.resolved(relay, plugin)?;
+        Some(dialled(&relay.address, &contributed))
+    }
+
+    /// What `plugin` answers when asked where `relay` can be dialled, with
+    /// its stored address and its user's name for it and nothing else:
+    /// no candidates when it contributes nothing or the monitor's plugins
+    /// are gone. The host's plugin code bounds the wait. A wait the
+    /// monitor's stop or the store ends, as [`Linking::abandon`] says, is
+    /// left where it stands, with nothing given and the path released, so
+    /// that an answer to the question left open is never used.
+    fn resolved(&self, relay: &Relay, plugin: &PluginName) -> Option<Vec<HostPort>> {
+        let (address, label) = (&relay.address, &relay.name);
+        let answer = self.transports.resolve(plugin, self.number, address, label);
+        loop {
+            match answer.recv_timeout(TICK) {
+                Ok(candidates) => return Some(candidates),
+                Err(RecvTimeoutError::Disconnected) => return Some(Vec::new()),
+                Err(RecvTimeoutError::Timeout) if self.abandon(relay) => {
+                    self.release();
+                    return None;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    /// `plugin` holds the relay's path from now: one another plugin held
+    /// is released first.
+    fn held_by(&self, plugin: &PluginName) {
+        if self.path.borrow().as_ref() != Some(plugin) {
+            self.release();
+        }
+        *self.path.borrow_mut() = Some(plugin.clone());
+    }
+
+    /// The relay's path is no longer needed: the plugin that holds one is
+    /// told, once.
+    pub(super) fn release(&self) {
+        if let Some(plugin) = self.path.take() {
+            self.transports.release(&plugin, self.number);
+        }
+    }
+
     /// One pass over `candidates`, addresses of `relay`: how it ended, and
     /// how long it was linked; nothing when the store withdrew it (#762).
     /// A pass that reaches nothing is a lost link.
@@ -37,7 +107,9 @@ impl Linking {
 mod tests {
     use super::super::tests::{linking, waiting};
     use super::*;
-    use crate::{down::Behind, give_up::wait_for, monitor::Clock, remote::tests::Still};
+    use crate::{
+        down::Behind, give_up::wait_for, monitor::Clock, remote::tests::Still, transports::Asking,
+    };
     use std::{
         sync::{Mutex, mpsc},
         time::SystemTime,
@@ -59,10 +131,120 @@ mod tests {
         })
     }
 
-    /// Today's list is the stored address, and nothing else.
+    /// A relay whose record names no transport has one candidate, its
+    /// stored address as it is, and no plugin is asked.
     #[test]
-    fn a_relays_one_candidate_is_its_stored_address() {
-        assert_eq!(candidates(&waiting(false, false)), ["127.0.0.1:9"]);
+    fn a_relay_with_no_transport_has_its_stored_address_as_its_one_candidate() {
+        let (linking, _heard, _directory) = linking();
+        let found = linking.candidates(&waiting(false, false));
+        assert_eq!(found, Some(addresses(["127.0.0.1:9"])));
+        assert_eq!(*linking.path.borrow(), None);
+    }
+
+    /// What `asked` was told since last asked, once `count` requests have
+    /// come.
+    fn requests(asked: &mpsc::Receiver<String>, count: usize) -> Vec<String> {
+        let next = |_| crate::give_up::received("a request to the plugins", asked);
+        (0..count).map(next).collect()
+    }
+
+    /// The record of `waiting(false, false)` reached through `transport`.
+    fn through(transport: &str) -> Relay {
+        Relay {
+            transport: PluginName::parse(transport),
+            ..waiting(false, false)
+        }
+    }
+
+    /// #2399 (spec #2370, Link role): the plugin a relay's record names is
+    /// asked by the thread's own number, with the stored address and the
+    /// user's name for the relay, and holds the relay's path from then.
+    /// A record that names another plugin, or none, releases it, once.
+    #[test]
+    fn a_relays_path_is_held_by_the_plugin_its_record_names() {
+        let (mut linking, _heard, _directory) = linking();
+        let offered = || HostPort::typed("100.64.0.7:7420").into_iter().collect();
+        let (asking, asked) = Asking::answering(move |_| Some(offered()));
+        linking.transports = asking;
+        let found = linking.candidates(&through("foo"));
+        assert_eq!(found, Some(addresses(["100.64.0.7:7420"])));
+        linking.candidates(&through("foo"));
+        let resolve = "resolve foo 7 127.0.0.1:9 buildbox";
+        assert_eq!(requests(&asked, 2), [resolve, resolve]);
+
+        linking.candidates(&through("bar"));
+        let moved = ["release foo 7", "resolve bar 7 127.0.0.1:9 buildbox"];
+        assert_eq!(requests(&asked, 2), moved);
+
+        let unnamed = linking.candidates(&waiting(false, false));
+        assert_eq!(unnamed, Some(addresses(["127.0.0.1:9"])));
+        linking.release();
+        linking.candidates(&through("foo"));
+        assert_eq!(requests(&asked, 2), ["release bar 7", resolve]);
+    }
+
+    /// #2399: a monitor whose plugins are gone goes on as if nothing were
+    /// contributed.
+    #[test]
+    fn plugins_that_are_gone_contribute_nothing() {
+        let (linking, _heard, _directory) = linking();
+        let found = linking.candidates(&through("foo"));
+        assert_eq!(found, Some(addresses(["127.0.0.1:9"])));
+    }
+
+    /// #2399: the wait for a plugin's answer is left once the monitor
+    /// stops or the store withdraws the relay, as a dial under way is:
+    /// the pass ends there with nothing, and the path is released so that
+    /// the question left open is never answered.
+    #[test]
+    fn a_wait_for_a_plugin_is_left_when_the_monitor_stops_or_the_store_withdraws_the_relay() {
+        for stops in [false, true] {
+            let (mut linking, _heard, _directory) = linking();
+            let (asking, asked) = Asking::answering(|_| None);
+            linking.transports = asking;
+            let relay = through("foo");
+            linking.snapshots.publish(vec![relay.clone()]);
+            let (snapshots, stopping) = (
+                Arc::clone(&linking.snapshots),
+                Arc::clone(&linking.stopping),
+            );
+            let found = thread::scope(|scope| {
+                let waiting = scope.spawn(move || linking.candidates(&relay));
+                let resolve = "resolve foo 7 127.0.0.1:9 buildbox";
+                assert_eq!(requests(&asked, 1), [resolve]);
+                assert!(!waiting.is_finished(), "it did not wait for the plugin");
+                if stops {
+                    stopping.store(true, Ordering::Relaxed);
+                } else {
+                    snapshots.publish(vec![through("bar")]);
+                }
+                waiting.join().unwrap()
+            });
+            assert_eq!(found, None);
+            assert_eq!(requests(&asked, 1), ["release foo 7"]);
+        }
+    }
+
+    /// TLK-02 (#901, items 1 to 3): a plugin's candidates are dialled
+    /// alone, in its order; with none contributed the stored address is,
+    /// when it is a host and a port; an address only a plugin can use is
+    /// never dialled.
+    #[test]
+    fn tlk_02_candidates_alone_or_a_dialable_stored_address_or_nothing() {
+        let candidate = |host: &str, port: u16| {
+            HostPort::typed(&format!("{host}:{port}")).expect("a host and a port")
+        };
+        let offered = [candidate("100.64.0.7", 7420), candidate("[::1]", 7)];
+        let found = dialled("relay.example:7222", &offered);
+        assert_eq!(found, ["100.64.0.7:7420", "[::1]:7"]);
+        assert_eq!(
+            dialled("tunnel-7f3a.euw", &offered[..1]),
+            ["100.64.0.7:7420"]
+        );
+        assert_eq!(dialled("relay.example:7222", &[]), ["relay.example:7222"]);
+        for only_a_plugins in ["tunnel-7f3a.euw", "me@buildbox:7222", ""] {
+            assert_eq!(dialled(only_a_plugins, &[]), [""; 0], "{only_a_plugins}");
+        }
     }
 
     /// #901, items 4 and 10: candidates are tried in order, each only once

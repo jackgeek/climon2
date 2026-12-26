@@ -50,6 +50,7 @@ mod subject;
 mod supervisor;
 mod terminal;
 pub mod toast;
+mod transports;
 mod unconfirmed;
 
 pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste, Toasting};
@@ -81,6 +82,7 @@ pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};
 pub use state::SessionState;
 pub use terminal::{Authority, Control, Restoration, Unrestored};
+pub use transports::Transports;
 
 /// The integration tests' give-up code, for the unit tests' waits: the one
 /// place they touch real time (`xtask/tests/test_timing.rs`).

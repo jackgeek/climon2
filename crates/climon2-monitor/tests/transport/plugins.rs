@@ -1,0 +1,317 @@
+//! The plugin stand-in of the Host layer, for a monitor (#2399): transport
+//! plugins in memory that keep the contract's hub end, each answering
+//! `resolve` as its test says, and a home to install them in. No process
+//! is started. It is written from the contract and uses none of the
+//! host's code but the [`Pipes`] and the [`Launch`] it is reached through.
+use climon2_core::layout::HomeLayout;
+use climon2_monitor::Transports;
+use climon2_platform::plugin_file::{Facts, Kind, Source};
+use climon2_plugin_host::{Check, Files, Launch, Pipes, Places, Read, Snapshot};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+/// The user the supplied file facts say the monitor runs as.
+const USER: u32 = 1000;
+
+/// The file facts this layer supplies: whatever exists is its user's own,
+/// and only they may write it.
+#[derive(Debug)]
+struct Owned;
+
+impl Source for Owned {
+    fn user(&self) -> u32 {
+        USER
+    }
+
+    fn resolved(&self, path: &Path) -> io::Result<PathBuf> {
+        fs::metadata(path).map(|_| path.to_owned())
+    }
+
+    fn link(&self, _: &Path) -> io::Result<Option<PathBuf>> {
+        Ok(None)
+    }
+
+    fn facts(&self, path: &Path) -> io::Result<Facts> {
+        let kind = if fs::metadata(path)?.is_dir() {
+            Kind::Folder
+        } else {
+            Kind::File
+        };
+        Ok(Facts {
+            kind,
+            owner: USER,
+            mode: 0o755,
+        })
+    }
+}
+
+/// What a plugin answers one `resolve` with.
+#[derive(Clone, Debug)]
+pub enum Says {
+    /// These candidates, each a host and a port.
+    Candidates(Vec<(String, u16)>),
+    /// This error code.
+    Error(&'static str),
+    /// Nothing, until [`Plugins::offer`].
+    Silent,
+}
+
+impl Says {
+    /// The candidates `addresses` are, in their order.
+    pub fn dial<A: ToString>(addresses: &[A]) -> Self {
+        let candidate = |address: &A| {
+            let address = address.to_string();
+            let (host, port) = address.rsplit_once(':').unwrap();
+            (host.to_owned(), port.parse().unwrap())
+        };
+        Self::Candidates(addresses.iter().map(candidate).collect())
+    }
+}
+
+/// One plugin, by its name: how it answers, and what every process of it
+/// was sent.
+#[derive(Default)]
+struct Plugin {
+    /// What each `resolve` to come is answered with, the last one for
+    /// every one after it. With none, every `resolve` gets no candidates.
+    script: Vec<Says>,
+    /// Every line its host wrote to it, whole, whichever process read it.
+    heard: Vec<String>,
+    /// How many processes of it were started.
+    starts: usize,
+    /// The id of each `resolve` its running process has not answered.
+    unresolved: Vec<Value>,
+    /// What its running process wrote and its host has not read.
+    output: Vec<u8>,
+    exited: bool,
+}
+
+impl Plugin {
+    fn send(&mut self, message: &Value) {
+        self.output
+            .extend_from_slice(format!("{message}\n").as_bytes());
+    }
+
+    fn result(&mut self, id: &Value, result: &Value) {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
+    }
+
+    fn hears(&mut self, name: &str, line: &str) {
+        self.heard.push(line.to_owned());
+        let message: Value = serde_json::from_str(line).unwrap();
+        let id = &message["id"];
+        match message["method"].as_str() {
+            Some("hello") => self.result(
+                id,
+                &json!({"version": 1, "name": name, "web": false, "link": ["hub"],
+                    "capabilities": []}),
+            ),
+            Some("start") => self.result(id, &json!({})),
+            Some("resolve") => self.resolves(id),
+            Some("stop") => self.exited = true,
+            _ => {}
+        }
+    }
+
+    fn resolves(&mut self, id: &Value) {
+        let says = match self.script.len() {
+            0 => Says::Candidates(Vec::new()),
+            1 => self.script[0].clone(),
+            _ => self.script.remove(0),
+        };
+        self.unresolved.push(id.clone());
+        match says {
+            Says::Candidates(candidates) => self.offer(&candidates),
+            Says::Error(code) => {
+                let id = self.unresolved.pop().unwrap();
+                self.send(&json!({"jsonrpc": "2.0", "id": id,
+                    "error": {"code": -32000, "message": "", "data": {"code": code}}}));
+            }
+            Says::Silent => {}
+        }
+    }
+
+    fn offer(&mut self, candidates: &[(String, u16)]) {
+        let id = self.unresolved.remove(0);
+        let candidates: Vec<_> = candidates
+            .iter()
+            .map(|(host, port)| json!({"host": host, "port": port}))
+            .collect();
+        self.result(&id, &json!({"candidates": candidates}));
+    }
+}
+
+/// The plugins of one test's home, in memory: what the monitor under test
+/// is given to start them with, and what the test holds to script them
+/// and to read what they were sent.
+#[derive(Clone, Default)]
+pub struct Plugins(Arc<Mutex<BTreeMap<String, Plugin>>>);
+
+impl Plugins {
+    /// Puts both files of a hub-end plugin called `name` in the `plugins`
+    /// folder of the home at `root`.
+    pub fn install(root: &Path, name: &str) {
+        let folder = root.join("plugins");
+        fs::create_dir_all(&folder).unwrap();
+        let file = format!("climon2-transport-{name}");
+        let executable = format!("{file}{}", std::env::consts::EXE_SUFFIX);
+        fs::write(folder.join(executable), "never run").unwrap();
+        fs::write(folder.join(format!("{file}.toml")), "link = [\"hub\"]").unwrap();
+    }
+
+    /// What a monitor of the home at `root` is given: these plugins, found
+    /// where the home's are, with the home's options as they are now.
+    pub fn transports(&self, root: &Path) -> Transports {
+        let home = HomeLayout::at(root).unwrap();
+        let places = Places::new(&root.join("version"), &home).checked_by(Check::unix(Owned));
+        Transports::launching(self.clone(), places, Snapshot::take(&home))
+    }
+
+    fn with<T>(&self, name: &str, act: impl FnOnce(&mut Plugin) -> T) -> T {
+        let mut plugins = self.0.lock().unwrap();
+        act(plugins.entry(name.to_owned()).or_default())
+    }
+
+    /// The plugin `name` answers each `resolve` to come as `script` says
+    /// in turn, and every one after them as its last entry says.
+    pub fn script(&self, name: &str, script: &[Says]) {
+        self.with(name, |plugin| plugin.script = script.to_vec());
+    }
+
+    /// The plugin `name` answers the oldest `resolve` it left unanswered
+    /// with `candidates`.
+    pub fn offer<A: ToString>(&self, name: &str, candidates: &[A]) {
+        let Says::Candidates(candidates) = Says::dial(candidates) else {
+            unreachable!("candidates")
+        };
+        self.with(name, |plugin| plugin.offer(&candidates));
+    }
+
+    /// The plugin `name` writes `line` to its host, as it is.
+    pub fn say(&self, name: &str, line: &str) {
+        self.with(name, |plugin| {
+            plugin.output.extend_from_slice(line.as_bytes())
+        });
+    }
+
+    /// The running process of the plugin `name` exits.
+    pub fn crash(&self, name: &str) {
+        self.with(name, |plugin| plugin.exited = true);
+    }
+
+    /// How many processes of the plugin `name` were started.
+    pub fn starts(&self, name: &str) -> usize {
+        self.with(name, |plugin| plugin.starts)
+    }
+
+    /// Every message the plugin `name` was sent, by all its processes.
+    pub fn heard(&self, name: &str) -> Vec<Value> {
+        let heard = self.with(name, |plugin| plugin.heard.clone());
+        let read = |line: &String| serde_json::from_str(line).unwrap();
+        heard.iter().map(read).collect()
+    }
+
+    /// The `params` of every `method` message the plugin `name` was sent.
+    pub fn sent(&self, name: &str, method: &str) -> Vec<Value> {
+        let heard = self.heard(name).into_iter();
+        let named = heard.filter(|message| message["method"] == method);
+        named.map(|message| message["params"].clone()).collect()
+    }
+}
+
+/// One process of a plugin, as its host holds it.
+pub struct Memory {
+    plugins: Plugins,
+    name: String,
+    /// Which of the plugin's processes it is.
+    start: usize,
+    unread: Vec<u8>,
+}
+
+impl Memory {
+    /// Acts on its plugin while this is its running process, or gives
+    /// `gone`.
+    fn running<T>(&self, gone: T, act: impl FnOnce(&mut Plugin) -> T) -> T {
+        self.plugins.with(&self.name, |plugin| {
+            if plugin.starts == self.start && !plugin.exited {
+                act(plugin)
+            } else {
+                gone
+            }
+        })
+    }
+}
+
+impl Launch for Plugins {
+    type Pipes = Memory;
+
+    /// Starts a process of the plugin whose checked executable `files`
+    /// names.
+    fn launch(&mut self, files: &Files) -> io::Result<Memory> {
+        let file = files.executable.file_stem().unwrap().to_string_lossy();
+        let name = file.strip_prefix("climon2-transport-").unwrap().to_owned();
+        let start = self.with(&name, |plugin| {
+            plugin.starts += 1;
+            plugin.exited = false;
+            plugin.unresolved.clear();
+            plugin.output.clear();
+            plugin.starts
+        });
+        Ok(Memory {
+            plugins: self.clone(),
+            name,
+            start,
+            unread: Vec::new(),
+        })
+    }
+}
+
+impl Pipes for Memory {
+    fn write(&mut self, line: &[u8]) -> io::Result<()> {
+        self.unread.extend_from_slice(line);
+        while let Some(end) = self.unread.iter().position(|&byte| byte == b'\n') {
+            let line: Vec<u8> = self.unread.drain(..=end).collect();
+            let line = String::from_utf8(line).unwrap();
+            let name = self.name.clone();
+            let broken: io::Result<()> = Err(io::ErrorKind::BrokenPipe.into());
+            self.running(broken, |plugin| {
+                plugin.hears(&name, line.trim_end());
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    fn read(&mut self) -> Read {
+        self.plugins.with(&self.name, |plugin| {
+            if plugin.starts != self.start {
+                return Read::Closed;
+            }
+            if !plugin.output.is_empty() {
+                return Read::Bytes(std::mem::take(&mut plugin.output));
+            }
+            if plugin.exited {
+                Read::Closed
+            } else {
+                Read::Nothing
+            }
+        })
+    }
+
+    fn kill(&mut self) {
+        self.running((), |plugin| plugin.exited = true);
+    }
+
+    fn close(&mut self) {
+        self.running((), |plugin| plugin.exited = true);
+    }
+
+    fn diagnostics(&mut self) -> Read {
+        Read::Nothing
+    }
+}

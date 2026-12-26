@@ -31,7 +31,13 @@
 //!
 //! A monitor whose home has no `links/` folder remembers no relay and
 //! creates none.
-use crate::{Greeting, monitor::Clock, redial::Ending, relayed::Relays};
+use crate::{
+    Greeting,
+    monitor::Clock,
+    redial::Ending,
+    relayed::Relays,
+    transports::{Asking, Transports},
+};
 use climon2_core::{
     config::Backoff,
     layout::HomeLayout,
@@ -218,6 +224,8 @@ pub(crate) struct Remote {
     failing: Option<(notice::Failure, Instant)>,
     /// This monitor's status file (#792).
     published: published::Published,
+    /// The thread its transport plugins belong to (#2399).
+    plugins: std::thread::JoinHandle<()>,
 }
 
 /// One relay's link thread, as the roster keeps it.
@@ -239,15 +247,17 @@ impl Remote {
     /// dialling each one not disconnected, on the first, each thread
     /// logging to `dispatch`, whatever other monitors of the home do. A store that cannot be read is no error: the
     /// monitor holds no relay until a look reads it. `links` counts every
-    /// relay held.
+    /// relay held, and a relay whose record names a transport plugin is
+    /// dialled where that plugin of `transports` says.
     pub(crate) fn start(
         home: &HomeLayout,
         dialling: Dialling,
         clocks: (LinkClock, LinkClock),
         dispatch: &tracing::Dispatch,
-        links: Links,
+        (links, transports): (Links, Transports),
     ) -> io::Result<Self> {
         let (clock, looks) = clocks;
+        let plugins = transports.start(Arc::clone(&clock), dispatch.clone())?;
         let (report, heard) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let snapshots = Arc::new(Snapshots::default());
@@ -258,6 +268,7 @@ impl Remote {
             report,
             stopping: Arc::clone(&stopping),
             snapshots: Arc::clone(&snapshots),
+            transports: plugins.asking,
         };
         let (folder, stops) = (home.links(), Arc::clone(&stopping));
         let mut watcher = watch::Watcher::new(folder, Arc::clone(&snapshots), stops, looks);
@@ -282,6 +293,7 @@ impl Remote {
             watcher: None,
             failing: None,
             published: published::Published::default(),
+            plugins: plugins.thread,
         };
         remote.stored();
         remote.watcher = Some(watcher.spawn(dispatch.clone())?);
@@ -406,17 +418,19 @@ impl Remote {
     }
 
     /// Every link closes as "hub monitor stopped", and none is dialled
-    /// again.
+    /// again. Every transport plugin is told to stop.
     pub(crate) fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
         self.snapshots.look_now();
+        self.shared.transports.stop();
     }
 }
 
 impl Drop for Remote {
     /// Every link closes as "hub monitor stopped": each thread is given
     /// [`CLOSING`] on the links' clock to send its Close, and one still
-    /// dialling is left.
+    /// dialling is left. The transport plugins have as long to stop; one
+    /// that has not is left to end as its host's exit ends it.
     fn drop(&mut self) {
         self.stop();
         let deadline = self.clock.now() + CLOSING;
@@ -427,7 +441,8 @@ impl Drop for Remote {
                 .is_some_and(|watcher| !watcher.is_finished())
         };
         let held = self.threads.values().map(|thread| &thread.handle);
-        let mut links: Vec<_> = held.chain(&self.closing).collect();
+        let held = held.chain(&self.closing).chain([&self.plugins]);
+        let mut links: Vec<_> = held.collect();
         let mut linking = || {
             links.retain(|link| !link.is_finished());
             !links.is_empty()
@@ -515,6 +530,8 @@ struct Shared {
     stopping: Arc<AtomicBool>,
     /// The watcher's latest good look at the store.
     snapshots: Arc<Snapshots>,
+    /// The monitor's transport plugins, as a link thread asks them.
+    transports: Asking,
 }
 
 /// What the monitor keeps of one relay's link thread.
@@ -599,6 +616,7 @@ mod tests {
                 report,
                 stopping,
                 snapshots: Arc::clone(&snapshots),
+                transports: Asking::nowhere(),
             },
             home: HomeLayout::at(&std::env::temp_dir()).unwrap(),
             links: Links::new(Amount::default()),
@@ -608,6 +626,7 @@ mod tests {
             watcher: None,
             failing: None,
             published: published::Published::default(),
+            plugins: std::thread::spawn(|| ()),
         }
     }
 

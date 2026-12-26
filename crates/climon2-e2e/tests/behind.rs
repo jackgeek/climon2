@@ -181,8 +181,10 @@ impl Stepped {
         let clock = Arc::new(Still(Mutex::new(System.now()), System.wall()));
         let root = package.isolation.climon2_home();
         let executables = ExecutableHome::new(&package.executable_home()).unwrap();
+        let home = HomeLayout::at(&root).unwrap();
         let monitor = Monitor::start(Inputs {
-            home: HomeLayout::at(&root).unwrap(),
+            transports: climon2_monitor::Transports::installed(&package.executable_home(), &home),
+            home,
             load: load::loader(executables),
             config: MonitorConfig::parse(CONFIG.as_bytes()).unwrap(),
             own: None,
