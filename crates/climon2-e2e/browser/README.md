@@ -14,7 +14,7 @@ how to write one.
 | `harness.ts` | What each test gets: a web monitor of its own, both clocks, stopped, and the two checks at its end. |
 | `blanket.ts` | The two checks that end every test: nothing the test used is where it may not be, and no request left the page for another address. |
 | `crashes.ts` | Whether the browser or a page of it crashed, which the harness adds to the failure of a test. |
-| `kept.ts` | What is kept of the web monitor of a test that failed: what it had printed, and the connections at its port. |
+| `kept.ts` | What is kept of the web monitor of a test that failed: what it had printed, the connections at its port, and whether the browser still draws each page. |
 | `web-monitor.ts` | Starts and stops `c2 web`, moves its clock and reads its log and its file of paired browsers. |
 | `terminal.ts` | A command of the test's climon2 home in a terminal, such as `c2 web pair`: the terminal of the Rust tests, run by the test tool `climon2-page-terminal`. |
 | `plain-transport.ts` | A transport that supplies no HTTPS: the browser's proxy, which brings it to the web monitor at a public address over plain HTTP, where the page has no secure context. |

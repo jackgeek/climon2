@@ -1,7 +1,9 @@
 // What is kept of the web monitor of a test that failed, in the test's
 // output folder, beside the trace: what it had printed, and the connections
 // that its port had when the test failed. A request that was never answered
-// shows there which side was waiting (#2166).
+// shows there which side was waiting (#2166). And whether the browser still
+// draws each page: one that it no longer draws has no animation frames, and
+// Playwright waits for two before a click (#2314).
 //
 // Nothing secret is kept. A connection is addresses, a state, numbers of
 // bytes and the names of programs. What was printed goes through the blanket
@@ -9,7 +11,7 @@
 // anything or cannot be made.
 import { readFile, readdir, readlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { TestInfo } from "@playwright/test";
+import type { Browser, Page, TestInfo } from "@playwright/test";
 import { type Used, leaked } from "./blanket";
 import type { WebMonitor } from "./web-monitor";
 
@@ -126,8 +128,47 @@ async function printed(web: WebMonitor, used: Used): Promise<string> {
   }
 }
 
-/** Keeps what `web` had printed and the connections of its port, for the test of `info`, which failed. */
-export async function keep(web: WebMonitor, used: Used, info: TestInfo): Promise<void> {
+/** How long a page has to draw once, in milliseconds of real time. It is for the record alone: no test passes or fails by it. */
+const DRAWS_WITHIN = 5_000;
+
+/**
+ * Whether the browser draws `page` now. An observer is first told of what it
+ * observes as the browser draws, and the stopped clock of a test does not
+ * stop it as it does the page's own animation frames.
+ */
+export async function drawn(page: Page): Promise<string> {
+  const draws = page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const observer = new IntersectionObserver(() => {
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(document.documentElement);
+      }),
+  );
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<string>((resolve) => {
+    timer = setTimeout(() => resolve(`not drawn within ${DRAWS_WITHIN / 1000} seconds`), DRAWS_WITHIN);
+  });
+  const told = draws.then(
+    () => "drawn",
+    () => "cannot be asked",
+  );
+  try {
+    return await Promise.race([told, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Keeps what `web` had printed, the connections of its port and which pages
+ * of `browser` are drawn, for the test of `info`, which failed.
+ */
+export async function keep(web: WebMonitor, browser: Browser, used: Used, info: TestInfo): Promise<void> {
+  const pages = browser.contexts().flatMap((context) => context.pages());
+  const drawing = await Promise.all(pages.map(async (page, at) => `page ${at + 1}: ${await drawn(page)}`));
   const ends = (await connections(web.port)).map(
     ({ near, far, state, unread, unsent, holders }) =>
       `${near} from ${far} ${state}, unread ${unread}, unsent ${unsent}, held by ${holders.join(" and ")}`,
@@ -141,6 +182,10 @@ export async function keep(web: WebMonitor, used: Used, info: TestInfo): Promise
     "",
     "An ESTABLISHED end at that port that no program holds was not accepted yet.",
     "The unread of a LISTEN is how many connections it has not accepted.",
+    "",
+    "Whether the browser still draws each page, in the order they were opened:",
+    "",
+    ...(drawing.length > 0 ? drawing : ["no page"]),
     "",
     "What it had printed:",
     "",
