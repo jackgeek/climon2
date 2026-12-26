@@ -1,0 +1,248 @@
+// Throwaway local peer for the product's signed-in web view. No sign-in or transport.
+import { webView } from "../src/web-view";
+import { Bar } from "../src/bar";
+import { Outage } from "../src/loss";
+import { Violations } from "../src/violations";
+import type { Wire } from "../src/connection";
+
+declare const FIXTURE: any;
+const { setup, preferences, bindings, row } = FIXTURE;
+const element = (id: string) => document.getElementById(id)!;
+element("not-started").remove();
+const view = webView({
+  bar: new Bar({
+    bar: element("lost"), says: element("lost-says"), at: element("lost-at"),
+    trying: element("lost-trying"), retry: element("lost-retry"), more: element("lost-more"), view: element("view"),
+  }),
+  outage: new Outage(Date.now, () => {}),
+  violations: new Violations(), forgets: () => {}, tapped: () => null, resumed: null,
+});
+
+const opening = "Editing parser.rs...\r\n";
+const sessions = [
+  { id: "1", name: "Build logs", colour: "cyan", text: "$ cargo build\r\n   Compiling parser-playground\r\n   Finished dev profile\r\n\r\nBuild successful.\r\n", draft: "" },
+  { id: "2", name: "Coding assistant", colour: "magenta", text: opening, draft: "" },
+  { id: "3", name: "Shell", colour: "green", text: "Simulated shell · parser-playground\r\nTry ls, echo or sleep 3 && echo Done!\r\n$ ", draft: "" },
+];
+const [logs, assistant, shell] = sessions;
+let current = logs;
+let phase = "editing";
+let attention = false;
+let acknowledge = false;
+let work: number | undefined;
+let sleep: number | undefined;
+let restoration = 0;
+let required = 0;
+let ready = false;
+let size = { columns: 44, rows: 25 };
+let paste: { id: number; restoration: number; text: string } | undefined;
+const encode = new TextEncoder();
+const wire: Wire = {
+  onmessage: null, onclose: null,
+  close(code) { throw new Error(`Local wire closed: ${code}`); },
+  send(data) {
+    queueMicrotask(() => {
+      if (typeof data === "string") return request(JSON.parse(data));
+      if (ready && data[4] === 0 && new DataView(data.buffer, data.byteOffset).getUint32(0) === restoration)
+        input(new TextDecoder().decode(data.slice(5)));
+    });
+  },
+};
+function say(message: object) {
+  wire.onmessage?.({ data: JSON.stringify(message) });
+}
+function bytes(text: string) {
+  const data = encode.encode(text);
+  for (let i = 0; i < data.length; i += 65536) wire.onmessage?.({ data: data.slice(i, i + 65536).buffer });
+  return data.length;
+}
+function status() {
+  parent.document.getElementById("state")!.textContent =
+    `${current.name} · ${ready ? "ready" : "drawing"} / Assistant: ${phase}${attention ? " · needs attention" : ""}${sleep ? " / Shell sleeping" : ""}`;
+  parent.document.getElementById("skip")!.toggleAttribute("disabled", phase !== "idle" && phase !== "editing");
+}
+function list() {
+  say({ type: "sessions", complete: true, gone: [], rows: sessions.map(s => {
+    const waiting = s === assistant && attention;
+    const running = s === assistant ? !["idle", "question"].includes(phase) : s === shell && sleep;
+    return { ...row, session: s.id, name: s.name, colour: s.colour, title: s === assistant ? "Editing parser.rs" : "parser-playground",
+      state: waiting ? "needs_attention" : running ? "running" : "idle",
+      letter: waiting ? "!" : running ? "R" : "I", status: waiting ? "Needs attention" : running ? "Running" : "Idle" };
+  }) });
+  say({type:"monitor", starting:null, discovery_error:null, attention: Number(attention)});
+  status();
+}
+function show() {
+  ready = false;
+  say({type:"show", session:current.id, restoration: ++restoration, ...size});
+  required = bytes(current.text + current.draft);
+  status();
+}
+function select(id: string) {
+  current = sessions.find(s => s.id === id)!;
+  acknowledge = current === assistant && attention;
+  say({type:"selection", session:id, view:"live", control:"controlling", message:null, older_omitted:false});
+  show();
+}
+function clearAttention() {
+  attention = acknowledge = false;
+  say({type:"toast", toast:null});
+  list();
+}
+function append(s: typeof current, text: string) {
+  s.text = (s.text + text).slice(-32000);
+  if (s === current) bytes(text);
+}
+let toast = 0;
+function finish(text: string, question = false, preview = false) {
+  phase = question ? "question" : "idle";
+  append(assistant, text + "\r\n> ");
+  attention = true;
+  list();
+  if (!preview && current !== assistant) {
+    const id = ++toast;
+    say({type:"toast", toast:{id, kind:"attention", session:"2", machine:null, state:null,
+      text:"Coding assistant · Needs attention", detail:null, remaining_ms:6000}});
+    setTimeout(() => { if (id === toast) say({type:"toast", toast:null}); }, 6000);
+  }
+}
+function edit() {
+  if (phase !== "idle") return;
+  phase = "working";
+  append(assistant, opening);
+  list();
+  work = window.setTimeout(() => finish("Run the tests? [y/n]", true), 5000);
+}
+function answer(line: string) {
+  const command = line.trim().toLowerCase();
+  if (phase === "question") {
+    if (["y","yes"].includes(command)) {
+      phase = "testing";
+      append(assistant, "Running tests...\r\n");
+      work = window.setTimeout(() => finish("42 passed. Even the one nobody touches."), 2000);
+    } else if (["n","no"].includes(command)) {
+      phase = "idle";
+      append(assistant, "Tests skipped. Confidence remains unmeasured.\r\n> ");
+    } else append(assistant, "Please answer y or n, or cancel\r\n> ");
+  } else if (phase !== "idle") append(assistant, "Still working — cancel first\r\n");
+  else if (command === "fix the parser") edit();
+  else if (command === "review my code") {
+    phase = "reviewing";
+    append(assistant, "Reviewing...\r\n");
+    work = window.setTimeout(() => finish("The parser is brave. The tests would prefer evidence."), 3000);
+  } else append(assistant, (command === "tell me a joke" ? "A parser walks into a bar. Unexpected token." :
+    "My simulated brain knows: fix the parser, review my code, tell me a joke.") + "\r\n> ");
+  list();
+}
+function run(commands: string[]) {
+  sleep = undefined;
+  while (commands.length) {
+    const command = commands.shift()!.trim();
+    if (command === "ls") append(shell, "README.md\r\nsrc/\r\ntests/\r\npackage.json\r\n");
+    else if (command === "help") append(shell, "ls, echo TEXT, sleep 0-60, &&, Ctrl+C\r\n");
+    else if (/^echo( |$)/.test(command)) append(shell, command.slice(5) + "\r\n");
+    else if (/^sleep \d+$/.test(command) && Number(command.slice(6)) <= 60) {
+      sleep = window.setTimeout(() => run(commands), Number(command.slice(6)) * 1000);
+      list();
+      return;
+    } else {
+      append(shell, "Command not supported. Try help.\r\n");
+      break;
+    }
+  }
+  append(shell, "$ ");
+  list();
+}
+function input(text: string) {
+  if (current === logs || text.startsWith("\x1b")) return;
+  if (current === assistant && attention) clearAttention();
+  for (const key of text) {
+    if (key === "\x03") {
+      current.draft = "";
+      if (current === assistant) { clearTimeout(work); phase = "idle"; }
+      else { clearTimeout(sleep); sleep = undefined; }
+      append(current, "^C\r\n" + (current === shell ? "$ " : "> "));
+      list();
+    } else if (key === "\r" || key === "\n") {
+      const line = current.draft;
+      if (!line.trim()) continue;
+      current.draft = "";
+      current.text = (current.text + line + "\r\n").slice(-32000);
+      bytes("\r\n");
+      if (current === assistant) answer(line);
+      else if (sleep) append(shell, "Command running — interrupt first\r\n");
+      else run(line.split("&&"));
+    } else if (key === "\x7f" && current.draft) {
+      current.draft = [...current.draft].slice(0,-1).join("");
+      bytes("\b \b");
+    } else if (!/[\x00-\x1f\x7f-\x9f]/.test(key) && current.draft.length < 4096) {
+      current.draft += key;
+      bytes(key);
+    }
+  }
+}
+function request(m: any) {
+  const success = () => say({type:"result", id:m.id, error:null});
+  switch (m.type) {
+    case "ping": return say({type:"pong"});
+    case "ack":
+      if (m.restoration === restoration && !ready && m.bytes >= required) {
+        ready = true;
+        if (acknowledge) clearAttention();
+        status();
+      }
+      return;
+    case "report":
+      if (m.size && (size.columns !== m.size.columns || size.rows !== m.size.rows)) { size = m.size; show(); }
+      return;
+    case "session_select": select(m.session); return success();
+    case "session_acknowledge": if (m.session === "2" && ready) clearAttention(); return success();
+    case "attention_jump": if (attention) select("2"); return success();
+    case "toast_dismissed": return say({type:"toast", toast:null});
+    case "preference_set":
+      preferences[m.name] = m.value;
+      say(preferences);
+      return success();
+    case "paste": paste = {...m, text:""}; return;
+    case "part":
+      if (paste && paste.id === m.id) {
+        paste.text += m.text;
+        say({type:"part_ack", id:m.id, number:m.number});
+        if (m.last) {
+          if (ready && paste.restoration === restoration) input(paste.text);
+          paste = undefined;
+          return success();
+        }
+      }
+      return;
+    default:
+      if (m.id !== undefined) say({type:"result", id:m.id, error:{code:"unavailable", text:"Not available in this prototype"}});
+  }
+}
+view.begins(wire, true);
+say({...setup, notifications:false});
+say(bindings);
+list();
+select("1");
+say(preferences);
+setInterval(() => say({type:"ping"}), 5000);
+(window as any).demo = {
+  select,
+  guide() {
+    clearTimeout(work);
+    select("1");
+    assistant.text = opening;
+    assistant.draft = "";
+    finish("Run the tests? [y/n]", true, true);
+  },
+  explore() {
+    if (phase === "editing") {
+      phase = "idle";
+      assistant.text = "Simulated assistant. Try: fix the parser\r\n> ";
+      if (current === assistant) show();
+      list();
+    }
+  },
+  request: edit,
+};
+(parent as any).ready();

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>climon2 · Phone demo prototype</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#10151e; color:#ebf1fc; font:16px/1.5 system-ui }
+main { display:flex; align-items:center; justify-content:center; gap:4vw; padding:4vh 3vw; min-height:100dvh }
+aside { max-width:330px }
+h1 { font-size:clamp(26px,3.2vw,44px); line-height:1.12; margin:.4em 0 }
+p,summary { color:#bbc6d7 }
+small,code,output { color:#84e4c6 }
+button { font:inherit; padding:10px 14px; border:1px solid #455773; border-radius:10px; background:#233149; color:inherit; margin:3px 0; cursor:pointer }
+button.primary { background:#84e4c6; color:#102121; font-weight:650 }
+button:disabled { opacity:.5 }
+:focus-visible { outline:3px solid #f7cb72; outline-offset:3px }
+output { display:block; margin:1em 0; font-size:14px }
+section { position:relative; width:min(390px,100%); height:clamp(510px,88dvh,844px); border:5px solid #354156; border-radius:22px; overflow:hidden; background:#14161b }
+iframe { width:100%; height:100%; border:none; display:block }
+main.wide { flex-direction:column; gap:12px }
+.wide aside { max-width:1100px; width:100% }
+.wide section { width:min(100%,1200px); overflow:auto; border-radius:10px }
+.wide iframe { min-width:760px }
+article { position:absolute; inset:0; background:linear-gradient(155deg,#253759,#13332f); padding:24px; text-align:center }
+article button.primary { display:block; width:100%; margin:42px 0 12px; text-align:left; padding:18px }
+@media(max-width:760px) {
+main { flex-direction:column; padding:12px; gap:12px }
+aside { max-width:390px }
+p { margin:.5em 0 }
+section { height:75dvh }
+}
+</style>
+<main>
+<aside>
+<small>climon2 / PROOF OF CONCEPT</small>
+<h1>Away from your desk?</h1>
+<p>Can you answer your coding assistant from your phone, then pick up in the wide view?</p>
+<p>Real monitor UI. Simulated sessions and commands. Nothing connects to your machines.</p>
+<button class="primary" id="try">Try it</button>
+<button id="skip">Skip to explore</button>
+<p id="hint">Open the preview, then type <code>y</code> or <code>n</code> and press Enter in the terminal.</p>
+<button id="layout">Wide view</button>
+<button id="restart">Restart demo</button>
+<output id="state">Loading monitor...</output>
+<details><summary>Things to try</summary>
+<p>Use the session title or sidebar to switch. Ask Coding assistant to <code>fix the parser</code>, <code>review my code</code> or <code>tell me a joke</code>.</p>
+<p>In Shell try <code>ls</code> or <code>sleep 3 &amp;&amp; echo Done!</code>. Switch views while it runs. Ctrl+C cancels work.</p>
+<p>Local prototype only. Settings, administration and advanced terminal features are not simulated.</p>
+</details>
+</aside>
+<section>
+<iframe title="climon2 web monitor" allow="publickey-credentials-get 'none'; publickey-credentials-create 'none'"></iframe>
+<article hidden>
+<h2>Notification preview</h2>
+<p>With notifications enabled, climon2 can notify you when the web monitor is in the background. This demo shows a preview only.</p>
+<button id="open" class="primary">climon2<br>Coding assistant · Editing parser.rs<br>Needs attention<br><br>Open session →</button>
+<button id="dismiss">Dismiss</button>
+<button id="back" hidden>Open monitor</button>
+</article>
+</section>
+</main>
+<script>
+const frame = document.querySelector("iframe");
+const button = id => document.getElementById(id);
+const preview = document.querySelector("article");
+const hint = button("hint");
+const demo = () => frame.contentWindow.demo;
+button("layout").onclick = () => {
+  const wide = document.querySelector("main").classList.toggle("wide");
+  button("layout").textContent = wide ? "Phone view" : "Wide view";
+  frame.scrollIntoView({block:"nearest"});
+};
+button("restart").onclick = () => location.reload();
+button("try").disabled = button("skip").disabled = true;
+window.ready = () => { button("try").disabled = button("skip").disabled = false };
+button("try").onclick = () => {
+  button("open").hidden = button("dismiss").hidden = false;
+  button("back").hidden = true;
+  button("skip").hidden = true;
+  preview.hidden = false;
+  frame.inert = true;
+  demo().guide();
+  button("open").focus();
+  button("try").textContent = "Try again";
+};
+function restore() {
+  preview.hidden = true;
+  frame.inert = false;
+  button("skip").hidden = false;
+  button("skip").textContent = "Request attention";
+  button("skip").onclick = () => demo().request();
+}
+button("open").onclick = () => {
+  restore();
+  demo().select("2");
+  frame.contentDocument.querySelector(".xterm-helper-textarea")?.focus();
+  hint.textContent = "Attention clears when you open the session. The question stays. Type y or n and press Enter.";
+};
+button("dismiss").onclick = () => {
+  button("open").hidden = button("dismiss").hidden = true;
+  button("back").hidden = false;
+  button("back").focus();
+};
+button("back").onclick = () => {
+  restore();
+  demo().select("1");
+  hint.textContent = "Choose Coding assistant from the sessions list. It still needs attention.";
+  frame.focus();
+};
+button("skip").onclick = () => {
+  restore();
+  demo().explore();
+  hint.textContent = "Switch sessions using the title or sidebar. Try Shell, then request attention.";
+};
+frame.srcdoc = PRODUCT_DOCUMENT;
+</script>
+</html>
