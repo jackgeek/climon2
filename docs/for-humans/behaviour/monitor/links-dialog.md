@@ -83,8 +83,9 @@ From the top:
    monitor dials, and the day in UTC a monitor of the home last linked with
    it. The headings are bold, in the default foreground.
 2. **The detail strip**, after a rule: the highlighted relay's key
-   fingerprint and pairing date and, while its link is down, the reason and
-   what happens next, worded as the
+   fingerprint and pairing date; its transport line when its record names a
+   transport plugin ([below](#the-transport-line)); and, while its link is
+   down, the reason and what happens next, worded as the
    [selector's status strip](selector.md#selector) words them.
 3. **The message line**, only while there is a message: a change the monitor
    refused, or the store notice ([below](#the-store-notice)).
@@ -116,6 +117,34 @@ PIN, with the Pair button below it:
 > A relay is a program on another machine that offers that machine's sessions
 > to this monitor. Run `c2 relay` on the other machine and press `p` there to
 > get a PIN.
+
+### The transport line
+
+A relay whose record names a
+[transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) has
+one more line in the detail strip, in the default foreground with no state
+colour. Its form is
+`Transport <name> · <state>: <reason> · <ending>`:
+
+```text
+Transport devtunnel · Up · linked through 127.0.0.1:49152
+Transport tailscale · Retrying: the program it drives is missing or too old
+Transport mytunnel · Not loaded: its metadata file is missing · dialling the stored address
+```
+
+- **The state** is `Starting`, `Sign-in needed`, `Up`, `Retrying`, `Failed`,
+  `Not loaded` or `Restarting`, as this monitor's own process of the plugin
+  stands. A plugin that nothing in this monitor needs shows no state.
+- **The reason** is climon2's own sentence, then the plugin's words, if it
+  sent any, as `; the plugin says "<its message>"`: always in quotes,
+  without control characters, and at most 500 characters.
+- **The ending**, while the relay is linked, is `linked through <host>:<port>`
+  for an address the plugin gave, or `linked through the stored address` when
+  it gave none. It goes when the link ends, and the pairing store never holds
+  it. While a relay is dialled at its stored address because the plugin is
+  not loaded, the ending is `dialling the stored address`.
+- **Too long for its row**, the line is cut in the reason and keeps its
+  ending. `c2 monitor list --json` gives the whole reason.
 
 ### Buttons
 

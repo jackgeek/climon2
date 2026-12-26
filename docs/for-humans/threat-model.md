@@ -99,7 +99,9 @@ Three other boundaries have their own records and are not repeated here:
   to another machine links nothing. A reply that arrives before that
   handshake is not proof of who sent it, and never stops the monitor from
   trying the addresses left. A plugin's addresses are used for one attempt
-  and are never stored. This does not hide from the plugin, or from the
+  and are never kept with the pairing. While a link made through one is up,
+  the monitor's status file, which only the user can read, names it for
+  `c2 monitor list`. This does not hide from the plugin, or from the
   provider behind it, which relays the user links to and when; and a plugin
   that answers with nothing useful can keep a relay from being reached,
   though never an established link from staying up. Each monitor starts
