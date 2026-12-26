@@ -23,7 +23,8 @@ const ENTER: &[u8] = b"\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1002h\x1b[?1006h\x
 /// Leaves the alternate screen, restoring the shell's cursor.
 const LEAVE: &[u8] = b"\x1b[?1049l";
 /// How long one wait for host input, or room for host output, lasts before
-/// signals are checked again.
+/// signals are checked again, and the wait for what follows an Escape in
+/// [`read_on`].
 const TICK: Duration = Duration::from_millis(20);
 /// The most one read of host input takes, before [`read_on`] goes on.
 const READ_BYTES: usize = 4096;
@@ -151,17 +152,10 @@ impl Host {
 
     /// Waits up to `wait` for host input, and reads and drops any.
     fn dropped_input(&mut self, wait: Duration) -> io::Result<()> {
-        if self.input_within(wait)? {
+        if input_within(&self.terminal, wait)? {
             self.dropped_read()?;
         }
         Ok(())
-    }
-
-    /// Whether host input is ready within `wait`.
-    fn input_within(&self, wait: Duration) -> io::Result<bool> {
-        let mut watches = [self.terminal.watch_input()];
-        waiting::wait(&mut watches, wait).or_else(interrupted)?;
-        Ok(watches[0].ready())
     }
 
     /// Reads host input and drops it: input a ready slot did not hold
@@ -251,7 +245,8 @@ impl Host {
         let most = READ_BYTES;
         #[cfg(feature = "test-hooks")]
         let most = climon2_monitor::hooks::host_read(most);
-        let count = read_on(&mut self.terminal, &mut self.buffer, most)?;
+        let comes = |terminal: &mut Bridged| input_within(terminal, TICK).unwrap_or_default();
+        let count = read_on(&mut self.terminal, &mut self.buffer, most, comes)?;
         self.attributes.read(&self.buffer[..count]);
         match &self.buffer[..count] {
             [] => Err(io::Error::new(
@@ -263,14 +258,29 @@ impl Host {
     }
 }
 
+/// Whether input is ready at `terminal` within `wait`.
+fn input_within(terminal: &Bridged, wait: Duration) -> io::Result<bool> {
+    let mut watches = [terminal.watch_input()];
+    waiting::wait(&mut watches, wait).or_else(interrupted)?;
+    Ok(watches[0].ready())
+}
+
 /// Reads up to `most` bytes of host input into `buffer`, then on, a byte at
 /// a time, while they end with an Escape and more input waits: the byte
 /// after an Escape says whether it was pressed or begins a sequence, so an
-/// Escape ends what is read only when nothing waits behind it (#2316). It
-/// never waits for more. A failure to read on is met again by the next read.
-fn read_on(input: &mut impl Read, buffer: &mut [u8], most: usize) -> io::Result<usize> {
+/// Escape ends what is read only when nothing waits behind it (#2316). After
+/// a read that emptied a full terminal, whose writer goes on only once there
+/// is room, `comes` first waits a moment for that byte (#2367). A failure
+/// to read on is met again by the next read.
+fn read_on<R: Read>(
+    input: &mut R,
+    buffer: &mut [u8],
+    most: usize,
+    mut comes: impl FnMut(&mut R) -> bool,
+) -> io::Result<usize> {
     let mut count = input.read(&mut buffer[..most])?;
-    while buffer[..count].ends_with(&[ESC]) {
+    let emptied = count >= FULL;
+    while buffer[..count].ends_with(&[ESC]) && (!emptied || comes(input)) {
         let next = buffer.get_mut(count..=count).unwrap_or_default();
         match input.read(next) {
             Ok(1) => count += 1,
@@ -278,13 +288,6 @@ fn read_on(input: &mut impl Read, buffer: &mut [u8], most: usize) -> io::Result<
         }
     }
     Ok(count)
-}
-
-/// Whether the rest of what `read` ends in is still to come although none
-/// waited: a read this long emptied a full terminal, whose writer goes on
-/// only once there is room (#2316).
-pub(crate) fn cut_short(read: &[u8]) -> bool {
-    read.len() >= FULL
 }
 
 /// A `read` of host input, dropped: one that would block read nothing, and
@@ -530,7 +533,7 @@ mod tests {
         let mut buffer = [0u8; 8];
         let mut reads = Vec::new();
         loop {
-            match read_on(&mut input, &mut buffer, most) {
+            match read_on(&mut input, &mut buffer, most, |_| panic!("no wait")) {
                 Ok(count) => reads.push(buffer[..count].to_vec()),
                 Err(error) => {
                     assert_eq!(error.kind(), end);
@@ -564,14 +567,50 @@ mod tests {
         assert_eq!(reads(&[&[ESC; 9]], 4, blocked), [&[ESC; 8][..], &[ESC][..]]);
     }
 
-    /// INP-02 (pure supplement, #2316): a read as long as what a macOS
-    /// terminal holds may have cut its writer short, and no shorter one.
+    /// What [`read_on`] gives of a read of `length` bytes ending with an
+    /// Escape, and then of `rest`, which comes only while it is waited for;
+    /// and how often it waited. A read past `rest` fails with `end`.
+    fn waited(length: usize, rest: &[&'static [u8]], end: io::ErrorKind) -> (Vec<u8>, usize) {
+        let mut first = vec![b'a'; length - 1];
+        first.push(ESC);
+        let mut input = Typed {
+            chunks: VecDeque::from([&*first.leak()]),
+            end,
+        };
+        let mut rest = rest.iter().copied();
+        let mut waits = 0;
+        let mut buffer = [0u8; 2 * READ_BYTES];
+        let count = read_on(&mut input, &mut buffer, READ_BYTES, |input| {
+            waits += 1;
+            input.chunks.extend(rest.next());
+            !input.chunks.is_empty()
+        })
+        .unwrap();
+        (buffer[length - 1..count].to_vec(), waits)
+    }
+
+    /// INP-02 (pure supplement, #2367): an Escape that ends a read which
+    /// emptied a full terminal is given after one wait that brings nothing,
+    /// also where the host failed meanwhile, and what comes during the wait
+    /// goes with it: the rest of a sequence, a separate key, or another
+    /// Escape, which is waited behind in turn. Behind a shorter read nothing
+    /// is waited for.
     #[test]
-    fn inp_02_only_a_read_that_emptied_a_full_terminal_is_cut_short() {
-        assert!(!cut_short(b"\x1b"));
-        assert!(!cut_short(&[ESC; 1021]));
-        assert!(cut_short(&[ESC; 1022]));
-        assert!(cut_short(&[ESC; 4096]));
+    fn inp_02_an_escape_that_empties_a_full_terminal_waits_once_for_its_rest() {
+        let (blocked, closed) = (io::ErrorKind::WouldBlock, io::ErrorKind::UnexpectedEof);
+        for length in [1022, 4095, 4096] {
+            for end in [blocked, closed] {
+                assert_eq!(waited(length, &[], end), (b"\x1b".to_vec(), 1));
+            }
+            let whole = waited(length, &[b"["], blocked);
+            assert_eq!(whole, (b"\x1b[".to_vec(), 1));
+            assert_eq!(waited(length, &[b"q"], blocked), (b"\x1bq".to_vec(), 1));
+            let twice = waited(length, &[b"\x1b"], blocked);
+            assert_eq!(twice, (b"\x1b\x1b".to_vec(), 2));
+        }
+        for length in [1, 1021] {
+            assert_eq!(waited(length, &[b"["], blocked), (b"\x1b".to_vec(), 0));
+        }
     }
 
     /// #285 (pure supplement): any other failure to write is the host's
