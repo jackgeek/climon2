@@ -83,6 +83,26 @@ impl Tailscale {
         why.unwrap()
     }
 
+    /// Takes turns until the sentence its user reads begins with `begins`,
+    /// and gives it whole. On a slow machine the plugin may first say that
+    /// `tailscale` did not answer in time, and asks it again.
+    fn says(&self, plugin: &mut Kept, begins: &str) -> String {
+        loop {
+            let why = self.reported(plugin);
+            if why.starts_with(begins) {
+                return why;
+            }
+            self.scenario
+                .until(plugin, "the plugin to say it", |plugin, _| {
+                    let name = PluginName::parse("tailscale").unwrap();
+                    let Standing::Running(report) = plugin.standing() else {
+                        panic!("the plugin is {:?}", plugin.standing());
+                    };
+                    report.why(&name).as_ref() != Some(&why)
+                });
+        }
+    }
+
     /// Takes turns until the plugin says that candidates are ready.
     fn ready(&self, plugin: &mut Kept) {
         self.scenario
@@ -182,7 +202,10 @@ fn fp_01_the_packaged_plugin_is_loaded_in_every_role_and_end() {
             assert_eq!(packaged.reported(&mut plugin), CANNOT_YET);
         }
         let program = format!("{} serve", packaged.executable.display());
-        assert_eq!(packaged.scenario.processes(), [program]);
+        // Beside a hub it may be asking `tailscale` for its status just now.
+        let mut processes = packaged.scenario.processes();
+        processes.retain(|process| process.starts_with(packaged.executable.to_str().unwrap()));
+        assert_eq!(processes, [program]);
         plugin.stop(packaged.scenario.now);
         packaged.scenario.finish(&mut plugin);
         assert_eq!(packaged.provider.calls().is_empty(), !hub);
@@ -225,11 +248,10 @@ fn ts_03_the_hub_end_resolves_a_machine_of_the_tailnet_once_tailscale_runs() {
     let packaged = Tailscale::new("");
     packaged.plays("status-stopped");
     let mut plugin = packaged.start(Serving::Hub);
-    let why = packaged.reported(&mut plugin);
     let stopped = "its provider reported a fault; \
                    the plugin says \"Tailscale is turned off on this machine; \
                    turn it on in its app or with: tailscale up\"";
-    assert_eq!(why, stopped);
+    assert_eq!(packaged.says(&mut plugin, stopped), stopped);
     let my_pc = "my-pc.tail0a1b2.ts.net:7222";
     let refused = packaged.resolved(&mut plugin, my_pc).unwrap_err();
     assert!(refused.contains("NotReady"), "{refused}");
@@ -373,10 +395,9 @@ fn fp_04_a_program_that_is_too_old_is_told_with_what_to_do() {
     let old = script("version-too-old");
     packaged.provider.answer(&["version"], old);
     let mut plugin = packaged.start(Serving::Hub);
-    let why = packaged.reported(&mut plugin);
     let begins = "the program it drives is missing or too old; \
                   the plugin says \"tailscale is version 1.104.1, older than 1.104.2; install";
-    assert!(why.starts_with(begins), "{why}");
+    let why = packaged.says(&mut plugin, begins);
     assert!(why.contains("set the option program"), "{why}");
     let refused = packaged.resolved(&mut plugin, "my-pc:7222").unwrap_err();
     assert!(refused.contains("NotReady"), "{refused}");

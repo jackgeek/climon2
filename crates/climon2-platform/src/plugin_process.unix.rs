@@ -137,6 +137,9 @@ impl Process {
         // killpg takes no pointers. The group's leader has not been waited
         // for, so the number is still this group's.
         unsafe { libc::killpg(self.group, libc::SIGKILL) };
+        // A plugin that left the group is killed by its own number, so the
+        // wait below always ends. An error says that it has exited.
+        let _ = self.child.kill();
         self.guard.reap();
         let _ = self.child.wait();
     }

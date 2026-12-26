@@ -720,7 +720,8 @@ Linux and macOS.
   `MOST_READ` bytes a call. The caller decides how much unsent input it
   keeps.
 - **A group that ends whole.** The plugin runs in a process group of its
-  own. `kill` ends every process of the group and waits for the plugin; it
+  own. `kill` ends every process of the group, and the plugin itself if it
+  has left the group, and waits for the plugin; it
   is safe to call again, and after the plugin has exited. Dropping a
   `Process` kills too. `close` closes the plugin's standard input, which a
   plugin must take as a stop.
@@ -732,7 +733,8 @@ Linux and macOS.
   cannot let go of the host's files, so it leaves and the plugin runs as on
   macOS.
 - **Limits.** A process that a plugin moves into another group or session is
-  not ended with it. The host must ignore `SIGPIPE`, as every Rust program
+  not ended with it. A plugin that moves itself there ends by a kill, but not
+  with a host that is gone. The host must ignore `SIGPIPE`, as every Rust program
   does, or a write to a plugin that has gone would end it. Windows has no
   start yet (#2441): `start` fails there as unsupported.
 

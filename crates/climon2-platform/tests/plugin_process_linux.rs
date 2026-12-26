@@ -8,7 +8,7 @@
 mod scripts;
 
 use climon2_platform::plugin_process::{self, ENDS_WITH_HOST};
-use scripts::{DEAF, Folder, ready};
+use scripts::{DEAF, Folder, ready, said_to_the_end};
 use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
@@ -59,6 +59,17 @@ fn a_host_of_one_plugin() {
     loop {
         std::thread::park();
     }
+}
+
+/// The guard leads the group, so a plugin can leave it for a session of its
+/// own. A kill still ends it, and does not wait for ever.
+#[test]
+fn a_kill_ends_a_plugin_that_left_its_group() {
+    let folder = Folder::new();
+    let mut process = folder.start("exec setsid sh -c 'echo ready; exec sleep 100000'");
+    ready(&mut process);
+    process.kill();
+    said_to_the_end(&mut process);
 }
 
 /// A host that runs the plugin `body`, killed when the test ends however

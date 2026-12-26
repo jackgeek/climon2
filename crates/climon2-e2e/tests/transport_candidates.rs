@@ -155,21 +155,11 @@ fn tlk_01_a_plugin_is_sent_the_address_the_label_a_handle_and_its_options() {
     assert_eq!(fields, ["address", "label", "relay"]);
 
     let record = &before["relays"][0];
-    let own = fs::read_to_string(links(&paired.hub).join("relays.json")).unwrap();
     let mut secrets = vec![paired.pin.clone(), paired.pin.replace('-', "")];
-    for key in [
-        "public_key",
-        "hub_monitor_public_key",
-        "hub_monitor_private_key",
-    ] {
-        if let Some(secret) = record[key].as_str() {
-            secrets.push(secret.to_owned());
-        }
+    for key in ["relay_public_key", "public_key", "private_key"] {
+        let secret = record[key].as_str();
+        secrets.push(secret.expect("a key of the relay's record").to_owned());
     }
-    assert!(
-        secrets.len() >= 3,
-        "no key of the record was looked for: {own}"
-    );
     let started = format!("{:?}", run.started());
     for text in run.heard().iter().chain([&started]) {
         for secret in &secrets {

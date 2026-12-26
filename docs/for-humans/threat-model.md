@@ -145,7 +145,8 @@ Three other boundaries have their own records and are not repeated here:
   not make a plugin's words true: a plugin runs as the user and is trusted in
   intent, so a prompt deserves the care its provider's own sign-in page does.
   Only the host's code does this so far; no climon2 program draws a prompt
-  yet, and the relay answers a plugin that asks that it cannot ([`show`](protocol/transport-plugin/show.md),
+  yet, and a hub monitor and a relay answer a plugin that asks that they
+  cannot ([`show`](protocol/transport-plugin/show.md),
   [`ask`](protocol/transport-plugin/ask.md)).
 
 ## Terms

@@ -25,7 +25,7 @@ flowchart TB
             daemon["climon2-daemon<br/>session daemon executable"]
             monitor["climon2-monitor<br/>monitor executable; Ratatui TUI"]
             relay["climon2-relay<br/>relay executable; Ratatui TUI; macOS and Linux"]
-            tailscale["climon2-transport-tailscale<br/>transport plugin executable; no program starts it yet"]
+            tailscale["climon2-transport-tailscale<br/>transport plugin executable; macOS and Linux start it"]
             library[["libclimon2_client.dylib / .so<br/>Rust cdylib; C ABI bootstrap"]]
         end
         command(["Session command<br/>external executable"])
@@ -47,6 +47,8 @@ flowchart TB
         monitor -->|"monitor pair: pairing and the first monitor link over TCP/IP"| relay
         monitor -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
         monitor -->|"hub monitor: session streams over monitor links, one per remote session's client"| relay
+        monitor -->|"hub monitor: starts the plugin a relay's record names; standard input and output"| tailscale
+        relay -->|"starts the plugin its user names; standard input and output"| tailscale
         web -.->|"hub monitor: monitor link over TCP/IP; planned"| relay
         cli -.->|"web: execs own version; planned"| web
         cli -->|"relay / r: execs own version"| relay
@@ -312,18 +314,20 @@ its own process and talks to it over standard input and output
 
 **Current (#2416):** the first, `climon2-transport-tailscale`, is installed in
 the version folder with `climon2-transport-tailscale.toml`, the metadata file
-that says what it supports. No monitor or relay starts a plugin yet, so the
-diagrams show it with no arrow. The other three are not built.
+that says what it supports. The other three are not built.
 
-**Current (#2417):** started beside a hub monitor, this plugin runs the user's own
-`tailscale` program for a moment at a time, to read its version and, every 5
-seconds, its status. It leaves nothing running between those, writes no file and
-listens on no port. In its other roles it says that it cannot set up a connection
-yet, and starts nothing.
+**Current (#2417, #2418):** started beside a hub monitor, this plugin runs the
+user's own `tailscale` program for a moment at a time, to read its version and,
+every 5 seconds, its status. While the machine is signed out it also runs
+`tailscale login`, until the user has signed in or backs out, or the plugin ends.
+It writes no file and listens on no port. In its other roles it says that it
+cannot set up a connection yet, and starts nothing.
 
 **Current (#2396):** the start itself exists on Linux and macOS, in
-`climon2-plugin-host`, and a relay uses it (#2408): it runs the one plugin its user
-named, and stops it as it ends. No monitor uses one yet. On Linux each
+`climon2-plugin-host`. A relay uses it (#2408) to run the one plugin its user
+named, and stops it as it ends. A hub monitor uses it (#2399) to run the plugin
+that a relay's record names, though no command writes a plugin into that record
+yet. On Linux each
 running plugin has one more process beside it: a guard, which the host forks
 without running any program. It holds no file of the host's and does nothing
 until the host is gone, when it ends the plugin's process group
