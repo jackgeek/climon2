@@ -661,7 +661,8 @@ fn test_command(python: &Path) -> io::Result<String> {
 
 /// The suite the gate runs on macOS and Windows (#1662, #1663, #1613 points 1, 4 and 15):
 /// what each one's Platform job runs. The `climon2-platform` package's tests alone cover and
-/// judge its platform files; the installer's and the launcher's own tests cover theirs. Each
+/// judge its platform files; the installer's, the launcher's and the plugin base's own tests
+/// cover theirs, those of the last with the provider stand-in its tests start (#2417). Each
 /// run comes after the builds its tests need ([`crate::mutant_runs::needed_builds`]): the
 /// launcher first, as the installer's Unix tests install the `c2` its run builds. A mutant's
 /// own package's runs still come first in its build (`tools/test-mutation.py`), so a mutant
@@ -670,6 +671,8 @@ pub(crate) const PLATFORM_SUITE: &[&[&str]] = &[
     &["-p", "climon2-launcher"],
     &["-p", "climon2-install"],
     &["-p", "climon2-platform"],
+    &["-p", "climon2-provider-stand-in"],
+    &["-p", "climon2-plugin-base"],
 ];
 
 /// The suite the gate of the system `os` runs, as `cargo test` argument lists: the whole
@@ -1252,7 +1255,8 @@ fn check_as(os: &str, root: &Path, selection: Selection, scope: Scope) -> io::Re
     if !uncovered.is_empty() {
         eprintln!(
             "{} mutants of platform files are on lines no test reaches; each must be \
-             reached by the climon2-platform package's tests (#1613 point 10)",
+             reached by the tests of its package, climon2-platform's or \
+             climon2-plugin-base's (#1613 point 10)",
             uncovered.len()
         );
     }
@@ -1330,12 +1334,16 @@ fn coverage_report(root: &Path, suite: &[&[&str]]) -> io::Result<PathBuf> {
     Ok(report)
 }
 
-/// The `climon2-platform` package alone, which judges and covers a platform file (#1613
-/// points 1 and 15).
-const PLATFORM_PACKAGE: &[&[&str]] = &[&["-p", "climon2-platform"]];
+/// The packages whose tests alone judge and cover the platform files in them (#1613 points 1
+/// and 15), after the build those of the plugin base need.
+const PLATFORM_PACKAGES: &[&[&str]] = &[
+    &["-p", "climon2-platform"],
+    &["-p", "climon2-provider-stand-in"],
+    &["-p", "climon2-plugin-base"],
+];
 
 /// `cargo xtask uncovered-platform-mutants`: prints each mutant of this system's own platform
-/// files that no test of the `climon2-platform` package alone
+/// files that no test of their packages alone, `climon2-platform` and `climon2-plugin-base`,
 /// reaches (#1613 point 16). A worklist: what it finds fails nothing. Its coverage run
 /// replaces the gate's report.
 pub fn uncovered_platform_worklist(root: &Path) -> io::Result<()> {
@@ -1349,14 +1357,14 @@ pub fn uncovered_platform_worklist(root: &Path) -> io::Result<()> {
     }
     verify_llvm_cov()?;
     verify_tools(root)?;
-    let report = coverage_report(root, PLATFORM_PACKAGE)?;
+    let report = coverage_report(root, PLATFORM_PACKAGES)?;
     let whole: Vec<_> = files.iter().map(|path| (path.as_path(), None)).collect();
     let uncovered = uncovered_mutants(root, &whole, &report)?;
     for mutant in &uncovered {
         println!("{mutant}");
     }
     println!(
-        "{} uncovered mutants in {} platform files under `cargo test -p climon2-platform` alone.",
+        "{} uncovered mutants in {} platform files under their packages' tests alone.",
         uncovered.len(),
         files.len()
     );
@@ -2058,13 +2066,15 @@ mod tests {
     /// #1613 points 1, 4 and 15: macOS's and Windows's gate suite is their Platform
     /// jobs' packages.
     #[test]
-    fn the_platform_suite_is_the_platform_package_the_launcher_and_the_installer() {
+    fn the_platform_suite_is_the_packages_with_platform_files_and_what_their_tests_start() {
         assert_eq!(
             PLATFORM_SUITE,
             [
                 &["-p", "climon2-launcher"][..],
                 &["-p", "climon2-install"],
                 &["-p", "climon2-platform"],
+                &["-p", "climon2-provider-stand-in"],
+                &["-p", "climon2-plugin-base"],
             ]
         );
         assert_eq!(suite("macos"), PLATFORM_SUITE);
@@ -2842,7 +2852,12 @@ esac
         }
         let run = run_gate_as("macos", gate("native"));
         assert!(run.success, "{}", run.output);
-        for package in ["climon2-launcher", "climon2-install", "climon2-platform"] {
+        for package in [
+            "climon2-launcher",
+            "climon2-install",
+            "climon2-platform",
+            "climon2-plugin-base",
+        ] {
             let tests = format!("\"-p\" \"{package}\" \"--locked\"");
             assert!(run.output.contains(&tests), "{package}: {}", run.output);
         }

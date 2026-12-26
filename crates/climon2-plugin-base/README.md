@@ -10,7 +10,9 @@ once. `climon2-transport-tailscale` is the only plugin built on it so far
 A plugin's crate and this one may use no other crate of climon2: they speak to
 climon2 only through the documented contract, as anyone else's plugin does
 (FP-09). `xtask/tests/architecture.rs` fails when one does. That includes
-`climon2-platform`, so code for one operating system has no home here yet.
+`climon2-platform`, so the code for one operating system that plugins need is
+here, in [platform files](../../docs/for-humans/architecture/platform-files.md)
+such as `process.unix.rs`. No plugin's own crate has any.
 
 ## What a plugin gives
 
@@ -30,9 +32,46 @@ output.
 A transport never reads the time or sleeps: its turns carry the time, from a
 `Clock` that a test replaces.
 
-What is not here yet, because no plugin needs it: addresses in an `up` notice,
-prompts, a turn for what a provider printed, and time to wait for a provider to
-end. The ticket that needs one adds it here.
+At the hub end a transport also gets `Resolve`, a relay's address to turn into
+places to dial, and `Release`, the end of the monitor's interest in it. It
+answers the first at once, with `Host::candidates` or an error, and calls
+`Host::ready` when asking again is worth it.
+
+What is not here yet, because no plugin needs it: addresses in an `up` notice
+and prompts. The ticket that needs one adds it here.
+
+## Running the provider's program
+
+A transport never starts a process itself. There are three ways, each built on
+the one before:
+
+- **A run** is a program for as long as it lasts, such as a tunnel's agent.
+  `Host::run` takes the command and the signal that ends it, `Interrupt` or
+  `Terminate`, and gives a `Run` to know it by. Each line it prints comes as
+  `Event::Printed`, from either stream, and after its last line comes
+  `Event::Ended`, with its exit code or why it never started. `Host::end` asks
+  it to end with that signal and kills it 3 seconds later. The program must be
+  a full path. It gets no standard input, and a line past 65,536 bytes is cut.
+- **`Question`** is a short run whose whole output is the answer, such as
+  `tailscale status --json`. It counts as unanswered after 15 seconds.
+- **`Finder`** finds the program and checks its version: the `program` option
+  if it is set, or else each full path on `PATH` and then the provider's usual
+  places. A `Program` says what is particular to one provider. When none will
+  do, `Finder` gives the `Trouble` to report, `provider-missing` with what to
+  do, and looks again every 60 seconds.
+
+When the transport is dropped, the base ends every run left in the same way
+and the plugin exits when all are gone. Only the program itself gets the
+signal; what it started is in the plugin's process group, which the host ends.
+On Windows a run is killed at once, until
+[#2443](https://github.com/jackgeek/climon2/issues/2443) gives it a gentler
+end.
+
+In a test, `tests/checks/served.rs` runs a transport on a clock the test
+moves, with
+[`climon2-provider-stand-in`](../climon2-provider-stand-in/README.md) as the
+provider's program. No test may start a real one: name the stand-in, or
+`checks::nowhere()`, in the `program` option of every role that looks for it.
 
 ## Adding a plugin
 

@@ -9,7 +9,9 @@
 //!   its metadata file is made ([`Plugin::metadata_file`]);
 //! - a [`Transport`], what it does once started. It never reads a clock and
 //!   never waits: it is told the time with each [`Event`] and says when it
-//!   wants to be woken, so a test moves its time;
+//!   wants to be woken, so a test moves its time. It runs its provider's
+//!   program through [`Host::run`], and [`Finder`] and [`Question`] are the
+//!   parts of that every plugin needs;
 //! - a `main` that calls [`main`].
 //!
 //! [`Session`] is the exchange with the host as plain calls, for a plugin's
@@ -18,15 +20,22 @@
 //! `README.md` says how to add a plugin.
 
 mod clock;
+mod finder;
 mod message;
 mod options;
 mod plugin;
+mod process;
+mod question;
+mod runs;
 mod serve;
 mod session;
 
 pub use clock::{Clock, System};
-pub use message::{Code, Host, RequestId, State, Trouble};
+pub use finder::{Finder, Found, Program};
+pub use message::{Candidate, Code, Host, RequestId, State, Trouble};
 pub use options::{Fixed, Kind, Opt, Options, Shown};
 pub use plugin::{End, Plugin, Serving};
+pub use question::{Answer, Question};
+pub use runs::{Ask, Run, RunEnd, Stopping, Stream};
 pub use serve::{main, serve};
 pub use session::{Broken, Event, Next, Resolve, Session, Transport};

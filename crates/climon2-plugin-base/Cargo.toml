@@ -15,7 +15,18 @@ workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+# Stopping a provider's program, and waiting for its end (#2417).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
+climon2-provider-stand-in = { path = "../climon2-provider-stand-in" }
 tempfile = "3.27.0"
 
 # The checks of a plugin's program give it a terminal.

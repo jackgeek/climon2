@@ -1,7 +1,9 @@
 //! What a plugin says to its host: each message as the one line the
 //! contract gives it, in order.
+use crate::{Ask, Run, Stopping};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::{collections::VecDeque, process::Command};
 
 /// A code of the contract's closed list that a plugin may send.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -54,13 +56,61 @@ pub enum State {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequestId(pub(crate) i64);
 
-/// The host, to speak to. What is said is kept until the loop writes it.
+/// The most candidates the contract lets one answer hold.
+const MOST_CANDIDATES: usize = 4;
+
+/// Somewhere the hub monitor can dial a relay itself.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Candidate {
+    /// A DNS name, or an IP address without brackets.
+    pub host: String,
+    pub port: u16,
+}
+
+/// The host, to speak to, and the loop, to ask for runs of the provider's
+/// program. What is said and asked is kept until the loop acts on it.
 #[derive(Default)]
 pub struct Host {
     said: Vec<u8>,
+    asked: VecDeque<Ask>,
+    runs: u64,
 }
 
 impl Host {
+    /// Runs the provider's program as `command` says, whose program is a
+    /// full path. It gets no input, and what it prints comes back as
+    /// [`crate::Event::Printed`] and its end as [`crate::Event::Ended`],
+    /// which is also how a program that cannot be started is told.
+    ///
+    /// The run ends with the transport at the latest: `stopping` says how
+    /// it is asked to.
+    pub fn run(&mut self, command: Command, stopping: Stopping) -> Run {
+        self.runs += 1;
+        let run = Run(self.runs);
+        self.asked
+            .push_back(Ask::Start(run, Box::new(command), stopping));
+        run
+    }
+
+    /// Ends `run`, of which nothing more is told. One that has ended
+    /// already is left alone.
+    pub fn end(&mut self, run: Run) {
+        self.asked.push_back(Ask::End(run));
+    }
+
+    /// Answers a [`crate::Resolve`] with where the relay can be dialled,
+    /// best first. Past the contract's 4 the rest is left out.
+    pub fn candidates(&mut self, request: RequestId, candidates: &[Candidate]) {
+        let most = candidates.len().min(MOST_CANDIDATES);
+        self.answer(request, json!({"candidates": candidates[..most]}));
+    }
+
+    /// Says, at the hub end, that a relay it could not answer for before is
+    /// worth asking about again.
+    pub fn ready(&mut self) {
+        self.say(json!({"method": "ready"}));
+    }
+
     /// Says how the transport is doing now. It replaces what was said last.
     pub fn state(&mut self, state: &State) {
         self.say(json!({"method": "state", "params": state}));
@@ -95,5 +145,9 @@ impl Host {
 
     pub(crate) fn take(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.said)
+    }
+
+    pub(crate) fn asked(&mut self) -> Option<Ask> {
+        self.asked.pop_front()
     }
 }

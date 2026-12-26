@@ -4,6 +4,8 @@
 //! FP-03 and the runs by hand of OUT-01. Nothing here waits on a clock: a
 //! plugin's input is written whole and closed, and it ends.
 #![allow(dead_code)]
+pub mod served;
+
 use climon2_plugin_base::{End, Kind, Plugin};
 use serde_json::{Value, json};
 use std::{
@@ -120,11 +122,15 @@ fn spaced(words: &[&str]) -> String {
 }
 
 /// FP-02: every declared option is accepted in every role, and a key the
-/// plugin does not declare is `bad-options` naming it, with no `state`.
+/// plugin does not declare is `bad-options` naming it, with no `state`. The
+/// real provider's program is never found: `program` names none.
 pub fn takes_its_options_and_no_other(program: Program, plugin: &Plugin) {
     for (hello, start) in servings() {
         for option in plugin.options {
-            let written = json!({ option.key: valid(option.kind) });
+            let mut written = json!({ option.key: valid(option.kind) });
+            if plugin.options.iter().any(|option| option.key == "program") {
+                written["program"] = nowhere();
+            }
             let said = exchange(program, &opening(&hello, &start, written));
             let accepted = json!({"jsonrpc": "2.0", "id": 2, "result": {}});
             assert_eq!(said[1], accepted, "{}", option.key);
@@ -153,9 +159,14 @@ fn refused(said: &[Value], begins: &str) {
 fn valid(kind: Kind) -> Value {
     match kind {
         Kind::Flag => json!(true),
-        Kind::Text => json!("/opt/provider"),
+        Kind::Text => nowhere(),
         Kind::Port => json!(8443),
     }
+}
+
+/// The full path of no file.
+pub fn nowhere() -> Value {
+    json!(std::env::temp_dir().join("climon2-no-such-program"))
 }
 
 /// FP-03: the plugin's options against `shipped`, every one it has ever

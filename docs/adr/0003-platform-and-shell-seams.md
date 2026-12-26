@@ -87,7 +87,7 @@ which is the crate's own, stays in that crate in a neutral file. So the
 session daemon keeps one neutral `pty.rs` over the `pty` seam, and the CLI and
 the relay keep no platform file.
 
-Two things stand outside this rule:
+Three things stand outside this rule:
 
 - The client library keeps `library.linux.rs`: a link attribute must sit in
   the crate it links.
@@ -95,6 +95,11 @@ Two things stand outside this rule:
   on no workspace crate (ADR 0002), and each holds one seam of its own: the
   launcher's hand-off, and the installer's default directory and same-version
   clobber.
+- The first-party transport plugins may use no crate of climon2 but
+  `climon2-plugin-base` (FP-09, ADR 0028), so that crate keeps the platform
+  files they need, in the same form as `climon2-platform`'s. It has one so
+  far, `process`, which ends a provider's program
+  ([#2417](https://github.com/jackgeek/climon2/issues/2417)).
 
 ### The seams
 

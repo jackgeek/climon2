@@ -1,13 +1,17 @@
 //! One exchange with a host, from its `hello` to its `stop`, without pipes
 //! and without a clock: lines in, lines out, at times the caller gives.
-use crate::{Code, End, Host, Options, Plugin, RequestId, Serving, Trouble, options::is_port};
+use crate::{
+    Ask, Code, End, Host, Options, Plugin, RequestId, Run, RunEnd, Serving, Stream, Trouble,
+    options::is_port,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
 /// What a plugin does once its host has started it. It is dropped when the
-/// host stops the plugin or is gone, wherever it is, and then takes down
-/// everything it started.
+/// host stops the plugin or is gone, wherever it is. The loop then ends
+/// every program it ran through [`Host::run`]; anything else it started, it
+/// takes down itself.
 pub trait Transport: Sized {
     /// Takes the options, each already known and of its kind, and starts
     /// nothing yet.
@@ -34,6 +38,19 @@ pub enum Event {
     Due,
     /// At the hub end: where can this relay be dialled?
     Resolve(Resolve),
+    /// At the hub end: the relay of this handle is no longer wanted, and
+    /// what was started for it alone is to be taken down.
+    Release(String),
+    /// A program it runs printed a line.
+    Printed {
+        run: Run,
+        stream: Stream,
+        /// Without its line ending, and cut at 65,536 bytes. Untrusted in
+        /// form.
+        line: String,
+    },
+    /// A program it ran has ended, and everything it printed has been told.
+    Ended { run: Run, end: RunEnd },
 }
 
 /// The host's question about one relay.
@@ -111,9 +128,28 @@ impl<T: Transport> Session<T> {
         };
         Ok(match line.id {
             Some(id) => self.request(now, RequestId(id), &method, line.params),
-            None if method == "stop" => Next::Ends,
-            None => Next::Goes,
+            None => self.notified(now, &method, &line.params),
         })
+    }
+
+    fn notified(&mut self, now: Duration, method: &str, params: &Map<String, Value>) -> Next {
+        match method {
+            "stop" => return Next::Ends,
+            "release" => self.release(now, params),
+            _ => {}
+        }
+        Next::Goes
+    }
+
+    /// Tells the transport at `now` what became of a program it runs.
+    pub fn ran(&mut self, now: Duration, event: Event) {
+        self.turn(now, event);
+    }
+
+    /// The next thing the transport asked of the loop, which whoever calls
+    /// this now does.
+    pub fn asked(&mut self) -> Option<Ask> {
+        self.host.asked()
     }
 
     /// Wakes the transport at `now`, if that is when it asked to be.
@@ -225,6 +261,14 @@ impl<T: Transport> Session<T> {
         let resolve = resolve.ok_or_else(|| internal("resolve lacks a field"))?;
         self.turn(now, Event::Resolve(resolve));
         Ok(())
+    }
+
+    /// A notification has no answer, so one that names no relay is nothing.
+    fn release(&mut self, now: Duration, params: &Map<String, Value>) {
+        if let (Phase::Started(Serving::Hub, _), Some(relay)) = (&self.phase, text(params, "relay"))
+        {
+            self.turn(now, Event::Release(relay.to_owned()));
+        }
     }
 
     fn turn(&mut self, now: Duration, event: Event) {

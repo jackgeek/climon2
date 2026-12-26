@@ -751,13 +751,13 @@ jobs:
           key: platform-${{ env.RUNNER_LABEL }}
       - name: Require the advertised architecture
         run: bash tools/runner-machine.sh
-      - name: Lint the platform package, the launcher and the installer on macOS
-        run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install --all-targets -- -D warnings
-      - name: Test the platform package, the launcher and the installer
+      - name: Lint the platform package, the launcher, the installer and the plugin base on macOS
+        run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --all-targets -- -D warnings
+      - name: Test the platform package, the launcher, the installer and the plugin base
         if: ${{ !cancelled() }}
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install --no-fail-fast
+        run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --no-fail-fast
       - name: Upload failed tests' evidence
         if: failure()
         uses: actions/upload-artifact@v4
@@ -1004,15 +1004,15 @@ jobs:
           New-LocalUser -Name c2second -Password $secure -AccountNeverExpires -PasswordNeverExpires | Out-Null
           Add-LocalGroupMember -Group Users -Member c2second
           [IO.File]::AppendAllText($env:GITHUB_ENV, "CLIMON2_SECOND_ACCOUNT=c2second`nCLIMON2_SECOND_ACCOUNT_PASSWORD=$password`n")
-      - name: Lint the platform package, the launcher and the installer on Windows
-        run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install --all-targets -- -D warnings
+      - name: Lint the platform package, the launcher, the installer and the plugin base on Windows
+        run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --all-targets -- -D warnings
       # Without CLIMON2_E2E_ARCHIVE the installer's archive tests pass without
       # running; the Windows archive job runs them.
-      - name: Test the platform package, the launcher and the installer
+      - name: Test the platform package, the launcher, the installer and the plugin base
         if: ${{ !cancelled() }}
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install --no-fail-fast
+        run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --no-fail-fast
       - name: Upload failed tests' evidence
         if: failure()
         uses: actions/upload-artifact@v4
