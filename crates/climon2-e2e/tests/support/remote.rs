@@ -172,6 +172,33 @@ pub fn received_by(package: &Package, title: &str, expected: &[u8]) {
     })
 }
 
+/// Waits until the daemon of the [`watched`] session `title` has served
+/// everything `monitor`, which shows the session at its own `size`, asked
+/// of it, before another client takes control: types `key`, and waits
+/// until the session has received exactly `all`, which ends with it.
+///
+/// Enter on a session takes control of it. Where the monitor controls the
+/// session already, as after its initial selection chose it, the daemon
+/// answers with no grant and no restoration, so nothing on the screen says
+/// whether that request has arrived; one that arrives after another client
+/// took control takes it back (#2379). A client's requests are served in
+/// the order they were made, so the key arrives only after it.
+pub fn settled(
+    package: &Package,
+    monitor: &mut Terminal,
+    (title, size): (&str, &str),
+    (key, all): (&str, &[u8]),
+) {
+    // Keys typed before the restoration is ready are discarded.
+    let ready = monitor.wait_for_screen(|screen| {
+        let top = screen.lines().next().unwrap_or_default();
+        super::names(top, title) && top.contains("   Controlling") && screen.contains(size)
+    });
+    assert!(ready.is_ok(), "{title} not ready:\n{}", monitor.screen());
+    monitor.send(key).unwrap();
+    received_by(package, title, all);
+}
+
 /// Ends every [`watched`] session on `package`'s machine. Stopping a
 /// [`RelayHome`] writes the same file.
 pub fn finish(package: &Package) {
