@@ -151,7 +151,7 @@ pub(crate) struct Found {
 /// The sessions `selector` matches. Only they are probed: when many `attach`es start at once,
 /// each probing every session would leave the daemons too busy to answer in time (#2122).
 pub(crate) fn matching(home: &Path, selector: &Selector) -> io::Result<Found> {
-    let outcomes = probe(home, &climon2_discovery::System, |id| selector.matches(id))?;
+    let outcomes = probe(home, &crate::deadlines::probes(), |id| selector.matches(id))?;
     let unanswered = outcomes.iter().filter_map(unanswered).collect();
     Ok(Found {
         live: live(outcomes),
