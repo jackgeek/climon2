@@ -252,7 +252,11 @@ fn a_missing_home_is_an_error_and_is_not_made() {
 #[cfg(windows)]
 #[test]
 fn on_windows_an_installed_plugin_cannot_be_checked_yet() {
-    let setup = Setup::installed();
+    // The files alone: this must not need the stand-in's own build.
+    let setup = Setup::new();
+    fs::create_dir(setup.plugins()).unwrap();
+    fs::write(setup.program(), "a program").unwrap();
+    fs::write(setup.metadata(), "web = true").unwrap();
     let sentence = "c2 plugin check cannot check a plugin here: \
                     its files cannot be checked on Windows yet";
     refused(&setup, &CHECK, sentence);

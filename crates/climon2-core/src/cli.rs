@@ -670,16 +670,24 @@ fn config_path(operands: &[OsString]) -> Result<Option<String>, UsageError> {
 /// `plugin` takes the verb `list`, `options` or `check`, and then what that takes.
 fn parse_plugin(arguments: Vec<OsString>) -> Result<PluginArgs, UsageError> {
     let (verb, rest) = arguments.split_first().ok_or(UsageError)?;
-    let is = |syntax: &Syntax| verb == syntax.name || verb == syntax.shortcut;
-    if is(&PLUGIN_LIST) {
-        json_only(rest).map(|json| PluginArgs::List { json })
-    } else if is(&PLUGIN_OPTIONS) {
-        plugin_named(rest).map(|(kind, name)| PluginArgs::Options { kind, name })
-    } else if is(&PLUGIN_CHECK) {
-        plugin_check(rest)
-    } else {
-        Err(UsageError)
-    }
+    let verbs: [(&Syntax, ParsePlugin); 3] = [
+        (&PLUGIN_LIST, plugin_list),
+        (&PLUGIN_OPTIONS, plugin_options),
+        (&PLUGIN_CHECK, plugin_check),
+    ];
+    let named = |(syntax, _): &&(&Syntax, _)| verb == syntax.name || verb == syntax.shortcut;
+    let (_, parse) = verbs.iter().find(named).ok_or(UsageError)?;
+    parse(rest)
+}
+
+type ParsePlugin = fn(&[OsString]) -> Result<PluginArgs, UsageError>;
+
+fn plugin_list(arguments: &[OsString]) -> Result<PluginArgs, UsageError> {
+    json_only(arguments).map(|json| PluginArgs::List { json })
+}
+
+fn plugin_options(operands: &[OsString]) -> Result<PluginArgs, UsageError> {
+    plugin_named(operands).map(|(kind, name)| PluginArgs::Options { kind, name })
 }
 
 /// `plugin check` takes `--no-deadlines`, once and anywhere, beside its

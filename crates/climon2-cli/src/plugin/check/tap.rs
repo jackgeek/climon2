@@ -74,13 +74,14 @@ impl Script {
 
     /// What the plugin gets in place of the host's `line`.
     fn told(&self, line: &[u8]) -> Vec<u8> {
-        let change = match message(line)["method"].as_str() {
-            Some("hello") => self.hello,
-            Some("start") => self.start,
-            Some("stop") => self.stop,
-            _ => as_said,
-        };
-        change(line)
+        let changes = [
+            ("hello", self.hello),
+            ("start", self.start),
+            ("stop", self.stop),
+        ];
+        let method = &message(line)["method"];
+        let change = changes.iter().find(|(name, _)| method == name);
+        change.map_or_else(|| line.to_vec(), |(_, change)| change(line))
     }
 }
 

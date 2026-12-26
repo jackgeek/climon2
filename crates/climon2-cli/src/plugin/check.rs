@@ -197,9 +197,7 @@ impl Kit<'_> {
                 self.findings.passed(Check::Files);
                 Ok(Some(found))
             }
-            Err(why) if unavailable(&why) => Err(failed(format!(
-                "c2 plugin check cannot check a plugin here: {why}"
-            ))),
+            Err(why) if unavailable(&why) => Err(cannot(&why)),
             Err(why) => {
                 self.findings.failed(Check::Files, why.to_string());
                 Ok(None)
@@ -255,10 +253,9 @@ impl Kit<'_> {
                 self.settle(Check::ByHand, judged);
                 Ok(true)
             }
-            Err(error) if error.kind() == io::ErrorKind::Unsupported => Err(failed(format!(
-                "c2 plugin check cannot check a plugin here: {}",
-                NotLoaded::NoStart
-            ))),
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                Err(cannot(&NotLoaded::NoStart))
+            }
             Err(error) => {
                 let seen = format!("a program that cannot be started: {error}");
                 self.findings.failed(Check::Files, seen);
@@ -366,14 +363,20 @@ impl Kit<'_> {
             let late = || still_running(STOP_WITHIN);
             self.settle(of, seen.exited.then_some(()).ok_or_else(late));
         }
-        match &seen.left {
-            None => {}
-            Some(Ok(0)) => self.findings.passed(Check::LeftRunning),
-            Some(Ok(left)) => {
+        if let Some(left) = &seen.left {
+            self.left_running(left);
+        }
+    }
+
+    /// The plugin exited by itself and left so many processes behind.
+    fn left_running(&mut self, left: &io::Result<usize>) {
+        match left {
+            Ok(0) => self.findings.passed(Check::LeftRunning),
+            Ok(left) => {
                 let seen = format!("{left} still running");
                 self.findings.failed(Check::LeftRunning, seen);
             }
-            Some(Err(_)) => self
+            Err(_) => self
                 .findings
                 .skipped(Check::LeftRunning, "the processes could not be listed"),
         }
@@ -396,12 +399,7 @@ impl Kit<'_> {
         let end = loop {
             let now = (self.clock)();
             plugin.turn(now);
-            if end.is_none() {
-                end = came_to(&mut plugin, probe.until);
-                if end.is_some() {
-                    plugin.stop(now);
-                }
-            }
+            end = end.or_else(|| stopped(&mut plugin, probe.until, now));
             match end.take_if(|_| plugin.finished()) {
                 Some(end) => break end,
                 None => pace::rest(),
@@ -418,12 +416,25 @@ fn unavailable(why: &NotLoaded) -> bool {
     [unchecked, NotLoaded::NoStart].contains(why)
 }
 
+/// The error for a check this platform cannot make yet.
+fn cannot(why: &NotLoaded) -> Error {
+    failed(format!("c2 plugin check cannot check a plugin here: {why}"))
+}
+
 fn serving(role: Role) -> Serving {
     match role {
         Role::Web => Serving::Web { port: PORT },
         Role::Hub => Serving::Hub,
         Role::Relay => Serving::Relay { port: PORT },
     }
+}
+
+/// How far the plugin has come, once that is as far as it is taken: then
+/// it is stopped.
+fn stopped(plugin: &mut Plugin<Tapped>, until: Until, now: Duration) -> Option<End> {
+    let end = came_to(plugin, until)?;
+    plugin.stop(now);
+    Some(end)
 }
 
 /// How far the plugin has come, once that is as far as it is taken.
@@ -459,21 +470,28 @@ fn strayed(made_for: Check, role: Role, end: &End) -> Option<(Check, String)> {
 
 /// What a plugin that broke the contract is failed for.
 fn broken(violation: Violation) -> (Check, String) {
-    let (check, seen) = match violation {
-        Violation::OutOfOrder => (Check::Order, "a message before its time"),
-        Violation::ControlByte => (
-            Check::Messages,
-            "a control byte in a line, such as a carriage return",
-        ),
-        Violation::TooLong => (Check::Messages, "a line of more than 65,536 bytes"),
-        Violation::NotUtf8 => (Check::Messages, "a line that is not UTF-8"),
-        Violation::NotJson => (Check::Messages, "a line that is not one JSON object"),
-        Violation::NotAMessage => (
-            Check::Messages,
-            "a JSON object that is no request, notification or answer",
-        ),
-    };
-    (check, seen.to_owned())
+    let check = [Check::Messages, Check::Order][usize::from(violation == Violation::OutOfOrder)];
+    (check, crossed(violation).to_owned())
+}
+
+fn crossed(violation: Violation) -> &'static str {
+    match violation {
+        Violation::OutOfOrder => "a message before its time",
+        Violation::NotAMessage => "a JSON object that is no request, notification or answer",
+        Violation::NotJson => "a line that is not one JSON object",
+        Violation::ControlByte | Violation::TooLong | Violation::NotUtf8 => {
+            badly_written(violation)
+        }
+    }
+}
+
+/// A line whose bytes alone break the contract.
+fn badly_written(violation: Violation) -> &'static str {
+    match violation {
+        Violation::ControlByte => "a control byte in a line, such as a carriage return",
+        Violation::TooLong => "a line of more than 65,536 bytes",
+        _ => "a line that is not UTF-8",
+    }
 }
 
 /// The other check than `made_for` that a plugin refused for `why` fails:
@@ -483,12 +501,14 @@ fn elsewhere(made_for: Check, role: Role, why: &NotLoaded) -> Option<Check> {
     match why {
         NotLoaded::AtHello(why) => at_hello(made_for, role, *why),
         NotLoaded::Lacks(_) => at_hello(made_for, role, AtHello::Failed),
-        NotLoaded::AtStart(AtStart::NoAnswer) => {
-            (made_for == Check::UnknownOption).then_some(Check::StartTime)
-        }
-        NotLoaded::AtStart(_) => None,
+        NotLoaded::AtStart(why) => at_start(made_for, why),
         _ => Some(Check::Files),
     }
+}
+
+fn at_start(made_for: Check, why: &AtStart) -> Option<Check> {
+    let late = *why == AtStart::NoAnswer && made_for == Check::UnknownOption;
+    late.then_some(Check::StartTime)
 }
 
 fn at_hello(made_for: Check, role: Role, why: AtHello) -> Option<Check> {

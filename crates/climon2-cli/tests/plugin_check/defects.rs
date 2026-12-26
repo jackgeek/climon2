@@ -422,6 +422,49 @@ fn kit_01_a_plugin_that_does_not_end_as_told_fails_its_check() {
     kit_01(endings());
 }
 
+/// The files are checked before every start, so a plugin whose files
+/// change under the checker fails that check in the end.
+#[test]
+#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
+fn kit_01_files_that_change_meanwhile_fail_the_files() {
+    let setup = Setup::installed();
+    let findings = setup.check_on(&mut || {
+        if setup.stand_in.runs().len() == 3 {
+            let _ = fs::remove_file(setup.metadata());
+        }
+        Duration::from_secs(1000)
+    });
+    assert_eq!(failures(&findings), [Check::Files], "{findings}");
+    let seen = "; seen: its metadata file is missing\n";
+    assert!(findings.to_string().contains(seen), "{findings}");
+}
+
+/// A plugin that takes the unknown option and is gone at once has taken it
+/// all the same. The host reads both in one turn.
+#[test]
+#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
+fn kit_01_a_plugin_that_takes_the_option_and_exits_has_taken_it() {
+    let setup = Setup::installed();
+    setup
+        .stand_in
+        .always(Behaviour::exact().start(Start::Silent));
+    let mut ended = false;
+    let findings = setup.check_on(&mut || {
+        let runs = setup.stand_in.runs();
+        let started = runs.last().filter(|run| heard(run, "start"));
+        if let Some(run) = started.filter(|_| !ended) {
+            ended = true;
+            run.acknowledge();
+            run.crash();
+            run.wait_until_gone();
+        }
+        Duration::from_secs(1000)
+    });
+    assert_eq!(failures(&findings), [Check::UnknownOption], "{findings}");
+    let seen = "; seen: a `start` it accepted\n";
+    assert!(findings.to_string().contains(seen), "{findings}");
+}
+
 /// Every check of the default run has a plugin in the catalogue that
 /// breaks it: a check added without one fails here.
 #[test]
