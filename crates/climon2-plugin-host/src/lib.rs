@@ -13,6 +13,7 @@
 //! it is used, and its addresses are kept only in the shapes of
 //! [`Address`].
 mod address;
+mod declared;
 mod envelope;
 mod hello;
 mod host;
@@ -28,6 +29,7 @@ mod toml_file;
 mod uses;
 
 pub use address::{Address, HostPort, TransportAddress, WebAddress};
+pub use declared::Declared;
 pub use envelope::{Code, Fault, Id};
 pub use hello::{HelloRefusal, Started};
 pub use host::{Event, HELLO_WITHIN, Host, START_WITHIN, State};

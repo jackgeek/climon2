@@ -2,6 +2,7 @@
 //! driven through its interface, with no process started.
 mod addresses;
 mod answers;
+mod declared;
 mod errors;
 mod framing;
 mod growth;

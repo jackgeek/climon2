@@ -104,6 +104,12 @@ impl Places {
         Ok(files)
     }
 
+    /// What the metadata file of the plugin `name` says, once its files pass
+    /// the checks before a start that need no role.
+    pub fn metadata(&self, name: &PluginName) -> Result<Metadata, NotLoaded> {
+        check(&self.files(name))
+    }
+
     /// Every reserved name in its fixed order, then every plugin in the
     /// home's `plugins` folder by name, then that folder's files that can
     /// never run. A missing folder holds no plugins.

@@ -143,9 +143,18 @@ pub(crate) fn fault(code: &str, message: Option<&Value>) -> Fault {
 /// than [`LONGEST_MESSAGE`] characters, and no quotation mark, since the
 /// host shows them inside a pair of its own.
 fn shown(words: &str) -> String {
-    let kept = words.chars().filter(|character| !character.is_control());
-    let plain = kept.map(|character| if character == '"' { '\'' } else { character });
-    plain.take(LONGEST_MESSAGE).collect()
+    plain(words).replace('"', "'")
+}
+
+/// The first [`LONGEST_MESSAGE`] characters of a third party's words, with
+/// no control characters.
+pub(crate) fn plain(words: &str) -> String {
+    uncontrolled(words).take(LONGEST_MESSAGE).collect()
+}
+
+/// `text` without its control characters.
+pub(crate) fn uncontrolled(text: &str) -> impl Iterator<Item = char> {
+    text.chars().filter(|character| !character.is_control())
 }
 
 #[derive(Serialize)]

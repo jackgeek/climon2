@@ -380,6 +380,34 @@ fn plugin_list_takes_json_alone() {
     }
 }
 
+/// PLG-09: `plugin options` and `p o` take a kind and a name, and nothing
+/// else. The words are handed on as typed.
+#[test]
+fn plg_09_plugin_options_takes_a_kind_and_a_name() {
+    let asked = |kind: &str, name: &str| {
+        Ok(CliArgs::PluginOptions {
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+        })
+    };
+    let long = parse(&["plugin", "options", "transport", "ssh"]);
+    assert_eq!(long, asked("transport", "ssh"));
+    assert_eq!(parse(&["p", "o", "t", "ssh"]), asked("t", "ssh"));
+    assert_eq!(parse(&["p", "o", "moon", "My.X"]), asked("moon", "My.X"));
+    for args in [
+        &["plugin", "options"][..],
+        &["plugin", "options", "transport"],
+        &["plugin", "options", "transport", "ssh", "ngrok"],
+        &["plugin", "options", "transport", "--json"],
+        &["plugin", "options", "-j", "ssh"],
+        &["plugin", "option", "transport", "ssh"],
+    ] {
+        let usage = parse(args).unwrap_err();
+        assert_eq!(usage.problem, Problem::Wrong, "{args:?}");
+        assert_eq!(usage.command(), Some("plugin"));
+    }
+}
+
 /// The annotations `exec` reads from `options`, before a command.
 fn annotated(options: &[&str]) -> Result<Annotations, cli::Usage> {
     let args = [&["exec"], options, &["cmd"]].concat();
