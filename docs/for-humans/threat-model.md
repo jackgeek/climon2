@@ -30,7 +30,7 @@ is the [web view](../../GLOSSARY.md#web-monitor). A web view can do everything
 a monitor can, including typing into a session, so whoever controls a web view
 has a shell as the user.
 
-Two other boundaries have their own records and are not repeated here:
+Three other boundaries have their own records and are not repeated here:
 
 - **Session daemons** listen on sockets in a directory only the user can
   open, whether climon2 chose the directory or the user did with
@@ -54,6 +54,19 @@ Two other boundaries have their own records and are not repeated here:
 - **Monitor links** between machines treat the network as hostile and encrypt
   end to end ([monitor link protocol](protocol/monitor-link/README.md), threat
   model on [#192](https://github.com/jackgeek/climon2/issues/192)).
+- **A transport plugin's files** are run only when no other OS user could
+  have replaced them. Before every start of a plugin, and when it lists
+  plugins, climon2 checks the plugin's program, its metadata file and the
+  directory they are in. On Linux and macOS each must be owned by the user or
+  by root, and neither its group nor others may write it. A symbolic link is
+  followed, and the file it leads to and that file's directory are checked
+  the same way. A plugin that fails is not started, and climon2 says why and
+  repairs nothing. climon2 does not check the directories above those, so a
+  user who keeps the climon2 home or a link's target somewhere unusual must
+  put it where no other user can replace it. Nor is this a defence against
+  another program of the same user, or against root. Windows has no such
+  check yet, so no plugin is started there
+  ([plugin file check](../../crates/climon2-platform/README.md#the-plugin-file-check)).
 
 ## Terms
 

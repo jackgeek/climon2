@@ -488,6 +488,7 @@ name = "climon2-plugin-host"
 version = "0.1.0-rc.1"
 dependencies = [
  "climon2-core",
+ "climon2-platform",
  "serde",
  "tempfile",
  "toml",

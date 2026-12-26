@@ -22,6 +22,7 @@ pub mod origin;
 pub mod owner;
 pub mod patience;
 pub mod peer;
+pub mod plugin_file;
 pub mod presentation;
 pub mod private;
 pub mod process;
