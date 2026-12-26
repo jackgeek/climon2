@@ -38,13 +38,19 @@ pub fn run(asked: &PluginArgs) -> Result<u32, Error> {
 
 fn list(as_json: bool) -> Result<u32, Error> {
     let home = home::named()?;
-    let config = ConfigSource::read(&home).and_then(|source| source.table());
-    let uses = Uses::of_config(&config.map_err(|error| Error::new(CLIMON2_ERROR, error))?);
-    let uses = uses.and_relays(relays(&home)?.records());
+    let uses = uses(&home)?;
     let listed = places(&home)?.list()?;
     let rows: Vec<Row> = listed.into_iter().map(|row| Row::of(row, &uses)).collect();
     print!("{}", [table, as_objects][usize::from(as_json)](&rows));
     Ok(0)
+}
+
+/// What names each plugin: the settings of `config.toml` and the records
+/// of the relays the home's hub monitors remember.
+fn uses(home: &HomeLayout) -> Result<Uses, Error> {
+    let config = ConfigSource::read(home).and_then(|source| source.table());
+    let uses = Uses::of_config(&config.map_err(|error| Error::new(CLIMON2_ERROR, error))?);
+    Ok(uses.and_relays(relays(home)?.records()))
 }
 
 /// The relays the home's hub monitors remember, whose records may each

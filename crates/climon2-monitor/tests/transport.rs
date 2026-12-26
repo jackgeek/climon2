@@ -14,7 +14,7 @@ mod common;
 mod plugins;
 
 use climon2_core::{pairing::Relay, plugin::PluginName};
-use climon2_link::{Ended, Link, PublicKey};
+use climon2_link::{Ended, Link, Opening, PublicKey, RelayClose, Revisions};
 use climon2_monitor::{Action, Change, LinkState, Linking, Monitor, System as Clock};
 use common::*;
 use plugins::{Plugins, Says};
@@ -208,9 +208,13 @@ fn tlk_01_a_plugin_is_sent_the_stored_address_the_label_a_handle_and_its_options
         1,
         "stopped with its monitor"
     );
+    // The link thread may release its path as the monitor stops, if it
+    // ends before the plugin is told to stop: nothing else is sent.
     let after: Vec<_> = plugins.heard("foo");
-    let methods: Vec<_> = after.iter().map(|message| &message["method"]).collect();
+    let methods = after.iter().map(|message| &message["method"]);
+    let methods: Vec<_> = methods.filter(|&method| method != "release").collect();
     assert_eq!(methods, ["hello", "start", "resolve", "stop"]);
+    assert_eq!(after.last().unwrap()["method"], "stop");
 }
 
 /// How a plugin contributes nothing to a pass.
@@ -363,6 +367,71 @@ fn tlk_03_a_candidate_that_never_speaks_moves_the_pass_on_at_its_deadline() {
     hub.until(&relay, LinkState::Linked);
     unanswered.left();
     served.drop_link_if_up();
+    hub.leave();
+}
+
+/// #2399 (R amended): a reply that the two share no link revision comes
+/// before the pinned-key handshake, so whoever a candidate's address
+/// reaches can send it. With candidates left it ends nothing: the pass
+/// goes on to the next, which is the paired relay, and links.
+#[test]
+fn an_unproven_incompatible_reply_moves_the_pass_on_to_the_next_candidate() {
+    let (relay, another) = (TestRelay::new(), TestRelay::new());
+    let (stored, own) = through(&relay, "buildbox", TRANSPORT_ADDRESS, "foo");
+    let plugins = Plugins::default();
+    plugins.script("foo", &[Says::dial(&[another.address, relay.address])]);
+    let refused = another.refuse_opening(Revisions::new(&[2, 3]).unwrap());
+    let served = relay.serve(own);
+    let mut hub = Hub::prepared(&[stored], &["foo"], plugins, |_| {});
+    hub.until(&relay, LinkState::Linked);
+    let theirs = Revisions::published();
+    assert_eq!(refused.join().unwrap(), Opening::Incompatible { theirs });
+    assert!(hub.logged("relay linked")[0].contains("dials=2"));
+    served.drop_link_if_up();
+    hub.leave();
+}
+
+/// #2399 (R amended, K8): when no later candidate links, the pass ends as
+/// that reply said, and the relay is dialled again a minute later, as a
+/// relay stored at an address of its own is.
+#[test]
+fn an_unproven_incompatible_reply_ends_a_pass_in_which_nothing_links() {
+    let (relay, refusing) = (TestRelay::new(), climon2_test_net::Refusing::bind());
+    let (stored, _own) = through(&relay, "buildbox", TRANSPORT_ADDRESS, "foo");
+    let plugins = Plugins::default();
+    plugins.script("foo", &[Says::dial(&[relay.address, refusing.address()])]);
+    let refused = relay.refuse_opening(Revisions::new(&[2, 3]).unwrap());
+    let mut hub = Hub::prepared(&[stored], &["foo"], plugins, |_| {});
+    let next = climon2_monitor::Clock::now(&hub.clock) + 60 * SECOND;
+    let why = "incompatible";
+    hub.until(&relay, LinkState::Redialling { why, next });
+    let theirs = Revisions::published();
+    assert_eq!(refused.join().unwrap(), Opening::Incompatible { theirs });
+    let failed = hub.logged("relay dial failed");
+    assert_eq!(failed.len(), 1, "the candidate after it was not dialled");
+    hub.leave();
+}
+
+/// #2399 (R4-5, K8): what the paired relay itself says after the
+/// handshake ends the pass at once. A relay that is busy is asked nothing
+/// more: the candidate after it, where it would answer too, is never
+/// dialled.
+#[test]
+fn the_paired_relays_own_refusal_ends_the_pass_at_once() {
+    let relay = TestRelay::new();
+    let next_candidate = relay.moved();
+    let (stored, own) = through(&relay, "buildbox", TRANSPORT_ADDRESS, "foo");
+    let plugins = Plugins::default();
+    let order = [relay.address, next_candidate.address];
+    plugins.script("foo", &[Says::dial(&order)]);
+    let mut hub = Hub::prepared(&[stored], &["foo"], plugins, |_| {});
+    relay.refuse(own, RelayClose::Busy);
+    let next = climon2_monitor::Clock::now(&hub.clock) + 60 * SECOND;
+    hub.until(&relay, LinkState::Redialling { why: "busy", next });
+    assert!(
+        !next_candidate.dialled_yet(),
+        "the next candidate was dialled"
+    );
     hub.leave();
 }
 
@@ -535,6 +604,65 @@ fn a_wait_for_a_plugin_is_abandoned_and_holds_up_no_other_relay() {
     hub.leave();
 }
 
+/// #2399: releasing one relay's path gives up that relay's question
+/// alone. Another relay that waits for the same plugin still gets its
+/// answer, and links.
+#[test]
+fn a_released_path_leaves_another_relays_question_open() {
+    let (left, kept) = (TestRelay::new(), TestRelay::new());
+    let (first, _own) = through(&left, "buildbox", TRANSPORT_ADDRESS, "foo");
+    let (second, own) = through(&kept, "desk", TRANSPORT_ADDRESS, "foo");
+    let plugins = Plugins::default();
+    plugins.script("foo", &[Says::Silent, Says::Silent]);
+    let mut hub = Hub::prepared(&[first, second], &["foo"], plugins, |_| {});
+    hub.sent("foo", "resolve", 2);
+    hub.act(&left, Change::Disconnect);
+    hub.sent("foo", "release", 1);
+
+    // The plugin answers both questions; only one is still wanted.
+    let served = kept.serve(own);
+    hub.plugins.offer("foo", &[kept.address]);
+    hub.plugins.offer("foo", &[kept.address]);
+    hub.until(&kept, LinkState::Linked);
+    assert!(!left.dialled_yet(), "the released relay was dialled");
+    served.drop_link_if_up();
+    hub.leave();
+}
+
+/// #2399 (R2, R7): a question a crashed plugin could not be asked is
+/// answered with nothing there and then. It is not kept for the process
+/// started in its place, which is asked only when the next pass begins.
+#[test]
+fn a_question_a_crashed_plugin_missed_is_not_put_to_its_next_process() {
+    let relay = TestRelay::new();
+    let stored_at = relay.address.to_string();
+    let (stored, own) = through(&relay, "buildbox", &stored_at, "foo");
+    let plugins = Plugins::default();
+    plugins.script("foo", &[Says::Silent]);
+    let mut hub = Hub::prepared(&[stored], &["foo"], plugins, |_| {});
+    hub.sent("foo", "resolve", 1);
+    hub.act(&relay, Change::Disconnect);
+    hub.until(&relay, LinkState::Over("disconnected"));
+    hub.plugins.crash("foo");
+    hub.crashed(1);
+
+    let served = relay.serve(own);
+    hub.act(&relay, Change::Reconnect);
+    hub.until(&relay, LinkState::Linked);
+    hub.clock.advance(SECOND);
+    hub.sent("foo", "start", 2);
+    for line in ["first line", "second line"] {
+        hub.plugins.complain("foo", &format!("{line}\n"));
+        let root = hub.root.clone();
+        hub.stepped("the plugin's line in the log", |_| {
+            monitor_log(&root).contains(line).then_some(())
+        });
+    }
+    assert_eq!(hub.plugins.sent("foo", "resolve").len(), 1);
+    served.drop_link_if_up();
+    hub.leave();
+}
+
 /// A relay that is forgotten while its plugin holds a path for it has
 /// that path released.
 #[test]
@@ -552,6 +680,29 @@ fn a_forgotten_relays_path_is_released() {
     hub.act(&relay, Change::Forget);
     let released = hub.sent("foo", "release", 1);
     assert_eq!(released, [json!({"relay": asked[0]["relay"]})]);
+    served.drop_link_if_up();
+    hub.leave();
+}
+
+/// #2399 (spec #2370, W11): what a plugin writes to its standard error
+/// goes to the monitor's log under the plugin's name, and nowhere else.
+#[test]
+fn a_plugins_standard_error_goes_to_the_log_under_its_name() {
+    let relay = TestRelay::new();
+    let (stored, own) = through(&relay, "buildbox", TRANSPORT_ADDRESS, "foo");
+    let plugins = Plugins::default();
+    plugins.script("foo", &[Says::dial(&[relay.address])]);
+    let mut hub = Hub::prepared(&[stored], &["foo"], plugins, |_| {});
+    let served = relay.serve(own);
+    hub.until(&relay, LinkState::Linked);
+    hub.plugins.complain("foo", "tunnel is up\n");
+    let root = hub.root.clone();
+    let said = hub.stepped("the plugin's line in the log", |_| {
+        let log = monitor_log(&root);
+        let line = log.lines().find(|line| line.contains("tunnel is up"));
+        line.map(str::to_owned)
+    });
+    assert!(said.contains("plugin=foo"), "{said}");
     served.drop_link_if_up();
     hub.leave();
 }

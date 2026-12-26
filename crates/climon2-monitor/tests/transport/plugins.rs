@@ -88,6 +88,8 @@ struct Plugin {
     unresolved: Vec<Value>,
     /// What its running process wrote and its host has not read.
     output: Vec<u8>,
+    /// What it wrote to its standard error and its host has not read.
+    errors: Vec<u8>,
     exited: bool,
 }
 
@@ -196,6 +198,13 @@ impl Plugins {
     pub fn say(&self, name: &str, line: &str) {
         self.with(name, |plugin| {
             plugin.output.extend_from_slice(line.as_bytes())
+        });
+    }
+
+    /// The plugin `name` writes `line` to its standard error.
+    pub fn complain(&self, name: &str, line: &str) {
+        self.with(name, |plugin| {
+            plugin.errors.extend_from_slice(line.as_bytes())
         });
     }
 
@@ -312,6 +321,11 @@ impl Pipes for Memory {
     }
 
     fn diagnostics(&mut self) -> Read {
-        Read::Nothing
+        let errors = self.running(Vec::new(), |plugin| std::mem::take(&mut plugin.errors));
+        if errors.is_empty() {
+            Read::Nothing
+        } else {
+            Read::Bytes(errors)
+        }
     }
 }

@@ -44,16 +44,7 @@ impl HostPort {
     /// The port is 1 to 5 digits.
     pub fn typed(text: &str) -> Option<Self> {
         let (host, port) = text.rsplit_once(':')?;
-        let bracketed = host
-            .strip_prefix('[')
-            .and_then(|host| host.strip_suffix(']'));
-        let host = match bracketed {
-            Some(literal) => literal
-                .parse::<Ipv6Addr>()
-                .ok()
-                .map(|_| literal.to_owned())?,
-            None => host_given(&Value::from(host)).filter(|host| !host.contains(':'))?,
-        };
+        let host = host_written(host)?;
         let port = port_written(port)?;
         Some(Self { host, port })
     }
@@ -65,6 +56,19 @@ impl HostPort {
     pub fn port(&self) -> u16 {
         self.port
     }
+}
+
+/// The host `written` before an address's last colon: an IPv6 literal in
+/// brackets, or a DNS name or an IPv4 literal as it is.
+fn host_written(written: &str) -> Option<String> {
+    let bracketed = written
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'));
+    let Some(literal) = bracketed else {
+        return host_given(&Value::from(written)).filter(|host| !host.contains(':'));
+    };
+    let literal = literal.parse::<Ipv6Addr>().ok().map(|_| literal);
+    literal.map(str::to_owned)
 }
 
 /// The host `given` is, if it is a DNS name or an IP literal.

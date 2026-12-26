@@ -10,7 +10,7 @@
 use super::*;
 use crate::redial::Outcome;
 use climon2_plugin_host::HostPort;
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 
 /// The addresses a pass tries for a relay stored at `stored` whose plugin
 /// `contributed` these candidates: those alone, in the plugin's order.
@@ -23,6 +23,17 @@ fn dialled(stored: &str, contributed: &[HostPort]) -> Vec<String> {
         return dialable.into_iter().collect();
     }
     contributed.iter().map(HostPort::to_string).collect()
+}
+
+/// The candidates a plugin answered with on `answer`, waited for one
+/// tick: none when the monitor's plugins are gone, and nothing while the
+/// answer is still to come.
+fn answered(answer: &Receiver<Vec<HostPort>>) -> Option<Vec<HostPort>> {
+    match answer.recv_timeout(TICK) {
+        Ok(candidates) => Some(candidates),
+        Err(RecvTimeoutError::Disconnected) => Some(Vec::new()),
+        Err(RecvTimeoutError::Timeout) => None,
+    }
 }
 
 impl Linking {
@@ -52,14 +63,12 @@ impl Linking {
         let (address, label) = (&relay.address, &relay.name);
         let answer = self.transports.resolve(plugin, self.number, address, label);
         loop {
-            match answer.recv_timeout(TICK) {
-                Ok(candidates) => return Some(candidates),
-                Err(RecvTimeoutError::Disconnected) => return Some(Vec::new()),
-                Err(RecvTimeoutError::Timeout) if self.abandon(relay) => {
-                    self.release();
-                    return None;
-                }
-                Err(RecvTimeoutError::Timeout) => {}
+            if let Some(candidates) = answered(&answer) {
+                return Some(candidates);
+            }
+            if self.abandon(relay) {
+                self.release();
+                return None;
             }
         }
     }

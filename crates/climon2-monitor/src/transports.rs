@@ -26,7 +26,7 @@ use std::{
     path::Path,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// How often the plugins' thread lets each plugin take its turn while one
@@ -125,6 +125,26 @@ struct Question {
     answer: Sender<Vec<HostPort>>,
 }
 
+#[cfg(test)]
+impl Request {
+    /// What a test is told was asked.
+    fn said(&self) -> String {
+        match self {
+            Self::Resolve(question) => question.said(),
+            Self::Release(plugin, relay) => format!("release {plugin} {relay}"),
+            Self::Stop => "stop".to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Question {
+    fn said(&self) -> String {
+        let (plugin, relay) = (&self.plugin, self.relay);
+        format!("resolve {plugin} {relay} {} {}", self.address, self.label)
+    }
+}
+
 impl Asking {
     /// Asks `plugin` where the relay its caller numbers `relay` can be
     /// dialled, giving it the relay's stored `address` and its user's
@@ -183,26 +203,14 @@ impl Asking {
         thread::spawn(move || {
             let mut open = Vec::new();
             for request in asked {
-                let said = match request {
-                    Request::Resolve(question) => {
-                        let Question {
-                            plugin,
-                            relay,
-                            address,
-                            label,
-                            ..
-                        } = &question;
-                        let said = format!("resolve {plugin} {relay} {address} {label}");
-                        match answer(plugin.as_str()) {
-                            Some(candidates) => drop(question.answer.send(candidates)),
-                            None => open.push(question),
-                        }
-                        said
-                    }
-                    Request::Release(plugin, relay) => format!("release {plugin} {relay}"),
-                    Request::Stop => "stop".to_owned(),
+                let Request::Resolve(question) = request else {
+                    let _ = tell.send(request.said());
+                    continue;
                 };
+                let (said, plugin) = (question.said(), question.plugin.clone());
                 let _ = tell.send(said);
+                let answers = answer(plugin.as_str()).map(|found| question.answer.send(found));
+                open.extend(answers.is_none().then_some(question));
             }
         });
         (Self(ask), told)
@@ -225,28 +233,41 @@ impl<L: Launch + Clone> Owner<L> {
     /// plugin runs it only waits to be asked.
     fn run(mut self, asked: &Receiver<Request>, clock: &dyn crate::Clock) {
         let base = clock.now();
-        let time = |now: Instant| now.saturating_duration_since(base);
         let mut stopped = false;
         while !(stopped && self.idle()) {
-            let request = if self.idle() {
-                asked.recv().map_err(|_| RecvTimeoutError::Disconnected)
-            } else {
-                asked.recv_timeout(TICK)
-            };
+            let request = self.next(asked);
             let now = clock.now();
-            match request {
-                Ok(Request::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                    stopped = true;
-                    self.stop(time(now));
-                }
-                Ok(request) if !stopped => self.asked(request, time(now)),
-                _ => {}
-            }
-            self.turn(time(now));
+            let time = now.saturating_duration_since(base);
+            stopped = self.took(request, stopped, time);
+            self.turn(time);
             if !self.open.is_empty() {
                 clock.kept(RESOLVE_WAIT, now);
             }
         }
+    }
+
+    /// What a link thread asks next: waited for without end while no
+    /// plugin needs a turn, and for one tick otherwise. Link threads that
+    /// are gone ask nothing, which also takes one tick.
+    fn next(&self, asked: &Receiver<Request>) -> Option<Request> {
+        if self.idle() {
+            return asked.recv().ok().or(Some(Request::Stop));
+        }
+        match asked.recv_timeout(TICK) {
+            Ok(request) => Some(request),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => {
+                crate::System.pause(TICK);
+                Some(Request::Stop)
+            }
+        }
+    }
+
+    /// Does what `request` asks, at `now`. A stop, the first of them,
+    /// stops every plugin, and nothing asked after it is done: whether
+    /// the monitor has stopped.
+    fn took(&mut self, request: Option<Request>, stopped: bool, now: Duration) -> bool {
+        stopped || request.is_some_and(|request| self.asked(request, now))
     }
 
     /// Whether no plugin runs or is to run: nothing here needs a turn.
@@ -254,15 +275,20 @@ impl<L: Launch + Clone> Owner<L> {
         self.plugins.values().all(Plugin::finished)
     }
 
-    fn asked(&mut self, request: Request, now: Duration) {
+    /// Does what `request` asks: whether it was to stop.
+    fn asked(&mut self, request: Request, now: Duration) -> bool {
         match request {
             Request::Resolve(question) => {
                 self.started(&question.plugin, now);
                 self.open.push(question);
             }
             Request::Release(plugin, relay) => self.release(&plugin, relay),
-            Request::Stop => {}
+            Request::Stop => {
+                self.stop(now);
+                return true;
+            }
         }
+        false
     }
 
     /// Starts the plugin `name` if this monitor has not started it yet.
@@ -330,20 +356,13 @@ fn put<L: Launch>(question: &mut Question, plugin: Option<&mut Plugin<L>>, now: 
     let Some(mut talking) = plugin.and_then(Plugin::host) else {
         return nothing(question);
     };
-    match talking.state() {
-        State::Greeting | State::Unacknowledged => true,
-        State::Loaded(_) => {
-            let Question {
-                relay,
-                address,
-                label,
-                ..
-            } = &*question;
-            question.put = talking.resolve(now, *relay, address, label);
-            question.put || nothing(question)
-        }
-        _ => nothing(question),
+    if matches!(talking.state(), State::Greeting | State::Unacknowledged) {
+        return true;
     }
+    // The host's code refuses a plugin that cannot be asked.
+    let (address, label) = (&question.address, &question.label);
+    question.put = talking.resolve(now, question.relay, address, label);
+    question.put || nothing(question)
 }
 
 /// Answers `question` with no candidates: it waits no more.
