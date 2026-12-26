@@ -55,8 +55,10 @@ it, and [`toast_dismissed`](toast-dismissed.md) when its user dismissed it.
 A toast waits three seconds in all, on the web monitor's clock, for a web
 view that was sent it and gives none of these answers. The time in which
 that web view is not `visible`, or has said `toast_blocked` and not reported
-itself since, does not count. Nothing else gives any of that time back: no
-[`report`](report.md), no other request, and no later toast. Then:
+itself since, does not count. An `announcement` waits its three seconds also
+for a web view that said `toast_blocked` of another toast. Nothing else gives
+any of that time back: no [`report`](report.md), no other request, and no
+later toast. Then:
 
 - The toast is over for that web view, as if it had answered
   `toast_dismissed`. It is not sent that toast again.

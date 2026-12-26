@@ -32,6 +32,8 @@ export type Draws = {
 export type Asks = {
   /** Whether the page can be seen. */
   visible(): boolean;
+  /** Whether every toast but an announcement waits, as while Snapshot mode is on. */
+  holds(): boolean;
   /** Whether what the user just did is thrown away, for the connection is lost. The user is told so. */
   thrown(): boolean;
   /** Answers the web monitor for the toast `id`. */
@@ -171,14 +173,19 @@ export class Toasts {
 
   /** Whether there is a clear spot for `toast`, which is not shown. */
   private fits(toast: Toast): boolean {
-    const fits = this.draws.shows(toast);
+    const fits = this.shows(toast);
     this.draws.hides();
     return fits;
   }
 
+  /** Shows `toast` if it need not wait, and there is a clear spot for it. Whether it does. */
+  private shows(toast: Toast): boolean {
+    return (toast.kind === "announcement" || !this.asks.holds()) && this.draws.shows(toast);
+  }
+
   /** Keeps the toast that shows in a clear spot once the connection is lost, or has it go for good. */
   private stays(): void {
-    if (this.seen && !this.draws.shows(this.toast as Toast)) {
+    if (this.seen && !this.shows(this.toast as Toast)) {
       this.drops();
     }
   }
@@ -194,7 +201,7 @@ export class Toasts {
     if (!this.asks.visible()) {
       return;
     }
-    if (!this.draws.shows(toast)) {
+    if (!this.shows(toast)) {
       this.waits(toast);
     } else if (!this.seen) {
       this.appears(toast);

@@ -58,18 +58,24 @@ export class Alternate {
       const [up, down] = [Math.max(-rows, 0), Math.max(rows, 0)];
       this.terminal.input(`${key}A`.repeat(up) + `${key}B`.repeat(down));
     }
-    if (this.terminal.buffer.active.type !== "alternate" || this.alone) {
-      return 0;
-    }
+    return this.full && !this.alone ? this.turns(rows) : 0;
+  }
+
+  /** How many turns of the wheel `rows` more rows of the finger make. */
+  private turns(rows: number): number {
     this.rest += rows;
     const turns = Math.trunc(this.rest / TURN);
     this.rest -= turns * TURN;
     return turns;
   }
 
+  /** Whether the alternate screen is there. */
+  private get full(): boolean {
+    return this.terminal.buffer.active.type === "alternate";
+  }
+
   /** Whether the alternate screen is there, and its program does not have the mouse. */
   private get alone(): boolean {
-    const { buffer, modes } = this.terminal;
-    return buffer.active.type === "alternate" && modes.mouseTrackingMode === "none";
+    return this.full && this.terminal.modes.mouseTrackingMode === "none";
   }
 }

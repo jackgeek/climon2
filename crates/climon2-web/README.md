@@ -1923,6 +1923,8 @@ What a ticket that puts something over the session does:
   `said.shown` and `toasts.shown`, and calls `says` when it comes and when it
   goes. What the page says of a paste (`said.ts`) and a [toast](#toasts)
   (`toasts.ts`) do so.
+- **[Snapshot mode](#snapshot-mode)** covers the session as a panel does, by
+  `snapshot` of `Between` in `viewing.ts`.
 - **The lost-connection bar** ([A lost connection](#a-lost-connection)) needs
   nothing. While it shows, no report and no request can go, and the web
   monitor counts a web view that is away as covering its session. If a later
@@ -2125,7 +2127,10 @@ says of a session of which nothing was kept
 The sessions sidebar is on the left, and the header is above the session
 ([#1341](https://github.com/jackgeek/climon2/issues/1341)). The page has this
 layout while it is at least `web.wide_from_px` wide, 700 pixels unless set. A
-narrower page has [the phone layout](#the-phone-layout).
+narrower page has [the phone layout](#the-phone-layout), and so has a phone
+that is held on its side
+([#2363](https://github.com/jackgeek/climon2/issues/2363)): a touch device
+whose screen has a side shorter than that.
 
 | Part | What it shows and does |
 |---|---|
@@ -2650,6 +2655,82 @@ In `page/src/`, `ranking.ts` has the library's order, `commands.ts` says what
 can run, on what and by which keys, and `palette.ts` holds what is listed and
 highlighted. `palette-panel.ts` draws it, with the styles in `palette.css`.
 
+### Snapshot mode
+
+[Snapshot mode](../../GLOSSARY.md#restoration-and-presentation) keeps the page
+as it is, so that any text on it can be selected with the mouse while the
+session runs on
+([#1986](https://github.com/jackgeek/climon2/issues/1986)). Two commands
+belong to it. Neither has a key unless the user binds one, and
+[the palette](#the-command-palette) has both:
+
+| Command | What it does |
+|---|---|
+| Toggle snapshot mode | Puts a picture of the page over the page: the sidebar, the header, the session and a toast that shows. Run again, it takes the picture away. |
+| Copy selection | In the mode, copies the selected text, or all of the picture's text when none is selected, and the mode stays on. Outside it, copies the text that is selected in the session. With none it cannot run, and says `No text selected`. |
+
+The mode ends when the user types a key for the session, pastes, or runs
+another command, which then does what it always does. It ends too when the
+page shows another session, when the window changes its size, when the session
+ends or its link is lost, and when another web view or client takes the
+session.
+
+What it promises:
+
+- **The picture does not change.** Nothing that a session or the web monitor
+  sends after the mode was turned on is in it, or in a copy of it.
+- **It holds what is seen.** A text that the page cuts, hides, or has for a
+  screen reader alone is not in it.
+- **No mouse reaches the program.** What lies beneath the picture takes no
+  press, no key and no wheel.
+- **The page says that the mode is on.** The control text reads `Snapshot`.
+  Where that text is not whole, as with the header hidden, a notice says it.
+- **The session is not viewed** ([When a session is
+  viewed](#when-a-session-is-viewed)), so its attention still comes.
+- **A toast waits for the mode to end**, but for an
+  [announcement](#announcements), which shows over the picture at once. So
+  does [the lost-connection bar](#a-lost-connection), and the mode stays on
+  under it.
+- **A copy is what is shown, as plain text.** Each row of the session is one
+  line. In the mode a row is one line also where a longer line wrapped.
+  Outside it, rows that the terminal wrapped are one line. A cell that the
+  program concealed is a space, and characters that draw nothing are left out.
+- **Outside the mode, a copy holds only what the user selected.** When the
+  session has written something else in those cells the selection ends, and
+  nothing is copied.
+- **The user's own act copies.** The clipboard is written by the command, or
+  by the browser's own Copy on the picture, which gives the same text. A
+  selection alone writes nothing. The page says `Copied 12 characters`, or
+  `The browser did not allow the copy`, and then the text stays selected.
+- **The browser's own right-click menu stays.**
+- **Nothing of the picture outlives the page's content.** It goes with
+  [the emptied page](#emptying-the-page) and when the browser is signed out.
+
+What it does not promise:
+
+- The picture is out of date from the moment it is taken, and says so only by
+  `Snapshot`. The page shows nothing of what the session does meanwhile.
+- A selection is not ended when a cell is written again with the same text.
+- A copy may hold text of a session or a relay, which are
+  [untrusted](../../docs/for-humans/threat-model.md#copies-of-selected-text-from-a-web-view).
+  Pasting it is the user's own act.
+- The blinking cursor and other movement are not in the picture.
+- An input method or a dead key that begins a character ends the mode with
+  its first key, and that one character may arrive as its plain key.
+- A program that was told of a pressed mouse button as the mode was turned on
+  is not told that it came up.
+- A touch device selects by its own means, which no test has tried.
+
+In `page/src/`, `frozen.ts` says whether the mode is on and what ends it.
+`snapshot-mode.ts` puts the picture there and makes the page beneath it inert,
+`picture.ts` draws it, with the styles in `picture.css`, and `picture-text.ts`
+says which text is seen and how it is copied. `marked.ts` holds the selection
+outside the mode, and `gives` in `clipboard.ts` writes a copy.
+
+A later part of the page that shows something joins `PARTS` in
+`snapshot-mode.ts`. A later command that is to leave the mode on joins `KEEPS`
+in `frozen.ts`.
+
 ### The attention jump
 
 One key goes to the newest session that needs attention
@@ -2706,9 +2787,13 @@ straight to the session.
 
 | Part | What it shows and does |
 |---|---|
-| Status strip | The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A tap on the label opens [the annotations sheet](#the-annotations-sheet). A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
-| [Key row](#the-key-row) | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is there in the wide layout too, under the session. It holds the keys that an on-screen keyboard lacks, and the buttons of what a finger needs most. |
+| Status strip | At the bottom, under the key row. The [status items](#the-status-items): unless set, the selected session's label and status, and its control state unless that is `Controlling`. A tap on the label opens [the annotations sheet](#the-annotations-sheet). A swipe to the left selects the next session in the list's order, and one to the right the previous one, round both ends. |
+| [Key row](#the-key-row) | Only on a **touch device**: one whose first pointer is a finger and that has no hover, which is what the browser says. It is directly under the session, in the wide layout too. It holds the keys that an on-screen keyboard lacks, and the buttons of what a finger needs most. |
 | Sheet | A panel at the bottom of the page, over the session. Its tabs are Sessions, Commands and Keys. Sessions is the searchable list, with the search at the bottom. |
+
+The key row is not at the very bottom of a phone, because a finger that goes
+sideways there is taken for a gesture of the system's
+([#2360](https://github.com/jackgeek/climon2/issues/2360)).
 
 Without a key row the strip has the button that opens the sheet. With one the
 strip has a button that brings the on-screen keyboard up.
@@ -2742,8 +2827,7 @@ What it promises:
 - **A phone's page is not zoomed by accident.** Two fingers, a double tap and
   a field that takes the keyboard zoom nothing, unless the preference
   `phone_zoom` is on, and a change of it holds at once. A phone is a touch
-  device whose window's shorter side is less than the threshold, so one that
-  is held on its side is one still. A tablet and a device with a mouse zoom as
+  device with the phone layout, upright or on its side. A tablet and a device with a mouse zoom as
   they always do. A finger that goes to the side past the end of the page
   leads to no other page in the browser's history.
 
@@ -2753,7 +2837,7 @@ tested.
 
 What the page decides is in `page/src/`: `layout.ts` which parts show and
 where the keyboard goes, `swipe.ts` what counts as a swipe, and
-`uncovered.ts` what an on-screen keyboard leaves, and `zoom.ts` who may zoom.
+`uncovered.ts` what an on-screen keyboard leaves, and `zoom.ts` which device is a phone and who may zoom.
 `strip.ts` draws the strip.
 The styles are in `phone.css`, and those of the rows in `rows.css`.
 
@@ -2889,7 +2973,7 @@ keys. The names are written in the page too. A test holds them to
 ### The size of the text
 
 Two buttons, Smaller font and Larger font, change the size of the session's
-text by one pixel, from 8 to 40 CSS pixels
+text by one pixel, from 6 to 40 CSS pixels
 ([#1349](https://github.com/jackgeek/climon2/issues/1349)). No other text of the page
 changes.
 
@@ -2901,7 +2985,7 @@ changes.
   a touch device before Settings. The key row has only those that the
   preference `key_row` names. `Tab` reaches both, and `Enter` or the space bar
   presses them. After a click or a tap the session keeps the keyboard.
-- **At 8 and at 40 pixels** the button that would go further is dimmed and
+- **At 6 and at 40 pixels** the button that would go further is dimmed and
   does nothing. It can still have the keyboard, so nobody who presses it is
   thrown off it.
 - **The session is resized once.** Another size of the text gives the session
@@ -3264,9 +3348,11 @@ the selected session.
 
 What it promises:
 
-- **The command alone writes a copy to the device's clipboard**, and it
-  alone asks for one. A toast, a tap on it and a message of the web monitor
-  do neither.
+- **The command alone writes a session's copy to the device's clipboard**,
+  and it alone asks for one. A toast, a tap on it and a message of the web
+  monitor do neither. The page writes the clipboard in two other places, each
+  by the user's own act and of text that they see: [Copy
+  selection](#snapshot-mode) and [the copy panel](#the-copy-panel).
 - **The write begins in the key press or the tap** that runs the command,
   with the text as a promise, so that the browser takes it for the user's own
   act. The promise is kept when the web monitor says that the whole copy
@@ -3846,6 +3932,8 @@ What it promises:
   is pressed on, it goes to the nearest clear place, and with none it waits.
 - **It takes no drag** that began beside it, such as a selection in the
   session.
+- **It waits while [Snapshot mode](#snapshot-mode) is on.** The web view says
+  that it has no spot for it.
 - **It keeps its session from being viewed** while it shows
   ([When a session is viewed](#when-a-session-is-viewed)).
 - **A screen reader says each toast once.** `Needs attention` interrupts what
@@ -3953,6 +4041,9 @@ What it promises:
   of its own.
 - **A web view that is hidden is shown it when it is seen again**, as long
   as its connection lasts.
+- **A web view that had no spot for a toast is sent it all the same.** So
+  [Snapshot mode](#snapshot-mode), which holds other toasts back, does not
+  hold it back.
 - **No web view keeps it from another by saying nothing.** An announcement
   waits three seconds in all for a web view that does not answer, and no
   later one waits for that web view until it does ([Toasts](#toasts)).
@@ -4054,6 +4145,8 @@ that the web monitor told, and what removes it:
 | The text in the composer's field | `compose-panel.ts` | The view's `close`, which leaves the field empty. What the composer holds stays, as said below. |
 | The texts and the colour of the annotations drawer, saved or not | `annotations-drawer.ts`, `annotating.ts`, `colouring.ts` | The view's `close`, which closes the drawer and leaves its fields empty. What is not saved stays, as said below. |
 | A snapshot in the copy panel, as lines and as cells | `copy-panel.ts`, `copy-grid.ts` | The view's `close`, which closes the panel. What had come of one on its way goes as the connection is lost. |
+| The picture of [Snapshot mode](#snapshot-mode), and what is selected in it | `picture.ts` | The view's `close`, which ends the mode. |
+| The text that is selected in the session | `marked.ts` | Discarded with the terminal. |
 | The browser ID and the address in Settings | `settings.ts` | The view's `close`. |
 | What the lost connection had told and still held: the rows, the selection, a paste that had not all gone | The connection's `Link` in `web-view.ts` | Dropped. One that ends later while nothing is shown is dropped as it ends. |
 | The time of the last update | The bar | Written empty. |
@@ -5023,7 +5116,8 @@ The licences of the packages, the font and the icons are in
   text is drawn as text, what each command does to the layouts, which panel is
   open and what every open one does, what is a swipe, and when a size has
   settled. `main.ts`, `web-view.ts`, `view.ts`, `large-list.ts`, `sheet.ts`,
-  `delete-panel.ts`, `palette-panel.ts`, `keys-panel.ts`, `strip.ts`, `sidebar.ts` and `items.ts` only join them to the document. `fit.test.ts` holds the order in
+  `delete-panel.ts`, `palette-panel.ts`, `keys-panel.ts`, `strip.ts`, `sidebar.ts`, `items.ts`,
+  `picture.ts` and `snapshot-mode.ts` only join them to the document. `fit.test.ts` holds the order in
   which status items are cut and dropped, for WUI-07. `search.test.ts` holds
   the sessions half of WUI-06 at
   Contract: it runs the monitor library's
@@ -5219,6 +5313,24 @@ The licences of the packages, the font and the icons are in
   session selected meanwhile and with the target gone, and holds that the
   entries that cannot run do nothing. With real sessions it takes one back and
   deletes it. What a finger does, and the phone's list, are Chromium's alone.
+- `crates/climon2-e2e/browser/tests/snapshot-mode.spec.ts` holds WTERM-10 at
+  the Page layer. Four of its tests run in Chromium, Firefox and WebKit, and
+  the others in Chromium. A page that is fed selects text of the sidebar, the
+  header and the session with the mouse while the session writes on, and the
+  picture stays as it was. The picture has the look and the place of the page,
+  and no text that the page cut or hid. A key and a paste end the mode and
+  reach the session once; so do another command, a switch, a resize, the
+  session's end and losing it. No mouse reaches a program that takes the
+  mouse. A toast waits, while an announcement and the lost-connection bar show
+  at once. With a real session the program runs on unseen, needs attention,
+  and gets the key that ends the mode. The writes to the clipboard are kept in
+  the page. That the bell still rings is not held: no web view rings yet
+  ([#1401](https://github.com/jackgeek/climon2/issues/1401)). That nothing of
+  the picture is left after the ten minutes is held by `emptied.spec.ts`.
+  `page/tests/frozen.test.ts`, `page/tests/picture-text.test.ts` and
+  `page/tests/marked.test.ts` hold the rules in the page's logic, and
+  `src/library/toasts.rs` that an announcement is sent to a web view with no
+  spot for a toast.
 - `crates/climon2-e2e/browser/tests/clipboard.spec.ts` holds WCLIP-01 and
   WCLIP-07 at the Page layer in Chromium, Firefox and WebKit, and WCLIP-06 and
   WCLIP-08 in Chromium. With a real session and two web views, each of two
@@ -5395,7 +5507,7 @@ The licences of the packages, the font and the icons are in
   every other text and part of the page is compared with what it was. With
   the page's clock stopped, each change gives the session one new size, and a
   web view that does not hold the session gives it none. Retained history is
-  read at sizes from 8 to 40 pixels, and at each of those 33 sizes every
+  read at sizes from 6 to 40 pixels, and at each of those 35 sizes every
   letter of a row of 200 is held to the place of its cell, within 1.6 pixels. The simulated finger is Chromium's
   alone.
 - `crates/climon2-e2e/browser/tests/awake.spec.ts` holds

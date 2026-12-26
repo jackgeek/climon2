@@ -22,6 +22,7 @@
 @import "./toasts.css";
 @import "./lost.css";
 @import "./upgraded.css";
+@import "./picture.css";
 
 @font-face {
   font-family: "JetBrains Mono";
@@ -569,6 +570,13 @@ body {
 #terminal.retained .xterm-scrollable-element {
   width: max-content;
   min-width: 100%;
+}
+
+/* After a change of the font size xterm.js leaves its text box where the
+   cursor was at the old one. It is not to make room to scroll to under the
+   last row, where nothing is. */
+#terminal.retained .xterm-screen {
+  overflow: clip;
 }
 
 /* What the page says over a session that is scrolled back, or whose older

@@ -17,7 +17,7 @@ use super::{
     pulling::{self, Fetched},
     reference,
     saving::Saves,
-    toasts::Numbered,
+    toasts::{Numbered, is_announcement},
     viewers::{Heard, Restored, Sessions, Standing, Unrestored, Viewer, Viewers},
 };
 use crate::{
@@ -554,8 +554,8 @@ impl Consumer for Viewer<HolderId> {
         Viewer::size(self).map(|(cols, rows)| TerminalSize { cols, rows })
     }
 
-    fn fits(&self, _: &Toast) -> bool {
-        self.has_room()
+    fn fits(&self, toast: &Toast) -> bool {
+        self.has_room(is_announcement(toast))
     }
 
     fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {

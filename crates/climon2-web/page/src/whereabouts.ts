@@ -73,9 +73,9 @@ export class Whereabouts {
     );
   }
 
-  /** Where the keyboard is, for the keys. The way back to the newest output lies in the session's place, and is a button like any other. */
+  /** Where the keyboard is, for the keys. The way back to the newest output lies in the session's place, and is a button like any other. A picture of the page (Snapshot mode) stands in the session's place. */
   get place(): Place {
-    if (holds("terminal") && !document.activeElement?.closest("#history")) {
+    if (holds("picture") || (holds("terminal") && !document.activeElement?.closest("#history"))) {
       return "session";
     }
     if (this.sidebar) {
@@ -96,7 +96,7 @@ export class Whereabouts {
 
   /** Whether the user took the keyboard from the session to the page around it. In the key row it only rests, as on a touch device whose on-screen keyboard is down. */
   get away(): boolean {
-    return holds("view") && !holds("terminal") && !holds("key-row");
+    return holds("view") && !["terminal", "picture", "key-row"].some(holds);
   }
 
   /** Whether the keyboard is in an area whose keys the key row presses too, as it does the session's. */

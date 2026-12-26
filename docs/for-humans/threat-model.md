@@ -990,8 +990,8 @@ supplies.
   and sizes.
 - Asking for a copy changes nothing else: it takes control of no session
   and acknowledges no attention.
-- The page writes a copy to the device's clipboard only by the command
-  **Copy session clipboard**, which the user runs with a key or a tap. The
+- The page writes a session's copy to the device's clipboard only by the
+  command **Copy session clipboard**, which the user runs with a key or a tap. The
   write begins inside that key press or tap. No toast, no tap on a toast and
   no message of the web monitor begins one.
 - The device's clipboard is given the whole copy or nothing. The page holds
@@ -1009,6 +1009,40 @@ the web monitor's memory and in the messages on their way to the browser,
 which the [transport](../../GLOSSARY.md#web-monitor) carries. And once a
 page has a copy, what the browser, the device's clipboard and the other
 programs on the device do with it is outside this model.
+
+## Copies of selected text from a web view
+
+Decided on
+[Snapshot mode in the web view, and Copy selection](https://github.com/jackgeek/climon2/issues/1986).
+**Copy session clipboard** is not the only act that writes the device's
+clipboard. The command **Copy selection** and the page's copy panel write it
+too, with text that the user sees and by their own act. Copy selection copies a
+[text selection](../../GLOSSARY.md#restoration-and-presentation), or in
+[Snapshot mode](../../GLOSSARY.md#restoration-and-presentation) the whole
+picture of the page when nothing is selected.
+
+- The page writes the clipboard only when the user runs the command, or uses
+  the browser's own Copy. No selection alone, no session and no message of the
+  web monitor begins a write.
+- A copy is plain text and holds what is shown. A concealed cell becomes a
+  space, and characters that draw nothing are left out.
+- A copy holds only text that was shown selected. When a session has changed
+  the selected cells, the selection ends and nothing is copied. A cell that is
+  written again with the same text is not noticed.
+- In Snapshot mode the picture is made once, of what the page showed. Nothing
+  that a session, a relay or the web monitor sends afterwards changes it or
+  what a copy of it holds.
+- While the mode is on no mouse reaches a session. A key or a paste first ends
+  the mode and only then goes on, so nothing is typed at a session that the
+  user cannot see.
+- The picture is in the page's memory alone. It goes when the mode ends, when
+  the browser is signed out or revoked, and with everything else of the page
+  ten minutes after the connection was lost ([THR-10](#thr-10)).
+
+Three limits are stated. A copy can hold text of a session or a relay, which
+are untrusted, beside the page's own; pasting it anywhere is the user's own
+act. A copy has no limit of its own on its size: it is at most what the page
+holds. And what the device does with a copy is outside this model.
 
 ## The web monitor on Windows
 
@@ -1069,7 +1103,8 @@ and Snapshot mode
 [host](../../GLOSSARY.md#sessions) is the terminal it runs in. The monitor
 writes the host's window title and, at the user's request, the host's
 clipboard. The web view follows the same rules for its
-page's title and the browser's clipboard.
+page's title. Its rules for the browser's clipboard are in
+[Copies of selected text from a web view](#copies-of-selected-text-from-a-web-view).
 
 - The monitor sets the host's title only to its own fixed text:
   `🔗 climon2 (n)`, where n is the number of sessions that need attention, or

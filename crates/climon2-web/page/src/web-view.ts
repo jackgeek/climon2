@@ -35,7 +35,7 @@ import type { Bar } from "./bar";
 import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
 import { Choices } from "./choices";
-import { Copies, writer } from "./clipboard";
+import { Copies, gives, writer } from "./clipboard";
 import { Composer } from "./composer";
 import { type Live, type Wire, begin } from "./connection";
 import { Emulator } from "./emulator";
@@ -44,6 +44,7 @@ import { HistoryView } from "./history";
 import { HistoryPane } from "./history-pane";
 import { Layout } from "./layout";
 import { Loss, type Outage, typed } from "./loss";
+import { Marked } from "./marked";
 import {
   type Browser,
   type Invited,
@@ -74,6 +75,7 @@ import { ToastBox } from "./toast-box";
 import { Toasts } from "./toasts";
 import { Snapshots } from "./snapshot";
 import { type Told, View } from "./view";
+import { POINTER } from "./typed";
 import type { Held, Resumed } from "./versions";
 import { presence } from "./viewing";
 import type { Violations } from "./violations";
@@ -116,6 +118,7 @@ const UNSAID: Setup = {
  */
 type Parts = {
   emulator: Emulator;
+  marked: Marked;
   pane: HistoryPane;
   reader: ScreenReader;
   history: HistoryView;
@@ -145,7 +148,7 @@ type Link = {
   reports: Reports;
   pasting: Pasting;
   snapshots: Snapshots;
-  /** The command Copy session clipboard, which alone asks for a session's copy. */
+  /** The command Copy session clipboard, which alone asks for the copy that a session's program made. */
   copies: Copies;
   showing: Showing;
   rows: Rows;
@@ -281,7 +284,12 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
   /** Makes what the web view has on the page, with nothing in it. */
   const made = (): Parts => {
     const emulator = new Emulator({
-      typed: (kind, input) => link?.showing.typed(kind, input),
+      typed(kind, input) {
+        // No mouse reaches a program while Snapshot mode is on, a button that was down before neither.
+        if (kind !== POINTER || !shown?.view.snapshot) {
+          link?.showing.typed(kind, input);
+        }
+      },
       made: (text) => shown?.view.typed(text) ?? true,
       awaits: () => shown?.view.awaits ?? false,
       pasted: (text) => link?.showing.pasted(text),
@@ -301,6 +309,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     });
     const toasts: Toasts = new Toasts(toast, {
       visible: () => document.visibilityState === "visible",
+      holds: () => shown?.view.snapshot === true,
       thrown,
       answers(type, id) {
         if (id !== HINT) {
@@ -327,6 +336,8 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     });
     return {
       emulator,
+      // An open palette says whether Copy selection can run.
+      marked: new Marked(emulator.terminal, () => shown?.view.draw()),
       pane,
       reader: new ScreenReader(emulator.terminal, (on) => {
         shown?.choices.choose("screen_reader_mode", on);
@@ -455,6 +466,8 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
         (link as Link).copies.copies(session, write);
       }
     },
+    marked: () => parts.marked,
+    gives: (text: string) => gives(text, clipboard(), (says) => parts.said.say(says)),
     thrown,
     composer,
     recent,
@@ -494,6 +507,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     announces: (text: string) => parts.toast.announces(text),
     types: (keys: string) => parts.emulator.types(keys),
     presses: (press: KeyboardEvent) => parts.emulator.presses(press),
+    passes: (press: KeyboardEvent) => (parts.emulator.terminal.textarea as HTMLTextAreaElement).dispatchEvent(new KeyboardEvent(press.type, press)),
     focus: () => parts.emulator.terminal.focus(),
     presents: says,
     sizes(pixels: number) {
@@ -778,6 +792,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
   const { signal } = closed;
   element("terminal").addEventListener("paste", thrown, { capture: true, signal });
   hearsActs(document, () => link?.acts, signal);
+  document.addEventListener("mouseup", () => parts.marked.looks(), { signal });
   document.addEventListener("visibilitychange", says, { signal });
   window.addEventListener("focus", says, { signal });
   window.addEventListener("blur", says, { signal });

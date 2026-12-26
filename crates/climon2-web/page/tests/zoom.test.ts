@@ -1,19 +1,25 @@
-// WACC-09: who may zoom the page by fingers.
+// WUI-01 and WACC-09: which device is a phone, and who may zoom the page by fingers.
 import { expect, test } from "bun:test";
-import { zooms } from "../src/zoom";
+import { widely, zooms } from "../src/zoom";
 
-const WIDE = 700;
-const PHONE = { width: 390, height: 760 };
+test("a wide window has the wide layout, but not that of a phone on its side", () => {
+  expect(widely({ touch: false, wide: true, large: true })).toBe(true);
+  expect(widely({ touch: false, wide: true, large: false })).toBe(true);
+  expect(widely({ touch: true, wide: true, large: true })).toBe(true);
+  expect(widely({ touch: true, wide: true, large: false })).toBe(false);
+});
 
-test("a phone zooms only where the preference is on, upright and on its side", () => {
-  for (const size of [PHONE, { width: 760, height: 390 }, { width: 699, height: 900 }, { width: 900, height: 699 }]) {
-    expect(zooms(true, size, WIDE, false)).toBe(false);
-    expect(zooms(true, size, WIDE, true)).toBe(true);
+test("a narrow window has the phone layout on every device", () => {
+  for (const touch of [true, false]) {
+    for (const large of [true, false]) {
+      expect(widely({ touch, wide: false, large })).toBe(false);
+    }
   }
 });
 
-test("a tablet and a device with a mouse always zoom", () => {
-  expect(zooms(true, { width: 700, height: 900 }, WIDE, false)).toBe(true);
-  expect(zooms(true, { width: 900, height: 700 }, WIDE, false)).toBe(true);
-  expect(zooms(false, PHONE, WIDE, false)).toBe(true);
+test("a phone zooms only where the preference is on, and every other device always", () => {
+  expect(zooms(true, false, false)).toBe(false);
+  expect(zooms(true, false, true)).toBe(true);
+  expect(zooms(true, true, false)).toBe(true);
+  expect(zooms(false, false, false)).toBe(true);
 });

@@ -225,7 +225,7 @@ test("WSEL-08: one finger scrolls the history of a session and then pans what th
   await strokes(page, clocks, await Touch.on(page), (rows) => rows[0] === "row 1.");
 });
 
-test("WSEL-08: on a phone the history is read above the strip, and a sheet over it leaves it where it was", async ({ page, web, clocks }, info) => {
+test("WSEL-08: on a phone the history is read above the key row, and a sheet over it leaves it where it was", async ({ page, web, clocks }, info) => {
   await given(page, web, "live");
   await resizeWindow(page, 390, 844);
   const touch = await Touch.on(page);
@@ -246,16 +246,16 @@ test("WSEL-08: on a phone the history is read above the strip, and a sheet over 
   const sent = () => page.evaluate(() => globalThis.sent.filter((one) => one.includes('"size"')).map((one) => JSON.parse(one).size));
   const size = (await sent()).at(-1);
 
-  // The banner, the history and the strip are one under the other, and nothing is wider than the page.
+  // The banner, the history and the key row are one under the other, and nothing is wider than the page.
   const box = async (selector: string) => {
     const { x, y, width, height } = (await page.locator(selector).boundingBox()) as { x: number; y: number; width: number; height: number };
     return { left: x, right: x + width, top: y, bottom: y + height };
   };
   await expect(banner(page)).toHaveText(message);
-  const [words, pane, strip] = [await box("#banner"), await box("#terminal .xterm"), await box("#strip")];
+  const [words, pane, keys] = [await box("#banner"), await box("#terminal .xterm"), await box("#key-row")];
   expect(words).toMatchObject({ left: 0, right: 390, top: 0 });
   expect(await banner(page).evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
-  expect(pane).toEqual({ left: 0, right: 390, top: words.bottom, bottom: strip.top });
+  expect(pane).toEqual({ left: 0, right: 390, top: words.bottom, bottom: keys.top });
   await expect(page.locator("#strip-label")).toHaveText("Fixture");
   await expect(page.locator("#strip-control")).toHaveText("Read-only");
 
