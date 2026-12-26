@@ -2243,7 +2243,7 @@ What it promises:
   size underneath.
 - **A way back.** A sidebar that is closed leaves a button in the header,
   which expands it. Hidden
-  drawers leave a strip 14 pixels wide at the left edge, which covers no
+  drawers leave a strip 24 pixels wide at the left edge, which covers no
   cell of the session.
 - **The header folds once.** The links slot and the toolbar go to a second
   row together, at one width, and the headings beside the header grow with
