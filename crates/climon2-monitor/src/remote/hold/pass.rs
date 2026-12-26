@@ -26,7 +26,7 @@ impl Linking {
             Ok(Some(Ok(stream))) => self.link(relay, stream),
             Ok(Some(Err(error))) | Err(error) => {
                 self.dial_failed(relay, &error.to_string());
-                Tried::Continue(())
+                Tried::Continue(None)
             }
             Ok(None) => Tried::Break(None),
         }
@@ -166,12 +166,14 @@ mod tests {
     const NO_SHARED_REVISION: [u8; 20] =
         [2, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-    /// #901, items 6, 12 and 13: a candidate that connects and then says
-    /// nothing fails at its own deadline, and the pass moves on; the next
-    /// has the whole of its own, and the relay's answer there ends the
-    /// pass, at the slow pace, with the rest never dialled.
+    /// #901, items 6 and 12, and #2399: a candidate that connects and
+    /// then says nothing fails at its own deadline, and the pass moves on;
+    /// the next has the whole of its own. Its reply, that it shares no
+    /// link revision, comes before the handshake and proves nothing, so
+    /// the candidate after it is dialled too; when that one fails, the
+    /// reply is how the pass ended, at the slow pace.
     #[test]
-    fn a_silent_candidate_moves_the_pass_on_and_an_answer_ends_it() {
+    fn a_silent_candidate_moves_the_pass_on_and_an_unproven_reply_ends_only_a_pass_that_fails() {
         let (mut linking, _heard, _directory) = linking();
         let relay = waiting(false, false);
         linking.snapshots.publish(vec![relay.clone()]);
@@ -181,7 +183,7 @@ mod tests {
         let listen = || link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let listeners = [listen(), listen()];
         let at = |index: usize| listeners[index].local_address().unwrap().to_string();
-        let candidates = vec![at(0), at(1), "never dialled".to_owned()];
+        let candidates = vec![at(0), at(1), "no port".to_owned()];
         let outcome = thread::scope(|scope| {
             let pass = scope.spawn(move || {
                 let outcome = linking.pass(&relay, candidates);
@@ -207,7 +209,7 @@ mod tests {
             pass.join().unwrap()
         });
         let answered = (redial::incompatible(Behind::Monitor), Duration::ZERO);
-        assert_eq!(outcome, (Some(answered), 2));
+        assert_eq!(outcome, (Some(answered), 3));
     }
 
     /// #762: a pass whose relay the store withdraws, or whose monitor
