@@ -290,6 +290,9 @@ struct Bridge {
     told: TerminalSize,
     output: Pending,
     role: Role,
+    /// The daemon accepted a Ready in this control period: a restoration
+    /// that follows redraws a client that fell behind, and keys go on.
+    admitted: bool,
     /// A complete restoration, waiting for `Ready`.
     restored: Option<Authority>,
     /// The latest grant's authority while it was an explicit attach or
@@ -339,6 +342,9 @@ pub fn run(
         told: opened.size,
         output: Pending::default(),
         role: Role::Restoring(None),
+        // Whatever it begins as: the first grant sets it, and nothing reads
+        // it before one.
+        admitted: bool::default(),
         restored: None,
         acknowledging: None,
         known: None,
@@ -610,8 +616,25 @@ impl Bridge {
                 self.acknowledging = explicit.then_some(authority);
                 self.enter(Role::Restoring(Some(authority)));
             }
-            Event::Restoring(authority) => self.enter(Role::Restoring(Some(authority))),
+            Event::Restoring(authority) => self.restoring(authority),
             Event::Restored(authority) => self.restored = Some(authority),
+            other => self.admission(other),
+        }
+    }
+
+    /// A restoration once input is admitted redraws a client that fell
+    /// behind the session's output (ADR 0027): the client goes on
+    /// controlling, under the authority it has, which the daemon accepts
+    /// until the next Ready. Any other begins the role again.
+    fn restoring(&mut self, authority: Authority) {
+        if !self.admitted {
+            self.enter(Role::Restoring(Some(authority)));
+        }
+    }
+
+    fn admission(&mut self, event: Event) {
+        match event {
+            Event::Admitted => self.admitted = true,
             other => self.revoked(other),
         }
     }
@@ -654,6 +677,7 @@ impl Bridge {
     /// A new grant restores before input is ready; a revoked controller observes.
     fn enter(&mut self, role: Role) {
         self.role = role;
+        self.admitted = false;
         self.restored = None;
         self.filter.role_changed();
         if role == Role::Observing {
@@ -747,8 +771,11 @@ impl Bridge {
     /// read from here on are the controller's, the escape prefix and `d`
     /// among them; every key read before was dropped. The log line says so
     /// before the Ready leaves, so a test that types waits for it (#1854).
+    /// After a redraw nothing was dropped, so the keys go on as they were.
     fn ready(&mut self, authority: Authority) {
-        self.filter.role_changed();
+        if !self.admitted {
+            self.filter.role_changed();
+        }
         self.held(authority, Held::Confirm(Confirm::Ready));
         self.held(authority, Held::Viewing(true));
         if self.acknowledging.take().is_some() {

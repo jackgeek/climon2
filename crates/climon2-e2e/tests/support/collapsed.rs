@@ -204,3 +204,32 @@ pub fn finished(package: &Package) {
     });
     package.assert_clean();
 }
+
+/// The label in the band of a screen that holds only whole frames; none
+/// while one is half read, when the drawer may still show the frame before.
+fn named(terminal: &Terminal) -> Option<String> {
+    let before = terminal.received_total();
+    let tail = terminal.received_tail(1 << 17);
+    let last = |bytes: &[u8]| tail.windows(bytes.len()).rposition(|part| part == bytes);
+    // What hides the cursor begins a frame; what ends its cells ends it.
+    let whole = last(b"\x1b[?25l") < last(b"\x1b[0m");
+    let screen = terminal.screen();
+    let label = look::header(&screen).split("  ").next();
+    let name = label.unwrap_or_default().to_owned();
+    (whole && terminal.received_total() == before).then_some(name)
+}
+
+/// Presses `key`, which selects the next or the previous session, until
+/// `reached`, one press at a time: each only once a whole frame names
+/// another session than before the last. The sessions have different names,
+/// and one is selected already. The keys go round at the ends of the list
+/// (#2212), so a press more than needed would pass the row wanted.
+pub fn step_until(terminal: &mut Terminal, key: &str, reached: impl Fn(&Terminal) -> bool) {
+    while !reached(terminal) {
+        let before = give_up::wait_for("a whole frame", || named(terminal));
+        terminal.send(key).unwrap();
+        until(terminal, "another session selected", || {
+            named(terminal).is_some_and(|name| name != before)
+        });
+    }
+}

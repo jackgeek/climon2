@@ -44,9 +44,7 @@ gh workflow run quality.yml --ref BRANCH -f changed_paths=true
 
 The coordinator's merge loop does this for each ready pull request it serves
 that has no run that selected a gate
-([`tools/agents/README.md`](../../tools/agents/README.md)). It leaves out the
-ticket branches of [the TUI look feature](#the-tui-look-features-branches),
-which select no gate on a push by design. A draft pull
+([`tools/agents/README.md`](../../tools/agents/README.md)). A draft pull
 request also runs none of the hosted checks until it is marked ready.
 
 For each run, a GitHub-hosted job selects the machines before asking for
@@ -84,9 +82,6 @@ from `main`, or deliberately run the full comparison with
 `changed_paths` keeps the original merge base and requests all enabled
 machines. It does not replace the need
 to be [up to date before merging](development.md#merge-readiness).
-
-One feature's branches are gated differently, whatever their pull requests:
-see [The TUI look feature's branches](#the-tui-look-features-branches).
 
 ## What a gate mutates
 
@@ -231,7 +226,7 @@ and more:
 | `smoke` | Release artifact (on Windows the Dist job: the archive, and on macOS the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive) | A pull request into `main` whose change does not affect the system |
 | `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher and the installer) and Scenarios (the system's platform scenarios against that archive: on macOS Apple's vim and `less` in a session, on Windows the console, shell, relay and hub monitor scenarios only Windows has); on Windows also the installer's archive tests when packaging changed | A pull request whose change affects the system, as `tools/affected.py` decides |
 | `full` | Also the full test suite on the system, on Windows with the [Test hooks job](windows/quality.md#pull-request-jobs) beside it, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release; and a pull request into `main` that changes a test file only this system compiles, when no `platform` job runs it ([One system's test files](#one-systems-test-files)) |
-| `off` | Nothing on the system | On macOS, every pull request into a feature branch, and a push to a feature branch that does not affect macOS; on Windows, a pull request into a feature branch whose change does not affect Windows, and every push to a feature branch; and, on both, a pull request into a ticket branch of [the TUI look](#the-tui-look-features-branches) |
+| `off` | Nothing on the system | On macOS, every pull request into a feature branch, and a push to a feature branch that does not affect macOS; on Windows, a pull request into a feature branch whose change does not affect Windows, and every push to a feature branch |
 
 `tools/check-platforms.sh` names each system's tier, and every macOS and
 Windows job asks for it. The macOS jobs run on `macos-15`, or on another of
@@ -392,9 +387,8 @@ when its change affects Windows
 ([#1612](https://github.com/jackgeek/climon2/issues/1612) point 11,
 [#1663](https://github.com/jackgeek/climon2/issues/1663)). The pull request
 that merges a feature branch into `main` is where its platform changes are
-proved, as any pull request into `main` is. `feature/web-monitor` and
-`feature/tui-look` follow this rule. The TUI look's ticket branches have
-[rules of their own](#the-tui-look-features-branches).
+proved, as any pull request into `main` is. `feature/web-monitor` follows
+this rule.
 
 ### macOS runs after the merge
 
@@ -437,49 +431,6 @@ gate while it waits or runs and takes the pull request for green without
 it. A gate that has already failed still stops the merge. One that fails
 after the merge shows on its own run only, and again on the gates of the
 pull request that merges the feature branch into `main`.
-
-## The TUI look feature's branches
-
-The TUI look ([#1455](https://github.com/jackgeek/climon2/issues/1455)) gives
-the monitor's terminal interface the web view's look. It lands on the feature
-branch `feature/tui-look`. Each ticket of the feature has its own branch, a
-**ticket branch**, whose pull request targets the feature branch or another
-ticket branch. A chain of ticket branches, each based on the one before, is a
-**stack**.
-
-A ticket branch must be named `tui-look/<ticket>-<slug>`, for example
-`tui-look/1460-drawers`. The name is how the workflow recognises the branch
-on a push, which has no pull request to look at.
-
-The gates on the owner's machines run as follows (owner decision,
-2026-12-18):
-
-| Branch | On a push | On a manual run |
-| --- | --- | --- |
-| `tui-look/*` | No gate | The Linux and macOS gates. Each mutates the branch's difference from `feature/tui-look` |
-| `feature/tui-look` | No gate | Every gate. Each mutates the branch's difference from `main` |
-
-A push runs no gate because a gate per push would mutate again, on every push,
-all the source the feature has changed so far. Instead, one manual run on the
-top branch of a stack gates every ticket branch beneath it:
-
-```sh
-gh workflow run quality.yml --ref tui-look/1460-drawers
-```
-
-A manual run on `feature/tui-look` is the full check before the feature merges
-into `main`.
-
-In `.github/workflows/check.yml`, a pull request whose base is a
-`tui-look/*` branch runs no Windows job, whatever it changes, Windows-only
-code included, and no macOS job: its change reaches macOS with the push that
-merges it into `feature/tui-look`
-([macOS runs after the merge](#macos-runs-after-the-merge)).
-A pull request into `feature/tui-look` itself follows the rule of
-[Feature branches](#feature-branches). The pull request that merges
-`feature/tui-look` into `main` is tested as any other. The scripts
-`tools/quality-scope.sh` and `tools/check-platforms.sh` hold these rules, and
-the first job of each workflow runs its script.
 
 ## Skipping a squash-merge's gates on main
 

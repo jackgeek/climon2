@@ -206,8 +206,8 @@ fn pull_requests_never_qualify() {
 
 /// #319, #1663: the Windows Dist job builds the zip on `windows-2025`. It is
 /// one of Windows's always jobs: only a run whose Windows tier is `off`, a
-/// pull request into a feature branch that does not affect Windows or into a
-/// TUI look ticket branch (#544, #1455, #1612 point 11), skips it.
+/// pull request into a feature branch that does not affect Windows (#544,
+/// #1612 point 11), skips it.
 #[test]
 fn the_windows_dist_job_runs_on_windows_2025_whatever_the_switch_says() {
     let check = workflow("check.yml");
@@ -244,10 +244,6 @@ fn the_platforms_job_asks_the_platforms_script() {
     ] {
         assert!(platforms.contains(&line), "{line}: {platforms:#?}");
     }
-    assert!(
-        !check.contains("tui-look"),
-        "the script alone names the TUI look feature's branches"
-    );
     // Windows's always jobs skip only when Windows is `off` (#1663).
     for name in ["windows-dist", "windows-smoke"] {
         let lines = job(&check, name);
@@ -1074,10 +1070,6 @@ fn the_base_job_asks_the_scope_script() {
     ] {
         assert!(base.contains(&line), "{line}: {base:#?}");
     }
-    assert!(
-        !quality.contains("tui-look"),
-        "the script alone names the TUI look feature's branches"
-    );
 }
 
 /// #442: the look-up requires every gate job by the name quality.yml gives it,

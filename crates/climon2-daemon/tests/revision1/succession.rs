@@ -24,7 +24,7 @@ use std::{
 };
 
 /// The `lines` fixture's record: each line it read, with its terminal size.
-fn recorded(session: &Session) -> String {
+pub(super) fn recorded(session: &Session) -> String {
     fs::read_to_string(session.directory.path().join("lines")).unwrap()
 }
 
@@ -352,7 +352,7 @@ fn in_one_pass(hold: &Path, queue: impl FnOnce()) {
 
 /// Waits for the daemon to announce a held pass of its session loop by
 /// creating `held`, the marker the `CLIMON2_DAEMON_HOLD` hook writes.
-fn held_pass(held: &Path) {
+pub(super) fn held_pass(held: &Path) {
     let reached = climon2_test_term::give_up::poll_for(|| (held.exists()).then_some(()));
     assert!(reached.is_some(), "the daemon never held its input");
 }

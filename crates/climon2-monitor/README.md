@@ -187,9 +187,10 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   Ready accepted and painted, with no modal open and room on the host,
   receives application input; otherwise input is discarded, never kept for
   later. Keys typed around a resize are the exception (#1919,
-  `src/terminal/kept.rs`). The resize restores the session again within its
-  control period, and the daemon refuses input until that restoration is
-  ready, so keys refused on their way there and keys typed meanwhile are kept
+  `src/terminal/kept.rs`), and around the restoration of a monitor that fell
+  behind (ADR 0027). Either restores the session again within its
+  control period, and after a resize the daemon refuses input until that
+  restoration is ready, so keys refused on their way there and keys typed meanwhile are kept
   and sent in order once it is. Keys typed before the period's first
   restoration takes input are still discarded, and so are kept keys once the
   period ends, and keys past 64 KiB, which the error slot says. Ctrl+C is ordinary input. Each read's keys for the session are
@@ -874,8 +875,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
 - **Target changes.** A change of the selection, of whether a modal covers
   the canvas, or of the selected session's control period (a grant,
   revocation, the end of its client), seen between two reads, discards a
-  pending prefix. A new restoration in the same period does not: only a
-  resize brings one (#1919). A paste or a mouse gesture
+  pending prefix. A new restoration in the same period does not: a
+  resize (#1919) or falling behind (ADR 0027) brings one. A paste or a mouse gesture
   belongs to the target, and the authority, that took input when it began;
   once that target stops taking input for any reason (those changes, a
   too-small host), the rest of it is discarded through its end marker or
@@ -886,6 +887,12 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   and submits it, before anything else, under the session's current
   authority as soon as that restoration is ready: at once for a
   too-small host, after a new restoration once its Ready is accepted.
+- **Input that may not have arrived** (#2114, `src/unconfirmed.rs`).
+  `Event::Unconfirmed` names a session whose typed input is in doubt: its
+  client ended with keys or a paste unanswered or kept, one of them failed
+  without a refusal, or a new restoration or the client's end cut a paste.
+  It comes once a step, not at all once the command has ended, and nothing
+  is sent again. A mouse report counts for nothing.
   When control changes hands nothing is owed: the daemon itself ends a
   bracketed paste it saw begin. A paste cut short after the input queue
   truncated it owes no second end marker: what the truncation still owes
@@ -2551,6 +2558,7 @@ library through its own interface.
 | INP-01 (Monitor: takeover on a too-small host; owner decision on #110): the take-control key acquires with no take control screen showing, nothing is resized until the host has room; prefix+x exits from the take control screen | `the_take_control_key_acquires_on_a_too_small_host` (e2e) |
 | CTL-05 (Monitor: restoring) (#110): while a restoration is applied but its Ready not yet accepted, keys and a host resize reach no session, the background controller included; once ready, the session is sized to the host and keys reach it | `keys_and_resizes_during_a_restoration_reach_no_session` (e2e) |
 | CTL-05, INP-04 (Monitor, Contract; #1919): keys typed around a resize, whether before the monitor hears of its restoration, while that is on its way or once it takes input, reach the session in order, each once; a prefix pressed before a resize still waits for its key | `keys_and_a_prefix_typed_around_a_host_resize_reach_the_session` (e2e), `keys_typed_around_a_resize_reach_the_session_in_order_and_once` (`../climon2-e2e/tests/restoration_library.rs`), `keys_typed_around_a_resize_go_in_order_once_it_is_ready`, `only_keys_refused_without_effect_are_sent_again`, `kept_keys_end_with_their_control_period`, `keys_past_the_bound_are_not_kept_and_the_error_says_so` (`src/terminal/kept.rs`) |
+| #2114 (Contract): keys typed while a session is restored again at an unchanged size go once, in order, and nothing is said of them; a paste cut by a restoration, and keys unanswered or kept as the link is lost, are told once and never sent again; a client that ends with typed input unanswered tells its supervisor's consumer once | `keys_typed_while_the_session_is_restored_again_go_once_it_is_ready`, `a_paste_cut_by_a_restoration_is_told`, `keys_unconfirmed_as_the_link_is_lost_are_told_and_never_sent_again` (`tests/refused.rs`), `typed_input_a_client_leaves_unanswered_is_told` (`src/supervisor.rs`), `only_typed_input_that_failed_is_unsettled` (`src/unconfirmed.rs`) |
 | DSC-05 (Monitor, Fault: failed acquisition and loss) (#110): a timed-out Acquire keeps the selection, shows the failure, and input reaches no session; the resumed daemon still serves that Acquire, so the other controller loses control and gets it back | `a_failed_acquisition_keeps_the_selection_and_redirects_no_input` (e2e) |
 | DSC-05 (Monitor: completion) | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |
 | CTL-02, INP-01 takeover, spec #73 placeholders (pure supplement, #110): only an uncontrolled connected row shows the take control screen and takes the key; without a view, the take control screen, the condition or nothing; the take control screen and the empty screen name no key, with hints on or off, in either key mode (#2053) | `only_an_uncontrolled_connected_row_shows_the_take_control_screen`, `a_selected_row_without_a_view_shows_the_take_control_screen_its_history_or_no_content` (`src/session.rs`), `the_take_control_screen_and_the_no_content_state_say_why_nothing_is_painted`, `the_empty_and_take_control_screens_name_no_key` (`../climon2-monitor-tui/src/screen/frame.rs`) |

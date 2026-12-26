@@ -15,10 +15,6 @@
 //! 2026-12-22, #1940). The push that merges it into the feature branch is
 //! `platform` on macOS when what it changed affects macOS, and runs nothing
 //! else: `linux=off`.
-//!
-//! A pull request into one of the TUI look feature's ticket branches (#1455)
-//! runs no Windows job (owner decision, 2026-12-18) and no macOS job (#1940);
-//! one into `feature/tui-look` itself follows the feature-branch rule (#1663).
 #![cfg(unix)]
 
 use std::{
@@ -172,10 +168,11 @@ fn a_pull_request_runs_a_systems_platform_tier_only_when_it_affects_that_system(
     for base_ref in [
         "main",
         "bundle/platform-timing-1",
-        // The web monitor's ticket branches have no rule of their own.
+        // No feature's ticket branches have a rule of their own: not the web
+        // monitor's, and no longer the TUI look's, which landed (#2153).
         "web-monitor/1301-x",
+        "tui-look/1460-drawers",
         // A name that only resembles a feature's is not one of its branches.
-        "x/tui-look/1",
         "x/feature/1",
     ] {
         for (macos, windows) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -240,7 +237,7 @@ fn a_features_runs_are_the_same_whatever_needs_full_tests() {
             windows_full: true,
             ..without
         };
-        for base_ref in ["feature/web-monitor", "feature/tui-look", "tui-look/1460-x"] {
+        for base_ref in ["feature/web-monitor", "feature/anything"] {
             let expected = platforms("pull_request", base_ref, without);
             let run = platforms("pull_request", base_ref, with);
             assert_eq!(decided(&run), decided(&expected), "{base_ref}");
@@ -251,15 +248,11 @@ fn a_features_runs_are_the_same_whatever_needs_full_tests() {
 }
 
 /// #1612 point 11, #1663, #1940: a pull request into any feature branch, the
-/// web monitor's and the TUI look's among them, runs Windows's platform tier
+/// web monitor's among them, runs Windows's platform tier
 /// when its change affects Windows, and no macOS job whatever it changes.
 #[test]
 fn a_feature_pull_request_runs_windows_when_affected_and_never_macos() {
-    for base_ref in [
-        "feature/web-monitor",
-        "feature/tui-look",
-        "feature/anything",
-    ] {
+    for base_ref in ["feature/web-monitor", "feature/anything"] {
         for (macos, windows) in [(false, false), (true, false), (false, true), (true, true)] {
             let run = platforms(
                 "pull_request",
@@ -300,7 +293,6 @@ fn a_push_to_a_feature_branch_runs_macos_alone_for_what_it_changed() {
     const BEFORE: &str = "89abcdef0123456789abcdef0123456789abcdef";
     for reference in [
         "refs/heads/feature/web-monitor",
-        "refs/heads/feature/tui-look",
         "refs/heads/feature/anything/below",
     ] {
         for (affects, macos) in [
@@ -390,19 +382,6 @@ fn a_failed_rule_fails_the_decision() {
             "no answer is given: {stdout}"
         );
         assert_eq!(python.len(), 1);
-    }
-}
-
-#[test]
-fn a_tui_look_ticket_pull_request_runs_no_macos_or_windows_job() {
-    for base_ref in ["tui-look/1460-drawers", "tui-look/1461-dialogs"] {
-        // Even a pull request that changes platform code skips both (#1940):
-        // it merges into the feature branch, whose push runs macOS.
-        for answer in [BOTH, NEITHER] {
-            let run = platforms("pull_request", base_ref, answer);
-            assert_eq!(decided(&run), ("off", "off"), "{base_ref}");
-            asked_once(&run);
-        }
     }
 }
 

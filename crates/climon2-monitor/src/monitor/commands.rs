@@ -70,7 +70,7 @@ impl Monitor {
     }
 
     /// The action `command` is now, while it is available: none when it
-    /// would change nothing, as the next session past the last row.
+    /// would change nothing, as the next session with the only one selected.
     pub fn command(&self, command: LibraryCommand, context: &Context) -> Option<Action> {
         self.command_for(HolderId::SOLE, command, context)
     }
@@ -94,8 +94,8 @@ impl Monitor {
     }
 
     /// Selecting the row `step` rows from the selected one in the rows'
-    /// order, or the first or last row with none selected; nothing past
-    /// either end.
+    /// order, going round at either end, or the first or last row with none
+    /// selected; nothing when the only row is selected.
     fn neighbour(&self, holder: HolderId, step: isize) -> Option<Action> {
         let rows = self.rows();
         let at = self
@@ -117,14 +117,17 @@ fn fixed(command: LibraryCommand) -> Option<Action> {
     }
 }
 
-/// The index `step` rows from `at` among `rows` rows, or the first or last
-/// with none; none past either end.
+/// The index `step` rows from `at` among `rows` rows, going round at either
+/// end, or the first or last with none; none when that is `at` itself.
 fn stepped(at: Option<usize>, step: isize, rows: usize) -> Option<usize> {
-    match at {
-        Some(at) => at.checked_add_signed(step),
-        None if step > 0 => Some(0),
-        None => rows.checked_sub(1),
-    }
+    let last = rows.saturating_sub(1);
+    // With none selected, as if from the row that leads round to the end
+    // wanted.
+    let from = at.unwrap_or(if step.is_positive() { last } else { 0 });
+    (from + rows)
+        .checked_add_signed(step)
+        .and_then(|to| to.checked_rem(rows))
+        .filter(|to| at != Some(*to))
 }
 
 #[cfg(test)]
@@ -151,13 +154,18 @@ mod tests {
         assert_eq!(fixed(LibraryCommand::PreviousSession), None);
     }
 
-    /// Next and previous step one row without wrapping; with none selected
-    /// next takes the first row and previous the last.
+    /// Next and previous step one row and go round at either end, but from
+    /// the only row nowhere; with none selected next takes the first row and
+    /// previous the last.
     #[test]
-    fn next_and_previous_step_without_wrapping() {
+    fn next_and_previous_step_and_go_round() {
         assert_eq!(stepped(Some(1), 1, 3), Some(2));
         assert_eq!(stepped(Some(1), -1, 3), Some(0));
-        assert_eq!(stepped(Some(0), -1, 3), None);
+        assert_eq!(stepped(Some(2), 1, 3), Some(0));
+        assert_eq!(stepped(Some(0), -1, 3), Some(2));
+        assert_eq!(stepped(Some(0), 1, 1), None);
+        assert_eq!(stepped(Some(0), -1, 1), None);
+        assert_eq!(stepped(None, 1, 0), None);
         assert_eq!(stepped(None, 1, 3), Some(0));
         assert_eq!(stepped(None, -1, 3), Some(2));
         assert_eq!(stepped(None, -1, 0), None);

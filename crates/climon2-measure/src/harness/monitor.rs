@@ -6,7 +6,7 @@
 use super::candidate::Session;
 use super::{
     Bench, Fleet, Measured, PREFIX, PROBE, Probes, SETUP, STORM, Tokens, admitted, ask, connected,
-    disconnected,
+    departure, disconnected,
     drawer::{select, sessions_list, switch},
     host, input, ready_for_input, remote,
     sampler::{Baseline, Sampler, Watched},
@@ -219,7 +219,8 @@ impl Bench {
             components = sample::components(host::client(&terminal)).or(components);
             probes.record(Probe::ExitStart, exit(&mut terminal));
             display_bytes += terminal.received_total();
-            disconnected(&fleet.baseline, &live)?;
+            let stayed = departure::stayed(&mut terminal, "the monitor", Duration::ZERO);
+            disconnected(&fleet.baseline, &live, stayed.as_slice())?;
         }
         Ok(Measured {
             admitted: Some(admitted),

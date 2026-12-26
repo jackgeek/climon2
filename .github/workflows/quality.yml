@@ -16,11 +16,9 @@ name: Quality
 # decision, 2026-12-21, #1789). The Linux and Windows gates share one PC and
 # load it together; a test that fails under that load gets its own ticket.
 #
-# The base job asks tools/quality-scope.sh which gates a run has. A push to one
-# of the TUI look feature's branches has none; a manual run there gates a stack
-# of ticket branches from its top (#1455).
+# The base job asks tools/quality-scope.sh which gates a run has.
 #
-# Hold by default (#1733): a push to any other branch but main has gates only
+# Hold by default (#1733): a push to any branch but main has gates only
 # while an open pull request that is not a draft has that branch as its head.
 # A draft costs nothing until it is marked ready; then the merge loop
 # (tools/agents/merge-loop.sh) runs this workflow by hand with changed_paths,
@@ -91,8 +89,7 @@ jobs:
             -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" \
             --jq 'if length == 0 then "none" elif any(.[]; .draft | not) then "ready" else "draft" end')
           echo "pr=$state" >> "$GITHUB_OUTPUT"
-      # Which gates this run has and the commit they mutate against. A push to
-      # one of the TUI look feature's branches has none (#1455).
+      # Which gates this run has and the commit they mutate against.
       - id: base
         env:
           EVENT: ${{ github.event_name }}

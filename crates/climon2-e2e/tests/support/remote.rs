@@ -56,16 +56,22 @@ fn watching(title: &str) -> String {
 /// would end if a client that was its last participant went without
 /// leaving. Its ID.
 pub fn ordinary(package: &Package, title: &str) -> String {
+    ordinary_running(package, title, &watching(title), "SIZE 24 80")
+}
+
+/// [`ordinary`], running `script` in bash, which shows `started` once it
+/// runs, and what `$HOME/<title>.say` holds, as [`watched`] does.
+pub fn ordinary_running(package: &Package, title: &str, script: &str, started: &str) -> String {
     let before: Vec<_> = package.list().iter().map(id_of).collect();
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
     let mut command = package.command("c2");
-    command.args(["exec", "/bin/bash", "-c", &watching(title)]);
+    command.args(["exec", "/bin/bash", "-c", script]);
     if !archive() {
         command.env("CLIMON2_DAEMON_CLOCK", &clock);
     }
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal.wait_for_text("SIZE 24 80").unwrap();
+    terminal.wait_for_text(started).unwrap();
     let id = package
         .list()
         .iter()
@@ -107,7 +113,7 @@ pub fn watched_without(package: &Package, title: &str, family: &Path) -> String 
 }
 
 /// [`kept_with`], its daemon given `more` test hooks too.
-fn kept_hooked(
+pub fn kept_hooked(
     package: &Package,
     options: &[&str],
     script: &str,

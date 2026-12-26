@@ -172,6 +172,120 @@ fn a_selector_must_match_exactly_one_live_session() {
     isolation.assert_clean();
 }
 
+/// A session whose daemon runs and listens, but answers no probe by itself.
+fn listening(home: &Path, suffix: u8) -> (SessionMetadata, runtime::SocketListener) {
+    let mut metadata = metadata(home, suffix);
+    metadata.daemon_linux_identity = process::linux_identity(metadata.daemon_pid).unwrap();
+    fs::create_dir_all(home.join("sessions")).unwrap();
+    let path = home
+        .join("sessions")
+        .join(format!("{}.pty", metadata.session_id));
+    fs::write(path, metadata.to_json().unwrap()).unwrap();
+    let listener = runtime::bind(Path::new(metadata.socket_path.as_str())).unwrap();
+    (metadata, listener)
+}
+
+fn forget(home: &Path, metadata: &SessionMetadata) {
+    fs::remove_file(metadata.socket_path.as_str()).unwrap();
+    let name = format!("{}.pty", metadata.session_id);
+    fs::remove_file(home.join("sessions").join(name)).unwrap();
+}
+
+/// #2122: attach and kill connect only to the sessions their selector matches, so many of them
+/// at once do not each probe every session and leave the daemons too busy to answer.
+#[test]
+fn only_the_sessions_a_selector_matches_are_probed() {
+    let isolation = Isolation::new();
+    let cli = bin_path("climon2-cli");
+    let home = home(&isolation);
+    let (other, listener) = listening(&home, 0x20);
+    listener.set_nonblocking(true).unwrap();
+    let chosen = FakeSession::start(&home, 0x21, legacy);
+    let id = chosen.metadata.session_id.as_str();
+    let (status, screen) = attach_in_terminal(&isolation, &cli, id, None);
+    assert_eq!(status, 125);
+    assert!(screen.contains("does not support attach"), "{screen}");
+    drop(chosen);
+    let chosen = FakeSession::start(&home, 0x21, legacy);
+    let id = chosen.metadata.session_id.as_str();
+    let (status, _, stderr) = kill(&isolation, &cli, id);
+    assert_eq!(status, 125);
+    assert!(stderr.contains("does not support kill"), "{stderr}");
+    drop(chosen);
+    let probed = listener.accept().map(drop);
+    assert_eq!(
+        probed.unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "a session the selector does not match was probed"
+    );
+    forget(&home, &other);
+    isolation.assert_clean();
+}
+
+/// #2122: a session that matches, runs and does not answer its probe, here because its daemon
+/// closes the connection as one at its connection cap does, is named with why. It is not
+/// reported as a session that does not exist.
+#[test]
+fn a_matching_session_that_does_not_answer_is_named() {
+    let isolation = Isolation::new();
+    let cli = bin_path("climon2-cli");
+    let home = home(&isolation);
+    let (metadata, listener) = listening(&home, 0x22);
+    let closing = thread::spawn(move || {
+        for _ in 0..2 {
+            drop(listener.accept().unwrap());
+        }
+    });
+    let id = metadata.session_id.as_str();
+    let expected = format!("session {id} did not answer");
+    let (status, screen) = attach_in_terminal(&isolation, &cli, id, None);
+    assert_eq!(status, 125);
+    assert!(screen.contains(&expected), "{screen}");
+    let (status, _, stderr) = kill(&isolation, &cli, "1234");
+    assert_eq!(status, 125);
+    assert!(stderr.contains(&expected), "{stderr}");
+    closing.join().unwrap();
+    forget(&home, &metadata);
+    isolation.assert_clean();
+}
+
+/// #2122: a daemon that runs with nothing listening is named too. What answers as another session
+/// is no match at all, and a silent match never hides that the live ones are ambiguous.
+#[test]
+fn only_a_match_that_may_run_is_named_and_never_over_live_ones() {
+    let isolation = Isolation::new();
+    let cli = bin_path("climon2-cli");
+    let home = home(&isolation);
+    let (silent, listener) = listening(&home, 0x23);
+    drop(listener);
+    let (_, _, stderr) = kill(&isolation, &cli, silent.session_id.as_str());
+    let expected = format!(
+        "session {} did not answer: its daemon runs but takes no connection",
+        silent.session_id
+    );
+    assert!(stderr.contains(&expected), "{stderr}");
+
+    let another = FakeSession::start(&home, 0x24, |metadata| {
+        let mut other = metadata.clone();
+        other.session_id = "12345678-1234-4234-8234-123456789aff".parse().unwrap();
+        current(&other)
+    });
+    let id = another.metadata.session_id.as_str();
+    let (_, _, stderr) = kill(&isolation, &cli, id);
+    assert!(
+        stderr.contains(&format!("no live session matches {}", id.replace('-', ""))),
+        "{stderr}"
+    );
+    drop(another);
+
+    let live = [0x25, 0x26].map(|suffix| FakeSession::start(&home, suffix, current));
+    let (_, _, stderr) = kill(&isolation, &cli, "1");
+    assert!(stderr.contains("is ambiguous"), "{stderr}");
+    drop(live);
+    forget(&home, &silent);
+    isolation.assert_clean();
+}
+
 /// DSC-06 (CLI part): attach refuses a live session whose hello advertises no capabilities.
 #[test]
 fn a_session_without_attach_capabilities_is_refused() {

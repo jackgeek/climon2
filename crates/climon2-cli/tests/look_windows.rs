@@ -174,9 +174,14 @@ impl Look {
     }
 
     /// [`Look::monitor`], with the interface's clock the still `clock`
-    /// where there is one.
+    /// where there is one. In a test build the monitor's wait for the
+    /// host's answers stands still, so it always turns on the kitty keyboard
+    /// protocol where the host speaks it.
     fn hooked(&self, model: HostModel, options: Options, clock: Option<&StillClock>) -> Terminal {
         let mut shell = self.home.pwsh(&self.package, &self.pwsh, "OUTER");
+        let answers = self.home.home().join("query-clock");
+        fs::write(&answers, "=0").unwrap();
+        shell.env("CLIMON2_MONITOR_QUERY_CLOCK", answers);
         if let Some(clock) = clock {
             shell.env("CLIMON2_MONITOR_INTERFACE_CLOCK", clock.file());
         }
@@ -849,6 +854,28 @@ fn clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste_under_vs_code
 /// What the band says while the small sessions drawer has the keys.
 const DRAWER_KEYS: &str = "Keys go to the sessions drawer";
 
+/// Waits until `terminal`, under `model`, sends Escape whole: at once for a
+/// host without the kitty keyboard protocol, which never does, and for an
+/// archive's monitor, whose wait for the host's answer is real.
+fn whole_escapes(terminal: &Terminal, model: HostModel) {
+    let archive = std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some();
+    if model != HostModel::OlderWindowsTerminal && !archive {
+        give_up::wait_for("the kitty keyboard protocol", || {
+            terminal.disambiguates_escape().then_some(())
+        });
+    }
+}
+
+/// Presses Escape: alone, where the host sends it whole, and otherwise with
+/// the focus report it takes effect with ([`support::hub::escape`]).
+fn escape(terminal: &mut Terminal) {
+    if terminal.disambiguates_escape() {
+        terminal.press(Key::Escape, Modifiers::NONE).unwrap();
+    } else {
+        support::hub::escape(terminal);
+    }
+}
+
 /// Whether the band names `name` as the selected session.
 fn selected(terminal: &Terminal, name: &str) -> bool {
     terminal.row(0).contains(&format!(" {name} \u{2022} "))
@@ -964,7 +991,9 @@ fn lit(terminal: &Terminal, names: &[&str], name: &str) -> bool {
 /// cancels; Enter switches to the highlighted row and gives the session
 /// the keys; `/` opens the sessions list, where Home, End, Left, Right and
 /// Backspace edit the search, the arrows and page keys move the highlight
-/// and Escape closes. No session reads any of it.
+/// and Escape closes; and Escape in the small drawer gives the session the
+/// keys. Where the host speaks the kitty keyboard protocol each Escape acts
+/// alone, with no key after it. No session reads any of it.
 fn drw_03_every_key_of_the_drawers_table_arrives_as_itself(model: HostModel) {
     let Some(look) = Look::new() else {
         return;
@@ -977,6 +1006,7 @@ fn drw_03_every_key_of_the_drawers_table_arrives_as_itself(model: HostModel) {
     look.until(&terminal, "controlled, ready session", |terminal| {
         controlling(terminal) && cell_of(terminal, "READY").is_some()
     });
+    whole_escapes(&terminal, model);
     let shown = *names.iter().find(|name| selected(&terminal, name)).unwrap();
     terminal.send("\x13").unwrap();
     look.until(&terminal, "small drawer with the keys", |terminal| {
@@ -1027,12 +1057,13 @@ fn drw_03_every_key_of_the_drawers_table_arrives_as_itself(model: HostModel) {
         "question about the highlighted row",
         |terminal| asking(terminal, order[2]),
     );
-    // Without the kitty keyboard protocol a lone Escape waits for the
-    // byte after it: Up, which the drawer then takes.
-    press(&mut terminal, Key::Escape);
-    press(&mut terminal, Key::Up);
+    escape(&mut terminal);
     look.until(&terminal, "the question cancelled", |terminal| {
-        !terminal.screen().contains("Delete session") && lit(terminal, &names, order[1])
+        !terminal.screen().contains("Delete session")
+    });
+    press(&mut terminal, Key::Up);
+    look.until(&terminal, "the drawer to take Up", |terminal| {
+        lit(terminal, &names, order[1])
     });
 
     let (key, target) =
@@ -1089,11 +1120,17 @@ fn drw_03_every_key_of_the_drawers_table_arrives_as_itself(model: HostModel) {
             },
         );
     }
-    // The list came from the small drawer with the keys, which ignores
-    // the `q` that settles a lone Escape.
-    press(&mut terminal, Key::Escape);
-    terminal.type_text("q").unwrap();
+    // One Escape closes the list, which came from the small drawer with the
+    // keys, and one more leaves that drawer.
+    escape(&mut terminal);
     support::drawer::wait_closed(&mut terminal);
+    look.until(&terminal, "the small drawer with the keys", |terminal| {
+        terminal.screen().contains(DRAWER_KEYS)
+    });
+    escape(&mut terminal);
+    look.until(&terminal, "the keys back with the session", |terminal| {
+        !terminal.screen().contains(DRAWER_KEYS)
+    });
     assert!(selected(&terminal, target), "{}", terminal.screen());
     terminal.send("\x1dx").unwrap();
     wait(&mut terminal, &look.home, "OUTER-STATUS=0");
@@ -1107,6 +1144,13 @@ fn drw_03_every_key_of_the_drawers_table_arrives_as_itself(model: HostModel) {
 fn drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_windows_terminal() {
     if !rerun_outside() {
         drw_03_every_key_of_the_drawers_table_arrives_as_itself(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        drw_03_every_key_of_the_drawers_table_arrives_as_itself(HostModel::OlderWindowsTerminal);
     }
 }
 
@@ -1452,9 +1496,8 @@ fn edit(terminal: &mut Terminal, keys: &[Key], text: &str) {
     terminal.type_text(text).unwrap();
 }
 
-/// Closes the editor with Escape, which without the kitty keyboard
-/// protocol takes effect when the next key arrives: `k`, which the
-/// session's program then reads, and nothing else ever. While a save is
+/// Closes the editor with Escape. The session's program then reads the `k`
+/// typed next, and nothing else ever. While a save is
 /// unanswered the editor stays open after Escape and ignores what is typed
 /// (#2195), and `c2 list` can say a save before the monitor hears its
 /// answer. So a click in the session has the keys leave first, which they
@@ -1468,10 +1511,11 @@ fn close(look: &Look, terminal: &mut Terminal) {
     look.until(terminal, "the name focused to close", |terminal| {
         focused(terminal, "Name")
     });
-    edit(terminal, &[Key::Escape], "k");
+    escape(terminal);
     look.until(terminal, "the editor closed", |terminal| {
         !terminal.screen().contains("Annotations")
     });
+    terminal.type_text("k").unwrap();
     look.read_exactly(terminal, "api", b"k");
 }
 

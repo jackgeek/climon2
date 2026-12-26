@@ -1,10 +1,13 @@
 //! What `attach` and `kill` share: choosing one live session, and the client
 //! of that session's own version that carries the subcommand out.
-use crate::{Error, list::LiveSession};
+use crate::{
+    Error,
+    list::{self, Found, LiveSession},
+};
 use climon2_core::{
     layout::Invocation,
     metadata::SessionMetadata,
-    selector::Selector,
+    selector::{SelectionError, Selector},
     startup_envelope::{ENVIRONMENT_VARIABLE, StartupEnvelope},
 };
 use std::{
@@ -13,13 +16,23 @@ use std::{
     process::Command,
 };
 
-pub(crate) fn select<'a>(
-    sessions: &'a [LiveSession],
-    selector: &Selector,
-) -> Result<&'a LiveSession, Error> {
+/// The one live session `selector` matches. With none, a match that did not answer is named:
+/// it may well run (#2122).
+pub(crate) fn select(home: &Path, selector: &Selector) -> Result<LiveSession, Error> {
+    let found = list::matching(home, selector)?;
     selector
-        .select(sessions, |session| &session.metadata.session_id)
-        .map_err(|error| Error::new(125, error))
+        .select(&found.live, |session| &session.metadata.session_id)
+        .cloned()
+        .map_err(|error| unselected(&found, error))
+}
+
+fn unselected(found: &Found, error: SelectionError) -> Error {
+    match found.unanswered.first() {
+        Some((id, why)) if found.live.is_empty() => {
+            Error::new(125, format!("session {id} did not answer: {why}"))
+        }
+        _ => Error::new(125, error),
+    }
 }
 
 /// The client of the session's own version, never this CLI's. The envelope always

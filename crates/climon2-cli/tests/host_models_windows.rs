@@ -247,6 +247,13 @@ fn the_key_table_arrives_in_the_session_as_the_expected_bytes_under_windows_term
 }
 
 #[test]
+fn the_key_table_arrives_in_the_session_as_the_expected_bytes_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        the_key_table_arrives_in_the_session_as_the_expected_bytes(HostModel::OlderWindowsTerminal);
+    }
+}
+
+#[test]
 fn the_key_table_arrives_in_the_session_as_the_expected_bytes_under_vs_code() {
     if !rerun_outside() {
         the_key_table_arrives_in_the_session_as_the_expected_bytes(HostModel::VsCode);

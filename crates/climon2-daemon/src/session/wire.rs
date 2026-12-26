@@ -394,7 +394,6 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     }
 
     fn left(&mut self, id: u64, request_id: Counter, attachment_detached: bool) {
-        self.opened.remove(&id);
         let left = Success::Left {
             attachment_detached,
         };
@@ -813,7 +812,11 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             authority: ids(authority),
             payload: bytes.to_vec(),
         };
-        self.send_wire(id, &display.to_frame());
+        let Some(connection) = self.connections.get_mut(&id) else {
+            return;
+        };
+        let queued = connection.queue_output(&display.to_frame());
+        self.queued_or_lost(id, queued);
     }
 
     /// Standalone Kill is validated like any first role; a later Kill never
@@ -983,7 +986,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             && crate::startup::selected_fault("rejection-overflow")
     }
 
+    /// Closes the connection once what is queued was written and its client
+    /// can read it. The session goes on, or ends, without it meanwhile.
     fn end_stream(&mut self, id: u64) {
+        self.remove_delivery(id);
         if let Some(connection) = self.connections.get_mut(&id) {
             connection.close_after_flush();
         }

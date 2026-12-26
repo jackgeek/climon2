@@ -120,7 +120,10 @@ the take control screen and presentation release. A controller waits for Control
 granted, writes the restoration and live output, drains and discards input
 typed during restoration (a replacement Restoration begin included), then
 sends Ready once typed-ahead keys are drained and the restoration is written;
-application input is sent only after that. An observer holds no authority to
+application input is sent only after that. A Restoration begin after an
+accepted Ready in the same control period is a redraw of a client that fell
+behind (ADR 0027): keys go on under the restoration before, and a prefix
+waiting for its key still waits. An observer holds no authority to
 resize under, so the session hears its size once it holds control again. A revoked client shows the
 take control screen: the first line `This session is being viewed elsewhere.` and, when
 a take-control key is configured, `Press <key> to take control`. It is redrawn
@@ -822,7 +825,8 @@ packaged scenarios in `climon2-e2e`.
 | Scenario | Named test |
 |---|---|
 | COM-01 parity: byte transparency (binary, Ctrl-C/Ctrl-Z, paste), raw mode only after the Open succeeds, the Open requiring only `daemon-wire-v1`, status from Command final | `raw_bridge_preserves_bytes_and_restores_termios_after_final_output`, `one_way_descriptors_are_bridged_and_restored`, `fragmented_frames_and_coalesced_resize_preserve_the_stream` |
-| COM-01 parity: keys typed during a restoration, or a replacement restoration, are dropped; Ready waits for typed-ahead keys and the written restoration | `input_typed_before_restore_end_is_drained_and_never_replayed`, `a_replacement_restoration_drops_typed_keys_until_ready`, `ready_waits_until_the_restoration_is_written`, `ready_waits_until_typed_ahead_keys_are_drained` |
+| #2114: keys and a paste typed while a client that fell behind is redrawn go on | `keys_and_a_paste_go_on_through_a_redraw` |
+| COM-01 parity: keys typed during a restoration, or a replacement restoration before Ready, are dropped; Ready waits for typed-ahead keys and the written restoration | `input_typed_before_restore_end_is_drained_and_never_replayed`, `a_replacement_restoration_drops_typed_keys_until_ready`, `ready_waits_until_the_restoration_is_written`, `ready_waits_until_typed_ahead_keys_are_drained` |
 | COM-01 parity: the take control screen, its redraw on resize, the take-control key (Acquire), and an observer's size reaching the session once it holds control | `a_revoked_client_shows_the_take_control_screen_until_the_session_ends`, `a_resized_observer_tells_the_session_its_size_once_it_holds_control` |
 | COM-01 parity: paste discard across role changes | `a_paste_spanning_role_changes_is_never_replayed_or_read_as_keys` |
 | COM-01 parity: detach, confirmed or unconfirmed within the five-second deadline, from either role | `a_confirmed_leave_detaches_with_the_notice`, `unconfirmed_detach_exits_after_five_seconds_and_restores_terminal`, `pending_detach_while_stdout_is_blocked_ends_within_the_bound`, `an_observer_detaching_ignores_resizes_and_ends_the_take_control_screen` |
