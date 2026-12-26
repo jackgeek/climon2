@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     Greeting,
-    redial::{self, Ending, Redial},
+    redial::{self, Ending, Redial, Tried},
     relayed::Relayed,
     supervisor::backoff,
 };
@@ -44,9 +44,11 @@ use std::{
 mod ended;
 mod link;
 mod marks;
+mod pass;
 mod rest;
 mod wire;
 
+use pass::candidates;
 use wire::{System, Wire};
 
 /// How long a dial may take to connect (spec #488, Link lifecycle).
@@ -237,7 +239,7 @@ impl Linking {
         self.paired_again(relay);
         // A dial or a link the store withdrew is told by the next turn,
         // which reads the record that withdrew it.
-        let Some((ending, up)) = self.dial(relay) else {
+        let Some((ending, up)) = self.pass(relay, candidates(relay)) else {
             return;
         };
         self.used_up();
@@ -304,29 +306,18 @@ impl Linking {
         self.current().is_none_or(|relay| super::waits(&relay))
     }
 
-    /// One dial of `relay`: how it ended, and how long it was linked;
-    /// nothing when the store withdrew it (#762). A dial that reaches
-    /// nothing is a lost link.
-    fn dial(&self, relay: &Relay) -> Option<(Ending, Duration)> {
-        self.dials.set(self.dials.get() + 1);
-        match self.connected(relay) {
-            Ok(Some(Ok(stream))) => self.link(relay, stream),
-            Ok(Some(Err(error))) | Err(error) => {
-                self.dial_failed(relay, &error.to_string());
-                Some((redial::LOST, Duration::ZERO))
-            }
-            Ok(None) => None,
-        }
-    }
-
-    /// A connection to `relay`'s address, or why there is none; nothing
+    /// A connection to `relay` at `address`, or why there is none; nothing
     /// once the monitor stops or the store withdraws the dial, which is
     /// then abandoned where it stands: it may take [`CONNECT_WAIT`] to
     /// end, and nothing is sent on what it reaches. A dial not connected
     /// once [`CONNECT_WAIT`] has passed on the links' clock is given up
     /// the same way, as timed out (LOSS-07).
-    fn connected(&self, relay: &Relay) -> io::Result<Option<io::Result<LinkStream>>> {
-        let (connect, address) = (Arc::clone(&self.connect), relay.address.clone());
+    fn connected(
+        &self,
+        relay: &Relay,
+        address: String,
+    ) -> io::Result<Option<io::Result<LinkStream>>> {
+        let connect = Arc::clone(&self.connect);
         let dial = move || connect(&address, CONNECT_WAIT);
         let (until, late) = (self.clock.now() + CONNECT_WAIT, Cell::new(false));
         let given = withdrawn::abandonable(dial, || {

@@ -1694,6 +1694,17 @@ silence threshold, both fixed by link revision 1, and redials by itself
   says `test hook: connect wait kept at N ms` once for each reading at
   which a connect under way had not run out; the operating system's own
   10-second connect timeout stays behind it.
+- **The pass** (`redial.rs`, `remote/hold/pass.rs`; #2398, resolution
+  #901). One redial attempt for one relay is a pass over an ordered list of
+  candidates, the addresses the relay may be reached at: today always the
+  stored address alone. They are dialled one at a time, never raced, each
+  with the connect bound and the opening and handshake deadlines to
+  itself. A candidate that does not connect, or whose link fails before it
+  is established, moves the pass to the next; a link that was established,
+  a relay that refuses, or one sharing no link revision ends it at once,
+  as does the store withdrawing the dial or the monitor stopping. A pass
+  that runs out of candidates is one failed dial, so the backoff below
+  counts passes. The log's count of dials counts candidates.
 - **When to dial again** (`redial.rs`, pure). After link lost, relay
   stopping, relay restarting for an upgrade, superseded or any failed dial,
   the `monitor.limits.retry` backoff: the delay doubles from `initial_ms`
