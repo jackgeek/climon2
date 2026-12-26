@@ -515,7 +515,9 @@ impl<H> Viewer<H> {
             too_large: None,
             screen: None,
             behind: false,
-            empty: false,
+            // Whatever it begins as: it says something of a selected session
+            // alone, and is known from the moment that one is.
+            empty: bool::default(),
             told: NO_SELECTION.to_owned(),
             away: false,
             toast: Toasting::default(),
