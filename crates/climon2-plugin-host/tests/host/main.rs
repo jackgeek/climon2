@@ -11,6 +11,8 @@ mod lines;
 mod metadata;
 mod options;
 mod places;
+mod resolve;
+mod roles;
 mod start;
 mod state;
 mod support;
