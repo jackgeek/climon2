@@ -35,6 +35,7 @@ import type { Bar } from "./bar";
 import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
 import { Choices } from "./choices";
+import { Copies, writer } from "./clipboard";
 import { Composer } from "./composer";
 import { type Live, type Wire, begin } from "./connection";
 import { Emulator } from "./emulator";
@@ -139,6 +140,8 @@ type Link = {
   reports: Reports;
   pasting: Pasting;
   snapshots: Snapshots;
+  /** The command Copy session clipboard, which alone asks for a session's copy. */
+  copies: Copies;
   showing: Showing;
   rows: Rows;
   /** What it told of the web view so far. */
@@ -392,6 +395,11 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         send,
         (taken) => shown?.view.copied(taken),
       ),
+      copies: new Copies({
+        make: (type, fields) => requests.make(type, fields),
+        send,
+        says: (text) => parts.said.say(text),
+      }),
       showing: new Showing(send, screen, pasting, told.lost, told.small),
       rows: new Rows(),
       // The dialog of a pairing stays as it is until this connection says how the pairing stands.
@@ -417,8 +425,21 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     };
   };
 
+  /** The browser's write of the device's clipboard, as it is now: none where the browser has no such function. */
+  const clipboard = () => writer(navigator.clipboard, globalThis.ClipboardItem);
+
   /** What the view asks of the page. */
   const page = {
+    writes: () => clipboard() !== undefined,
+    // The write begins here, in the turn of the key or the tap that ran the
+    // command. Nothing is asked for where there is no write, nor while the
+    // connection is lost.
+    copies(session: string | null) {
+      const write = clipboard();
+      if (session !== null && write && !thrown()) {
+        (link as Link).copies.copies(session, write);
+      }
+    },
     thrown,
     composer,
     recent,
@@ -608,7 +629,12 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         link.pasting.acknowledged(message);
         return;
       case "part":
-        link.snapshots.came(message);
+        // A snapshot's has rows, and a clipboard copy's has text.
+        if ("rows" in message) {
+          link.snapshots.came(message);
+        } else {
+          link.copies.came(message);
+        }
         return;
       case "input_discarded":
         parts.said.say("Some input was not sent: the session could not take it");
@@ -616,6 +642,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       case "result":
         link.pasting.answered(message);
         link.snapshots.answered(message);
+        link.copies.answered(message);
         // A choice that was not saved is told in a toast.
         shown?.choices.answered(message);
         undone(shown?.view.answered(message));
@@ -677,6 +704,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     ended.over = true;
     const heard = ended.loss.lose();
     ended.snapshots.loses();
+    ended.copies.loses();
     told.lost = true;
     // The session is read and not typed into: the terminal takes nothing,
     // and its keys are those of a history.
@@ -775,6 +803,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       violations.lost();
       link?.loss.lose();
       link?.snapshots.loses();
+      link?.copies.loses();
       composer.forgets();
       annotating.forgets();
       discards();

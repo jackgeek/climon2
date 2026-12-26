@@ -113,6 +113,8 @@ const PLAIN: Record<string, unknown>[] = [
   },
   { type: "part_ack", id: 0, number: 0 },
   { type: "part", id: 0, number: 0, rows: [TEXT_ROW], last: true },
+  // A part of a clipboard copy (part.md).
+  { type: "part", id: 8, number: 1, text: "the end", last: true },
   { type: "input_discarded" },
   { ...preferences() },
   { type: "browsers", browsers: [BROWSER], passkeys: [PASSKEY] },
@@ -165,6 +167,22 @@ test("wmsg_02: the answer to a notifications_key holds the key as text, and noth
   expect(takes({ ...keyed, challenge: "AQ", user: "AQ", exclude: [] })).toBe(false);
   expect(takes({ ...keyed, id: -1 })).toBe(false);
   expect(takes({ ...keyed, type: 1 })).toBe(false);
+});
+
+test("wmsg_02: a part is of a snapshot or of a clipboard copy, and a copy's is never empty", () => {
+  const copy = { type: "part", id: 8, number: 0, text: "…", last: false };
+  expect(checked(JSON.stringify(copy))).toEqual(copy as never);
+  expect(takes({ ...copy, text: "" })).toBe(false);
+  for (const text of [null, 1, ["…"], true]) {
+    expect(takes({ ...copy, text }), JSON.stringify(text)).toBe(false);
+  }
+  // Not both, and neither with what the other holds.
+  expect(takes({ ...copy, rows: [] })).toBe(false);
+  expect(takes({ ...copy, rows: [TEXT_ROW] })).toBe(false);
+  expect(takes({ ...copy, id: -1 })).toBe(false);
+  expect(takes({ ...copy, number: -1 })).toBe(false);
+  expect(takes({ ...copy, last: 1 })).toBe(false);
+  expect(takes({ ...copy, type: 1 })).toBe(false);
 });
 
 test("wmsg_02: so is each thing that a message holds", () => {

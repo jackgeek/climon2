@@ -183,6 +183,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/checked.ts",
             "src/choices.ts",
             "src/chords.ts",
+            "src/clipboard.ts",
             "src/code.ts",
             "src/colour-picker.ts",
             "src/colouring.ts",
