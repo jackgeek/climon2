@@ -23,7 +23,7 @@ exactly these fields:
 | `prefix` | text | The [client escape prefix](../../../../GLOSSARY.md#attachment-and-control), as the setting `client.escape_prefix` gives it. |
 | `take_control` | text | The key of Take control, as the setting `client.take_control_key` gives it. |
 | `commands` | list | Every command of the [monitor library](../../../../crates/climon2-monitor/README.md), in the order of its table. |
-| `notice` | text or null | What is wrong with the saved key bindings file, in at most 300 characters. Null when nothing is, or no longer. |
+| `notice` | text or null | What is wrong with the saved key bindings file. Text over 300 [bytes](../TERMS.md#byte) as JSON is cut and ends with `…`. Null when nothing is, or no longer. |
 
 A command has exactly these fields:
 
