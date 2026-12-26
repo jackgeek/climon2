@@ -21,6 +21,7 @@ pub(crate) enum Message {
     Request {
         id: Id,
         method: String,
+        params: Value,
     },
     Notification {
         method: String,
@@ -70,6 +71,11 @@ const CODES: [(&str, Code); 9] = [
 ];
 
 impl Code {
+    /// This code's word on the wire.
+    fn word(self) -> &'static str {
+        CODES[self as usize].0
+    }
+
     /// The code `word` names. One the host does not know reads as
     /// [`Code::Internal`].
     fn named(word: &str) -> Self {
@@ -90,7 +96,7 @@ fn message(mut fields: Map<String, Value>) -> Result<Message, Violation> {
     let id = fields.remove("id").map(|id| id.as_i64());
     let method = fields.remove("method").map(named);
     match (versioned, method, id) {
-        (true, Some(Some(method)), Some(Some(id))) => Ok(Message::Request { id, method }),
+        (true, Some(Some(method)), Some(Some(id))) => Ok(request_read(id, method, fields)),
         (true, Some(Some(method)), None) => Ok(notification(method, fields)),
         (true, None, Some(Some(id))) => answer(id, fields),
         _ => Err(Violation::NotAMessage),
@@ -103,6 +109,12 @@ fn named(given: Value) -> Option<String> {
         Value::String(method) => Some(method),
         _ => None,
     }
+}
+
+/// A request without `params` carries nothing.
+fn request_read(id: Id, method: String, mut fields: Map<String, Value>) -> Message {
+    let params = fields.remove("params").unwrap_or_default();
+    Message::Request { id, method, params }
 }
 
 /// A notification without `params` carries nothing.
@@ -164,7 +176,7 @@ struct Notice<'a, P> {
 }
 
 #[derive(Serialize)]
-struct NotFound {
+struct Refused {
     jsonrpc: &'static str,
     id: Id,
     error: Error,
@@ -203,16 +215,36 @@ pub(crate) fn notice<P: Serialize>(method: &str, params: &P) -> String {
 
 /// The line that answers a request the host does not know (#905, item 13).
 pub(crate) fn not_found(id: Id) -> String {
-    line(&NotFound {
+    refusal(id, METHOD_NOT_FOUND, "Method not found", Code::Unsupported)
+}
+
+/// The line that answers a plugin's request `id` with an error: JSON-RPC's
+/// `number`, the host's own `message` and a code of the closed list.
+pub(crate) fn refusal(id: Id, number: i64, message: &'static str, code: Code) -> String {
+    line(&Refused {
         jsonrpc: JSON_RPC,
         id,
         error: Error {
-            code: METHOD_NOT_FOUND,
-            message: "Method not found",
-            data: Data {
-                code: "unsupported",
-            },
+            code: number,
+            message,
+            data: Data { code: code.word() },
         },
+    })
+}
+
+#[derive(Serialize)]
+struct Answered<'a, R> {
+    jsonrpc: &'static str,
+    id: Id,
+    result: &'a R,
+}
+
+/// The line that answers a plugin's request `id` with `result`.
+pub(crate) fn result<R: Serialize>(id: Id, result: &R) -> String {
+    line(&Answered {
+        jsonrpc: JSON_RPC,
+        id,
+        result,
     })
 }
 

@@ -13,6 +13,12 @@ use std::{collections::BTreeSet, time::Duration};
 mod resolve;
 pub use resolve::{Candidates, MOST_CANDIDATES, RESOLVE_WITHIN, RelayNumber, Unresolved};
 
+mod prompt;
+pub use prompt::{
+    Answer, LONGEST_ANSWER, LONGEST_PROMPT_CODE, LONGEST_PROMPT_TEXT, LONGEST_PROMPT_URL, Prompt,
+    PromptKind, PromptNumber, Reply,
+};
+
 /// How long a plugin has to answer `hello` (#905, item 11).
 pub const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
@@ -62,6 +68,12 @@ pub enum Event {
     },
     /// The plugin, at the hub end, says that candidates are ready.
     Ready,
+    /// The plugin sent a prompt, which waits for its user: [`Host::prompt`]
+    /// gives it. Nothing of a prompt is in an event.
+    Prompted(PromptNumber),
+    /// The prompt that waited is gone without a reply from its user: the
+    /// plugin withdrew it, or is no longer loaded.
+    Unprompted(PromptNumber),
 }
 
 pub struct Host<P> {
@@ -80,6 +92,8 @@ pub struct Host<P> {
     open: BTreeSet<Id>,
     /// The relays the plugin holds a path for, at the hub end.
     paths: resolve::Paths,
+    /// The prompt the plugin has open, if it has one.
+    prompts: prompt::Prompts,
 }
 
 impl<P: Pipes> Host<P> {
@@ -94,6 +108,7 @@ impl<P: Pipes> Host<P> {
             last: 0,
             open: BTreeSet::new(),
             paths: resolve::Paths::default(),
+            prompts: prompt::Prompts::default(),
             started,
         };
         host.ask("hello", &hello::params(host.started.serving.role()));
@@ -116,6 +131,7 @@ impl<P: Pipes> Host<P> {
             self.unanswered();
         }
         self.end_questions(&mut events);
+        self.end_prompt(&mut events);
         events
     }
 
@@ -178,7 +194,9 @@ impl<P: Pipes> Host<P> {
         match message {
             _ if self.state == State::Greeting => self.reply(message),
             Message::Answer { id, answer } => events.extend(self.settle(id, answer)),
-            Message::Request { id, method } => self.asked(id, &method),
+            Message::Request { id, method, params } => {
+                events.extend(self.asked(id, &method, &params));
+            }
             Message::Notification { method, params } => {
                 events.extend(self.notified(&method, &params));
             }
@@ -216,19 +234,19 @@ impl<P: Pipes> Host<P> {
         !early
     }
 
-    /// No request of a plugin's is known yet.
-    fn asked(&mut self, id: Id, method: &str) {
-        if self.in_order(method) {
-            self.write(&envelope::not_found(id));
-        }
+    /// A plugin's request: a prompt, or one the host does not know.
+    fn asked(&mut self, id: Id, method: &str, params: &Value) -> Option<Event> {
+        let in_order = self.in_order(method);
+        in_order.then(|| self.prompted(id, method, params))?
     }
 
-    /// A `state` notice replaces the last, and `ready` is passed on. A
-    /// `state` the host cannot read, and any other notification, is ignored.
+    /// A `state` notice replaces the last, `ready` is passed on and
+    /// `prompt-done` withdraws the open prompt. A `state` the host cannot
+    /// read, and any other notification, is ignored.
     fn notified(&mut self, method: &str, params: &Value) -> Option<Event> {
         let in_order = self.in_order(method);
-        if in_order && method == "ready" {
-            return self.ready();
+        if in_order && method != "state" {
+            return self.signalled(method);
         }
         let stated = in_order && method == "state";
         let role = self.started.serving.role();

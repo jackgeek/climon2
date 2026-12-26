@@ -11,6 +11,8 @@ mod lines;
 mod metadata;
 mod options;
 mod places;
+mod prompts;
+mod prompts_hostile;
 mod resolve;
 mod roles;
 mod start;

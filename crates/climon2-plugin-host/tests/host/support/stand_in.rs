@@ -134,6 +134,11 @@ impl StandIn {
         self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}));
     }
 
+    /// Sends the request `method` with `params`, as its own request `id`.
+    pub fn request(&mut self, id: i64, method: &str, params: &Value) {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+    }
+
     /// Acknowledges the `start` it left unanswered.
     pub fn acknowledge(&mut self) {
         let id = self.unacknowledged.take().unwrap();
