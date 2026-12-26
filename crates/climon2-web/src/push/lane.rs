@@ -345,7 +345,7 @@ pub(super) mod tests {
     // resolution #1134, items 33 to 36.
     use super::*;
     use crate::{
-        browsers::DaysLeft::{ThreeDays, Today},
+        browsers::DaysLeft::{Hours, ThreeDays},
         key::PublicKey,
     };
     use Kind::{Attention, Expiry, Failed, More, Paired, Succeeded, Test};
@@ -440,7 +440,7 @@ pub(super) mod tests {
         assert_eq!(lane.goes(at(0)), Some(about("0", Failed)));
         let taken = (1..100).filter(|event| {
             let event = about(&event.to_string(), Failed);
-            for alone in [Test, Paired, Expiry(ThreeDays), Expiry(Today)] {
+            for alone in [Test, Paired, Expiry(ThreeDays), Expiry(Hours)] {
                 assert_eq!(lane.takes(Message::alone(alone), at(1)), Ok(()));
             }
             lane.takes(event, at(1)).is_ok()

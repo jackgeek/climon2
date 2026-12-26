@@ -56,7 +56,9 @@ fn ends(left: DaysLeft) -> &'static str {
         DaysLeft::ThreeDays => "This browser's pairing ends in 3 days. Open climon2 to keep it",
         DaysLeft::TwoDays => "This browser's pairing ends in 2 days. Open climon2 to keep it",
         DaysLeft::OneDay => "This browser's pairing ends in 1 day. Open climon2 to keep it",
-        DaysLeft::Today => "This browser's pairing ends today. Open climon2 to keep it",
+        DaysLeft::Hours => {
+            "This browser's pairing ends in less than a day. Open climon2 to keep it"
+        }
     }
 }
 
@@ -276,8 +278,8 @@ mod tests {
                 "This browser's pairing ends in 1 day. Open climon2 to keep it",
             ),
             (
-                Kind::Expiry(DaysLeft::Today),
-                "This browser's pairing ends today. Open climon2 to keep it",
+                Kind::Expiry(DaysLeft::Hours),
+                "This browser's pairing ends in less than a day. Open climon2 to keep it",
             ),
         ];
         for (kind, body) in said {
@@ -308,7 +310,7 @@ mod tests {
             (Kind::More, "more"),
             (Kind::Test, "test"),
             (Kind::Paired, "pairing"),
-            (Kind::Expiry(DaysLeft::Today), "expiry"),
+            (Kind::Expiry(DaysLeft::Hours), "expiry"),
         ];
         for (kind, word) in words {
             assert_eq!(kind.word(), word);

@@ -28,14 +28,14 @@ pub(crate) enum DaysLeft {
     TwoDays,
     OneDay,
     /// Less than a day.
-    Today,
+    Hours,
 }
 
 impl DaysLeft {
     /// What `seconds` are, of [`WARNED`] at most.
     fn of(seconds: u64) -> Self {
         match (seconds + LATE) / DAY {
-            0 => Self::Today,
+            0 => Self::Hours,
             1 => Self::OneDay,
             2 => Self::TwoDays,
             _ => Self::ThreeDays,
@@ -91,7 +91,7 @@ mod tests {
 
     /// WPUSH-08 (#2285): what is left is said in whole days, and never as
     /// more than there is but for an hour: a web monitor that looks a moment
-    /// late still says three days. Less than one day is today.
+    /// late still says three days. Less than one day is no day.
     #[test]
     fn wpush_08_what_is_left_is_said_in_whole_days() {
         let paired = Paired::at(browser(BASE_POINT, "Phone"), USED);
@@ -106,8 +106,8 @@ mod tests {
             (2 * DAY - HOUR - 1, DaysLeft::OneDay),
             (DAY, DaysLeft::OneDay),
             (DAY - HOUR, DaysLeft::OneDay),
-            (DAY - HOUR - 1, DaysLeft::Today),
-            (1, DaysLeft::Today),
+            (DAY - HOUR - 1, DaysLeft::Hours),
+            (1, DaysLeft::Hours),
         ] {
             assert_eq!(said(before), Some(left), "{before}");
         }

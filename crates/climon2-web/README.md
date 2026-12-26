@@ -1385,9 +1385,9 @@ What it promises:
   browser is sent `This browser's pairing ends in 3 days. Open climon2 to
   keep it`, once. A web monitor that did not run then sends it when it
   starts, with the whole days that are left: `in 2 days`, `in 1 day` or
-  `today`. A day still counts as whole in its first hour, so one that ran
-  all the time says 3 days, also when it looks a moment late. A pairing that
-  has ended gets none. That it was warned is written to the file, with the
+  `in less than a day`. A day still counts as whole in its first hour, so one
+  that ran all the time says 3 days, also when it looks a moment late. A
+  pairing that has ended gets none. That it was warned is written to the file, with the
   last use it was warned for, before the warning is handed over, so no web
   monitor warns twice for one end. A browser that is used afterwards is
   warned again for its later end.
@@ -1411,9 +1411,8 @@ What it does not promise:
   warned when that is so no longer, if its pairing has not ended.
 - Where `web.pairing_days` is 3 or less no warning is sent: such a pairing
   has no time that is three days before its end.
-- `today` means that less than 23 hours are left, which can reach into the
-  next date. What is left is not judged anew when a send is tried again
-  within the minute.
+- `in less than a day` means less than 23 hours. What is left is not judged
+  anew when a send is tried again within the minute.
 - The browser keeps its own subscription at its push service when the web
   monitor deletes its copy. Nothing is sent to it. A page of that browser
   that opens removes it when it learns that its notifications are off.

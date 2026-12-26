@@ -479,8 +479,8 @@ mod tests {
         browsers::add(&home.web, &paired(THERE).browser, at(DAY)).unwrap();
         home.subscribers.warns(LIFE, at(30 * DAY - 1));
         assert!(matches!(home.told.try_recv(), Ok(Told::Subscribed { .. })));
-        let today = Kind::Expiry(DaysLeft::Today);
-        assert_eq!(alone(&home), Some((today, vec![whose(HERE)])));
+        let hours = Kind::Expiry(DaysLeft::Hours);
+        assert_eq!(alone(&home), Some((hours, vec![whose(HERE)])));
         let one = Kind::Expiry(DaysLeft::OneDay);
         assert_eq!(alone(&home), Some((one, vec![whose(THERE)])));
         home.subscribers.warns(LIFE, at(30 * DAY));
