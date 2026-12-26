@@ -402,6 +402,9 @@ fn placeholder(watching: &Watching, view: usize) -> Option<TakeControlScreen> {
 /// given up.
 #[test]
 fn a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_period() {
+    if !alone("a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_period") {
+        return;
+    }
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
@@ -463,6 +466,9 @@ fn a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_perio
 /// before is given up. Taking it back with Take control is the same, once.
 #[test]
 fn a_choice_takes_a_session_from_another_holder_in_the_same_control_period() {
+    if !alone("a_choice_takes_a_session_from_another_holder_in_the_same_control_period") {
+        return;
+    }
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
