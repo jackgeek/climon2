@@ -370,6 +370,63 @@ which a rectangle can be marked. -->
 <button type="button" id="rebind-confirm"></button>
 </div>
 </section>
+<!-- The links dialog (links-dialog.ts): the relays, and in their place the form of a
+pairing, of a new relay's name or of an edit. The PIN's field is no part of a
+form that a browser submits, and nothing shows its digits. -->
+<section id="links-panel" role="dialog" aria-modal="true" aria-labelledby="links-title" tabindex="-1" hidden>
+<div class="heading">
+<h1 id="links-title" class="name">Monitor links</h1>
+<button type="button" id="close-links" class="close" title="Close" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.09 4.22.06-.07a.5.5 0 0 1 .63-.06l.07.06L10 9.29l5.15-5.14a.5.5 0 0 1 .63-.06l.07.06c.18.17.2.44.06.63l-.06.07L10.71 10l5.14 5.15c.18.17.2.44.06.63l-.06.07a.5.5 0 0 1-.63.06l-.07-.06L10 10.71l-5.15 5.14a.5.5 0 0 1-.63.06l-.07-.06a.5.5 0 0 1-.06-.63l.06-.07L9.29 10 4.15 4.85a.5.5 0 0 1-.06-.63l.06-.07-.06.07Z"/></svg></button>
+</div>
+<div id="links-list">
+<p id="links-unfollowed" hidden>Relay changes are not followed: this list may be out of date.</p>
+<p id="links-empty">A relay is a program on another machine that offers that machine's sessions to this monitor. Pair with one to see its sessions here.</p>
+<div id="links-heads" aria-hidden="true"><span>Name</span><span>State</span><span>Version</span><span>Address</span><span>Last linked</span></div>
+<ul id="links-rows" aria-label="Relays"></ul>
+<div id="links-more" hidden>
+<p id="links-print"></p>
+<p id="links-reason"></p>
+<div class="acts">
+<button type="button" id="links-pair-again">Pair again</button>
+<button type="button" id="links-edit">Edit</button>
+<button type="button" id="links-disconnect">Disconnect</button>
+<button type="button" id="links-reconnect">Reconnect</button>
+<button type="button" id="links-forget">Forget</button>
+</div>
+</div>
+<p id="links-said" role="status"></p>
+<div class="buttons">
+<button type="button" id="links-pair">Pair</button>
+</div>
+</div>
+<div id="links-form" role="group" aria-labelledby="links-title" hidden>
+<p id="links-form-says" role="status"></p>
+<div id="links-name-row"><label for="links-name">Name</label><input id="links-name" type="text" maxlength="64" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></div>
+<div id="links-address-row"><label for="links-address">Address</label><input id="links-address" type="text" maxlength="255" placeholder="host:port" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></div>
+<div id="links-pin-row"><label for="links-pin">PIN</label><input id="links-pin" type="text" maxlength="32" placeholder="8 digits" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-describedby="links-pin-note" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+<p id="links-pin-note">The PIN is sent to the web monitor. A provider of the connection between this browser and the web monitor could see it.</p></div>
+<p id="links-error" role="alert"></p>
+<div class="buttons">
+<button type="button" id="links-cancel">Cancel</button>
+<button type="button" id="links-submit"></button>
+</div>
+</div>
+</section>
+<!-- The confirmation of a Forget, over the links dialog. -->
+<section id="forget-panel" role="dialog" aria-modal="true" aria-labelledby="forget-title" aria-describedby="forget-asks" tabindex="-1" hidden>
+<div class="heading">
+<h1 id="forget-title" class="name">Forget the relay</h1>
+<button type="button" id="close-forget" class="close" title="Close" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.09 4.22.06-.07a.5.5 0 0 1 .63-.06l.07.06L10 9.29l5.15-5.14a.5.5 0 0 1 .63-.06l.07.06c.18.17.2.44.06.63l-.06.07L10.71 10l5.14 5.15c.18.17.2.44.06.63l-.06.07a.5.5 0 0 1-.63.06l-.07-.06L10 10.71l-5.15 5.14a.5.5 0 0 1-.63.06l-.07-.06a.5.5 0 0 1-.06-.63l.06-.07L9.29 10 4.15 4.85a.5.5 0 0 1-.06-.63l.06-.07-.06.07Z"/></svg></button>
+</div>
+<div id="forget-asks">
+<p>Forget <bdi id="forget-name" class="machine"></bdi>?</p>
+<p>Its link closes now if one is up, its sessions leave the list, and linking with it again needs a new PIN.</p>
+</div>
+<div class="buttons">
+<button type="button" id="forget-cancel">Cancel</button>
+<button type="button" id="forget-confirm">Forget</button>
+</div>
+</section>
 <!-- The pairing of another browser that this browser started. Its two
 states have their room at once, and Approve is there from the start, so that
 no button moves when a browser enters the code. -->

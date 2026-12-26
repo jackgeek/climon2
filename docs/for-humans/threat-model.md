@@ -54,6 +54,9 @@ every other browser that has notifications on
 ([#1423](https://github.com/jackgeek/climon2/issues/1423)). It has stated
 limits too: a browser that has notifications off is sent none, a push
 service may delay or drop it, and it is not sent again.
+[How relays are managed in a web view](#how-relays-are-managed-in-a-web-view)
+is implemented, with its stated limit
+([#1409](https://github.com/jackgeek/climon2/issues/1409)).
 Of [THR-10](#thr-10), the page empties itself after ten minutes without a
 connection and when its user leaves it
 ([#1389](https://github.com/jackgeek/climon2/issues/1389)). Of the terminal
@@ -856,11 +859,25 @@ always means a browser's.
 
 - Adding a relay takes its **PIN**: a one-time number that the relay shows on
   its own screen for five minutes.
-- A web view shows a mark for each digit typed, never the digit. It keeps the
-  PIN nowhere in the browser ([THR-10](#thr-10)) and clears the field when
-  its connection to the web monitor is lost.
+- A web view shows a mark for each digit typed, never the digit, and has
+  nothing that shows the digits. It keeps the PIN nowhere in the browser
+  ([THR-10](#thr-10)): the field is no part of a form that a browser
+  remembers, and the page's own logic holds the PIN only to send it. The
+  field is emptied when its form closes, when the relay is added, and when
+  the connection to the web monitor is lost, and takes no PIN while the
+  connection is lost.
+- The web monitor uses the PIN for the one attempt it was sent for, and
+  keeps it nowhere afterwards.
+- Adding a relay belongs to the web monitor once a web view asked for it. It
+  ends the same when that web view is gone, and its outcome is recorded.
+  One relay is added at a time: a second request meanwhile is refused, from
+  any web view, and begins nothing.
+- A web view names a relay by its key, never by its name. A request about a
+  relay that was forgotten meanwhile changes nothing, and its web view is
+  told that the relay is no longer remembered.
 - Every change a web view makes to a relay is recorded in the general log
-  with the browser ID of the paired browser that made it. Adding and
+  with the browser ID of the paired browser that made it, and so is one that
+  was asked for and not made. Adding and
   forgetting a relay are also printed on the serving machine's terminal. The
   PIN appears in no record ([THR-04](#thr-04)).
 - A session reached through a relay, a

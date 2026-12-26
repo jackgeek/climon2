@@ -21,6 +21,8 @@ export type Panel =
   | "annotations"
   | "delete"
   | "rebind"
+  | "links"
+  | "forget"
   | "pair";
 
 /** The panels of each sheet of tabs, in their order. The second is Settings. */
@@ -29,8 +31,8 @@ export const SHEETS: readonly (readonly Panel[])[] = [
   ["this-browser", "notifications", "key-row", "paired-browsers", "passkeys"],
 ];
 
-/** The panels of every sheet: those of tabs, and each that has a sheet of its own and no tab: the composer, the copy panel, the annotations sheet of the phone layout, each confirmation, and the pairing of another browser, which lies over all. */
-export const ALL: readonly (readonly Panel[])[] = [...SHEETS, ["compose"], ["copy"], ["annotations"], ["delete"], ["rebind"], ["pair"]];
+/** The panels of every sheet: those of tabs, and each that has a sheet of its own and no tab: the composer, the copy panel, the annotations sheet of the phone layout, the links dialog, each confirmation, and the pairing of another browser, which lies over all. */
+export const ALL: readonly (readonly Panel[])[] = [...SHEETS, ["compose"], ["copy"], ["annotations"], ["delete"], ["rebind"], ["links"], ["forget"], ["pair"]];
 
 /** An open sheet: the panel that it shows, what had the keyboard before it, and the sheet it lies over. */
 type Open<Name, From> = { panel: Name; from: From; over: Open<Name, From> | undefined };
@@ -103,6 +105,22 @@ const TURNS = new Map<string, (at: number, count: number) => number>([
 ]);
 
 /** The tab of `tabs` to which `key` goes from `at`, if it is a key that does. */
+/**
+ * Makes room for what the user goes to: the annotations close, by `drawer`,
+ * and every panel of `layout` but the dialog of a pairing, which stays over
+ * all. Whether a panel closed. Each panel closes by the layout alone, so
+ * this ends whatever a panel would wait for.
+ */
+export function cleared(layout: { readonly panel: string | undefined; close(): unknown }, drawer: { closes(): void }): boolean {
+  let closed = false;
+  drawer.closes();
+  while (layout.panel && layout.panel !== "pair") {
+    closed = true;
+    layout.close();
+  }
+  return closed;
+}
+
 export function turned<Name>(tabs: readonly Name[], at: Name, key: string): Name | undefined {
   const turn = TURNS.get(key);
   return turn && tabs[turn(tabs.indexOf(at), tabs.length)];

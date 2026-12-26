@@ -3680,9 +3680,8 @@ How a later part joins:
   `toasts.css`, and an entry in `urgent` of `toasts.ts` if it interrupts.
 - **A confirmation** that must be clear as a whole joins `WHOLE` in
   `toast-box.ts`. Every button and field is found by itself.
-- **A tap on a link's toast** opens the links dialog from `goes` in
-  `web-view.ts` ([#1409](https://github.com/jackgeek/climon2/issues/1409)).
-  Until then it dismisses the toast.
+- **A tap on a link's toast** opens the links dialog on that relay, from
+  `links` in `web-view.ts` (see [The links dialog](#the-links-dialog)).
 
 What it does not do yet:
 
@@ -4257,11 +4256,82 @@ strip say, and `links-slot.ts` draws the slot.
 
 What it does not do yet:
 
-- The links dialog, and with it pairing, renaming and disconnecting, come
-  with [#1409](https://github.com/jackgeek/climon2/issues/1409). The slot
-  opens nothing.
 - No toast says that changes are not followed. The slot says it.
 - A header with very many relays shows the first marks alone. The name stays.
+
+### The links dialog
+
+Every web view has the links dialog of the terminal monitor
+([#1409](https://github.com/jackgeek/climon2/issues/1409)): the relays, and
+pairing with one, editing, disconnecting, reconnecting and forgetting it. It
+opens from the command Monitor links, from a press on the links slot or on
+the strip's mark of the links, and from a tap on a link toast, which opens it
+on that toast's relay.
+
+- **A table when wide, cards on a phone.** The wide layout lists name, state,
+  version, address and the day last linked in columns. The phone layout
+  lists a card for each relay with its name and state. The highlighted relay
+  is expanded in both: its key fingerprint and the day it was paired, why
+  its link is down, and its commands as buttons. On a phone the expanded
+  card says the other columns too, and Pair is at the bottom edge of the
+  sheet.
+- **What applies is the web monitor's to say.** A row of
+  [`relays`](../../docs/for-humans/protocol/web-view/relays.md) names the commands that apply to its relay now,
+  and the page offers those and no others. The keys of the relay commands
+  act while the dialog has the keyboard and no form is open.
+- **Forms.** Pair asks for the address and the PIN, or for the PIN alone of
+  a relay that forgot this monitor. A new relay is then named, beside its
+  suggested name and its fingerprint. Edit sends only what changed. Forget
+  asks first, with Cancel focused.
+- **The PIN.** Its field shows a mark for each digit and has nothing that
+  shows the digits. It is no part of a form that a browser submits or
+  remembers. The page's logic is handed the PIN as it is submitted and keeps
+  nothing of it. The field is emptied when its form closes, when the pairing
+  succeeds, when the dialog closes and when the connection is lost, and it
+  takes no PIN while the connection is lost. A note beside it says that a
+  provider of the connection could see it. The web monitor reads the PIN as
+  its digits where the message arrives, uses it for the one pairing, and
+  writes it in no record.
+- **A pairing is the web monitor's.** Once submitted it ends the same
+  whether or not its web view stays. One runs at a time for the whole web
+  monitor: a second is refused with `a pairing is already under way`, and
+  its form stays as it was filled.
+- **A relay is told by its key.** A form stays with the relay it was opened
+  for. When that relay is forgotten from elsewhere, the form closes and the
+  dialog says `this relay is no longer remembered`; a request that was sent
+  already is answered with the same words.
+- **A tap outside** closes the list, cancels the confirmation of a Forget,
+  and does nothing over a form. Escape closes a form, and then the dialog.
+- **Records.** Each pairing, edit, disconnect, reconnect and forget that a
+  web view asked for is one record in the general log, done or not, with the
+  browser's name and browser ID and the relay's name and fingerprint. A
+  relay that was paired with or forgotten is one line on the terminal too.
+  Every web view is told the change in `relays`, with no toast. One request
+  leaves no record: a second pairing from the web view whose own pairing
+  runs. Its connection refuses it and asks the web monitor nothing.
+
+The requests are [`relay_pair`](../../docs/for-humans/protocol/web-view/relay-pair.md),
+[`relay_edit`](../../docs/for-humans/protocol/web-view/relay-edit.md),
+[`relay_disconnect`](../../docs/for-humans/protocol/web-view/relay-disconnect.md),
+[`relay_reconnect`](../../docs/for-humans/protocol/web-view/relay-reconnect.md) and
+[`relay_forget`](../../docs/for-humans/protocol/web-view/relay-forget.md). `src/linking.rs` reads them,
+`src/views/linking.rs` asks them of the thread that owns the monitor
+library, `src/library/linking.rs` makes each change and follows the one
+pairing, and `src/records/linked.rs` records them. In `page/src/`,
+`linking.ts` decides what the dialog shows and asks for, and
+`links-dialog.ts` draws it.
+
+What it does not do yet:
+
+- A relay command that is chosen in the palette says that it runs only in
+  the links dialog. That the palette opens the dialog for it comes with
+  [#1958](https://github.com/jackgeek/climon2/issues/1958).
+- While changes to the relays are not followed, the dialog says so and not
+  why. The reason is in the web monitor's log.
+- A pairing that ends after its web view's connection was lost is told to
+  that web view only by the list of relays.
+- The links slot and the strip's mark are pressed with a pointer. The
+  keyboard opens the dialog by the command's key or from the palette.
 
 ### What the document shows by itself
 
@@ -5105,6 +5175,21 @@ The licences of the packages, the font and the icons are in
   that is longer than the page is cut and leaves the label in sight.
   `page/tests/relays.test.ts`, `page/tests/header.test.ts` and
   `page/tests/toasts.test.ts` hold the same in the page's logic.
+- `crates/climon2-e2e/browser/tests/links-dialog.spec.ts` holds the Page
+  layer of WLINK-03 and WLINK-04, in both layouts. The test feeds the page
+  three relays and reads what the page sends. It reads from the browser that
+  the relays are a table in the wide layout and cards in the phone layout,
+  which commands the highlighted relay offers, and what an edit, a Forget
+  and a pairing ask for. The PIN's field is masked, is no part of a form,
+  has no control beside its two buttons, and its digits are in no storage,
+  address or text of the page. A refused pairing keeps its form filled, a
+  lost connection empties the PIN and takes no other, and a relay that is
+  forgotten from elsewhere closes its form with the agreed words. A tap
+  outside closes the list and the confirmation, and nothing over a form. A
+  tap on a link toast opens the dialog on that relay. The listing and the
+  pairing run in Chromium, Firefox and WebKit, the rest in Chromium.
+  `page/tests/linking.test.ts`, `page/tests/checked.test.ts` and
+  `page/tests/toasts.test.ts` hold the same in the page's logic.
 - `crates/climon2-e2e/browser/tests/close-codes.spec.ts` holds the Page layer
   of WMSG-07, WMSG-02 and WLOSS-13. With a real web monitor, the test closes
   the page's socket with each code, with one that nobody knows and with none,
@@ -5630,7 +5715,7 @@ scenario say `supplement` there instead of a layer.
 | WMSG-06 Web: a browser that offers compression gets a socket with no extension | `wmsg_06_no_compression_is_negotiated` (`climon2-e2e/tests/web_views.rs`) |
 | WMSG-02 Contract, the web monitor's side: a message of 65,536 bytes is taken and one byte over is not, in either direction; that, an unknown type, an unknown, a missing and a repeated field, a value out of range, invalid JSON and a request number that does not rise each close with 4007, change nothing and leave the other web view answered as before | `wmsg_02_a_message_over_65_536_bytes_is_too_long_and_nothing_after_it_is_read`, `wmsg_02_no_message_over_65_536_bytes_is_sent` (`src/socket.rs`), `wmsg_02_a_request_number_that_does_not_rise_is_a_violation`, `wmsg_02_a_request_that_asks_what_is_not_allowed_is_a_violation` (`src/asked.rs`), `wmsg_02_bytes_are_sent_as_one_binary_message_of_65_536_bytes_at_most` (`src/socket.rs`), `wmsg_02_a_message_at_the_limit_is_accepted`, `wmsg_02_each_violation_closes_with_4007_takes_no_effect_and_leaves_others_alone`, `wmsg_02_a_browser_that_stays_after_a_message_too_long_is_let_go_at_10_seconds` (`src/views.rs`), `a_browser_that_sends_a_message_too_long_before_signing_in_holds_no_place` (`src/visitors/signing.rs`) |
 | WMSG-02 Web, the web monitor's side: the same request at 65,536 bytes is done; each violation closes its socket with 4007, sets nothing, writes no file and leaves a web view of the same browser and one of another untold and open. Every message the stand-in is sent is within the limit | `wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect` (`climon2-e2e/tests/web_messages.rs`) |
-| WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, keys and mouse reports, which are both the bytes of a binary message that says which, and a notice and the return to a session, which only the web monitor asks for; the test does not build for an action with none and holds the list of messages still to come. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. #1409 empties the list of the five requests about relays | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library.rs`), `wmsg_03_every_message_of_an_action_is_read_or_still_to_come`, `wmsg_03_every_request_has_exactly_one_result` (`src/views.rs`), `wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`), `wmsg_03_a_session_is_chosen_by_its_reference_by_one_web_view` (`src/library/stepped.rs`), `wmsg_03_a_refused_choice_changes_nothing` (`src/library/viewers.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_request_that_is_answered_later_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
+| WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, keys and mouse reports, which are both the bytes of a binary message that says which, and a notice and the return to a session, which only the web monitor asks for; the test does not build for an action with none, and every message is read. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library.rs`), `wmsg_03_every_message_of_an_action_is_read`, `wmsg_03_every_request_has_exactly_one_result` (`src/views.rs`), `wmsg_03_a_request_about_a_session_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`), `wmsg_03_a_session_is_chosen_by_its_reference_by_one_web_view` (`src/library/stepped.rs`), `wmsg_03_a_refused_choice_changes_nothing` (`src/library/viewers.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_request_that_is_answered_later_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
 | WTERM-02 Web: a session writes titles, links, clipboard writes, images, private strings, window operations and questions, in their escaped and their one-byte forms, before it is shown and while it is; the stand-in holds every byte it is sent, in the restoration and after it, to its own list of what may pass: well-formed text, no one-byte control in either form, no operating-system command and no other string, and none of the text those carried; the text around them is drawn. That the page's terminal answers nothing is held already (#1340); the rest of its Page layer comes with #1378 | `wterm_02_nothing_but_permitted_text_and_cell_control_reaches_a_browser` (`climon2-e2e/tests/web_show.rs`) |
 | WTERM-02 (supplement, #1339), in the crate: the filter over every kind of string, every one-byte control in both forms, malformed and cut-off characters, an escape with controls before the byte that finishes it, and any cut of the stream into parts; a restoration and the bytes after it are one stream | `wterm_02_text_and_cell_control_pass_unchanged`, `wterm_02_no_one_byte_control_passes`, `wterm_02_no_operating_system_command_or_other_string_passes`, `wterm_02_an_escape_in_a_string_begins_something_new`, `wterm_02_a_control_does_not_finish_an_escape`, `wterm_02_bytes_that_are_no_text_do_not_pass`, `wterm_02_what_passes_does_not_depend_on_how_the_bytes_are_cut`, `wterm_02_nothing_that_passes_begins_a_string_or_is_a_one_byte_control`, `wterm_02_the_pages_tests_have_what_the_filter_passes` (`src/filter.rs`), `wterm_02_everything_a_web_view_draws_passed_the_filter` (`src/library/viewers.rs`) |
 | WSEL-01 Web, beside a terminal's `c2 attach` and a monitor in a terminal: one `session_select` takes a session that nobody controls, one that the terminal controls and one that the monitor controls, and each of those two then shows that the session is viewed elsewhere; one `session_select` takes a session that another web view shows, at the new web view's size; the web view that lost it is told the take control screen and its words, is sent no byte more of the session, and what it types reaches no session; Take control takes a session back from the monitor and from the terminal; no text of a session is in the log. That no control period starts between web views is held with real session daemons on the monitor library (`a_choice_takes_a_session_from_another_holder_in_the_same_control_period`, `climon2-e2e/tests/holders_library.rs`). Its Page layer is `browser/tests/share.spec.ts`, above | `wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held` (`climon2-e2e/tests/web_share.rs`) |
@@ -5763,8 +5848,11 @@ scenario say `supplement` there instead of a layer.
 | WLOG-07 (supplement, #1419): each result and each kind in its record, and the level of a withheld one | `wlog_07_each_send_is_one_record_with_browser_host_kind_session_and_result`, `wlog_07_a_withheld_notification_is_recorded_only_at_the_most_detailed_level` (`src/push/outbox.rs`), `wlog_07_each_kind_has_its_word_in_a_record` (`src/push/text.rs`) |
 | WLINK-01, WLINK-02 (supplement, #1408), with the packaged programs: beside a packaged relay with a real session, two web views are told the relay by its key and the name the hub remembers; the relay is killed, and each is told that its link is down, lists its session as `Link lost` and is shown one `link` toast that names the relay apart from its text; the one that showed the session shows its history, read-only, under the banner of a lost link; the relay is back, the link is up, and no second toast is raised. What a page draws of it is the page's (`browser/tests/links.spec.ts`, above) | `wlink_02_a_link_that_goes_down_is_told_to_every_web_view_with_one_toast` (`climon2-e2e/tests/web_links.rs`) |
 | WLINK-01, WLINK-02 (supplement, #1408), in the crate: the `relays` message, which always fits a message, and that it is told when it is another; which links are down; the toast of a link that goes down and of a relay that forgot this home, once for all web views and none with no web view; the `toast` message of a link; a damaged pairing store | `wlink_02_web_views_are_told_each_relay_and_whether_its_link_is_down`, `the_relays_always_fit_a_message`, `lnk_08_a_link_going_down_raises_a_toast`, `wlink_02_a_relay_that_forgot_this_home_is_one_toast_in_every_web_view`, `a_link_toast_names_its_relay_within_the_limit_and_needs_a_web_view`, `a_damaged_pairing_store_is_told_as_changes_not_followed` (`src/library/links.rs`), `wlink_01_the_relays_are_told_whenever_they_are_others` (`src/telling.rs`), `wlink_02_a_link_toast_says_its_relay_and_the_state_of_its_link` (`src/library/toasts.rs`) |
+| WLINK-03 Web: with a packaged relay, a web view asks for a pairing that cannot be one and is refused before anything is begun; a wrong PIN pairs with nothing; the right one, typed with a hyphen and a space, answers with the relay, its suggested name and its fingerprint, and both web views are told the relay and its session with no toast; the pairing is one record with the browser ID and one line on the terminal, and no PIN that was typed is in a record or on the terminal. With an address that takes the dial and answers nothing, a second pairing is refused at once from both web views while other requests are answered; the web view that submitted goes, and the pairing ends and is recorded all the same; then another is begun | `wlink_03_a_web_view_pairs_with_a_relay_and_no_record_holds_the_pin`, `wlink_03_a_pairing_ends_without_its_web_view_and_a_second_is_refused_meanwhile` (`climon2-e2e/tests/web_links_dialog.rs`) |
+| WLINK-04 Web: beside a packaged relay with a real session, a web view renames the relay, gives it another address, and another disconnects and reconnects it; each change is told to both in the relay's row, with the commands that apply then; a name that the library refuses changes nothing; one forgets the relay, and the other's edit, disconnect, reconnect and forget of it are refused as gone with `this relay is no longer remembered`; each request is one record with the browser ID, and the forgetting one line on the terminal | `wlink_04_a_web_view_edits_disconnects_reconnects_and_forgets_a_relay` (`climon2-e2e/tests/web_links_dialog.rs`) |
+| WLINK-03, WLINK-04 (supplement, #1409), in the crate: how each of the five requests is read, with a PIN that is read once and never shown; that a change is asked once with its browser and answered once, and a pairing runs while other requests are answered; against a real monitor library, each change, a relay forgotten meanwhile, one pairing at a time that ends by itself, and what a pairing tells; that a web view that is lost is told of no pairing; what a row of relays holds for the dialog and the commands that apply; and what is recorded and printed, once, in the turn that follows | `a_relay_is_named_by_its_key_as_relays_writes_it`, `a_pin_is_read_once_and_never_shown`, `a_pairing_is_with_an_address_or_a_remembered_relay` (`src/linking.rs`), `wlink_04_a_change_is_asked_once_with_its_browser_and_answered_once`, `wlink_03_a_pairing_runs_while_other_requests_are_answered`, `wlink_03_a_pairing_names_an_address_or_a_relay_and_never_both` (`src/views/linking.rs`), `wlink_04_each_change_is_made_answered_and_recorded`, `wlink_04_a_relay_forgotten_meanwhile_is_gone`, `wlink_04_a_relay_that_forgot_this_home_is_not_reconnected`, `wlink_03_a_pairing_without_an_address_or_a_pin_dials_nothing`, `wlink_03_one_pairing_runs_at_a_time_and_ends_by_itself`, `wlink_03_a_pairing_that_paired_tells_its_relay` (`src/library/linking.rs`), `wlink_03_a_pairing_is_answered_to_its_web_view_once`, `wlink_03_a_web_view_that_is_lost_is_told_of_no_pairing`, `what_was_done_to_a_relay_waits_for_the_loop_once` (`src/showing/linked.rs`), `wlink_04_a_row_holds_what_the_links_dialog_shows`, `wlink_04_the_commands_that_apply_are_told_in_the_dialogs_order` (`src/library/links.rs`), `wlink_04_each_change_is_one_record_and_a_pairing_and_a_forgetting_one_line`, `wlink_03_what_was_not_done_is_a_record_with_its_reason_and_no_line` (`src/records/linked.rs`), `wlink_04_a_turn_records_what_a_web_view_did_to_a_relay_once` (`src/serve.rs`) |
 | WLINK-05 Web: 16 web views of a web monitor that is linked to one packaged relay each list the relay's session as connected and select it; the relay has logged one link | `wlink_05_a_web_monitor_takes_one_of_a_relays_places_however_many_web_views_it_has` (`climon2-e2e/tests/web_links.rs`) |
-| WTOAST-01 Web: three sessions need attention and two more after them, with two web views open; both are shown one toast at a time from one queue of three, and then one `More events occurred. Check sessions list`; a dismissal in one is one in both and acknowledges nothing; a session that is gone to or viewed has its toast cleared. The tap itself is the page's (`browser/tests/toasts.spec.ts`, above); a link toast is WLINK-02's, below, and the links dialog comes with #1409 | `wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_both` (`climon2-e2e/tests/web_toasts.rs`) |
+| WTOAST-01 Web: three sessions need attention and two more after them, with two web views open; both are shown one toast at a time from one queue of three, and then one `More events occurred. Check sessions list`; a dismissal in one is one in both and acknowledges nothing; a session that is gone to or viewed has its toast cleared. The tap itself is the page's (`browser/tests/toasts.spec.ts`, above); a link toast is WLINK-02's, below, and a tap on one opens the links dialog (`browser/tests/links-dialog.spec.ts`) | `wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_both` (`climon2-e2e/tests/web_toasts.rs`) |
 | WTOAST-01 (supplement, #1399): the `toast` message of each kind; a web view has its newest alone and is told it once, and its end once; what a web view did with a toast reaches the library | `wtoast_01_news_names_its_session_and_the_machine_that_is_remembered` (`src/library/toasts.rs`), `wtoast_01_a_web_view_has_its_newest_toast_alone` (`src/showing/toasts.rs`), `wtoast_01_a_toast_is_told_once_and_so_is_its_end` (`src/telling.rs`), `wtoast_01_what_a_web_view_did_with_a_toast_reaches_the_library` (`src/views/toasts.rs`) |
 | WTOAST-02 Web, on the test's clock: a toast is there until three seconds after a web view first shows it in full, and not a millisecond longer; a web view with no room delays nobody; a hidden one is told of none, and once it is seen again of the one that still shows, with the time that has left; one that connects while a toast shows is told of none | `wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delays_nobody` (`climon2-e2e/tests/web_toasts.rs`) |
 | WTOAST-02 (supplement, #1399): the three seconds on the web monitor's clock; a toast that waits for a web view with room; only the toast that shows is heard of; a hidden web view, and one that is back | `wtoast_02_a_web_view_is_told_the_toast_it_is_to_show_while_it_is_seen`, `wtoast_02_the_library_hears_only_of_the_toast_that_shows`, `wtoast_02_a_page_that_is_back_is_there_again_for_toasts`, `wtoast_02_a_toast_has_three_seconds_from_its_first_full_display`, `wtoast_02_a_toast_waits_for_a_web_view_that_has_room`, `wtoast_02_a_web_view_has_room_once_it_says_that_it_is_seen` (`src/library/toasts.rs`), `wtoast_02_the_librarys_thread_has_the_web_monitors_time` (`src/showing/toasts.rs`) |

@@ -68,6 +68,7 @@ mod copying;
 mod counted;
 mod deleting;
 mod lingering;
+mod linking;
 mod memory;
 mod notifications;
 mod pairing;
@@ -191,6 +192,8 @@ struct Open {
     copying: Option<copying::Run>,
     /// Its latest request for a session's clipboard copy.
     pulling: Option<pulling::Run>,
+    /// The number of its `relay_pair` whose pairing runs (`linking`).
+    pairing: Option<u64>,
     /// The cases of a policy violation it reported.
     violations: Seen,
 }
@@ -326,6 +329,7 @@ impl Open {
             paste: None,
             copying: None,
             pulling: None,
+            pairing: None,
             violations: Seen::default(),
         }
     }
@@ -361,6 +365,7 @@ impl Open {
             .and_then(|message| self.toasts(message))
             .and_then(|message| self.taps(message, news))
             .and_then(|message| self.binds(message, news))
+            .and_then(|message| self.links(message, browser))
             .and_then(|message| self.settles(message, browser, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
@@ -560,7 +565,9 @@ impl Open {
         let told = self.told.next(news.shown, lists, &pairing, setup);
         // After everything else there is to tell: a copy and a snapshot
         // are long. The copy goes first: its user waits for it.
-        told.or_else(|| self.pulled()).or_else(|| self.copied())
+        told.or_else(|| self.paired())
+            .or_else(|| self.pulled())
+            .or_else(|| self.copied())
     }
 }
 
@@ -845,7 +852,7 @@ mod tests {
         // WMSG-02 and WMSG-03 of the web monitor acceptance documents, at
         // Contract: what every message of a web view is held to, whatever it
         // says, and that the message of each action of the monitor library is
-        // read or still to come.
+        // read.
         // Each expectation is written from those rows and from the web view
         // protocol's Framing, Requests and Errors sections.
         use super::{AT, FIRST, Frame, HERE, Hall, MILLI, SECOND, WALL, quiet, said, set, told};
@@ -1109,6 +1116,14 @@ mod tests {
             hall.lines.pulled(view, id, pulled);
         }
 
+        /// The pairing with a relay that the one web view's `relay_pair`
+        /// with the number `id` asks for came to `paired`.
+        fn relay_paired(hall: &mut Hall, id: u64, paired: Result<Vec<crate::asked::Field>, Code>) {
+            let view = hall.lines.asked()[0].view;
+            let paired = paired.map_err(|code| crate::asked::Refusal { code, text: None });
+            hall.lines.paired(view, id, paired);
+        }
+
         /// Every request that is built so far. A ticket that builds one adds it
         /// here: [`wmsg_03_every_request_has_exactly_one_result`] fails for one
         /// that is read and is not listed.
@@ -1250,6 +1265,63 @@ mod tests {
                     fails: vec![("not_saved", |hall| {
                         let file = hall.home.path().join(climon2_core::layout::WEB_PREFERENCES);
                         std::fs::create_dir(file).unwrap();
+                    })],
+                },
+                Built {
+                    kind: "relay_pair",
+                    request: |id| json!({ "type": "relay_pair", "id": id, "relay": null, "address": "yak.lan:7222", "pin": "1234-5678" }),
+                    before: |hall| {
+                        let paired = ["relay", "name", "suggested", "fingerprint"]
+                            .map(|field| (field, json!("x")));
+                        let known = [("known", json!(false))];
+                        relay_paired(hall, 3, Ok(paired.into_iter().chain(known).collect()));
+                    },
+                    fails: vec![
+                        ("busy", |hall| relay_paired(hall, 4, Err(Code::Busy))),
+                        ("invalid", |hall| relay_paired(hall, 5, Err(Code::Invalid))),
+                        ("unavailable", |hall| {
+                            relay_paired(hall, 6, Err(Code::Unavailable))
+                        }),
+                        ("gone", |hall| relay_paired(hall, 7, Err(Code::Gone))),
+                    ],
+                },
+                Built {
+                    kind: "relay_edit",
+                    request: |id| json!({ "type": "relay_edit", "id": id, "relay": "07".repeat(32), "name": "yak", "address": null }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("invalid", |hall| hall.answers = Some(Err(Code::Invalid))),
+                    ],
+                },
+                Built {
+                    kind: "relay_disconnect",
+                    request: |id| json!({ "type": "relay_disconnect", "id": id, "relay": "07".repeat(32) }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("unavailable", |hall| {
+                            hall.answers = Some(Err(Code::Unavailable))
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "relay_reconnect",
+                    request: |id| json!({ "type": "relay_reconnect", "id": id, "relay": "07".repeat(32) }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("unavailable", |hall| {
+                            hall.answers = Some(Err(Code::Unavailable))
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "relay_forget",
+                    request: |id| json!({ "type": "relay_forget", "id": id, "relay": "07".repeat(32) }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![("unavailable", |hall| {
+                        hall.answers = Some(Err(Code::Unavailable))
                     })],
                 },
                 Built {
@@ -1566,8 +1638,12 @@ mod tests {
         /// done, and those fields. The `result` of every other request,
         /// and of these when they were not done, holds its type, its
         /// number and its error, and nothing else.
-        const GIVES: [(&str, &[&str]); 3] = [
+        const GIVES: [(&str, &[&str]); 4] = [
             ("snapshot_take", &["older_omitted"]),
+            (
+                "relay_pair",
+                &["relay", "name", "suggested", "fingerprint", "known"],
+            ),
             ("passkey_begin", &["challenge", "user", "exclude"]),
             ("notifications_key", &["key"]),
         ];
@@ -1705,18 +1781,6 @@ mod tests {
             assert_eq!(all(&mut hall, &mut browser), BTreeMap::new());
         }
 
-        /// The messages that carry an action and are still to come: the web
-        /// monitor reads none of them yet. A ticket that builds one takes it off
-        /// this list, and may add none: the list only gets shorter, and is gone
-        /// when the last request is built, by Monitor links (#1409).
-        const TO_COME: [Asked; 5] = [
-            Asked::Request("relay_disconnect"),
-            Asked::Request("relay_edit"),
-            Asked::Request("relay_forget"),
-            Asked::Request("relay_pair"),
-            Asked::Request("relay_reconnect"),
-        ];
-
         /// Whether the web monitor takes a binary message from a web view that
         /// said `hello`.
         fn takes_bytes() -> bool {
@@ -1733,14 +1797,12 @@ mod tests {
 
         /// WMSG-03 (B, LB, W10): each message that carries an action of the
         /// monitor library is a request or a report of the protocol, as the
-        /// library's own list says, and is either read by the web monitor or on
-        /// the list of those still to come, and never both, so that the list is
-        /// shortened as they are built.
+        /// library's own list says, and is read by the web monitor.
         #[test]
-        fn wmsg_03_every_message_of_an_action_is_read_or_still_to_come() {
+        fn wmsg_03_every_message_of_an_action_is_read() {
             let requests = listed("\n### Requests\n");
             let reports = listed("\n### Reports\n");
-            let mut to_come = Vec::new();
+            let mut unread = Vec::new();
             for asked in messages() {
                 let read = match asked {
                     Asked::Request(kind) => {
@@ -1755,10 +1817,10 @@ mod tests {
                     Asked::Never => continue,
                 };
                 if !read {
-                    to_come.push(asked);
+                    unread.push(asked);
                 }
             }
-            assert_eq!(to_come, TO_COME, "what is read is taken off the list");
+            assert_eq!(unread, [], "the web monitor reads every message");
         }
     }
 
@@ -1766,6 +1828,18 @@ mod tests {
     pub(super) const AT: Duration = Duration::from_secs(50);
     pub(super) const MILLI: Duration = Duration::from_millis(1);
     pub(super) const SECOND: Duration = Duration::from_secs(1);
+
+    impl View {
+        /// How many sessions need attention, as this open web view was told
+        /// last.
+        fn attention(&self) -> u64 {
+            let Stage::Open(open) = &self.stage else {
+                panic!("a web view that is not open");
+            };
+            let monitor: serde_json::Value = serde_json::from_str(open.told.monitor()).unwrap();
+            monitor["attention"].as_u64().unwrap()
+        }
+    }
 
     /// Web views, and what the monitor shows them.
     pub(super) struct Hall {
@@ -2343,33 +2417,37 @@ mod tests {
 
         // More than the system holds between the two ends: none of it goes
         // out whole while its browser reads nothing.
-        let long = |says: usize| says.to_string().repeat(MESSAGE_MOST / 2);
-        // Changes until the slow one takes no more, and three after that.
+        let long = |says: u64| says.to_string().repeat(MESSAGE_MOST / 2);
+        // Changes until the slow one is told nothing of three in a row. The
+        // system may take what waited later than the change that filled it,
+        // so what the slow one is told of is noted at every turn.
         let mut change = 0;
-        let mut stuck = None;
-        while stuck.is_none_or(|stuck| change < stuck + 3) {
+        let mut noted: Vec<u64> = Vec::new();
+        while noted.last().is_none_or(|noted| change < noted + 3) {
             change += 1;
-            hall.shown = shown(change, &[row("a", &long(change))]);
+            hall.shown = shown(change as usize, &[row("a", &long(change))]);
             let reading = std::thread::spawn(move || {
                 let types = [(); 2].map(|()| said(&mut quick));
                 (quick, types)
             });
             give_up::wait_for("the quick one to be told", || {
                 hall.turn(&[false, false], AT);
+                let told = hall.views.views[0].attention();
+                if noted.last() != Some(&told) {
+                    noted.push(told);
+                }
                 reading.is_finished().then_some(())
             });
             let (back, types) = reading.join().unwrap();
             quick = back;
             assert_eq!(types, ["monitor", "sessions"]);
             assert_eq!(hall.views.views[1].interest(), Some(Interest::Read));
-            if hall.views.views[0].interest() == Some(Interest::ReadWrite) {
-                stuck = stuck.or(Some(change));
-            }
         }
         assert_eq!(hall.views.len(), 2);
+        assert_eq!(hall.views.views[0].interest(), Some(Interest::ReadWrite));
 
-        // It is told what it took and the one message that waited, then
-        // the newest, and nothing of the two changes between.
+        // It is told what was noted, whose last message waited, then the
+        // newest, and nothing of the two changes between.
         let last = long(change);
         roomy(slow.get_ref());
         let reading = std::thread::spawn(move || {
@@ -2388,9 +2466,8 @@ mod tests {
             hall.turn(&[false, false], AT);
             reading.is_finished().then_some(())
         });
-        let stuck = stuck.unwrap() as u64;
-        let told = (1..=stuck).chain([stuck + 3]).collect::<Vec<_>>();
-        assert_eq!(reading.join().unwrap(), told);
+        noted.push(change);
+        assert_eq!(reading.join().unwrap(), noted);
     }
 
     /// The web views are attended to in their order: one that is not ready

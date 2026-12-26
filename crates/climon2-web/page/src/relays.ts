@@ -9,7 +9,10 @@
 // A machine is told from another by its relay's key, which a session's
 // reference begins with, and never by a name: a relay may be called anything,
 // `local` too. Whether a link is down is the web monitor's to say.
-import type { Relay } from "./messages";
+import type { Relay as Told } from "./messages";
+
+/** What the links slot needs of a relay. */
+export type Relay = Pick<Told, "relay" | "name" | "down">;
 
 /** The mark of one machine. */
 export type Mark = {

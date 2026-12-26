@@ -56,6 +56,7 @@
 
 /* A confirmation is as high as what it says, and so is the pairing's dialog. */
 #view.phone > #delete-panel:not([hidden]),
+#view.phone > #forget-panel:not([hidden]),
 #view.phone > #pair-panel:not([hidden]) {
   height: auto;
 }
@@ -90,6 +91,8 @@
 .phone #compose-title,
 .phone #copy-title,
 .phone #delete-title,
+.phone #links-title,
+.phone #forget-title,
 .phone #pair-title {
   padding-left: 12px;
 }

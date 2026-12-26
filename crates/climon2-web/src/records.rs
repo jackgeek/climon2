@@ -27,6 +27,8 @@ use crate::{
 use climon2_core::VersionName;
 use std::io;
 
+mod linked;
+
 /// What to do when the monitor's memory has no room for a web view.
 const RAISE: &str = "Raise monitor.limits.memory.total_bytes.";
 
@@ -513,7 +515,7 @@ pub(crate) mod tests {
     const HOUR: u64 = 60 * 60;
 
     /// `seconds` past a start at 23:05:09 UTC on 2026-12-22.
-    fn after(seconds: u64) -> Now {
+    pub(super) fn after(seconds: u64) -> Now {
         Now {
             monotonic: Duration::from_secs(seconds),
             wall: Duration::from_secs(1_797_980_709 + seconds),
@@ -533,7 +535,7 @@ pub(crate) mod tests {
 
     /// What `work` recorded and printed, with room for `room` records, by a
     /// web monitor that started in a zone one hour ahead of UTC.
-    fn recorded(room: usize, work: impl FnOnce(&mut Records)) -> (String, String) {
+    pub(super) fn recorded(room: usize, work: impl FnOnce(&mut Records)) -> (String, String) {
         let (held, printed) = (Held::with_room(room), Printed::default());
         logged(&held, |log| {
             work(&mut Records::since(after(0), log, printed.lines(|_| 3600)));
