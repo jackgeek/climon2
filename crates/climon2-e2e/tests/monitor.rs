@@ -46,8 +46,8 @@ const NO_TERMINAL: &str = "climon2: error: c2 monitor needs a terminal\r\n";
 const PASTES: &[u8] = b"\x1b[200~\x1dx\x1b[201~\x1d\x1b[200~x\x1b[201~x\x1b[200~\x1d\x1b[201~x";
 const TOP_ROW: &str = "No session selected";
 /// Escape for the large drawer, then a focus report that nothing takes: a lone
-/// Escape waits for the byte after it (owner decision on #109), so the
-/// report makes it take effect at once.
+/// Escape waits 20 ms for the byte after it (#2385), so the report makes it
+/// take effect at once.
 const ESCAPE: &str = "\x1b\x1b[I";
 const EMPTY: &str = "No sessions to show.";
 
@@ -4450,21 +4450,20 @@ fn inp_02_an_escape_that_ends_a_full_terminal_needs_no_key_after_it() {
 }
 
 /// INP-02 (Monitor) and HLP-02 (Monitor, Escape), by owner decisions on
-/// #106, #105 and #109: Escape handling does not depend on read
-/// fragmentation and uses no timer. Down split right after its Escape and
-/// Up split after its introducer, each read alone, move the large drawer's
-/// highlight and never close it. A lone Escape leaves the large drawer open
-/// until the next key arrives, then closes it, and that key acts as itself:
-/// Ctrl+B opens the key bindings screen. The key introduction behaves alike
-/// with split Up and Down, and Escape and Ctrl+G in one read close it
-/// (the Ctrl key does not consume Escape) and then open the
-/// large drawer. Escape and a key in one read close the large drawer or the key
+/// #106, #105, #109 and #2385: Up and Down split after their introducer,
+/// each part read alone, move the large drawer's highlight and never close
+/// it. A lone Escape closes the large drawer with no key after it, and one
+/// over another dialog closes that one alone. The key introduction behaves
+/// alike with a split key, and Escape and Ctrl+G in one read close it (the
+/// Ctrl key does not consume Escape) and then open the large drawer. A key
+/// split right after its Escape is a matter of 20 ms, which the interface's
+/// own tests hold to a still clock. Escape and a key in one read close the large drawer or the key
 /// introduction and the key reaches the session (owner decision on #109:
 /// the uncovered session is painted before the rest of the read is
 /// routed), as does a key read after a lone Escape. No other dialog key
 /// reaches the session, and prefix+x exits from the large drawer (INP-01).
 #[test]
-fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
+fn a_lone_escape_closes_a_drawer_or_dialog_and_a_split_sequence_does_not() {
     let package = Package::new();
     without_first_run_toast(&package);
     // After an empty start Keys, the first to appear, is the initial
@@ -4485,7 +4484,7 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     shows_row(&mut terminal, &format!("║{RUNNING} Other"));
     highlight_at(&terminal, FIRST + 1);
     for (reads, row) in [
-        ([&b"\x1b"[..], b"[A"], FIRST),
+        ([&b"\x1b["[..], b"A"], FIRST),
         ([b"\x1b[", b"B"], FIRST + 1),
     ] {
         for read in reads {
@@ -4494,14 +4493,20 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
         highlight_at(&terminal, row);
     }
     read_alone(&mut terminal, monitor, b"\x1b");
-    whole_frame_shows(&terminal, "the drawer", |screen| {
-        support::drawer::large(screen).is_some()
-    });
+    drawer_closed(&terminal);
     read_alone(&mut terminal, monitor, b"\x02");
     whole_frame_shows(&terminal, "the key introduction alone", |screen| {
         !support::drawer::any(screen) && screen.contains("Exit the monitor")
     });
-    for read in [&b"\x1b"[..], b"[A", b"\x1b[", b"B", b"\x1b\x07"] {
+    read_alone(&mut terminal, monitor, b"\x10");
+    whole_frame_shows(&terminal, "the palette over it", |screen| {
+        !screen.contains("Exit the monitor")
+    });
+    read_alone(&mut terminal, monitor, b"\x1b");
+    whole_frame_shows(&terminal, "the key introduction again", |screen| {
+        screen.contains("Exit the monitor")
+    });
+    for read in [&b"\x1b["[..], b"A", b"\x1b[", b"B", b"\x1b\x07"] {
         read_alone(&mut terminal, monitor, read);
     }
     whole_frame_shows(&terminal, "the drawer alone", |screen| {
