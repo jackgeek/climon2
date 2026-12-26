@@ -3124,8 +3124,59 @@ What it does not do yet:
 
 - A narrow window without a touch screen has no button for it.
   [The palette](#the-command-palette) has the command.
-- A screen reader is told how many cells are marked, and not what is in them
-  ([#1426](https://github.com/jackgeek/climon2/issues/1426)).
+- A screen reader is told how many cells are marked, and not what is in them.
+  It reads the same text as lines with Rectangle selection off.
+
+### Screen reader mode
+
+A screen reader does not find a session's text in what the terminal draws.
+The page gives it two ways to read a session at its user's own pace: the
+[copy panel](#the-copy-panel), and with **Screen reader mode** a list of the
+rows on the screen
+([#1426](https://github.com/jackgeek/climon2/issues/1426)). The command
+`Toggle screen reader mode` of [the palette](#the-command-palette) and a
+switch in the tab This browser of [Settings](#settings) turn the mode on and
+off. It is off at first, and is a [preference](#preferences) that every web
+view shares.
+
+What it promises:
+
+- **With the mode on, the rows on the screen are a list**, called
+  `Rows on the screen`, with an item for each row and in it the row's text.
+  Each item lies over its row as it is drawn, is not seen, and takes no press
+  from the session. The rows are those in sight, also where the user has
+  scrolled back or reads a session's history.
+- **With the mode off there is no list**, and nothing listens for it to the
+  terminal.
+- **New output is never spoken**, with the mode on or off. The list is no
+  region that speaks by itself, and no such region of the page is given a
+  session's text. xterm.js's own screen reader mode, which writes new output
+  into one, stays off.
+- **Of the terminal a screen reader finds the text field and that list alone.**
+- **A program that redraws without end costs a fixed amount.** The rows are
+  read once a second at most, the screen and no more, and only a row whose
+  text differs is changed.
+- **There is no list where no session is drawn**: while the session is shown
+  elsewhere, is too large, or has nothing to show.
+- **The session's text field describes the ways**: how to open the commands,
+  what `Select and copy` and `Toggle screen reader mode` do there, and how to
+  leave the session, by the keys as they are bound and in the key mode that
+  holds.
+
+What it does not promise:
+
+- No screen reader has been tried with it, on a computer or on a phone.
+- The rows may be up to a second behind the screen.
+- A full-screen program is read as rows of text. What it means by a colour, a
+  frame or a place is not told.
+- The list holds the rows in sight. Older ones are in the copy panel, or are
+  scrolled to.
+- Turning the mode on is not announced. The switch says how it stands, and so
+  does the field's description, which a screen reader reads as the keyboard
+  comes back to the session.
+
+`page/src/reader-rows.ts` says which rows are given, when, and what the field
+says. `page/src/screen-reader.ts` draws them, and the switch.
 
 ### A session's clipboard copy
 
@@ -3223,7 +3274,7 @@ row. It opens at its first tab.
 
 | Tab | What it holds now | What comes |
 |---|---|---|
-| This browser | Its name, its browser ID and the address it was paired at, with Rename, Add a passkey and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings), [Passkeys in Settings](#passkeys-in-settings)). | |
+| This browser | Its name, its browser ID and the address it was paired at, with Rename, Add a passkey and Forget this browser ([Paired browsers in Settings](#paired-browsers-in-settings), [Passkeys in Settings](#passkeys-in-settings)). The switch of [Screen reader mode](#screen-reader-mode), which holds in every browser. | |
 | Notifications | The two switches of this browser and what a notification says, or one line where there are none ([Notifications in Settings](#notifications-in-settings)). | |
 | Key row | The keys of the row, those that are not in it, and what changes them ([The key row's editor](#the-key-rows-editor)). | |
 | Paired browsers | Pair a browser, and a card for each paired browser, which says how its notifications stand and turns them off ([Paired browsers in Settings](#paired-browsers-in-settings)). | |
@@ -5102,6 +5153,19 @@ The licences of the packages, the font and the icons are in
   not seen. A tap is a click of the mouse here. `page/tests/clipboard.test.ts`
   holds the same rules in the page's logic, with every order of the answer,
   the browser's refusal and a lost connection.
+- `crates/climon2-e2e/browser/tests/screen-reader.spec.ts` holds WACC-06 at
+  the Page layer in Chromium, Firefox and WebKit. A page that is fed frame
+  after frame of a full-screen program gives no row with the mode off. With it
+  on the list has every row, changes them once a second at most and does not
+  grow, and no region that speaks is ever given any of the session's text.
+  Each item lies over its drawn row, in two font sizes, and the list follows
+  the user back in the history. In both layouts the field's description
+  names the keys as they are bound, and those keys then do what it says. On
+  real sessions the switch turns the mode on in two browsers, and a reload
+  keeps it. In Chromium the browser's own accessibility tree has the
+  session's text in the list and nowhere else. No screen reader is run.
+  `page/tests/reader-rows.test.ts` holds the same in the page's logic, with
+  the pinned xterm.js.
 - `crates/climon2-e2e/browser/tests/key-row.spec.ts` holds the Page layer of
   WKEY-05 in Chromium, Firefox and WebKit, and of WLOSS-03 for a tap on the
   row. It reads what each key sends, alone and with each modifier, from the
@@ -5231,7 +5295,8 @@ The licences of the packages, the font and the icons are in
 - `crates/climon2-e2e/browser/tests/preferences.spec.ts` holds WPREF-01 and
   WPREF-03 at the Page layer in the three browsers, with web views of two
   paired browsers and one paired later. It changes what the page can change so
-  far: `sidebar`, `sidebar_width`, `drawers_hidden` and `font_size_wide`. A
+  far: `sidebar`, `sidebar_width`, `drawers_hidden`, `font_size_wide` and
+  `screen_reader_mode`. A
   ticket that lets the page change another preference adds it to `CHANGES`
   there.
 - `crates/climon2-e2e/browser/tests/first-run.spec.ts` holds WPREF-04. With a

@@ -558,16 +558,21 @@
   font-family: "JetBrains Mono", monospace;
 }
 
-/* The notification switches: each is its name with a track beside it, over
+/* The switches of Settings: each is its name with a track beside it, over
    the full width, with a line under it that says what it does. One that
    cannot be changed now is dimmed and keeps the keyboard. */
 #pane-notifications {
   padding: 16px;
 }
 
-#pane-notifications p {
+#pane-notifications p,
+.switch p {
   margin: 0;
   color: #a9aebb;
+}
+
+#pane-this-browser .switch {
+  padding: 16px;
 }
 
 .switch {

@@ -185,7 +185,7 @@ test("WKEY-06: the palette names every command, its keys, and why one cannot run
     ["Exit the monitor", NEVER[0].reason],
     ["Toggle chrome", NEVER[1].reason],
     ["Take control", TAKES.reason],
-    ["Toggle screen reader mode", "Not in the web view yet"],
+    ["Toggle bell", "Not in the web view yet"],
   ];
   await page.screenshot({ path: info.outputPath("palette.png") });
   for (const [name, reason] of refused) {

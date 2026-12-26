@@ -42,8 +42,6 @@ const LATER = new Set([
   "session.snapshot",
   // #1401
   "bell.toggle",
-  // #1426
-  "web.screen_reader",
 ]);
 
 /** Every command of the web view, in the order of the palette: the library's of `bindings`, and then its own. */
