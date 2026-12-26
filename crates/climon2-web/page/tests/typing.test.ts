@@ -9,10 +9,17 @@ import { Typing } from "../src/typing";
 const DEL = "\x7f";
 
 /** A typing into a field, and what it sent since that was last read. */
-function field(mac = false) {
+function field(mac = false, awaits = () => false) {
   const at = { value: "", selectionStart: 0, selectionEnd: 0 };
   const sent: string[] = [];
-  const typing = new Typing(at, (text) => sent.push(text), mac);
+  let empties = false;
+  const sends = (text: string) => {
+    sent.push(text);
+    if (empties) {
+      at.value = "";
+    }
+  };
+  const typing = new Typing(at, (text) => sends(text), mac, awaits);
   const holds = (value: string) =>
     Object.assign(at, { value, selectionStart: value.length, selectionEnd: value.length });
   return {
@@ -20,6 +27,10 @@ function field(mac = false) {
     typing,
     sent: () => sent.splice(0),
     holds,
+    /** Whoever takes what is sent empties the field from now on. */
+    empties: () => {
+      empties = true;
+    },
     /** One change, after which the field holds `value`. */
     changes(value: string, kind = "insertText") {
       typing.begins(kind);
@@ -222,4 +233,39 @@ test("deleting backwards in an empty field is a key, and any other change of not
   typing.composes(true);
   typing.begins("deleteContentBackward");
   expect(sent()).toEqual([]);
+});
+
+test("a character that is awaited as a key is sent while it is composed, and the rest as it comes", () => {
+  let awaits = true;
+  const { typing, holds, sent } = field(false, () => awaits);
+  const composes = (value: string) => {
+    typing.begins("insertCompositionText");
+    holds(value);
+    typing.changed();
+    return sent();
+  };
+  typing.composes(true);
+  expect(typing.composing).toBe(true);
+  expect(composes("c")).toEqual(["c"]);
+  expect(typing.composing).toBe(false);
+  awaits = false;
+  expect(composes("ca")).toEqual(["a"]);
+  expect(composes("co")).toEqual([`${DEL}o`]);
+  typing.composes(false);
+  expect(sent()).toEqual([]);
+  // The next word is composed as ever.
+  typing.composes(true);
+  expect(composes("cop")).toEqual([]);
+  typing.composes(false);
+  expect(sent()).toEqual(["p"]);
+});
+
+test("a field that was emptied by what took the text holds nothing to correct", () => {
+  const { typing, changes, empties, sent } = field();
+  empties();
+  expect(changes("c")).toEqual(["c"]);
+  typing.composes(true);
+  typing.composes(false);
+  expect(sent()).toEqual([]);
+  expect(changes("d")).toEqual(["d"]);
 });

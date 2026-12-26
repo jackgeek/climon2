@@ -1,7 +1,7 @@
 //! #1356 (spec #1300): the list of paired browsers and renaming one, at
 //! the Web layer: the packaged web monitor, the packaged `c2 web list` and
 //! `c2 web edit` and browser stand-ins, with no browser. The scenarios are
-//! WCMD-04, without its notifications and its revoking, WREV-05 and
+//! WCMD-04, without its revoking and its muting (`web_following.rs`), WREV-05 and
 //! WREV-06 of the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`). Every expectation is
 //! written here from those rows, from resolutions #236 (item 15), #1132
@@ -11,7 +11,9 @@
 //! to pass.
 //!
 //! What the page shows of the list is the Page layer's, with the Settings
-//! panel. Whether a browser has notifications on is not listed yet.
+//! panel. Nobody turns notifications on here, so they are off in every
+//! list: what the lists say of a browser that has them on is held in
+//! `web_following.rs`.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -20,7 +22,7 @@ mod support;
 use climon2_test_term::{
     browser_pairing::Browser,
     browser_passkey::Device,
-    browser_signin::{PONG_MESSAGE, Socket},
+    browser_signin::{GREETING, PONG_MESSAGE, Socket},
     web::{WebMonitor, lines},
 };
 use nix::sys::signal::Signal;
@@ -32,17 +34,6 @@ use support::{
     scripted,
     web::{c2, pair, paired, quiet, unhurried},
 };
-
-/// What a web view is told after its `hello`, in this order.
-const FIRST: [&str; 7] = [
-    "setup",
-    "monitor",
-    "sessions",
-    "selection",
-    "preferences",
-    "browsers",
-    "pairing",
-];
 
 /// The next message of `view`, whatever it is but a `ping` on a release
 /// archive's clock, which is answered as a page does.
@@ -60,9 +51,11 @@ fn told(view: &mut Socket) -> Value {
 /// the web view, and its `browsers` message.
 fn opened(browser: &Browser) -> (Socket, Value) {
     let mut view = browser.view();
-    let first = FIRST.map(|_| told(&mut view));
-    assert_eq!(first.clone().map(|message| message["type"].clone()), FIRST);
-    (view, first[5].clone())
+    let first = GREETING.map(|_| told(&mut view));
+    let types = first.each_ref().map(|message| &message["type"]);
+    assert_eq!(types, GREETING);
+    let browsers = first.iter().find(|one| one["type"] == "browsers");
+    (view, browsers.unwrap().clone())
 }
 
 /// The next `browsers` message of `view` in which `holds`: each one
@@ -140,6 +133,11 @@ fn entry(browser: &Browser, [name, address]: [&str; 2], file: &Value, live: (u64
         "last_used": file.get("used").unwrap_or(&file["paired"]),
         "views": live.0,
         "since": live.1,
+        // Nobody turned notifications on here.
+        "notifications": false,
+        "notifications_working": false,
+        "notifications_ended": false,
+        "hide_names": false,
     })
 }
 
@@ -166,7 +164,15 @@ fn file_entry_date(entry: &Value) -> u64 {
     entry["paired"].as_u64().expect("a pairing date")
 }
 
-const BROWSERS: [&str; 6] = ["BROWSER", "ID", "STATE", "LAST USED", "PAIRED", "ADDRESS"];
+const BROWSERS: [&str; 7] = [
+    "BROWSER",
+    "ID",
+    "STATE",
+    "LAST USED",
+    "PAIRED",
+    "NOTIFICATIONS",
+    "ADDRESS",
+];
 const PASSKEYS: [&str; 4] = ["PASSKEY", "ID", "ADDED", "LAST USED"];
 
 /// Whether `cell` is a day, as `2026-12-22`.
@@ -207,7 +213,8 @@ fn wcmd_04_list_and_edit_work_with_the_web_monitor_running_and_stopped() {
             "{list}"
         );
         assert!(is_day(&row[3]) && is_day(&row[4]), "{list}");
-        assert_eq!(row[5], quoted, "{list}");
+        assert_eq!(row[5], "off", "{list}");
+        assert_eq!(row[6], quoted, "{list}");
     }
     assert_eq!(rows.len(), 2, "{list}");
     assert!(list.ends_with("\nNo passkey was added.\n"), "{list}");
@@ -378,20 +385,18 @@ fn wrev_05_a_web_view_and_the_command_list_the_same_browsers_live() {
     let file = paired(&package);
     let since = row(&first, "Phone")["since"].clone();
     assert!(since.as_u64().is_some_and(|since| since > 0), "{first}");
+    let rows = [
+        entry(&phone, ["Phone", &here], &file[0], (1, since)),
+        entry(&laptop, ["Laptop", &here], &file[1], (0, Value::Null)),
+    ];
     let alone = json!({
         "type": "browsers",
-        "browsers": [
-            entry(&phone, ["Phone", &here], &file[0], (1, since)),
-            entry(&laptop, ["Laptop", &here], &file[1], (0, Value::Null)),
-        ],
+        "browsers": rows.clone(),
         "passkeys": [],
     });
     assert_eq!(first, alone);
     let by_command = json_list(&package);
-    assert_eq!(
-        by_command["browsers"], first["browsers"],
-        "one list for both"
-    );
+    assert_eq!(by_command["browsers"], json!(rows), "one list for both");
     assert_eq!(by_command["passkeys"], first["passkeys"]);
 
     // Another browser connects, with two web views, and leaves.
@@ -543,9 +548,13 @@ fn wrev_06_a_browser_that_connects_is_a_line_a_record_and_no_toast() {
         fields,
         [
             "address",
+            "hide_names",
             "id",
             "last_used",
             "name",
+            "notifications",
+            "notifications_ended",
+            "notifications_working",
             "paired",
             "since",
             "views"

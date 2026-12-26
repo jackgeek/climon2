@@ -30,9 +30,9 @@ pub fn wait_closed(terminal: &mut Terminal) {
     }
 }
 
-/// Opens the large drawer with prefix+g and waits until it is drawn
-/// whole. Over an open drawer or dialog prefix+g does nothing.
+/// Opens the large drawer with Ctrl+G and waits until it is drawn
+/// whole. Over an open drawer or dialog Ctrl+G does nothing.
 pub fn open(terminal: &mut Terminal) {
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     wait_open(terminal);
 }

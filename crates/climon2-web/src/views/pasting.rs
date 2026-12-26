@@ -16,7 +16,7 @@ use crate::{
 use serde_json::json;
 
 /// The most bytes of the text of one paste (resolution #1134, M22).
-const PASTE_MOST: usize = 1 << 20;
+pub(crate) const PASTE_MOST: usize = 1 << 20;
 
 /// A paste that began, whose text has not come whole yet.
 #[derive(Debug)]

@@ -9,12 +9,19 @@
 //!   another version, the command lists what the files hold, says that
 //!   who is connected is not known, and fails with the climon2 error
 //!   code: it never says that nobody is connected without knowing so.
+//! - How a browser's notifications stand, `on`, `off` or `not working`
+//!   ([`crate::push::Stands`]), is what a web monitor that runs says of
+//!   it. With none running, or none that answers, it is what the home's
+//!   file of subscriptions holds, judged by the settings as they are now,
+//!   which a web monitor that starts would read. A file of subscriptions
+//!   that cannot be read then says `not known` and fails the command.
 //! - A file that cannot be read fails the command, which still lists
 //!   what the other file holds.
 //! - A pairing whose days without use are over has ended, though no web
 //!   monitor ran to remove it: it is not listed ([`crate::listing`]). The
-//!   days are the setting `web.pairing_days`, so a `config.toml` that
-//!   cannot be used fails the command before it lists anything.
+//!   days are the setting `web.pairing_days`, and where notifications go
+//!   is in the settings too, so a `config.toml` that cannot be used fails
+//!   the command before it lists anything.
 //! - A name is text that a browser supplied. In the table it is shown
 //!   cleaned, cut and in quotes, as is an address; with `-j` both are
 //!   plain data.
@@ -24,8 +31,9 @@ use crate::{
     Error,
     browsers::{Life, Paired},
     clock::{self, Clock},
-    listing::{self, Age, Live, Stored},
+    listing::{self, Age, Live, Notified, Stored},
     passkeys::Passkey,
+    push::{Filed, Hosts, Stands},
     question::{self, Reply},
     revoke::failure,
     start,
@@ -45,6 +53,8 @@ const NO_BROWSERS: &str = "No browser is paired.\n";
 const NO_PASSKEYS: &str = "No passkey was added.\n";
 /// What stands where a row has nothing to say.
 const NOTHING: &str = "-";
+/// What stands where something could not be found out.
+const NOT_KNOWN: &str = "not known";
 
 /// How the list is written: as one line of JSON, or as a table with its
 /// dates in local time, which `offset` gives for a date. `age` is what
@@ -61,7 +71,13 @@ struct Form {
 /// ending is a failure with the climon2 error code and its reason.
 pub(crate) fn list(home: &Path, json: bool) -> Result<u32, Error> {
     let home = HomeLayout::at(home).map_err(failure)?;
-    let days = start::configuration(&home)?.web().pairing_days;
+    let configuration = start::configuration(&home)?;
+    let (days, notifications) = (
+        configuration.web().pairing_days,
+        &configuration.web().notifications,
+    );
+    let hosts = Hosts::with(&notifications.extra_push_hosts);
+    let filed = Filed::read(&home.web(), notifications.enabled, hosts);
     let mut clock = clock::web_clock();
     let form = Form {
         json,
@@ -71,28 +87,60 @@ pub(crate) fn list(home: &Path, json: bool) -> Result<u32, Error> {
             now: clock.now().wall,
         },
     };
-    carried(&home.web(), form, clock.as_mut(), &mut io::stdout())
+    let given = (form, filed);
+    carried(&home.web(), given, clock.as_mut(), &mut io::stdout())
 }
 
 /// Lists on `said`, in the form `form`, what the files of the `web`
 /// folder `folder` hold, with what a web monitor that runs there says of
-/// who is connected, waiting for its answer by `clock`.
+/// who is connected and of notifications, waiting for its answer by
+/// `clock`. `filed` is how notifications stand by the home's own file, for
+/// when no web monitor says.
 fn carried(
     folder: &Path,
-    form: Form,
+    (form, filed): (Form, io::Result<Filed>),
     clock: &mut dyn Clock,
     said: &mut dyn Write,
 ) -> Result<u32, Error> {
     let connected = connected(question::put(folder, question::LIST, clock));
     let stored = Stored::read(folder, form.age);
     let live = |paired: &Paired| known(&connected, paired);
+    let answered = connected.as_ref().ok().and_then(Option::as_deref);
+    let notified = |paired: &Paired| notified(answered, &filed, paired);
     let text = if form.json {
-        line(&stored, live)
+        line(&stored, live, &notified)
     } else {
-        tables(&stored, live, form.offset)
+        tables(&stored, live, &notified, form.offset)
     };
     said.write_all(text.as_bytes())?;
-    ended(stored, connected)
+    let subscriptions = unfiled(answered.is_some(), filed);
+    ended(stored, connected, subscriptions)
+}
+
+/// How the notifications of `paired` stand: as `answered`, the rows of a
+/// web monitor's answer, say it, and with no answer as `filed`, the home's
+/// own file, has it. None when neither says.
+fn notified(
+    answered: Option<&[Value]>,
+    filed: &io::Result<Filed>,
+    paired: &Paired,
+) -> Option<Stands> {
+    match answered {
+        Some(rows) => Some(listing::notified(rows, paired)),
+        None => filed
+            .as_ref()
+            .ok()
+            .map(|filed| filed.stands(&paired.browser)),
+    }
+}
+
+/// The failure of the home's own file of subscriptions, `filed`, when it
+/// was what the list went by: no web monitor `answered`.
+fn unfiled(answered: bool, filed: io::Result<Filed>) -> io::Result<()> {
+    if answered {
+        return Ok(());
+    }
+    filed.map(|_| ())
 }
 
 /// What is known of the web views of `paired`, when the question who is
@@ -106,11 +154,17 @@ fn known(connected: &Result<Option<Vec<Value>>, Error>, paired: &Paired) -> Live
 }
 
 /// How the command ends once it has listed `stored`: with the failure of
-/// a file that could not be read, the browsers' first, and otherwise as
+/// a file that could not be read, the browsers' first, then the passkeys'
+/// and then `subscriptions`, that of the subscriptions, and otherwise as
 /// the question who is connected ended.
-fn ended(stored: Stored, connected: Result<Option<Vec<Value>>, Error>) -> Result<u32, Error> {
+fn ended(
+    stored: Stored,
+    connected: Result<Option<Vec<Value>>, Error>,
+    subscriptions: io::Result<()>,
+) -> Result<u32, Error> {
     stored.browsers?;
     stored.passkeys?;
+    subscriptions?;
     connected.map(|_| 0)
 }
 
@@ -122,7 +176,7 @@ fn connected(reply: Reply) -> Result<Option<Vec<Value>>, Error> {
         Reply::NoneRuns => Ok(None),
         Reply::Said(answer) => rows(&answer).map(Some),
         Reply::Silent => Err(failure(UNANSWERED)),
-        Reply::Other(version) => Err(other(&version)),
+        Reply::Other(version) => Err(other(&version, "who is connected")),
     }
 }
 
@@ -134,28 +188,35 @@ fn rows(answer: &Value) -> Result<Vec<Value>, Error> {
 }
 
 /// The refusal of a web monitor of another build, which says it is
-/// `version`: that text is shown cleaned, cut and in quotes.
-fn other(version: &str) -> Error {
+/// `version`: that text is shown cleaned, cut and in quotes. `unknown` is
+/// what the command wanted to know.
+pub(crate) fn other(version: &str, unknown: &str) -> Error {
     let theirs = Supplied::new(version);
     failure(format!(
         "the web monitor that runs is version {theirs} of climon2, and this command is version \
-         \"{}\", so who is connected is not known. Stop that web monitor and start it again",
+         \"{}\", so {unknown} is not known. Stop that web monitor and start it again",
         env!("CARGO_PKG_VERSION")
     ))
 }
 
 /// The list as one line of JSON: the rows of the browsers and of the
 /// passkeys, each null when its file could not be read.
-fn line(stored: &Stored, live: impl Fn(&Paired) -> Live) -> String {
-    let list = json!({ "browsers": stored.browsers(live), "passkeys": stored.passkeys() });
+fn line(stored: &Stored, live: impl Fn(&Paired) -> Live, notified: Notified<'_>) -> String {
+    let browsers = stored.browsers(live, notified);
+    let list = json!({ "browsers": browsers, "passkeys": stored.passkeys() });
     format!("{list}\n")
 }
 
 /// The list as text: the table of the browsers, an empty line, and the
 /// table of the passkeys. A file that could not be read has no table.
-fn tables(stored: &Stored, live: impl Fn(&Paired) -> Live, offset: fn(u64) -> i64) -> String {
+fn tables(
+    stored: &Stored,
+    live: impl Fn(&Paired) -> Live,
+    notified: Notified<'_>,
+    offset: fn(u64) -> i64,
+) -> String {
     let listed = stored.listed(live);
-    let browsers = listed.map(|listed| browsers(&listed, offset));
+    let browsers = listed.map(|listed| browsers(&listed, notified, offset));
     let kept = stored.passkeys.as_ref().ok();
     let passkeys = kept.map(|kept| passkeys(kept, offset));
     let tables: Vec<String> = browsers.into_iter().chain(passkeys).collect();
@@ -163,9 +224,18 @@ fn tables(stored: &Stored, live: impl Fn(&Paired) -> Live, offset: fn(u64) -> i6
 }
 
 /// The table of the browsers `listed`, each with what is known of its
-/// web views, or that there are none.
-fn browsers(listed: &[(&Paired, Live)], offset: fn(u64) -> i64) -> String {
-    let header = ["BROWSER", "ID", "STATE", "LAST USED", "PAIRED", "ADDRESS"];
+/// web views and how its notifications stand by `notified`, or that there
+/// are none.
+fn browsers(listed: &[(&Paired, Live)], notified: Notified<'_>, offset: fn(u64) -> i64) -> String {
+    let header = [
+        "BROWSER",
+        "ID",
+        "STATE",
+        "LAST USED",
+        "PAIRED",
+        "NOTIFICATIONS",
+        "ADDRESS",
+    ];
     let row = |(one, live): &(&Paired, Live)| {
         let (one, live) = (*one, *live);
         vec![
@@ -174,6 +244,7 @@ fn browsers(listed: &[(&Paired, Live)], offset: fn(u64) -> i64) -> String {
             state(live, offset),
             last_used(one, live, offset),
             day(one.paired, offset),
+            notified(one).map_or(NOT_KNOWN, Stands::word).to_owned(),
             Supplied::new(&one.browser.address).to_string(),
         ]
     };
@@ -198,7 +269,7 @@ fn passkeys(kept: &[Passkey], offset: fn(u64) -> i64) -> String {
 /// What the table says of a browser's web views.
 fn state(live: Live, offset: fn(u64) -> i64) -> String {
     match live {
-        Live::Unknown => "not known".to_owned(),
+        Live::Unknown => NOT_KNOWN.to_owned(),
         Live::Away => NOTHING.to_owned(),
         Live::Here { views: 1, since } => {
             format!("connected, 1 web view since {}", minute(since, offset))
@@ -232,7 +303,7 @@ fn day(wall: u64, offset: fn(u64) -> i64) -> String {
 }
 
 /// The local day and minute of `wall`, as `2026-12-22 14:03`.
-fn minute(wall: u64, offset: fn(u64) -> i64) -> String {
+pub(crate) fn minute(wall: u64, offset: fn(u64) -> i64) -> String {
     let seconds = local(wall, offset) % 86_400;
     let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
     format!("{} {hours:02}:{minutes:02}", day(wall, offset))
@@ -271,6 +342,7 @@ mod tests {
         key::tests::{BASE_POINT, ID_OF_BASE, ID_OF_DOUBLED, PASSKEY_OF_DOUBLED},
         listing::tests::{HERE, THERE, age, home, pairings},
         page,
+        push::tests::{entry, hosts},
         revoke::tests::{Folder, HELLO, Monitor, SECOND, Stepping, THEN, monitor},
     };
     use std::{fs, time::Duration};
@@ -283,13 +355,26 @@ mod tests {
     /// What `c2 web list` did in `folder`, as JSON when `json` is set:
     /// how it ended, and what it said.
     fn run(folder: &Folder, json: bool, clock: &mut Stepping) -> (Result<u32, String>, String) {
+        run_by(folder, json, clock, (true, true))
+    }
+
+    /// The same, where the settings allow notifications when `allowed`,
+    /// and list the push host of these tests' subscriptions when `listed`.
+    fn run_by(
+        folder: &Folder,
+        json: bool,
+        clock: &mut Stepping,
+        (allowed, listed): (bool, bool),
+    ) -> (Result<u32, String>, String) {
         let form = Form {
             json,
             offset: ahead,
             age: age(),
         };
+        let hosts = if listed { hosts() } else { Hosts::with(&[]) };
+        let filed = Filed::read(folder.path(), allowed, hosts);
         let mut said = Vec::new();
-        let ended = carried(folder.path(), form, clock, &mut said);
+        let ended = carried(folder.path(), (form, filed), clock, &mut said);
         let ended = ended.map_err(|error| {
             assert_eq!(error.code, 125);
             error.to_string()
@@ -307,10 +392,10 @@ mod tests {
     }
 
     const STOPPED: &str = "\
-BROWSER        ID        STATE  LAST USED   PAIRED      ADDRESS
-\"Phone\"        9ce2277e  -      2026-12-17  2026-12-17  \"http://localhost:7280\"
-\"Laptop\"       93f48a3c  -      2026-12-18  2026-12-18  \"http://localhost:7280\"
-\"Phone, away\"  9ce2277e  -      2026-12-20  2026-12-19  \"https://buildbox.example.net\"
+BROWSER        ID        STATE  LAST USED   PAIRED      NOTIFICATIONS  ADDRESS
+\"Phone\"        9ce2277e  -      2026-12-17  2026-12-17  off            \"http://localhost:7280\"
+\"Laptop\"       93f48a3c  -      2026-12-18  2026-12-18  off            \"http://localhost:7280\"
+\"Phone, away\"  9ce2277e  -      2026-12-20  2026-12-19  off            \"https://buildbox.example.net\"
 
 PASSKEY  ID        ADDED       LAST USED
 \"Key\"    1fe5bd18  2026-12-17  -
@@ -327,8 +412,31 @@ PASSKEY  ID        ADDED       LAST USED
     }
 
     /// The rows that `-j` gives of [`used`], with `lives` as the `views`
-    /// and `since` of each browser.
+    /// and `since` of each browser, and notifications off in each.
     fn rows(lives: [(Value, Value); 3]) -> Value {
+        let mut rows = rows_without(lives);
+        for row in rows["browsers"].as_array_mut().unwrap() {
+            notifies(row, [false; 4]);
+        }
+        rows
+    }
+
+    /// Has `row` say of its browser's notifications whether they are on,
+    /// work, ended and hide names, as `said` has it in that order.
+    fn notifies(row: &mut Value, said: [bool; 4]) {
+        let fields = [
+            "notifications",
+            "notifications_working",
+            "notifications_ended",
+            "hide_names",
+        ];
+        for (field, said) in fields.into_iter().zip(said) {
+            row[field] = said.into();
+        }
+    }
+
+    /// The rows of [`rows`], which say nothing of notifications.
+    fn rows_without(lives: [(Value, Value); 3]) -> Value {
         let then = THEN.as_secs();
         let [phone, laptop, away] = lives;
         json!({
@@ -431,8 +539,16 @@ PASSKEY  ID        ADDED       LAST USED
         let answer = json!({
             "type": "list",
             "browsers": [
-                { "id": ID_OF_BASE, "address": THERE, "views": 1, "since": since + 43_200 },
-                { "id": ID_OF_DOUBLED, "address": HERE, "views": 2, "since": since },
+                {
+                    "id": ID_OF_BASE, "address": THERE, "views": 1, "since": since + 43_200,
+                    "notifications": true, "notifications_working": false,
+                    "notifications_ended": false, "hide_names": true,
+                },
+                {
+                    "id": ID_OF_DOUBLED, "address": HERE, "views": 2, "since": since,
+                    "notifications": true, "notifications_working": true,
+                    "notifications_ended": false, "hide_names": false,
+                },
                 { "id": "00000000", "address": HERE, "views": 4, "since": since },
             ],
             "passkeys": [],
@@ -441,6 +557,9 @@ PASSKEY  ID        ADDED       LAST USED
             "{{\"build\":\"{}\",\"type\":\"hello\"}}\n{{\"type\":\"list\"}}\n",
             page::BUILD
         );
+        // The home's own file says something else: the web monitor that
+        // runs is the one that says how notifications stand.
+        subscribes(&folder, &[HERE]);
         // The clock stands still: only the answer ends the wait.
         let mut clock = Stepping::by(Duration::ZERO);
         let web = answering(&folder, &answer);
@@ -448,10 +567,10 @@ PASSKEY  ID        ADDED       LAST USED
         assert_eq!(ended, Ok(0));
         assert_eq!(web.asked(), asked);
         let running = "\
-BROWSER        ID        STATE                                          LAST USED   PAIRED      ADDRESS
-\"Phone\"        9ce2277e  -                                              2026-12-17  2026-12-17  \"http://localhost:7280\"
-\"Laptop\"       93f48a3c  connected, 2 web views since 2026-12-18 10:14  now         2026-12-18  \"http://localhost:7280\"
-\"Phone, away\"  9ce2277e  connected, 1 web view since 2026-12-18 22:14   now         2026-12-19  \"https://buildbox.example.net\"
+BROWSER        ID        STATE                                          LAST USED   PAIRED      NOTIFICATIONS  ADDRESS
+\"Phone\"        9ce2277e  -                                              2026-12-17  2026-12-17  off            \"http://localhost:7280\"
+\"Laptop\"       93f48a3c  connected, 2 web views since 2026-12-18 10:14  now         2026-12-18  on             \"http://localhost:7280\"
+\"Phone, away\"  9ce2277e  connected, 1 web view since 2026-12-18 22:14   now         2026-12-19  not working    \"https://buildbox.example.net\"
 
 PASSKEY  ID        ADDED       LAST USED
 \"Key\"    1fe5bd18  2026-12-17  -
@@ -466,8 +585,108 @@ PASSKEY  ID        ADDED       LAST USED
             (json!(2), json!(since)),
             (json!(1), json!(since + 43_200)),
         ];
-        assert_eq!(read(&said), rows(lives));
+        let mut listed = rows(lives);
+        notifies(&mut listed["browsers"][1], [true, true, false, false]);
+        notifies(&mut listed["browsers"][2], [true, false, false, true]);
+        assert_eq!(read(&said), listed);
         assert_eq!(web.asked(), asked);
+    }
+
+    /// Has the file of subscriptions of `folder` hold one for the phone of
+    /// these tests at each of `addresses`.
+    fn subscribes(folder: &Folder, addresses: &[&str]) {
+        let [phone, _, _] = pairings();
+        let entries = addresses.iter().map(|address| {
+            let mut entry = entry(address);
+            entry["browser"] = phone.browser.key.text().into();
+            entry
+        });
+        let entries: Vec<Value> = entries.collect();
+        let file = json!({ "version": 1, "subscriptions": entries });
+        let store = climon2_platform::key_storage::KeyStore::open(folder.path()).unwrap();
+        store
+            .store("subscriptions.json", file.to_string().as_bytes())
+            .unwrap();
+    }
+
+    /// WCMD-04 (C5, C11, C12, N23): with no web monitor running the list
+    /// says how the notifications of each browser stand by the home's own
+    /// file and the settings: on where a subscription is kept, not working
+    /// where its push host is not listed now, and off everywhere where the
+    /// settings do not allow them. Nothing is changed.
+    #[test]
+    fn wcmd_04_a_stopped_home_lists_how_notifications_stand() {
+        let folder = used();
+        subscribes(&folder, &[HERE, THERE]);
+        let before = fs::read(folder.path().join("subscriptions.json")).unwrap();
+        let mut clock = Stepping::by(SECOND);
+        let table = |word: &str| {
+            let mut lines: Vec<String> = STOPPED.lines().map(str::to_owned).collect();
+            for line in [1, 3] {
+                let column = format!("  {word:<13}  \"");
+                lines[line] = lines[line].replace("  off            \"", &column);
+            }
+            lines.join("\n") + "\n"
+        };
+        let listed = |said: [bool; 4]| {
+            let mut listed = rows([away(), away(), away()]);
+            notifies(&mut listed["browsers"][0], said);
+            notifies(&mut listed["browsers"][2], said);
+            listed
+        };
+        let cases = [
+            (true, true, "on", [true, true, false, false]),
+            (true, false, "not working", [true, false, false, false]),
+            (false, true, "off", [false; 4]),
+            (false, false, "off", [false; 4]),
+        ];
+        for (allowed, hosts, word, said) in cases {
+            let (ended, text) = run_by(&folder, false, &mut clock, (allowed, hosts));
+            assert_eq!((ended, text), (Ok(0), table(word)), "{allowed} {hosts}");
+            let (ended, text) = run_by(&folder, true, &mut clock, (allowed, hosts));
+            assert_eq!(ended, Ok(0));
+            assert_eq!(read(&text), listed(said), "{allowed} {hosts}");
+        }
+        assert_eq!(clock.read, 0, "nothing is waited for");
+        let after = fs::read(folder.path().join("subscriptions.json")).unwrap();
+        assert_eq!(after, before);
+    }
+
+    /// C5: a file of subscriptions that cannot be read leaves how
+    /// notifications stand not known, and fails the command once it has
+    /// listed everything else, unless a web monitor that runs says how they
+    /// stand, or the settings do not allow them at all.
+    #[test]
+    fn wcmd_04_a_damaged_file_of_subscriptions_is_not_read_as_off() {
+        let folder = used();
+        let store = climon2_platform::key_storage::KeyStore::open(folder.path()).unwrap();
+        store.store("subscriptions.json", b"{").unwrap();
+        let mut clock = Stepping::by(SECOND);
+        let damaged = "subscriptions.json is damaged: no notification is sent";
+        let not_known = STOPPED.replace("  off            \"", "  not known      \"");
+        let (ended, said) = run(&folder, false, &mut clock);
+        assert_eq!((ended, said), (Err(damaged.to_owned()), not_known));
+        let (ended, said) = run(&folder, true, &mut clock);
+        assert_eq!(ended, Err(damaged.to_owned()));
+        let mut listed = rows_without([away(), away(), away()]);
+        for row in listed["browsers"].as_array_mut().unwrap() {
+            for field in ["notifications", "notifications_working"] {
+                row[field] = Value::Null;
+            }
+            for field in ["notifications_ended", "hide_names"] {
+                row[field] = Value::Null;
+            }
+        }
+        assert_eq!(read(&said), listed);
+
+        let off = run_by(&folder, false, &mut clock, (false, true));
+        assert_eq!(off, (Ok(0), STOPPED.to_owned()));
+
+        let answer = json!({ "type": "list", "browsers": [], "passkeys": [] });
+        let web = answering(&folder, &answer);
+        let (ended, said) = run(&folder, false, &mut Stepping::by(Duration::ZERO));
+        assert_eq!((ended, said), (Ok(0), STOPPED.to_owned()));
+        web.asked();
     }
 
     /// C5, D15: a web monitor that may run and does not say who is
@@ -528,7 +747,11 @@ PASSKEY  ID        ADDED       LAST USED
     /// quotes.
     #[test]
     fn the_version_of_another_web_monitor_is_shown_cleaned_and_in_quotes() {
-        let said = other(&format!("0.\"4\u{1b}[2J\n{}", "9".repeat(80))).to_string();
+        let said = other(
+            &format!("0.\"4\u{1b}[2J\n{}", "9".repeat(80)),
+            "who is connected",
+        )
+        .to_string();
         let shown = format!("version \"0.\\\"4[2J{}\" of climon2", "9".repeat(57));
         assert!(said.contains(&shown), "{said}");
     }
@@ -593,11 +816,12 @@ PASSKEY  ID        ADDED       LAST USED
         assert_eq!(ended, Ok(0));
         let cut = format!("\"http://localhost:7280/{}\"", "a".repeat(42));
         let row = format!(
-            "\"a\\\"b\\\\ \\u{{202e}}é\"  9ce2277e  -      2026-12-17  2026-12-17  {cut}\n"
+            "\"a\\\"b\\\\ \\u{{202e}}é\"  9ce2277e  -      2026-12-17  2026-12-17  off            {cut}\n"
         );
         assert_eq!(said.lines().count(), 4, "{said}");
         assert!(said.contains(&row), "{said}");
-        let header = "BROWSER             ID        STATE  LAST USED   PAIRED      ADDRESS\n";
+        let header =
+            "BROWSER             ID        STATE  LAST USED   PAIRED      NOTIFICATIONS  ADDRESS\n";
         assert!(said.starts_with(header), "{said}");
         let (_, said) = run(&folder, true, &mut clock);
         let row = &read(&said)["browsers"][0];
@@ -625,7 +849,8 @@ PASSKEY  ID        ADDED       LAST USED
                 age,
             };
             let mut said = Vec::new();
-            let ended = carried(folder.path(), form, &mut Stepping::by(SECOND), &mut said);
+            let given = (form, Filed::read(folder.path(), true, hosts()));
+            let ended = carried(folder.path(), given, &mut Stepping::by(SECOND), &mut said);
             assert_eq!(ended.unwrap(), 0);
             String::from_utf8(said).unwrap()
         };

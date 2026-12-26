@@ -1,8 +1,8 @@
 //! The session daemon's notification assembly limits, and the memory one
 //! session must be able to hold.
 use super::{
-    ConfigError, Groups, Limits, MILLIS, MONITOR, Named, POSITIVE_32, POSITIVE_64, Rule, at_least,
-    at_most, fit,
+    ClipboardLimit, ConfigError, Groups, Limits, MILLIS, MONITOR, Named, POSITIVE_32, POSITIVE_64,
+    Rule, at_least, at_most, fit,
 };
 use crate::protocol::TerminalSize;
 
@@ -108,9 +108,61 @@ impl Limits {
             .map(|(groups, fitting)| Limits(groups, fitting))
             .map_err(ConfigError::Invalid)
     }
+
+    /// These limits, fitted to hold one web view, which reserves `web_view`
+    /// bytes, beside everything one local session needs to be shown: its
+    /// `mandatory` allocation, its client library's share and that
+    /// client's stack, the release it loads, the parser and the room for
+    /// one clipboard copy (resolution #1134, item 6). They hold the session
+    /// already ([`Self::hold`]). A total the file leaves unset rises.
+    pub fn hold_web_view(
+        &self,
+        mandatory: MandatoryAllocation,
+        web_view: u64,
+    ) -> Result<Limits, ConfigError> {
+        let held = |groups: &Groups| vec![groups.held_beside(mandatory, web_view)];
+        fit::refit(self.0, self.1.clone(), held)
+            .map(|(groups, fitting)| Limits(groups, fitting))
+            .map_err(ConfigError::Invalid)
+    }
 }
 
 impl Groups {
+    /// The rule [`Limits::hold_web_view`] adds.
+    fn held_beside(&self, mandatory: MandatoryAllocation, web_view: u64) -> Rule {
+        let Self {
+            memory,
+            history,
+            resources,
+            payload,
+            ..
+        } = self;
+        let TerminalSize { cols, rows } = mandatory.size;
+        let together = [
+            mandatory.parser,
+            mandatory.current_model,
+            mandatory.recent_page,
+            self.shared().library_share(),
+            resources.stack_bytes,
+            resources.release_bytes,
+            ClipboardLimit(payload.clipboard_kib).pull_bytes(),
+            web_view,
+        ];
+        let causes = [
+            named!(MONITOR, history.max_rows),
+            named!(MONITOR, resources.stack_bytes),
+            named!(MONITOR, resources.release_bytes),
+            named!(MONITOR, payload.clipboard_kib),
+        ];
+        let causes = causes.map(|named| named.name).to_vec();
+        let needed = Named::sum(
+            format!("what a {cols}x{rows} session and a web view need together"),
+            together.into_iter().fold(0, u64::saturating_add),
+            [causes, self.shared().library_causes(MONITOR)].concat(),
+        );
+        at_most(&needed, &named!(MONITOR, memory.total_bytes))
+    }
+
     /// The rules [`Limits::hold`] adds, in its order.
     fn held(&self, mandatory: MandatoryAllocation, least_event_bytes: u64) -> Vec<Rule> {
         let Self {

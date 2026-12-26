@@ -175,7 +175,23 @@ fn instance_log(home: &Path, id: &SessionId, instance: &str) -> io::Result<PathB
     let directory = logs.join(id.as_str());
     crate::private::private_directory(&directory)?;
     let name = instance_log_name(now(), std::process::id(), instance)?;
-    Ok(directory.join(name))
+    Ok(free(&directory, &name))
+}
+
+/// The path in `directory` of a new log called `name`, or the next of `-2`,
+/// `-3` and so on before its `.log` that no file has. The web monitor keeps
+/// its pid when it restarts for an upgrade, and counts its connection
+/// generations anew, so within one second its earlier log may have the name
+/// (#1417). The library refuses a log that is there already.
+fn free(directory: &Path, name: &str) -> PathBuf {
+    let mut path = directory.join(name);
+    for number in 2..=APART {
+        if !path.exists() {
+            break;
+        }
+        path = directory.join(numbered(name, number));
+    }
+    path
 }
 
 /// The name of the log of the library instance `instance` that the process
@@ -485,6 +501,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A library log whose name an earlier one of this process has, from
+    /// before it became another program by exec, is numbered, and never the
+    /// earlier one (#1417).
+    #[test]
+    fn a_library_log_is_named_apart_from_every_log_that_is_there() {
+        let home = tempfile::tempdir().unwrap();
+        for expected in ["library-7.log", "library-7-2.log", "library-7-3.log"] {
+            let path = free(home.path(), "library-7.log");
+            assert_eq!(path, home.path().join(expected));
+            File::create_new(path).unwrap();
+        }
+        assert_eq!(
+            free(home.path(), "library-8.log"),
+            home.path().join("library-8.log")
+        );
     }
 
     /// A monitor's library log is named by its second, its pid and its

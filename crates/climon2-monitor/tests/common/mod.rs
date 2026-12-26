@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod give_up;
+pub mod leaving;
 
 use climon2_core::{
     SessionId,
@@ -24,14 +25,15 @@ use climon2_link::{
     drive,
 };
 use climon2_monitor::SessionState;
-use climon2_monitor::{
-    Consumer, Inputs, LinkState, Monitor, System as Clock, Verdict, load, toast::Toast,
-};
+use climon2_monitor::{Consumer, Inputs, LinkState, Monitor, System as Clock, load, toast::Toast};
 use climon2_platform::{
     key_storage::KeyStore,
     link_socket::{self, LinkListener, LinkStream},
     randomness,
 };
+use climon2_test_home::{TempHome, temp_home};
+#[allow(unused_imports)] // Not every test file leaves.
+pub use leaving::{Standing, leave};
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -881,35 +883,6 @@ pub fn remembered(home: &Path) -> Vec<(String, String, [u8; 32])> {
     relays.records().iter().map(held).collect()
 }
 
-/// Shuts `monitor` down, a round at a time, and gives its verdict: the
-/// relays' links close once its supervisor has reported.
-pub fn leave(monitor: &mut Monitor) -> Verdict {
-    leave_on(monitor, &climon2_monitor::Shutdown)
-}
-
-/// [`leave`], the shutdown's deadline on `clock`, the clock `monitor` was
-/// given for it.
-pub fn leave_on(monitor: &mut Monitor, clock: &dyn climon2_monitor::Clock) -> Verdict {
-    monitor.shut_down();
-    left_on(monitor, clock)
-}
-
-/// The rest of [`leave_on`] once `monitor` has begun its shutdown.
-pub fn left_on(monitor: &mut Monitor, clock: &dyn climon2_monitor::Clock) -> Verdict {
-    // Each round after the first is waited, as a terminal consumer waits
-    // its tick, on the clock the shutdown's deadline runs on.
-    let mut rounds = 0;
-    give_up::wait_for("the monitor's shutdown", || {
-        if rounds > 0 {
-            monitor.waited();
-        }
-        rounds += 1;
-        let waiting = monitor.waiting(clock.now());
-        waiting.is_none().then_some(())
-    });
-    monitor.left()
-}
-
 /// A consumer with room for 80 by 24 that views the selected session.
 pub struct Fake;
 
@@ -942,8 +915,8 @@ impl Consumer for Fake {
     }
 }
 
-pub fn home() -> (tempfile::TempDir, PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
+pub fn home() -> (TempHome, PathBuf) {
+    let directory = temp_home();
     let root = fs::canonicalize(directory.path()).unwrap();
     (directory, root)
 }
@@ -1042,7 +1015,7 @@ pub fn started_with(root: &Path, config: &str) -> Monitor {
 }
 
 /// A monitor in `root`, configured with `config`, whose links run on
-/// `clock`.
+/// `clock`. Its shutdown's deadline runs on [`Standing`].
 pub fn started_on(
     root: &Path,
     config: &str,
@@ -1078,7 +1051,7 @@ pub fn started_looking(
         link,
         look,
         schedule: system(),
-        shutdown: Arc::new(climon2_monitor::Shutdown),
+        shutdown: Arc::new(Standing),
     };
     started_clocked(root, config, clocks, filter)
 }

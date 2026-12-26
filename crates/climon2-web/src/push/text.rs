@@ -1,5 +1,5 @@
-//! What a notification says (resolution #927, items 8 to 10 and 28;
-//! #1130, item 2): a title and a body as plain text, where to go when it
+//! What a notification says (resolution #927, items 8 to 10, 12, 13 and
+//! 28; #1130, item 2): a title and a body as plain text, where to go when it
 //! is tapped, and a key that asks the device to replace the session's
 //! older notification. It is one payload in the declarative format of
 //! Web Push, which a browser shows as it is.
@@ -18,6 +18,15 @@ pub(crate) const TITLE_MOST: usize = 100;
 const NAMELESS: &str = "climon2";
 /// What the test notification says.
 const TEST: &str = "Notifications are on";
+/// What the notification says that stands for every event there was no room
+/// for (resolution #1134, item 33).
+const MORE: &str = "More events occurred. Open climon2";
+/// What the other browsers are told when a browser was paired (resolution
+/// #927, item 12). It names nobody.
+const PAIRED: &str = "A browser was paired";
+/// What a browser is told three days before its pairing ends without use
+/// (resolution #927, item 13).
+const EXPIRY: &str = "This browser's pairing ends in 3 days. Open climon2 to keep it";
 /// The format's own number, which says that a payload is declarative.
 const DECLARATIVE: u64 = 8030;
 
@@ -30,6 +39,15 @@ pub(crate) enum Kind {
     /// Nothing: a browser turned notifications on, and is shown that they
     /// arrive (resolution #927, item 14).
     Test,
+    /// Nothing of one session: more happened in a minute than one browser is
+    /// told of (resolution #1134, item 33).
+    More,
+    /// Nothing of a session: a browser was paired, and the others are told
+    /// (resolution #927, item 12).
+    Paired,
+    /// Nothing of a session: the pairing of the browser that is told ends
+    /// in three days unless it is used (resolution #927, item 13).
+    Expiry,
 }
 
 impl Kind {
@@ -39,7 +57,7 @@ impl Kind {
             Self::Attention => "Needs attention",
             Self::Succeeded => "Succeeded",
             Self::Failed => "Failed",
-            Self::Test => TEST,
+            _ => self.of_no_session(),
         }
     }
 
@@ -49,7 +67,25 @@ impl Kind {
             Self::Attention => "A session needs attention",
             Self::Succeeded => "A session succeeded",
             Self::Failed => "A session failed",
-            Self::Test => TEST,
+            _ => self.of_no_session(),
+        }
+    }
+
+    /// What one that is about no session says to every browser.
+    fn of_no_session(self) -> &'static str {
+        match self {
+            Self::More => MORE,
+            Self::Paired => PAIRED,
+            Self::Expiry => EXPIRY,
+            _ => TEST,
+        }
+    }
+
+    /// Whether it is about no session.
+    fn is_of_no_session(self) -> bool {
+        match self {
+            Self::Attention | Self::Succeeded | Self::Failed => false,
+            Self::Test | Self::More | Self::Paired | Self::Expiry => true,
         }
     }
 
@@ -59,6 +95,17 @@ impl Kind {
             Self::Attention => "attention",
             Self::Succeeded | Self::Failed => "outcome",
             Self::Test => "test",
+            other => other.apart(),
+        }
+    }
+
+    /// The kind a record names for one that is about no one session and
+    /// is no test.
+    fn apart(self) -> &'static str {
+        match self {
+            Self::Paired => "pairing",
+            Self::Expiry => "expiry",
+            _ => "more",
         }
     }
 }
@@ -93,9 +140,11 @@ fn title(label: &str) -> String {
 /// `kind`: JSON in the declarative format. A tap goes to `navigate`, and
 /// `tag` asks the device to replace the older notification that has the
 /// same one. With `hidden`, it holds fixed words and nothing of `label`.
-/// The test notification is about no session, and names none either way.
+/// The test notification, the one that says that more occurred, the one of
+/// a pairing and the warning of a pairing's end are about no session, and
+/// name none either way.
 pub(crate) fn payload(kind: Kind, label: &str, hidden: bool, navigate: &str, tag: &str) -> String {
-    let title = if hidden || kind == Kind::Test {
+    let title = if hidden || kind.is_of_no_session() {
         NAMELESS.to_owned()
     } else {
         title(label)
@@ -178,15 +227,66 @@ mod tests {
         }
     }
 
-    /// D11: a record of a send names the kind: attention, an outcome or
-    /// the test.
+    /// WPUSH-05 (M33): the one that says more occurred says that, and nothing
+    /// of any session, whether or not its browser hides names.
+    #[test]
+    fn wpush_05_the_one_that_says_more_occurred_names_no_session() {
+        for hidden in [false, true] {
+            let payload = read(&payload(Kind::More, "secret-project", hidden, HERE, "0"));
+            let expected = json!({
+                "web_push": 8030,
+                "notification": {
+                    "title": "climon2",
+                    "body": "More events occurred. Open climon2",
+                    "navigate": HERE,
+                    "tag": "0",
+                },
+            });
+            assert_eq!(payload, expected);
+        }
+    }
+
+    /// WPUSH-05, WPUSH-08 (N12, N13): the notification of a pairing and the
+    /// warning of a pairing's end say their fixed words, and nothing of any
+    /// session or browser, whether or not their browser hides names.
+    #[test]
+    fn wpush_08_a_pairing_and_the_end_of_one_are_said_in_fixed_words() {
+        let said = [
+            (Kind::Paired, "A browser was paired"),
+            (
+                Kind::Expiry,
+                "This browser's pairing ends in 3 days. Open climon2 to keep it",
+            ),
+        ];
+        for (kind, body) in said {
+            for hidden in [false, true] {
+                let payload = read(&payload(kind, "secret-project", hidden, HERE, "41"));
+                let expected = json!({
+                    "web_push": 8030,
+                    "notification": {
+                        "title": "climon2",
+                        "body": body,
+                        "navigate": HERE,
+                        "tag": "41",
+                    },
+                });
+                assert_eq!(payload, expected);
+            }
+        }
+    }
+
+    /// D11: a record of a send names the kind: attention, an outcome,
+    /// that more occurred, or the test.
     #[test]
     fn wlog_07_each_kind_has_its_word_in_a_record() {
         let words = [
             (Kind::Attention, "attention"),
             (Kind::Succeeded, "outcome"),
             (Kind::Failed, "outcome"),
+            (Kind::More, "more"),
             (Kind::Test, "test"),
+            (Kind::Paired, "pairing"),
+            (Kind::Expiry, "expiry"),
         ];
         for (kind, word) in words {
             assert_eq!(kind.word(), word);
