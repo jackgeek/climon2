@@ -113,6 +113,14 @@ pub const LISTEN: Flag = Flag {
     repeatable: true,
     help: "An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222",
 };
+/// `plugin check`'s.
+pub const NO_DEADLINES: Flag = Flag {
+    long: "--no-deadlines",
+    short: 'n',
+    value: None,
+    repeatable: false,
+    help: "Wait for a late answer instead of failing it, however long it takes",
+};
 pub const HELP: Flag = Flag {
     long: "--help",
     short: 'h',

@@ -9,7 +9,7 @@ mod kill;
 pub mod list;
 mod ownership;
 mod pace;
-mod plugin;
+pub mod plugin;
 mod sibling;
 
 use climon2_core::{

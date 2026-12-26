@@ -2,12 +2,9 @@
 //! user could save for a plugin, every option commented out, made from the
 //! plugin's metadata file alone. Like `c2 plugin list` it only reads: it
 //! starts no plugin and creates nothing.
-use super::places;
+use super::{failed, named, places};
 use crate::{Error, list::escaped};
-use climon2_core::{
-    exit::CLIMON2_ERROR,
-    plugin::{PluginKind, PluginName},
-};
+use climon2_core::plugin::{PluginKind, PluginName};
 use climon2_platform::home;
 use climon2_plugin_host::Declared;
 use std::path::Path;
@@ -23,24 +20,6 @@ pub fn print(kind: &str, name: &str) -> Result<u32, Error> {
     let path = places.options_file(&name);
     print!("{}", file(kind, &name, &path, metadata.options()));
     Ok(0)
-}
-
-/// The kind and the name two words say, or which of them says none.
-fn named(kind: &str, name: &str) -> Result<(PluginKind, PluginName), Error> {
-    let kind = PluginKind::parse(kind).ok_or_else(|| unknown_kind(kind))?;
-    let unnamed = || failed(format!("'{name}' is not a plugin name"));
-    Ok((kind, PluginName::parse(name).ok_or_else(unnamed)?))
-}
-
-fn unknown_kind(word: &str) -> Error {
-    let known = PluginKind::ALL.map(PluginKind::as_str).join(", ");
-    failed(format!(
-        "unknown plugin kind '{word}'; the known kinds are: {known}"
-    ))
-}
-
-fn failed(sentence: String) -> Error {
-    Error::new(CLIMON2_ERROR, sentence)
 }
 
 /// The whole file: where to save it, then each option, retired ones last.

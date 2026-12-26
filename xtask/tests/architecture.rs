@@ -1093,3 +1093,33 @@ fn link_source_scan_sees_through_every_spelling() {
         );
     }
 }
+
+/// #2435: two things of the host's plugin code are for `c2 plugin check`
+/// alone: running a plugin by hand, and counting what it left running. No
+/// monitor, web monitor or relay names either.
+#[test]
+fn only_the_plugin_check_runs_a_plugin_by_hand() {
+    let metadata = metadata();
+    let shipped = metadata.packages.iter().filter(|package| {
+        let keeps = ["climon2-cli", "climon2-plugin-host", "climon2-platform"];
+        !is_test_only(&package.name) && !keeps.contains(&package.name.as_str())
+    });
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
+    for package in shipped {
+        let mut folders = vec![crates.join(&package.name).join("src")];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let source = std::fs::read(&path).unwrap();
+                let source = String::from_utf8_lossy(&source);
+                for name in ["by_hand", "left_running"] {
+                    assert!(!source.contains(name), "{} names {name}", path.display());
+                }
+            }
+        }
+    }
+}

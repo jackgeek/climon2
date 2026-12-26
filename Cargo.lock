@@ -211,6 +211,7 @@ dependencies = [
  "climon2-link-peers",
  "climon2-platform",
  "climon2-plugin-host",
+ "climon2-plugin-stand-in",
  "climon2-test-term",
  "filetime",
  "libc",
