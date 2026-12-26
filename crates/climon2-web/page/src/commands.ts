@@ -18,9 +18,6 @@ const WIDE_ONLY = "Only in the wide layout";
 const NO_SESSION = "No session selected";
 const NO_SCREEN = "Only on the take control screen";
 const EDITOR_ONLY = "Only in the annotations editor";
-/** What it says of a relay command, which runs on the highlighted relay of the links dialog, by its key or its button there. */
-const DIALOG_ONLY = "Only in the links dialog";
-const dialog = () => DIALOG_ONLY;
 /** What it says of the two commands that write the device's clipboard where the browser gives the page no way to, and of Copy session clipboard while nothing can be fetched. */
 const NO_CLIPBOARD = "This browser has no clipboard function";
 const NOT_CONNECTED = "Not connected";
@@ -105,12 +102,6 @@ const HERE: Record<string, ((now: Now) => string | null | undefined) | undefined
   "drawers.toggle": wide,
   "sessions.collapse": wide,
   "session.revert_field": ({ editing }) => (editing ? null : EDITOR_ONLY),
-  // #1958 has the palette open the dialog for each of them.
-  "links.pair": dialog,
-  "links.edit": dialog,
-  "links.disconnect": dialog,
-  "links.reconnect": dialog,
-  "links.forget": dialog,
   "web.font_smaller": (now) => (now.enlarges(-1) ? undefined : "This is the smallest size"),
   "web.font_larger": (now) => (now.enlarges(1) ? undefined : "This is the largest size"),
 };
@@ -156,6 +147,16 @@ export function spelled(command: Command, mode: Mode, prefix: string): string[] 
     return source === "fixed" ? `${pressed} (fixed)` : pressed;
   });
   return command.id === "session.send_prefix" ? [`${prefix} then ${prefix}`, ...own] : own;
+}
+
+/**
+ * The keys of `command` as the palette lists them. The links dialog is
+ * closed while the palette is open, so the key of a relay command says where
+ * it acts, as the monitor library's `spelled_over` does: `P in the dialog`.
+ */
+export function listed(command: Command, mode: Mode, prefix: string): string[] {
+  const keys = spelled(command, mode, prefix);
+  return command.scope === "links_dialog" ? keys.map((key) => `${key} in the dialog`) : keys;
 }
 
 /** The keys that the web monitor told, as far as naming one goes. */

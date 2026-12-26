@@ -19,6 +19,7 @@ import { named } from "./keys";
 import { Linking, type Send } from "./linking";
 import { painted } from "./list";
 import type { Bindings, Relay, RelayCommand, Result } from "./messages";
+import { RELAY, focused } from "./relay-commands";
 import { Keymap } from "./routing";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
@@ -36,15 +37,6 @@ export type Around = {
 
 /** What the web monitor told that the dialog shows. */
 export type Shown = { relays: Relay[]; unfollowed: boolean; lost: boolean; bindings: Bindings | undefined };
-
-/** The relay command of each command of the monitor library that is the dialog's. */
-const COMMANDS: Record<string, RelayCommand | undefined> = {
-  "links.pair": "pair",
-  "links.edit": "edit",
-  "links.disconnect": "disconnect",
-  "links.reconnect": "reconnect",
-  "links.forget": "forget",
-};
 
 /** The button of each relay command of the highlighted relay. */
 const BUTTONS: [RelayCommand, string][] = [
@@ -71,6 +63,8 @@ const FORMS = {
   edit: { title: "Edit the relay", does: "Save", fields: ["name", "address"] },
 };
 const FIELDS = ["name", "address", "pin"];
+/** The button that closes the dialog. */
+const CLOSE = "close-links";
 
 /** One relay as the list draws it. */
 function drawn(relay: Relay, highlighted: boolean): HTMLElement {
@@ -157,6 +151,27 @@ export class LinksDialog {
     this.linking.opens(name);
   }
 
+  /**
+   * The dialog, if it did open, is for the relay command `command` that was
+   * chosen in the palette, if one was. Pair opens its form for a new relay.
+   * Any other has the keyboard on its button, or on Close where the
+   * highlighted relay has none: nothing is done to a relay until the user
+   * presses it there.
+   */
+  aims(command: RelayCommand | undefined): void {
+    const { linking } = this;
+    if (!command || element("links-panel").hidden) {
+      return;
+    }
+    if (command === "pair" && !this.lost) {
+      linking.runs("pair");
+      this.around.changed();
+      return;
+    }
+    const on = focused(command, linking.relay?.commands, this.lost);
+    element(BUTTONS.find(([one]) => one === on)?.[1] ?? CLOSE).focus();
+  }
+
   /** Whether a form is open over the list: a tap outside the dialog does nothing then. */
   get typing(): boolean {
     return this.linking.form !== undefined && !this.asks;
@@ -202,7 +217,7 @@ export class LinksDialog {
       return;
     }
     const by = step(event, 1);
-    const command = COMMANDS[this.keymap?.command("links_dialog", named(event, this.mac)) ?? ""];
+    const command = RELAY[this.keymap?.command("links_dialog", named(event, this.mac)) ?? ""];
     if (by !== undefined) {
       event.preventDefault();
       linking.steps(by);
@@ -243,6 +258,8 @@ export class LinksDialog {
   private lists(relays: Relay[]): void {
     const { highlighted } = this.linking;
     const relay = relays.find((one) => one.relay === highlighted);
+    // The button of a command keeps the keyboard as the list is drawn around it. One that goes with its command gives it to Close.
+    const held = BUTTONS.map(([, id]) => element(id)).find((button) => button === document.activeElement);
     const now = JSON.stringify([relays, highlighted]);
     if (now !== this.listed) {
       this.listed = now;
@@ -261,7 +278,8 @@ export class LinksDialog {
       element(id).hidden = !relay?.commands.includes(command);
       this.disables(id, this.lost, "links-pair");
     }
-    this.disables("links-pair", this.lost, "close-links");
+    this.disables("links-pair", this.lost, CLOSE);
+    (held?.hidden ? element(CLOSE) : held)?.focus();
   }
 
   /** Draws the open form over the list, and gives it the keyboard as it opens. */

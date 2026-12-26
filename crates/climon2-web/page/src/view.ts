@@ -10,7 +10,7 @@ import type { Page, Told } from "./around";
 import { Awake } from "./awake";
 import { beside } from "./browsing";
 import type { Choices } from "./choices";
-import { type Aim, type Command, commands, hint, spelled, unable } from "./commands";
+import { type Aim, type Command, commands, hint, listed, unable } from "./commands";
 import { ComposePanel } from "./compose-panel";
 import { CopyPanel } from "./copy-panel";
 import { DeletePanel } from "./delete-panel";
@@ -32,10 +32,11 @@ import { LargeList } from "./large-list";
 import { LinksDialog } from "./links-dialog";
 import { draw as drawSlot } from "./links-slot";
 import { draw } from "./list";
-import type { Bindings, Relay, Result, Row, Selection, Setup } from "./messages";
+import type { Bindings, Relay, RelayCommand, Result, Row, Selection, Setup } from "./messages";
 import { PalettePanel } from "./palette-panel";
 import { cleared, type Panel } from "./panels";
 import { isMac } from "./pointer";
+import { chosen } from "./relay-commands";
 import { slot, trouble } from "./relays";
 import { type Does, type Place as Keyboard, Router } from "./router";
 import type { Scope } from "./routing";
@@ -157,6 +158,7 @@ export class View {
     "selection.copy": () => void this.copies(),
     "session.snapshot": () => this.snaps(),
     "links.open": () => this.linked(),
+    ...chosen((command) => this.linked(undefined, command)),
     "sessions.focus": () => this.browses(),
     "sessions.large": () => this.opens("sessions"),
     "sessions.collapse": () => this.collapses(),
@@ -214,7 +216,7 @@ export class View {
       {
         recent: page.recent,
         unable: (command) => this.unable(command, this.aim),
-        keys: (command) => spelled(command, choices.now.key_mode, this.told.bindings?.prefix ?? ""),
+        keys: (command) => listed(command, choices.now.key_mode, this.told.bindings?.prefix ?? ""),
         // The panel closes first: what a command does is done where the user was.
         runs: ({ id }) => {
           const { aim } = this;
@@ -399,14 +401,15 @@ export class View {
     }
   }
 
-  /** Monitor links (`links.open`). From a toast it opens on the relay called `name`, in place of every panel but the dialog of a pairing. */
-  linked(name?: string): void {
+  /** Monitor links (`links.open`). From a toast it opens on the relay called `name`, in place of every panel but the dialog of a pairing. For a relay `command` that was chosen in the palette it opens on that command. */
+  linked(name?: string, command?: RelayCommand): void {
     this.thaws();
     if (name !== undefined) {
       cleared(this.layout, this.drawer);
     }
     this.links.opens(name);
     this.opens("links");
+    this.links.aims(command);
   }
 
   /** What of the view is between the user and the session. */
