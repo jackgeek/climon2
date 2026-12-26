@@ -424,30 +424,34 @@ impl Remote {
     }
 
     /// Every link closes as "hub monitor stopped", and none is dialled
-    /// again. Every transport plugin is told to stop.
+    /// again. The transport plugins run on, as a link's Close may go by a
+    /// path that a plugin holds up: they stop once the links have ended,
+    /// as this is dropped.
     pub(crate) fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
         self.snapshots.look_now();
-        self.shared.transports.stop();
     }
 }
 
 impl Drop for Remote {
     /// Every link closes as "hub monitor stopped": each thread is given
     /// [`CLOSING`] on the links' clock to send its Close, and one still
-    /// dialling is left. Every transport plugin ends, which one that does
-    /// not stop when told to is killed for: their thread has
-    /// [`PLUGINS_ENDING`], so no plugin outlives its monitor.
+    /// dialling is left. Only then is every transport plugin told to stop,
+    /// so none takes down a path a Close still has to go by. One that does
+    /// not stop is killed: their thread has [`PLUGINS_ENDING`] from then,
+    /// so no plugin outlives its monitor.
     fn drop(&mut self) {
+        let closed = self.clock.now() + CLOSING;
         self.stop();
-        let now = self.clock.now();
         let held = self.threads.values().map(|thread| &thread.handle);
         let mut links: Vec<_> = held.chain(&self.closing).chain(&self.watcher).collect();
-        self.wait(now + CLOSING, || {
+        self.wait(closed, || {
             links.retain(|link| !link.is_finished());
             links.is_empty()
         });
-        self.wait(now + PLUGINS_ENDING, || self.plugins.is_finished());
+        let ended = self.clock.now() + PLUGINS_ENDING;
+        self.shared.transports.stop();
+        self.wait(ended, || self.plugins.is_finished());
     }
 }
 
@@ -583,6 +587,7 @@ mod hold;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_core::plugin::PluginName;
     use std::{thread, time::Duration};
 
     /// A Remote holding only `threads`, each told to stop by its flag.
@@ -761,6 +766,58 @@ mod tests {
         remote.watcher = Some(watcher);
         drop(remote);
         assert!(closed.load(Ordering::Relaxed), "a closing watcher was left");
+    }
+
+    /// #2401: a dropped Remote tells its transport plugins to stop only
+    /// once its links have ended, as a link's Close may go by a path that a
+    /// plugin holds up. Both requests go to one queue, which gives their
+    /// order.
+    #[test]
+    fn a_dropped_remote_stops_its_plugins_only_once_its_links_have_ended() {
+        let (asking, told) = Asking::answering(|_| None);
+        let (stopping, clock) = (Arc::new(AtomicBool::new(false)), Still::new());
+        let (links, looked) = (asking.clone(), Arc::clone(&clock));
+        let link = thread::spawn(move || {
+            looked.read_times(3);
+            links.release(&PluginName::parse("foo").unwrap(), 1);
+        });
+        let mut remote = holding(vec![link], stopping);
+        remote.clock = clock;
+        remote.shared.transports = asking;
+        drop(remote);
+        assert_eq!(Vec::from_iter(told), ["release foo 1", "stop"]);
+    }
+
+    /// #2401: plugins have the whole of [`PLUGINS_ENDING`] on the links'
+    /// clock from when they are told to stop, though a link that never
+    /// closed took all of [`CLOSING`] before that. The drop reads the clock
+    /// for each deadline before it tells anyone to stop.
+    #[test]
+    fn a_dropped_remote_gives_its_plugins_their_time_after_a_link_that_never_closes() {
+        let (let_go, held) = mpsc::channel::<()>();
+        let stuck = thread::spawn(move || {
+            let _ = held.recv();
+        });
+        let (asking, told) = Asking::answering(|_| None);
+        let (clock, ended) = (Still::new(), Arc::new(AtomicBool::new(false)));
+        let (moving, seen) = (Arc::clone(&clock), Arc::clone(&ended));
+        let plugins = thread::spawn(move || {
+            moving.read_times(2);
+            moving.advance(CLOSING);
+            assert_eq!(told.recv(), Ok("stop".to_owned()));
+            moving.advance(PLUGINS_ENDING - Duration::from_millis(1));
+            // Two readings more: the drop looked, and still waits.
+            let readings = moving.at.lock().unwrap().1;
+            moving.read_times(readings + 2);
+            seen.store(true, Ordering::Relaxed);
+        });
+        let mut remote = holding(vec![stuck], Arc::new(AtomicBool::new(false)));
+        remote.clock = clock;
+        remote.shared.transports = asking;
+        remote.plugins = plugins;
+        drop(remote);
+        assert!(ended.load(Ordering::Relaxed), "the plugins were left");
+        let_go.send(()).unwrap();
     }
 
     /// A record of the relay with key byte `relay`, paired with the hub

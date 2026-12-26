@@ -221,13 +221,10 @@ fn tlk_01_a_plugin_is_sent_the_stored_address_the_label_a_handle_and_its_options
         1,
         "stopped with its monitor"
     );
-    // The link thread may release its path as the monitor stops, if it
-    // ends before the plugin is told to stop: nothing else is sent.
-    let after: Vec<_> = plugins.heard("foo");
-    let methods = after.iter().map(|message| &message["method"]);
-    let methods: Vec<_> = methods.filter(|&method| method != "release").collect();
-    assert_eq!(methods, ["hello", "start", "resolve", "stop"]);
-    assert_eq!(after.last().unwrap()["method"], "stop");
+    // Its link ended first, so its path was still up for the link's Close.
+    let after = plugins.heard("foo");
+    let methods: Vec<_> = after.iter().map(|message| &message["method"]).collect();
+    assert_eq!(methods, ["hello", "start", "resolve", "release", "stop"]);
 }
 
 /// How a plugin contributes nothing to a pass.
