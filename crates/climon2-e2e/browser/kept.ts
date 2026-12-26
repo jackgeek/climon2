@@ -128,38 +128,45 @@ async function printed(web: WebMonitor, used: Used): Promise<string> {
   }
 }
 
-/** How long a page has to draw once, in milliseconds of real time. It is for the record alone: no test passes or fails by it. */
-const DRAWS_WITHIN = 5_000;
+/** How often a new page is drawn before a page that was not drawn once counts as not drawn. */
+const DRAWS = 100;
 
 /**
- * Whether the browser draws `page` now. An observer is first told of what it
- * observes as the browser draws, and the stopped clock of a test does not
- * stop it as it does the page's own animation frames.
+ * Has the browser draw `page` `times` times. An observer is first told of
+ * what it observes as the browser draws, and the stopped clock of a test does
+ * not stop it as it does the page's own animation frames.
  */
-export async function drawn(page: Page): Promise<string> {
-  const draws = page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
+function draws(page: Page, times: number): Promise<void> {
+  return page.evaluate(async (times) => {
+    for (let time = 0; time < times; time++) {
+      await new Promise<void>((resolve) => {
         const observer = new IntersectionObserver(() => {
           observer.disconnect();
           resolve();
         });
         observer.observe(document.documentElement);
-      }),
+      });
+    }
+  }, times);
+}
+
+/**
+ * Whether `browser` draws each of `pages` now, measured by a new page of the
+ * same browser. It is for the record alone: no test passes or fails by it.
+ */
+async function drawing(browser: Browser, pages: Page[]): Promise<string[]> {
+  const told = pages.map(() => `not drawn, while a new page was drawn ${DRAWS} times`);
+  const asked = pages.map((page, at) =>
+    draws(page, 1).then(
+      () => (told[at] = "drawn"),
+      () => (told[at] = "cannot be asked"),
+    ),
   );
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<string>((resolve) => {
-    timer = setTimeout(() => resolve(`not drawn within ${DRAWS_WITHIN / 1000} seconds`), DRAWS_WITHIN);
-  });
-  const told = draws.then(
-    () => "drawn",
-    () => "cannot be asked",
-  );
-  try {
-    return await Promise.race([told, late]);
-  } finally {
-    clearTimeout(timer);
-  }
+  const other = await browser.newPage();
+  await Promise.race([Promise.all(asked), draws(other, DRAWS)]);
+  const lines = told.map((said, at) => `page ${at + 1}: ${said}`);
+  await other.close();
+  return lines;
 }
 
 /**
@@ -168,12 +175,12 @@ export async function drawn(page: Page): Promise<string> {
  */
 export async function keep(web: WebMonitor, browser: Browser, used: Used, info: TestInfo): Promise<void> {
   const pages = browser.contexts().flatMap((context) => context.pages());
-  const drawing = await Promise.all(pages.map(async (page, at) => `page ${at + 1}: ${await drawn(page)}`));
   const ends = (await connections(web.port)).map(
     ({ near, far, state, unread, unsent, holders }) =>
       `${near} from ${far} ${state}, unread ${unread}, unsent ${unsent}, held by ${holders.join(" and ")}`,
   );
-  const text = [
+  const words = await printed(web, used);
+  const text = (drawn: string[]) => [
     `The web monitor, process ${web.pid}, ${web.runs() ? "ran" : "had ended"} when this was written, after the test failed.`,
     "",
     `Each end of each connection at its port ${web.port}:`,
@@ -185,13 +192,15 @@ export async function keep(web: WebMonitor, browser: Browser, used: Used, info: 
     "",
     "Whether the browser still draws each page, in the order they were opened:",
     "",
-    ...(drawing.length > 0 ? drawing : ["no page"]),
+    ...(drawn.length > 0 ? drawn : ["no page"]),
     "",
     "What it had printed:",
     "",
-    await printed(web, used),
-  ];
+    words,
+  ].join("\n");
   const path = info.outputPath(KEPT);
-  await writeFile(path, text.join("\n"));
+  // A browser that draws no page at all never answers, and the rest is kept all the same.
+  await writeFile(path, text(["the browser has not said"]));
   info.attachments.push({ name: "web monitor", contentType: "text/plain", path });
+  await writeFile(path, text(await drawing(browser, pages)));
 }
