@@ -6,12 +6,14 @@
 //! - `program` says which program that is, and where;
 //! - `status` reads what `tailscale status --json` prints;
 //! - `watch` finds the program and asks it again and again;
+//! - `sign_in` signs the machine in through the host's prompts (#2418);
 //! - `hub` is the hub end (#2417).
 //!
 //! The relay end (#2419) and the web role (#2420) say that they are not
-//! built and start nothing. Signing in through a prompt comes with #2418.
+//! built and start nothing.
 mod hub;
 mod program;
+mod sign_in;
 mod status;
 mod watch;
 

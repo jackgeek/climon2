@@ -1,96 +1,21 @@
 //! The hub end over pipes, with no host's code: a provider stand-in plays
 //! `tailscale` 1.104.2, and the plugin's clock is the test's.
-#[path = "../../climon2-plugin-base/tests/checks/served.rs"]
-mod served;
+mod support;
 
-use climon2_plugin_base::{Ask, Event, Next, Run, RunEnd, Session, Stream};
 use climon2_provider_stand_in::{Program, ProviderStandIn, Script};
 use climon2_transport_tailscale::{PLUGIN, Tailscale};
 use serde_json::{Value, json};
-use served::Served;
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
     time::Duration,
 };
-
-const POLL: Duration = Duration::from_secs(5);
-const RECHECK: Duration = Duration::from_secs(60);
-const PATIENCE: Duration = Duration::from_secs(15);
-const MILLISECOND: Duration = Duration::from_millis(1);
-
-const STATUS: &[&str] = &["status", "--json"];
-const NOTHING: [Value; 0] = [];
-
-fn script(name: &str) -> Script {
-    let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scripts");
-    Script::read(&scripts.join(format!("{name}.json")))
-}
-
-/// A stand-in in `folder` that plays the version 1.104.2 and `status`.
-fn provider(folder: &Path, status: &str) -> ProviderStandIn {
-    let provider = ProviderStandIn::install(Program::Tailscale, folder);
-    provider.answer(&["version"], script("version"));
-    provider.answer(STATUS, script(status));
-    provider
-}
-
-fn state(params: Value) -> Value {
-    json!({"jsonrpc": "2.0", "method": "state", "params": params})
-}
-
-fn retrying(code: &str, message: &str) -> Value {
-    state(json!({"state": "retrying", "code": code, "message": message}))
-}
-
-fn up() -> Value {
-    state(json!({"state": "up"}))
-}
-
-fn ready() -> Value {
-    json!({"jsonrpc": "2.0", "method": "ready"})
-}
-
-/// The plugin at the hub end, driving `provider`.
-struct Hub {
-    served: Served,
-    provider: ProviderStandIn,
-    _folder: tempfile::TempDir,
-}
-
-impl Hub {
-    fn new(status: &str) -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let provider = provider(folder.path(), status);
-        let program = json!({"program": provider.path()});
-        let mut served = Served::hub::<Tailscale>(&PLUGIN, program);
-        assert_eq!(served.next(), state(json!({"state": "starting"})));
-        Self {
-            served,
-            provider,
-            _folder: folder,
-        }
-    }
-
-    fn running(status: &str) -> Self {
-        let mut hub = Self::new(status);
-        assert_eq!([hub.served.next(), hub.served.next()], [up(), ready()]);
-        hub
-    }
-
-    /// The next status plays `status`.
-    fn becomes(&mut self, status: &str) {
-        self.provider.answer(STATUS, script(status));
-        self.served.advance(POLL);
-    }
-
-    fn finish(mut self) {
-        self.served.close();
-        self.served.over();
-    }
-}
+use support::{
+    Bare, Hub, MILLISECOND, NOTHING, PATIENCE, POLL, RECHECK, STATUS, Served, provider, ready,
+    retrying, script, state, up,
+};
 
 fn resolve(served: &mut Served, address: &str) -> Value {
     let asked = json!({"relay": "5f0c", "address": address, "label": "my box"});
@@ -216,16 +141,14 @@ fn ts_03_no_relay_is_answered_for_until_tailscale_runs_and_then_ready_is_sent() 
                turn it on in its app or with: tailscale up";
     let off = retrying("provider-error", off);
     let starting = retrying("provider-error", "Tailscale is still starting");
-    let needed = state(json!({"state": "sign-in-needed"}));
     assert_eq!(hub.served.next(), off);
     for (status, said) in [
         ("status-starting", &starting),
         ("status-running", &up()),
-        ("status-needs-login", &needed),
-        ("status-running", &up()),
-        ("status-needs-approval", &needed),
-        ("status-running", &up()),
-        ("status-expired-key", &needed),
+        (
+            "status-expired-key",
+            &state(json!({"state": "sign-in-needed"})),
+        ),
         ("status-running-no-magicdns", &up()),
         ("status-stopped", &off),
     ] {
@@ -390,59 +313,6 @@ fn a_program_that_is_removed_is_looked_for_again() {
     hub.finish();
 }
 
-/// The plugin with no loop and no process: the test plays its loop.
-struct Bare {
-    session: Session<Tailscale>,
-    now: Duration,
-}
-
-impl Bare {
-    fn started(program: &Path) -> Self {
-        let mut bare = Self {
-            session: Session::new(&PLUGIN),
-            now: Duration::from_millis(86_400_123),
-        };
-        let hello = json!({"versions": [1], "role": "link", "end": "hub"});
-        let start = json!({"options": {"program": program}});
-        for (id, method, params) in [(1, "hello", hello), (2, "start", start)] {
-            let line = json!({"id": id, "method": method, "params": params}).to_string();
-            let next = bare.session.hear(bare.now, line.as_bytes());
-            assert_eq!(next, Ok(Next::Goes));
-        }
-        bare
-    }
-
-    /// The run it asks for with `arguments`.
-    fn asked(&mut self, arguments: &[&str]) -> Run {
-        let Some(Ask::Start(run, command, _)) = self.session.asked() else {
-            panic!("no run was asked for");
-        };
-        assert_eq!(command.get_args().collect::<Vec<_>>(), arguments);
-        run
-    }
-
-    fn answers(&mut self, run: Run, output: &str) {
-        for line in output.lines() {
-            let (stream, line) = (Stream::Output, line.to_owned());
-            self.session
-                .ran(self.now, Event::Printed { run, stream, line });
-        }
-        let end = RunEnd::Exited(Some(0));
-        self.session.ran(self.now, Event::Ended { run, end });
-    }
-
-    /// Holds that it next acts `after` from now, not a millisecond sooner.
-    fn acts(&mut self, after: Duration) {
-        let due = self.now + after;
-        assert_eq!(self.session.wakes(), Some(due));
-        self.session.wake(due - MILLISECOND);
-        assert!(self.session.asked().is_none());
-        assert_eq!(self.session.wakes(), Some(due));
-        self.now = due;
-        self.session.wake(due);
-    }
-}
-
 /// The pairs of the 5-second poll and of the 60-second recheck.
 #[test]
 fn the_status_is_asked_for_every_5_seconds_and_a_missing_program_every_60() {
@@ -472,14 +342,13 @@ fn a_state_is_said_once_and_ready_only_when_tailscale_starts_to_run() {
     let run = bare.asked(&["version"]);
     bare.answers(run, "1.104.2");
     bare.session.said();
+    let off = "Tailscale is turned off on this machine; \
+               turn it on in its app or with: tailscale up";
     for (backend, said) in [
         ("Running", vec![up(), ready()]),
         ("Running", vec![]),
-        (
-            "NeedsLogin",
-            vec![state(json!({"state": "sign-in-needed"}))],
-        ),
-        ("NeedsMachineAuth", vec![]),
+        ("Stopped", vec![retrying("provider-error", off)]),
+        ("Stopped", vec![]),
         ("Running", vec![up(), ready()]),
     ] {
         let run = bare.asked(STATUS);

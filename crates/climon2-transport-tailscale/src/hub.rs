@@ -2,7 +2,8 @@
 //! nothing for a relay. It says which addresses the relay's machine has,
 //! and the hub monitor dials them itself.
 use crate::{
-    status::Status,
+    sign_in::SignIn,
+    status::{Standing, Status},
     watch::{Seen, Watch},
 };
 use climon2_plugin_base::{Candidate, Code, Event, Host, Resolve, State, Trouble};
@@ -10,6 +11,9 @@ use std::{net::Ipv6Addr, time::Duration};
 
 pub struct Hub {
     watch: Watch,
+    sign_in: SignIn,
+    /// How Tailscale stood at the last look, once there was one.
+    standing: Option<Standing>,
     /// The last status, while Tailscale runs.
     running: Option<Status>,
     /// The state the host was last told.
@@ -20,6 +24,8 @@ impl Hub {
     pub fn new(watch: Watch) -> Self {
         Self {
             watch,
+            sign_in: SignIn::default(),
+            standing: None,
             running: None,
             told: State::Starting,
         }
@@ -31,9 +37,11 @@ impl Hub {
             // Nothing was started for the relay.
             Event::Release(_) => {}
             event => {
+                self.sign_in.turn(now, &event, host);
                 if let Some(seen) = self.look(now, &event, host) {
-                    self.take(seen, host);
+                    self.take(now, seen, host);
                 }
+                self.report(host);
             }
         }
     }
@@ -50,12 +58,33 @@ impl Hub {
         self.watch.wakes()
     }
 
-    fn take(&mut self, seen: Seen, host: &mut Host) {
-        let (state, status) = match seen {
-            Seen::Status(status) => (status.state(), Some(status)),
-            Seen::Nothing(trouble) => (State::Retrying(trouble), None),
+    fn take(&mut self, now: Duration, seen: Seen, host: &mut Host) {
+        let (standing, status) = match seen {
+            Seen::Status(status) => (status.standing(), Some(status)),
+            Seen::Nothing(trouble) => (Standing::NotUp(trouble), None),
         };
-        self.running = status.filter(|_| state == State::Up);
+        self.sign_in.saw(now, &standing, self.watch.program(), host);
+        self.running = status.filter(|_| standing == Standing::Running);
+        self.standing = Some(standing);
+    }
+
+    /// The state of the transport: how Tailscale stands, and while it
+    /// waits for a sign-in, why.
+    fn state(&self) -> State {
+        match &self.standing {
+            None => State::Starting,
+            Some(Standing::Running) => State::Up,
+            Some(Standing::NotUp(trouble)) => State::Retrying(trouble.clone()),
+            Some(Standing::SignedOut | Standing::Expired | Standing::Unapproved) => {
+                let message = self.sign_in.message();
+                State::SignInNeeded { message }
+            }
+        }
+    }
+
+    /// Tells the host the state, when it is not the one it was told last.
+    fn report(&mut self, host: &mut Host) {
+        let state = self.state();
         if state != self.told {
             self.tell(state, host);
         }

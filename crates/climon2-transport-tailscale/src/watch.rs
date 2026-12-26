@@ -4,7 +4,10 @@ use crate::{program::TAILSCALE, status::Status};
 use climon2_plugin_base::{
     Answer, Code, Event, Finder, Found, Host, Options, Question, RunEnd, Trouble,
 };
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// How long after one status the next is asked for.
 const POLL: Duration = Duration::from_secs(5);
@@ -71,6 +74,11 @@ impl Watch {
             self.ask(now, host);
         }
         None
+    }
+
+    /// The program that gave the last status.
+    pub fn program(&self) -> Option<&Path> {
+        self.program.as_deref()
     }
 
     /// When it wants a turn whatever happens.

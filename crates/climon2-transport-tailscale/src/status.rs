@@ -1,6 +1,6 @@
 //! What `tailscale status --json` prints: the few fields this plugin reads,
 //! every other ignored.
-use climon2_plugin_base::{Code, State, Trouble};
+use climon2_plugin_base::{Code, Trouble};
 use serde::Deserialize;
 use std::{collections::BTreeMap, net::IpAddr};
 
@@ -30,19 +30,35 @@ struct Machine {
     expired: bool,
 }
 
+/// How Tailscale stands on this machine.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Standing {
+    Running,
+    /// Nobody is signed in: `tailscale login` is the way on.
+    SignedOut,
+    /// This machine's key has expired.
+    Expired,
+    /// Signed in, and an administrator of the tailnet has yet to approve
+    /// this machine.
+    Unapproved,
+    /// Not up for another reason, which the user is told.
+    NotUp(Trouble),
+}
+
 impl Status {
     pub fn read(text: &str) -> Option<Self> {
         serde_json::from_str(text).ok()
     }
 
-    /// The state of the transport while Tailscale is like this.
-    pub fn state(&self) -> State {
+    /// How Tailscale stands while its status is this.
+    pub fn standing(&self) -> Standing {
         let expired = self.this.as_ref().is_some_and(|machine| machine.expired);
         match self.backend.as_str() {
-            "NeedsLogin" | "NeedsMachineAuth" => State::SignInNeeded,
-            "Running" if expired => State::SignInNeeded,
-            "Running" => State::Up,
-            other => State::Retrying(Trouble::new(Code::ProviderError, why_not_up(other))),
+            "NeedsLogin" => Standing::SignedOut,
+            "NeedsMachineAuth" => Standing::Unapproved,
+            "Running" if expired => Standing::Expired,
+            "Running" => Standing::Running,
+            other => Standing::NotUp(Trouble::new(Code::ProviderError, why_not_up(other))),
         }
     }
 
