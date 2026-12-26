@@ -1,11 +1,12 @@
 // What a page test gets besides Playwright's own `page`: a web monitor of its
 // own, and the clocks of both, which stand still until the test moves them.
 // Every test ends with the two blanket checks (blanket.ts), and one that
-// fails keeps what its web monitor printed, its connections and which pages
-// were still drawn (kept.ts).
+// fails keeps what its web monitor printed, its connections and how its pages
+// stood (kept.ts).
 import { type Page, test as base, expect } from "@playwright/test";
 import { Requests, Used, found } from "./blanket";
 import { Crashes } from "./crashes";
+import { Exchanges } from "./exchanged";
 import { keep } from "./kept";
 import { listens } from "./toast";
 import { WebMonitor } from "./web-monitor";
@@ -80,6 +81,8 @@ interface Fixtures {
    */
   installation: boolean;
   web: WebMonitor;
+  /** What each page and the web monitor sent each other, heard from the start for the record of a failure. */
+  exchanged: Exchanges;
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
   used: Used;
@@ -129,18 +132,23 @@ function scenarios(judge: (faults: string[]) => void) {
     reported: [[], { option: true }],
     introduces: [false, { option: true }],
     installation: [false, { option: true }],
-    web: async ({ browser, addresses, settings, reported, introduces, installation, used }, use, info) => {
+    web: async ({ browser, addresses, settings, reported, introduces, installation, exchanged, used }, use, info) => {
       const web = await WebMonitor.start(addresses, settings, reported, introduces, installation);
       await use(web);
       try {
         // It still runs, unless the blanket checks stopped it.
         if (info.errors.length > 0) {
-          await keep(web, browser, used, info);
+          await keep(web, browser, exchanged, used, info);
         }
       } finally {
         await web.stop();
       }
       await web.remove();
+    },
+    exchanged: async ({ browser }, use) => {
+      const exchanged = new Exchanges(browser);
+      await use(exchanged);
+      exchanged.ends();
     },
     // Every test's clocks are stopped, whether or not it moves them.
     clocks: [
