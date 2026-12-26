@@ -129,8 +129,10 @@ function circled(button: HTMLElement, lines: Cell[][], row: Row): void {
   // and the machine is told apart from what a session says.
   const title = [full(row), row.status, ...(row.machine === null ? [] : [row.machine]), ...wrong].join("\n");
   const { fill, letter } = circle(row.colour);
-  labelled(button, "sessions-row-said", title, "title");
-  labelled(button, "sessions-row-said", called(lines, row), "aria-label");
+  const says = { title, "aria-label": called(lines, row) };
+  for (const attribute of ["title", "aria-label"] as const) {
+    labelled(button, "sessions-row-said", says[attribute], attribute);
+  }
   button.setAttribute("data-letter", row.letter ?? "");
   button.style.setProperty("--circle", fill);
   button.style.setProperty("--letter", letter);
