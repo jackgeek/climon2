@@ -419,6 +419,8 @@ fn a_feature_branchs_push_runs_only_the_macos_jobs_and_is_never_cancelled() {
         "windows-test",
         "windows-quality",
         "windows-dist",
+        "page-equality",
+        "windows-page",
         "windows-smoke",
         "windows-scenarios",
         "windows-test-hooks",
@@ -426,7 +428,7 @@ fn a_feature_branchs_push_runs_only_the_macos_jobs_and_is_never_cancelled() {
         "windows-archive",
     ] {
         let lines = job(&check, name).join("\n");
-        let system = if name.starts_with("windows") {
+        let system = if name.starts_with("windows") || name == "page-equality" {
             "windows"
         } else {
             "macos"

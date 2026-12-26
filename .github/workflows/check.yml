@@ -157,6 +157,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
@@ -831,6 +832,83 @@ jobs:
           name: release-dist-windows-x86_64-msvc
           path: target/dist/*
           if-no-files-found: error
+      # The web monitor's page, which its Windows build serves, for the Page
+      # equality job below (#1432).
+      - name: Build the web monitor's page
+        run: cargo xtask page-build target/page-windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: page-windows
+          path: target/page-windows
+          if-no-files-found: error
+  # The page built on Windows is byte for byte the page built on Linux, which
+  # the Page tests test (ADR 0021, #1432). A failure names each file that
+  # differs.
+  page-equality:
+    name: Page equality
+    needs: [platforms, windows-dist]
+    if: needs.platforms.outputs.windows != 'off'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: page-equality
+      - uses: actions/download-artifact@v4
+        with:
+          name: page-windows
+          path: target/page-windows
+      - name: Build the page here and compare it with the one built on Windows
+        run: cargo xtask page-build target/page-linux --same-as target/page-windows
+  # The Page tests that run on Windows, in Chromium, against the exact zip the
+  # Windows Dist job built (docs/for-humans/behaviour/web-monitor/acceptance.md,
+  # "Windows"). The full Page tests run on Ubuntu (#1432).
+  windows-page:
+    name: Windows page / windows-2025
+    needs: [platforms, windows-dist]
+    if: needs.platforms.outputs.windows != 'off'
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      # Restore the Rust cache before downloading the archive: a partial-match
+      # restore cleans target/, which would delete target/dist.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: page-windows-2025
+      # The pinned Node, Playwright and Chromium. xtask checks each archive it
+      # downloads against its pin; the cache only saves the downloads.
+      - uses: actions/cache@v4
+        with:
+          path: target/page-tools
+          key: page-tools-windows-${{ hashFiles('pins/page-tests.txt') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist-windows-x86_64-msvc
+          path: target/dist
+      - name: Verify the exact downloaded artifact
+        run: |
+          cd target/dist
+          sha256sum -c SHA256SUMS
+          archives=(climon2-*-windows-x86_64-msvc.zip)
+          test "${#archives[@]}" = 1
+          test -f "${archives[0]}"
+          echo "PAGE_ARCHIVE=target/dist/${archives[0]}" >> "$GITHUB_ENV"
+      - name: Test the packaged web monitor in Chromium
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo xtask page-smoke --archive "$PAGE_ARCHIVE"
+      - name: Upload failed tests' evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-page-windows-2025
+          path: ${{ runner.temp }}/test-evidence
+          if-no-files-found: ignore
   # Windows's smoke test, always, and its platform scenarios when the change
   # affects Windows, each on the exact zip the Windows Dist job built (#1588,
   # #1663). The scenarios job shares these steps and names its own tests.

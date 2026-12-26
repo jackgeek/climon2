@@ -144,6 +144,8 @@ fn checked(path: &str) -> Value {
         "Archive scope",
         "Windows dist / windows-2025",
         "Smoke / windows-2025",
+        "Page equality",
+        "Windows page / windows-2025",
         "Release artifact / linux-x86_64-gnu",
         "Release artifact / macos-universal",
         "Smoke / macos-15",
@@ -264,15 +266,20 @@ fn a_change_that_affects_macos_requires_its_platform_and_scenarios_jobs() {
     assert_eq!(publish(data)["state"], "success");
 }
 
-/// #1663: a pull request runs Windows's dist and Smoke jobs always, and they
-/// are required always; the full Windows tests and the test hooks job beside
+/// #1663, #1432: a pull request runs Windows's dist, Smoke and page jobs
+/// always, and they are required always; the full Windows tests and the test hooks job beside
 /// them (#1827) are not required of a change that needs none, nor are the
 /// retired Windows scope and the neutral job's Windows leg ever.
 #[test]
 fn every_pull_request_requires_the_windows_dist_and_smoke_test() {
     let path = "docs/for-humans/guide/commands.md";
     assert_eq!(publish(checked(path))["state"], "success");
-    for name in ["Windows dist / windows-2025", "Smoke / windows-2025"] {
+    for name in [
+        "Windows dist / windows-2025",
+        "Smoke / windows-2025",
+        "Page equality",
+        "Windows page / windows-2025",
+    ] {
         assert_eq!(
             publish(without(checked(path), name))["state"],
             "failure",

@@ -23,6 +23,8 @@ mod release_timing;
 mod unix;
 #[path = "workflows/windows.rs"]
 mod windows;
+#[path = "workflows/windows_page.rs"]
+mod windows_page;
 
 fn workflow(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
