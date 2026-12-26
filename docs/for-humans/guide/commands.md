@@ -793,9 +793,6 @@ Control characters in the plugin's text are removed and a description longer
 than 500 characters is cut. When the kind or the plugin is unknown, or `CHECK`
 would not be `ok`, it prints why and exits 125.
 
-A monitor or relay reads the options files once, when it starts, so a change
-waits for its next start.
-
 ## On Windows
 
 On Windows, `c2` runs the same commands as on macOS and Linux, with the same
