@@ -51,18 +51,17 @@ impl Interface {
         let routed = self.router.read(bytes);
         let ending = self.route(routed)?;
         if ending.is_none() {
-            self.release(bytes)?;
+            self.release()?;
         }
         self.read_resized();
         self.context = self.context();
         Ok(ending)
     }
 
-    /// A lone Escape that ends `read` goes at once to a session taking
-    /// input, while a modal waits for the next byte. So does a session after
-    /// a read that was cut short, whose next byte is on its way (#2316).
-    fn release(&mut self, read: &[u8]) -> io::Result<()> {
-        if host::cut_short(read) || self.accepting().is_none() {
+    /// A lone Escape that ends a read goes at once to a session taking
+    /// input, while a modal waits for the next byte.
+    fn release(&mut self) -> io::Result<()> {
+        if self.accepting().is_none() {
             return Ok(());
         }
         let released = self.router.release();
