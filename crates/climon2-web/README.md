@@ -2922,7 +2922,7 @@ keys. The names are written in the page too. A test holds them to
 ### The size of the text
 
 Two buttons, Smaller font and Larger font, change the size of the session's
-text by one pixel, from 8 to 40 CSS pixels
+text by one pixel, from 6 to 40 CSS pixels
 ([#1349](https://github.com/jackgeek/climon2/issues/1349)). No other text of the page
 changes.
 
@@ -2934,7 +2934,7 @@ changes.
   a touch device before Settings. The key row has only those that the
   preference `key_row` names. `Tab` reaches both, and `Enter` or the space bar
   presses them. After a click or a tap the session keeps the keyboard.
-- **At 8 and at 40 pixels** the button that would go further is dimmed and
+- **At 6 and at 40 pixels** the button that would go further is dimmed and
   does nothing. It can still have the keyboard, so nobody who presses it is
   thrown off it.
 - **The session is resized once.** Another size of the text gives the session
@@ -5443,7 +5443,7 @@ The licences of the packages, the font and the icons are in
   every other text and part of the page is compared with what it was. With
   the page's clock stopped, each change gives the session one new size, and a
   web view that does not hold the session gives it none. Retained history is
-  read at sizes from 8 to 40 pixels, and at each of those 33 sizes every
+  read at sizes from 6 to 40 pixels, and at each of those 35 sizes every
   letter of a row of 200 is held to the place of its cell, within 1.6 pixels. The simulated finger is Chromium's
   alone.
 - `crates/climon2-e2e/browser/tests/awake.spec.ts` holds

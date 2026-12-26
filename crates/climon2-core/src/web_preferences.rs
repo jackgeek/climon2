@@ -61,7 +61,7 @@ const PIXELS: Kind = Kind::Integer {
 };
 
 /// The size of the session's text, in CSS pixels.
-const FONT_SIZE: Kind = Kind::Integer { min: 8, max: 40 };
+const FONT_SIZE: Kind = Kind::Integer { min: 6, max: 40 };
 
 const FIELDS: [Field; 14] = [
     Field {

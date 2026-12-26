@@ -18,7 +18,7 @@ export const SESSION_LEAST = 320;
 export const STEP = 16;
 
 /** The least and the largest size of the session's text (resolution #1142, item 28). */
-const FONT_LEAST = 8;
+const FONT_LEAST = 6;
 const FONT_MOST = 40;
 
 export type Sidebar = Preferences["sidebar"];
