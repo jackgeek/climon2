@@ -287,12 +287,20 @@ fn lnk_09_the_error_goes_after_the_hint_and_before_the_links_slot() {
     let mut monitor = framed_monitor(&hub);
     monitor.send(ESCAPE).unwrap();
     enter(&mut monitor, "fjord");
+    let links = "●○ local";
+    let whole = format!("{links}   {HINT}");
+    // Shown first: a session lost before its screen came has no history, and
+    // so no control slot.
+    let [shown, ..] = slots("Quartz • fjord", "Running", "Controlling");
+    let shown = apart(&shown, &whole, usize::from(HUB_COLS) - 2);
+    until(&monitor, &shown, |monitor| {
+        header_is(monitor, (HUB_COLS, true), &shown)
+    });
     let daemon = i32::try_from(hub.metadata().daemon_pid).unwrap();
     kill(Pid::from_raw(daemon), Signal::SIGKILL).unwrap();
     let [left, ..] = slots("Quartz • fjord", "Disconnected", "Read-only");
     // Once its first retry has found the session gone, which stays so.
     let error = "Session no longer exists";
-    let links = "●○ local";
     let mut row_is = |width: usize, right: &str, shown: &str| {
         let cols = u16::try_from(width + 2).unwrap();
         monitor.resize(ROWS, cols).unwrap();
@@ -301,7 +309,6 @@ fn lnk_09_the_error_goes_after_the_hint_and_before_the_links_slot() {
             monitor.row(0).trim_end() == format!(" {row}").trim_end()
         });
     };
-    let whole = format!("{links}   {HINT}");
     // The error's gap before it is the row's own, the one after it the
     // links slot's.
     let least = |right: &str| cells(&left) + 3 + cells(error) + 3 + cells(right);
