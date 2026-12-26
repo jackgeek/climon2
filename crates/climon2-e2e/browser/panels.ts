@@ -32,7 +32,7 @@ export const PANELS: readonly Panel[] = [
     controls: ["keys-search", "keys-change", "keys-remove", "keys-reset", "keys-reset-all"],
   },
   ...[
-    { name: "This browser", tab: "tab-this-browser", shows: "#browser-id", controls: ["browser-rename", "browser-passkey", "browser-forget"] },
+    { name: "This browser", tab: "tab-this-browser", shows: "#browser-id", controls: ["browser-rename", "browser-passkey", "browser-forget", "screen-reader"] },
     // In a browser that has notifications. One that has none is told so in their place (notifications.spec.ts).
     { name: "Notifications", tab: "tab-notifications", shows: "#notifications-on", controls: ["notifications-on", "notifications-hide"] },
     {
