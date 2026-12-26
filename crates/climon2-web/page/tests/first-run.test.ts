@@ -22,7 +22,7 @@ const bindings = (...commands: Command[]) => ({ prefix: "Ctrl+5", commands });
 const known = (rest: Partial<Known> = {}): Known => ({
   setup: { show_key_hints: true },
   now: { first_run_hint_shown: false, key_mode: "direct" },
-  layout: { wide: true, touch: false },
+  layout: { touch: false },
   bindings: bindings(command("exit", "X"), command("palette", "Ctrl+P", "P"), TAB),
   ...rest,
 });
@@ -30,7 +30,6 @@ const known = (rest: Partial<Known> = {}): Known => ({
 test("wpref_04: with a keyboard it names the first key of each command as it is pressed in the mode", () => {
   const says = "Press Ctrl+P for commands, and Ctrl+5 then Tab to leave the session";
   expect(words(known())).toBe(says);
-  expect(words(known({ layout: { wide: false, touch: false } }))).toBe(says);
   const prefixed = { first_run_hint_shown: false, key_mode: "prefixed" } as const;
   expect(words(known({ now: prefixed }))).toBe("Press Ctrl+5 then Ctrl+P for commands, and Ctrl+5 then Tab to leave the session");
   const other = { prefix: "Ctrl+B", commands: [TAB, command("palette", "Ctrl+K")] };
@@ -43,17 +42,14 @@ test("wpref_04: a command with no key is not named, and with none there is no hi
   expect(words(known({ bindings: bindings() }))).toBeUndefined();
 });
 
-test("wpref_04: on a touch device it says what to tap in the layout, and no key", () => {
-  expect(words(known({ layout: { wide: false, touch: true } }))).toBe(
+test("wpref_04: on a touch device it says what to tap, and no key", () => {
+  expect(words(known({ layout: { touch: true } }))).toBe(
     "Tap ☰ (Sessions and commands) for commands and to leave the session",
-  );
-  expect(words(known({ layout: { wide: true, touch: true } }))).toBe(
-    "Tap Commands, the first button of the toolbar, or ☰ (Sessions and commands) to leave the session",
   );
 });
 
 test("wpref_04: there is none once it was shown, with key hints off, or before the keys are known", () => {
-  for (const layout of [known().layout, { wide: false, touch: true }]) {
+  for (const layout of [known().layout, { touch: true }]) {
     expect(words(known({ layout, now: { first_run_hint_shown: true, key_mode: "direct" } }))).toBeUndefined();
     expect(words(known({ layout, setup: { show_key_hints: false } }))).toBeUndefined();
     expect(words(known({ layout, bindings: undefined }))).toBeUndefined();

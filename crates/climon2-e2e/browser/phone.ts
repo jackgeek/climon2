@@ -109,6 +109,24 @@ export class Touch {
     }
   }
 
+  /** Spreads two fingers from `point`, as a user does to zoom in, and lifts them. */
+  async spreads({ x, y }: Point): Promise<void> {
+    const two = (type: "touchStart" | "touchMove", apart: number) =>
+      this.session.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: [
+          { x: x - apart, y, id: 1 },
+          { x: x + apart, y, id: 2 },
+        ],
+      });
+    await two("touchStart", 20);
+    for (let apart = 30; apart <= 100; apart += 10) {
+      await two("touchMove", apart);
+    }
+    await this.lifts();
+    await noticed(this.page);
+  }
+
   /** Lifts the finger. */
   async lifts(): Promise<void> {
     await this.session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
