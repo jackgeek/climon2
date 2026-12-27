@@ -9,16 +9,19 @@
 //!
 //! A session that takes no input is one whose daemon is stopped: how fast
 //! the machine is decides nothing.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     browser_signin::{Heard, VIOLATION},
     give_up,
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
@@ -27,6 +30,13 @@ use support::{
     view::{Page, gets, got, says},
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The most bytes of one paste.
 const PASTE_MOST: usize = 1_048_576;
@@ -71,6 +81,9 @@ fn cut(mut text: &str, size: usize) -> Vec<&str> {
 /// on with on another. One byte more than 1 MiB is never taken.
 #[test]
 fn wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, PATIENT);
@@ -138,7 +151,7 @@ fn wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole() {
         !log.contains("LOST") && !log.contains("abcdefghij"),
         "{log}"
     );
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
@@ -152,6 +165,9 @@ fn wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole() {
 /// reaches it can go on after a gap.
 #[test]
 fn wterm_06_input_that_a_session_cannot_take_is_discarded_and_said() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, PATIENT);
@@ -198,7 +214,7 @@ fn wterm_06_input_that_a_session_cannot_take_is_discarded_and_said() {
     assert!(all.starts_with("a<0>"), "{all:?}");
     assert!(taken < sent.len(), "something was discarded");
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
@@ -208,6 +224,9 @@ fn wterm_06_input_that_a_session_cannot_take_is_discarded_and_said() {
 /// is refused and said, and does not come later.
 #[test]
 fn wterm_06_nothing_is_typed_into_the_middle_of_a_paste() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, PATIENT);
@@ -238,7 +257,7 @@ fn wterm_06_nothing_is_typed_into_the_middle_of_a_paste() {
     gets(&package, "Alpha", &all);
     assert_eq!(page.discarded, 1);
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
@@ -249,6 +268,9 @@ fn wterm_06_nothing_is_typed_into_the_middle_of_a_paste() {
 /// session lost with every key answered has no such toast.
 #[test]
 fn a_key_that_may_not_have_arrived_is_said_by_the_page_that_typed_it() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let [alpha, beta] = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let web = unhurried(&package, PATIENT);
@@ -281,6 +303,6 @@ fn a_key_that_may_not_have_arrived_is_said_by_the_page_that_typed_it() {
     second.lists(&beta, "state", &json!("disconnected"));
     second.caught_up();
     assert_eq!(second.toast, Value::Null, "every key was answered");
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
 }

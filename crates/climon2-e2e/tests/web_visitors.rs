@@ -11,9 +11,13 @@
 //! Time passes only on the clock the test moves. A visitor's connection
 //! lasts 10 seconds on that clock at most, so moving it 10 seconds on is
 //! also how a test knows that no earlier connection is still held.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -26,7 +30,6 @@ use climon2_test_term::{
     web::{self, Answer, lines},
 };
 use climon2_transport_stand_in::{Headers, Transport};
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{
     io::{self, Read, Write},
@@ -38,6 +41,9 @@ use support::{
     scripted,
     web::{announced, listing, pair, pair_at, stopped_clock, stopped_clock_logging},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// The most connections that have not signed in (M30).
 const MOST: usize = 64;
@@ -221,7 +227,7 @@ fn wlim_04_visitors_that_never_finish_refuse_no_paired_browser() {
     for view in [&mut view, &mut second, &mut third] {
         assert!(answered(view), "no web view is closed");
     }
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -420,7 +426,7 @@ fn counted_in_one_summary(filter: Option<&str>) -> String {
     }
     assert_names_no_port(&log, &ports);
     // The terminal has one line for each summary, by reason.
-    let output = web.stop(Signal::SIGTERM);
+    let output = web.stopped();
     let printed = lines(&output.stdout);
     let summaries: Vec<&String> = printed
         .iter()
@@ -648,7 +654,7 @@ fn wlim_08_the_limits_are_recorded_shown_and_counted_when_reached() {
     ];
     assert_eq!(reached, expected);
     assert_eq!(singles(&log), Vec::<String>::new(), "none is listed");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -823,7 +829,7 @@ fn visitors_through_a_transport_are_bound_and_counted_as_at_localhost() {
     // No record names what a visitor sent, and the one address in the
     // records is the public one, which the pairing was started for and
     // the browser used.
-    let output = web.stop(Signal::SIGTERM);
+    let output = web.stopped();
     let printed = lines(&output.stdout).join("\n");
     for told in [FORWARDED, DESCRIPTION, NOT_SERVED] {
         assert!(!log.contains(told) && !printed.contains(told), "{told}");

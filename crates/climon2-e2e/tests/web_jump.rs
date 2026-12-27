@@ -6,12 +6,15 @@
 //! here from that row, from resolution #1137 and from the web view
 //! protocol's page of `attention_jump`, never taken from the code under
 //! test. Nothing here needs time to pass.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
+mod support;
 
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
@@ -19,6 +22,13 @@ use support::{
     view::Page,
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 const SIZE: (u16, u16) = (120, 40);
 
@@ -44,6 +54,9 @@ fn raises(package: &Package, page: &mut Page, (title, session): (&str, &str), st
 /// afterwards goes to the session of the last jump.
 #[test]
 fn wkey_07_a_jump_goes_to_the_session_that_asked_last_until_none_is_left() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched_later(&package, "Alpha", 1000);
     let beta = watched(&package, "Beta");
@@ -75,7 +88,7 @@ fn wkey_07_a_jump_goes_to_the_session_that_asked_last_until_none_is_left() {
     let mut page = Page::by_hand(&browser, SIZE.0, SIZE.1);
     page.shown(1, &beta, SIZE, "SIZE 40 120");
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }

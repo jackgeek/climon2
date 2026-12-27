@@ -5,19 +5,25 @@
 //! expectation is written here from that row, the web view preferences page
 //! and the web view protocol. What a session's copy is held to is
 //! WCLIP-05's (`web_clipboard.rs`).
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::browser_signin::Socket;
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use support::{
     Package,
     web::{next, pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// Every shared setting, with another value than its default.
 const SHARED: &str = "client.escape_prefix = \"Ctrl+G\"\n\
@@ -65,7 +71,7 @@ fn told(view: &mut Socket) -> BTreeMap<String, Value> {
 fn told_with(package: &Package, config: &str) -> BTreeMap<String, Value> {
     let web = unhurried(package, config);
     let told = told(&mut pair(package, &web, "Phone").view());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     told
 }
 
@@ -118,7 +124,7 @@ fn wcmd_10_a_chosen_key_mode_outlives_the_setting() {
         .take(60)
         .find(|message| message["type"] == "result");
     assert_eq!(result.expect("a result")["error"], Value::Null);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     let again = told_with(&package, PREFIXED);
     assert_eq!(again["preferences"]["key_mode"], "direct");
     package.isolation.assert_clean();

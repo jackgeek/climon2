@@ -15,13 +15,16 @@
 //! web monitor's time for a lost web view passes on the test's clock: how
 //! fast the machine is decides nothing. A release archive has no such
 //! clock, so the test does not run against one.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::give_up;
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
@@ -32,6 +35,13 @@ use support::{
     view::{Page, gets, got},
     web::{pair, stopped_clock},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// No request to a session's daemon is given up while a test has it
 /// stopped.
@@ -73,6 +83,9 @@ fn settled(page: &mut Page, id: u64) {
 #[test]
 fn wloss_03_what_a_lost_web_view_sent_is_not_given_to_its_session_later() {
     if archive() {
+        return;
+    }
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -147,7 +160,7 @@ fn wloss_03_what_a_lost_web_view_sent_is_not_given_to_its_session_later() {
 
     let log = web.log();
     assert!(!log.contains("pasted-whole") && !log.contains("LATE"));
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }

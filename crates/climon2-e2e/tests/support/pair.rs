@@ -463,6 +463,15 @@ impl RelayHome {
         assert_eq!(self.terminal.wait_exit().unwrap(), 137);
     }
 
+    /// As on macOS and Linux. The launcher and the CLI, which wait for it on
+    /// Windows, end with the status that Windows gives a process so ended.
+    #[cfg(windows)]
+    pub fn kill(&mut self) {
+        let relay = climon2_test_term::held::below(self.terminal.pid(), "climon2-relay.exe");
+        climon2_test_term::web::kill(relay);
+        assert_eq!(self.terminal.wait_exit().unwrap(), 1);
+    }
+
     /// Starts the relay again on the address it listened on, after it was
     /// killed.
     pub fn start_again(&mut self) {

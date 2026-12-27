@@ -12,13 +12,16 @@
 //! test's own, which answers nothing until the test lets go of it. What a
 //! page draws of all this is the Page layer's
 //! (`browser/tests/links-dialog.spec.ts`).
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{give_up, web::WebMonitor};
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::net::TcpListener;
 use support::{
@@ -28,6 +31,13 @@ use support::{
     view::Page,
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The size of the pages.
 const SIZE: (u16, u16) = (120, 40);
@@ -103,6 +113,9 @@ fn other(pin: &str) -> String {
 /// line on the terminal, and no record or line holds a PIN.
 #[test]
 fn wlink_03_a_web_view_pairs_with_a_relay_and_no_record_holds_the_pin() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let hub = Package::new();
     let mut relay = RelayHome::start();
     let web = unhurried(&hub, "");
@@ -203,8 +216,7 @@ fn wlink_03_a_web_view_pairs_with_a_relay_and_no_record_holds_the_pin() {
     );
     drop((first, second));
     let recorded = web.log();
-    let stopped = web.stop(Signal::SIGTERM);
-    assert_eq!(stopped.status.code(), Some(143));
+    let stopped = web.stopped();
     let printed = String::from_utf8([stopped.stdout, stopped.stderr].concat()).unwrap();
     let line = format!(
         "relay {name} paired in \"Phone\" ({})",
@@ -240,6 +252,9 @@ fn wlink_03_a_web_view_pairs_with_a_relay_and_no_record_holds_the_pin() {
 /// that submitted it is gone. Then another may be asked for.
 #[test]
 fn wlink_03_a_pairing_ends_without_its_web_view_and_a_second_is_refused_meanwhile() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let hub = Package::new();
     let web = unhurried(&hub, "");
     let browser = pair(&hub, &web, "Phone");
@@ -295,8 +310,7 @@ fn wlink_03_a_pairing_ends_without_its_web_view_and_a_second_is_refused_meanwhil
     assert_eq!(again["error"]["code"], "unavailable", "{again}");
     drop(second);
     let recorded = web.log();
-    let stopped = web.stop(Signal::SIGTERM);
-    assert_eq!(stopped.status.code(), Some(143));
+    let stopped = web.stopped();
     let printed = String::from_utf8([stopped.stdout, stopped.stderr].concat()).unwrap();
     assert!(!printed.contains(" paired in "), "{printed}");
     let log = hub
@@ -320,6 +334,9 @@ fn wlink_03_a_pairing_ends_without_its_web_view_and_a_second_is_refused_meanwhil
 /// terminal.
 #[test]
 fn wlink_04_a_web_view_edits_disconnects_reconnects_and_forgets_a_relay() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let (hub, relay) = linked(&["laptop"]);
     let web = unhurried(&hub, "");
     let browser = pair(&hub, &web, "Phone");
@@ -423,8 +440,7 @@ fn wlink_04_a_web_view_edits_disconnects_reconnects_and_forgets_a_relay() {
         assert!(records.iter().all(|line| line.contains(&id)), "{records:?}");
     }
     drop((first, second));
-    let stopped = web.stop(Signal::SIGTERM);
-    assert_eq!(stopped.status.code(), Some(143));
+    let stopped = web.stopped();
     let printed = String::from_utf8([stopped.stdout, stopped.stderr].concat()).unwrap();
     let line = format!(
         "relay \"buildbox\" forgotten in \"Phone\" ({})",

@@ -350,6 +350,33 @@ impl Observed {
     }
 }
 
+/// The process that runs `program` and that `root`, or a process it started,
+/// started: a launcher waits for the program it stands for.
+///
+/// # Panics
+///
+/// When there is none.
+pub fn below(root: u32, program: &str) -> u32 {
+    let all = processes();
+    let mut found = vec![root];
+    let mut at = 0;
+    while let Some(parent) = found.get(at).copied() {
+        let children = all
+            .iter()
+            .filter(|entry| entry.1 == parent && entry.0 != parent);
+        for (pid, _, name) in children {
+            if name == program {
+                return *pid;
+            }
+            if !found.contains(pid) {
+                found.push(*pid);
+            }
+        }
+        at += 1;
+    }
+    panic!("no {program} runs below process {root}: {all:?}");
+}
+
 /// Every process that runs: its ID, its parent's, and the name of its
 /// program's file.
 fn processes() -> Vec<(u32, u32, String)> {

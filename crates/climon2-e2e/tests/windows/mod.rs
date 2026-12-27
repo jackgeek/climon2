@@ -97,6 +97,8 @@ pub mod pair;
 pub mod remote;
 #[path = "../support/restart.rs"]
 pub mod restart;
+#[path = "../support/session_daemon.rs"]
+pub mod session_daemon;
 #[path = "../support/view.rs"]
 pub mod view;
 

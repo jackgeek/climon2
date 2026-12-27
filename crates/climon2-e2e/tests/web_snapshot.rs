@@ -8,16 +8,19 @@
 //! `part_ack`. What a user does in the copy panel is the Page layer's.
 //!
 //! Nothing here waits for time to pass.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     blanket::web::session_text,
     browser_signin::{Heard, VIOLATION},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::fs;
 use support::{
@@ -26,6 +29,13 @@ use support::{
     view::{Page, says},
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// A web view's size.
 const SIZE: (u16, u16) = (100, 24);
@@ -69,17 +79,18 @@ fn printing(package: &Package, title: &str, rows: usize) -> String {
         .map(|number| row(title, number) + "\r\n")
         .collect();
     fs::write(home.join(format!("{title}.rows")), all.concat()).unwrap();
-    kept(
-        package,
-        &format!(
-            r#"printf '\033]7501;state=working\033\\\033]2;{title}\007'
-            cat "$HOME/{title}.rows"
-            until [ -e "$HOME/{title}.end" ]; do
-            if [ -e "$HOME/{title}.say" ]; then
-            printf '%s\r\n' "$(cat "$HOME/{title}.say")"; rm "$HOME/{title}.say"; fi
-            sleep 0.05; done"#
-        ),
-    )
+    #[cfg(windows)]
+    let script = support::programs::named("saying", title);
+    #[cfg(unix)]
+    let script = format!(
+        r#"printf '\033]7501;state=working\033\\\033]2;{title}\007'
+        cat "$HOME/{title}.rows"
+        until [ -e "$HOME/{title}.end" ]; do
+        if [ -e "$HOME/{title}.say" ]; then
+        printf '%s\r\n' "$(cat "$HOME/{title}.say")"; rm "$HOME/{title}.say"; fi
+        sleep 0.05; done"#
+    );
+    kept(package, &script)
 }
 
 fn ends(package: &Package, title: &str) {
@@ -152,6 +163,9 @@ fn refused(code: &str) -> Value {
 /// that was not sent closes the socket.
 #[test]
 fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     const ROWS: usize = 9000;
     let package = Package::new();
     let alpha = printing(&package, "Alpha", ROWS);
@@ -245,7 +259,7 @@ fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
         !log.contains(WORDS) && !log.contains("said meanwhile"),
         "{log}"
     );
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     ends(&package, "Alpha");
     package.assert_clean();
 }
@@ -254,6 +268,9 @@ fn wmsg_05_a_snapshot_comes_in_parts_and_is_the_whole_session() {
 /// newest rows, and says that older ones are left out.
 #[test]
 fn wterm_08_a_snapshot_is_cut_from_its_oldest_rows_at_the_limit() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     const MOST: usize = 1_048_576;
     const ROWS: usize = 9000;
     let package = Package::new();
@@ -277,7 +294,7 @@ fn wterm_08_a_snapshot_is_cut_from_its_oldest_rows_at_the_limit() {
     let first = ROWS + 1 - kept.len();
     let rows: Vec<String> = (first..=ROWS).map(|number| row("Alpha", number)).collect();
     assert_eq!(kept, rows);
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     ends(&package, "Alpha");
     package.assert_clean();
 }
@@ -287,6 +304,9 @@ fn wterm_08_a_snapshot_is_cut_from_its_oldest_rows_at_the_limit() {
 /// it, and its snapshot is over.
 #[test]
 fn wterm_08_a_snapshot_is_of_the_session_that_the_web_view_shows() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     const ROWS: usize = 9000;
     let package = Package::new();
     let alpha = printing(&package, "Alpha", ROWS);
@@ -319,7 +339,7 @@ fn wterm_08_a_snapshot_is_of_the_session_that_the_web_view_shows() {
     let (snapshot, _) = reads(&mut other, 2, 0);
     assert_eq!(said(&snapshot).len(), ROWS);
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     ends(&package, "Alpha");
     ends(&package, "Beta");
     package.assert_clean();
@@ -330,6 +350,9 @@ fn wterm_08_a_snapshot_is_of_the_session_that_the_web_view_shows() {
 /// for want of room, and the web view and its session go on.
 #[test]
 fn wterm_08_a_snapshot_is_refused_when_there_is_no_room() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     const ROWS: usize = 9000;
     // As WLIM-02's own test has it (`web_memory.rs`).
     const LEAST: u64 = 102_130_127;
@@ -357,7 +380,7 @@ fn wterm_08_a_snapshot_is_refused_when_there_is_no_room() {
     }
     says(&package, "Alpha", "it goes on");
     page.draws("it goes on");
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     ends(&package, "Alpha");
     package.assert_clean();
 }

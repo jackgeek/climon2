@@ -10,9 +10,13 @@
 //! When a web view was last used is the web monitor's clock, which the test
 //! moves. A release archive has no such clock, so this does not run against
 //! one.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -21,7 +25,6 @@ use climon2_test_term::{
     give_up,
     web::{WebClock, WebMonitor},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
@@ -30,6 +33,13 @@ use support::{
     view::{Page, closed, connects, gets},
     web::{pair, stopped_clock},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The size of the pages, and what a [`watched`] session shows at it.
 const SIZE: (u16, u16) = (120, 40);
@@ -105,6 +115,9 @@ impl Views {
 #[test]
 fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
     if archive() {
+        return;
+    }
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -205,8 +218,7 @@ fn wlim_01_a_17th_web_view_displaces_the_one_used_longest_ago() {
         (sessions[0]["state"]["controlled"] == false).then_some(())
     });
 
-    let stopped = views.web.stop(Signal::SIGTERM);
-    assert_eq!(stopped.status.code(), Some(143));
+    let stopped = views.web.stopped();
     let printed = String::from_utf8(stopped.stdout).unwrap();
     let lines: Vec<&str> = printed
         .lines()

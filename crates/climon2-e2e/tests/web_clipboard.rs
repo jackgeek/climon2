@@ -16,24 +16,32 @@
 //!
 //! Nothing here waits for time to pass, and no test touches the clipboard
 //! of the computer it runs on: a copy ends in the test's own memory.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::blanket::web::session_text;
-use nix::{
-    sys::signal::{Signal, kill},
-    unistd::Pid,
-};
 use serde_json::{Value, json};
 use std::fs;
 use support::{
     Package,
+    frozen::Frozen,
     remote::{copying, finish, linked, osc52, print, printed},
     view::{Page, settled},
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// A web view's size.
 const SIZE: (u16, u16) = (100, 24);
@@ -161,7 +169,7 @@ fn told_outside_parts(page: &Page, text: &str) -> bool {
 /// Ends the scenario: the web monitor stops, the sessions end, and the
 /// blanket check of the package's home finds no copy's text.
 fn ends(web: climon2_test_term::web::WebMonitor, package: &Package) {
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(package);
     package.assert_clean();
 }
@@ -175,6 +183,9 @@ fn ends(web: climon2_test_term::web::WebMonitor, package: &Package) {
 /// and each request fetches again.
 #[test]
 fn wclip_01_a_copy_is_announced_in_every_web_view_and_sent_to_the_one_that_asks() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = copying(&package, "Alpha");
     copying(&package, "Beta");
@@ -260,6 +271,9 @@ fn wclip_01_a_copy_is_announced_in_every_web_view_and_sent_to_the_one_that_asks(
 /// can still be fetched.
 #[test]
 fn wclip_02_a_late_web_view_a_link_gap_and_a_copy_too_large_for_its_session() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let (hub, mut relay) = linked(&["laptop"]);
     copying(&relay.package, "Gamma");
     // A session of this machine that holds 1 KiB at most.
@@ -361,7 +375,7 @@ fn wclip_02_a_late_web_view_a_link_gap_and_a_copy_too_large_for_its_session() {
     lates += 1;
     assert_eq!(fetches(&mut late, lates, &delta), (fits, done(lates)));
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&relay.package);
     relay.stop();
     finish(&hub);
@@ -377,6 +391,9 @@ fn wclip_02_a_late_web_view_a_link_gap_and_a_copy_too_large_for_its_session() {
 /// request gives the new one.
 #[test]
 fn wmsg_05_a_copy_goes_in_parts_and_wclip_03_arrives_whole_though_the_session_copies_again() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = copying(&package, "Alpha");
     let web = unhurried(&package, "");
@@ -440,6 +457,9 @@ fn wmsg_05_a_copy_goes_in_parts_and_wclip_03_arrives_whole_though_the_session_co
 /// two for two sessions the later one's copy arrives.
 #[test]
 fn wclip_04_a_later_fetch_abandons_the_earlier_which_says_so() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = copying(&package, "Alpha");
     let beta = copying(&package, "Beta");
@@ -531,6 +551,9 @@ fn wclip_04_a_later_fetch_abandons_the_earlier_which_says_so() {
 /// part of it is sent either.
 #[test]
 fn wclip_05_a_copy_over_the_limit_or_not_text_is_refused_whole() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     // The sessions hold the default: 1,024 KiB.
     let alpha = copying(&package, "Alpha");
@@ -582,9 +605,11 @@ fn wclip_05_a_copy_over_the_limit_or_not_text_is_refused_whole() {
 /// went with it; and one that is not listed.
 #[test]
 fn wclip_06_each_ending_has_its_own_error_and_sends_no_part() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let stalls = copying(&package, "Stalls");
-    let daemon = Pid::from_raw(package.pid_of("climon2-daemon"));
     let quiet = copying(&package, "Quiet");
     let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");
@@ -604,12 +629,12 @@ fn wclip_06_each_ending_has_its_own_error_and_sends_no_part() {
     let said = format!("Stalls: copied {} B", lost.len());
     toasted(&mut [&mut page], &stalls, &said, None);
     // Its daemon answers nothing from now on, and is asked.
-    kill(daemon, Signal::SIGSTOP).unwrap();
+    let daemon = Frozen::daemon(&package, &stalls);
     let mut asked = 1_000;
     page.asks_copy(asked, &stalls);
     settled(&mut page, &mut asked);
     assert!(!page.is_answered(1_000), "it is being fetched");
-    kill(daemon, Signal::SIGKILL).unwrap();
+    daemon.ends();
     let not_arrived = error("not_arrived", Some("The copy did not arrive"));
     assert_eq!(page.result(1_000), not_arrived);
     let mut ids = asked;
@@ -639,7 +664,7 @@ fn wclip_06_each_ending_has_its_own_error_and_sends_no_part() {
     for text in [lost, went] {
         assert!(!told_outside_parts(&page, text));
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
 }
 
 /// WCLIP-08 (CL28), at the Web layer: the connection of a web view is lost
@@ -648,6 +673,9 @@ fn wclip_06_each_ending_has_its_own_error_and_sends_no_part() {
 /// answer to it, and its own request fetches the copy anew.
 #[test]
 fn wclip_08_a_fetch_ends_with_its_connection_and_is_not_resumed() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = copying(&package, "Alpha");
     let web = unhurried(&package, "");
