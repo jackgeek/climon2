@@ -11,9 +11,13 @@
 //! protocol's HTTP paths page and resolution #235, never taken from the
 //! code under test. A row states what is promised and what is refused.
 //! Nothing here is more than a request a browser or a transport sends.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -24,12 +28,14 @@ use climon2_test_term::{
     web::WebMonitor,
 };
 use climon2_transport_stand_in::{Forwarded, Header, Headers, Transport};
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
     web::{listing, next, pair_at, paired, pairings, quiet, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 const OK: &str = "200 OK";
 const REDIRECT: &str = "307 Temporary Redirect";
@@ -146,7 +152,7 @@ fn wreq_02_each_listed_public_address_is_served_and_no_other_name() {
         }
     }
     assert!(!NOT_SERVED_HERE.contains("example"));
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -257,7 +263,7 @@ fn wreq_05_unchanged_headers_work_and_rewritten_headers_are_refused() {
     assert!(browser.sign_in().is_open_and_quiet());
     let elsewhere = browser.carried_to_public(silent.door(), &silent.host());
     assert_eq!(close_code_of_sign_in(&elsewhere), Some(NOT_PAIRED));
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -312,7 +318,7 @@ fn wsign_12_a_browser_at_two_addresses_is_two_paired_browsers() {
     assert_eq!(pairings(&package), entries);
     assert!(local.sign_in().is_open_and_quiet());
     assert!(public.sign_in().is_open_and_quiet());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -408,6 +414,6 @@ fn a_paired_browser_that_pairs_another_is_one_key_at_one_address() {
     let log = web.log();
     assert_eq!(log.matches("pairing started address=").count(), 3, "{log}");
     assert_eq!(pairings(&package), entries);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }

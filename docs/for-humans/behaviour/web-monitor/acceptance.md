@@ -285,6 +285,12 @@ there against the release zip. The scenarios that move a clock or change the
 version a `c2` states need a build with test hooks, which the zip is not, so
 the same job runs those on such a build.
 
+Public addresses, `WREQ-02`, `WREQ-05`, `WREQ-06`, `WSIGN-12`, `WCMD-09`,
+`WLOSS-13` and `WMSG-07`, run there at Web with the same tests as on macOS
+and Linux ([#1437](https://github.com/jackgeek/climon2/issues/1437)), against
+the release zip. No transport plugin can be installed yet, so an address that
+a transport reports or withdraws is shown on a test build, on every platform.
+
 The notification scenarios `WPUSH-01` to `WPUSH-09` and `WPUSH-11` run there
 at Web with the same tests as on macOS and Linux
 ([#1439](https://github.com/jackgeek/climon2/issues/1439)). They run on a
