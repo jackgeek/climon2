@@ -4,7 +4,7 @@
 // protocol (`acted`, and README.md, "How many web views"). What the web
 // monitor makes of it is held at the Web layer (`tests/web_sixteen.rs`).
 import type { Page } from "@playwright/test";
-import { connected, cut, waits, watched } from "../attempts";
+import { connected, goesOffline, waits, watched } from "../attempts";
 import { drawing, shows } from "../drawn";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
@@ -103,8 +103,7 @@ test("nothing is said while the connection is lost, nor of connecting again @all
   await shows(page, clocks, "row 200.");
   await passes(clocks, OFTEN);
 
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await waits(page);
   await wheel(page, -400);
   await page.locator("#settings").click();

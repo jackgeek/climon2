@@ -9,7 +9,7 @@
 // clock jumps, and a page that is seen again is told so by the test: no
 // headless browser hides a page.
 import type { Page } from "@playwright/test";
-import { DELAYS, ANSWER, after, connected, cut, heard, made, seen, settled, waits, watched } from "../attempts";
+import { DELAYS, ANSWER, after, connected, cut, goesOffline, heard, made, onlyOffline, seen, settled, waits, watched } from "../attempts";
 import { FRAME, choose, shows } from "../drawn";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
@@ -181,7 +181,7 @@ test("WLOSS-07: seen again, back on the network and by Retry now, the page tries
   const ways: (() => Promise<void>)[] = [
     () => seen(page),
     async () => {
-      await context.setOffline(true);
+      await onlyOffline(context, "the page has no connection");
       await context.setOffline(false);
     },
     () => retry(page).click(),
@@ -297,7 +297,7 @@ test("WLOSS-09: after 30 seconds of failing with the network up the page says mo
   await expect(reload(page)).toBeVisible();
 
   // With the network down that is why the attempts fail, for however long.
-  await context.setOffline(true);
+  await onlyOffline(context, "the page has no connection");
   await expect(page.getByText(STILL_TRYING)).toBeHidden();
   for (let passed = 0; passed < 4 * STUCK; passed += STUCK / 2) {
     await page.clock.runFor(STUCK / 2);
@@ -330,7 +330,7 @@ test("WLOSS-09: after 30 seconds of failing with the network up the page says mo
 test("WLOSS-09: a page that loses the network at once does not speak of tunnels", async ({ page, context, web, clocks, used }) => {
   await watched(page);
   await pair(page, web, clocks, used);
-  await context.setOffline(true);
+  await onlyOffline(context, "the page is to be offline already as its connection ends");
   await web.pause();
   await waits(page);
   for (let passed = 0; passed < 2 * STUCK; passed += 1000) {
@@ -356,8 +356,7 @@ test("WSEL-07: a page that connects again acknowledges no attention, also when i
   await expect.poll(state).toBe("needs_attention");
   const { length } = frames.requests;
 
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await waits(page);
   // Each of these is a way back to the session.
   await page.keyboard.press("Escape");
@@ -376,8 +375,7 @@ test("WSEL-07: a page that connects again acknowledges no attention, also when i
 
   // Nor does it with the list open as the page connects. The user's own
   // way back from the list does it, as ever.
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await waits(page);
   await page.locator("#open-list").click();
   await context.setOffline(false);

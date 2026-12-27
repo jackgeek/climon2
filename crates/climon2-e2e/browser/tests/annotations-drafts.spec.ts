@@ -10,7 +10,7 @@
 // removed when the test says so.
 import type { Page } from "@playwright/test";
 import { FAILED, ROWS, colour, drawer, error, field, heading, picker, result, revert, saves, selection, sheet, stands, stores, swatch, terminal, unsaved } from "../annotations";
-import { cut, lastHeard, waits, watched } from "../attempts";
+import { goesOffline, lastHeard, waits, watched } from "../attempts";
 import { FRAME, drawing, shows } from "../drawn";
 import { PREFERENCES, feed, sessions, tell } from "../fed";
 import { expect, test } from "../harness";
@@ -414,8 +414,7 @@ test("WANN-09: a draft outlives ten minutes without a web monitor, on a phone to
   await resizeWindow(page, PHONE.width, PHONE.height);
   await terminal(page).focus();
   await drafts(page, { Name: draft });
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await waits(page);
   const until = (await lastHeard(page)) + KEPT;
   for (let left = until - (await page.evaluate(() => Date.now())); left > 0; left -= 60_000) {

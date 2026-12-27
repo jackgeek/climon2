@@ -9,7 +9,7 @@
 // own, with its own key. That `c2 web list` says the same is held at the Web
 // layer (`tests/web_list.rs`).
 import type { Page } from "@playwright/test";
-import { cut, watched } from "../attempts";
+import { goesOffline, watched } from "../attempts";
 import { choose, shows } from "../drawn";
 import { expect, test } from "../harness";
 import { cards, facts, passes, settings, when } from "../paired";
@@ -279,8 +279,7 @@ test("WREV-05 while the connection is lost the list is the last that was told, a
   await theirs.getByRole("button", { name: "Rename" }).click();
 
   // This browser loses its network, and its web view its connection.
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await expect(page.locator("#lost")).toBeVisible();
   const pairs = page.getByRole("button", { name: "Pair a browser", exact: true });
   await expect(pairs).toBeDisabled();

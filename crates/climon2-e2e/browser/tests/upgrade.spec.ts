@@ -12,7 +12,7 @@
 // `tests/web_restart.rs`.
 import type { BrowserContext, Page } from "@playwright/test";
 import { field as annotation, drawer } from "../annotations";
-import { cut, hellos, seen, waits, watched } from "../attempts";
+import { goesOffline, hellos, seen, waits, watched } from "../attempts";
 import type { Used } from "../blanket";
 import { composes } from "../composing";
 import { FRAME, shows } from "../drawn";
@@ -229,8 +229,7 @@ test("WLOSS-11: a page whose annotations are not saved waits after an upgrade an
 
 /** The connection of `page` is lost, and none can be made. */
 async function loses(page: Page, context: BrowserContext): Promise<void> {
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await waits(page);
 }
 

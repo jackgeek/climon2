@@ -2,7 +2,7 @@
 // each was made on the page's clock, and what came and went on its socket.
 // A test makes the browser say that the page was hidden and is seen, and
 // that a connection ended, as a page test cannot have a real one do.
-import { type BrowserContext, type Page, expect } from "@playwright/test";
+import { type BrowserContext, type Page, expect, test } from "@playwright/test";
 
 declare global {
   /** Each socket that the page opened, from the first of this document. */
@@ -117,6 +117,15 @@ export async function goesOffline(page: Page, context: BrowserContext): Promise<
   await page.evaluate(() => {
     globalThis.unreachable = false;
   });
+}
+
+/**
+ * The browser of `context` is offline from now on, and its connections stay as
+ * they are. Only for a test that `goesOffline` does not fit: `why` says so,
+ * and is shown in the test's trace.
+ */
+export function onlyOffline(context: BrowserContext, why: string): Promise<void> {
+  return test.step(`offline without goesOffline: ${why}`, () => context.setOffline(true));
 }
 
 /** `page` was hidden, and is seen again. */
