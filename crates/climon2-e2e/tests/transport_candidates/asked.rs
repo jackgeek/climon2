@@ -101,8 +101,12 @@ fn prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into() {
     gone(&mut monitor, FOO);
     links_dialog::close(&mut monitor);
     received_by(&paired.hub, "Alpha", b"before ssam\r");
+    // The monitor leaves its session before that ends. One that ends as the
+    // monitor quits can close the connection with the Leave unanswered, and
+    // the monitor's exit then fails, as EXT-04 has it (#2609).
+    leave(monitor);
     finish(&paired.hub);
-    paired.finish(monitor);
+    paired.ended();
 }
 
 /// PRM-06 (Monitor): the box names its plugin, above the plugin's words. A

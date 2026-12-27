@@ -122,6 +122,11 @@ impl Paired {
     /// left running, the plugin included.
     fn finish(self, monitor: Terminal) {
         leave(monitor);
+        self.ended();
+    }
+
+    /// The rest of [`Self::finish`], once the monitor has been left.
+    fn ended(self) {
         self.relay.stop();
         self.hub.assert_clean();
         assert_eq!(self.stand_in.left_running(), Vec::<String>::new());
