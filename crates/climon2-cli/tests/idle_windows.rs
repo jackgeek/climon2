@@ -220,6 +220,16 @@ impl Quiet {
         });
     }
 
+    /// Wakes the daemon for the first time, and waits until a turn that took
+    /// that has ended: from then on it reads the clock only when woken, so
+    /// each step costs one turn (#2654).
+    fn rested(&self) {
+        let clock = self.file("clock");
+        SocketStream::connect(clock.with_extension("wake")).unwrap();
+        let woken = clock.with_extension("woken");
+        give_up::wait_for("the daemon to be woken", || woken.exists().then_some(()));
+    }
+
     /// The turns the daemon had started when it acknowledged the clock's
     /// last value, and the sleeps it had taken with nothing under way.
     fn turns(&self) -> (u64, u64) {
@@ -236,6 +246,7 @@ impl Quiet {
     /// alone, so before every tenth another program starts and ends, which
     /// outlasts a tick and changes nothing for one that sleeps.
     fn sleeps_through_a_minute(&self, late: u64) {
+        self.rested();
         self.advance(1);
         self.advance(2);
         let (turned, slept) = self.turns();
