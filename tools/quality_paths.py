@@ -20,9 +20,25 @@ TESTED_MARKDOWN = re.compile(
 )
 
 
+PAGES_WORKFLOW = ".github/workflows/pages.yml"
+
+
+def website(path):
+    """The website and its test, which nothing of the product reads: only pages.yml
+    tests them (#2463)."""
+    return path.startswith("site/") or path == "tools/test-pages.py"
+
+
+def needs_pages(paths):
+    """Whether pages.yml's paths filter lists a path: merge-ready then waits for it."""
+    return any(website(path) or path == PAGES_WORKFLOW for path in paths)
+
+
 def needs_checks(paths):
     return any(
-        path != "LICENSE" and (not path.endswith(".md") or TESTED_MARKDOWN.fullmatch(path))
+        path != "LICENSE"
+        and not website(path)
+        and (not path.endswith(".md") or TESTED_MARKDOWN.fullmatch(path))
         for path in paths
     )
 
@@ -43,7 +59,7 @@ def required_gates(own_runners, selected):
 
 def gated(path):
     """Only changes outside the product and its tests can bypass Linux coverage."""
-    if path.startswith(("docs/research/", "probes/")):
+    if path.startswith(("docs/research/", "probes/")) or website(path):
         return False
     if path.startswith("docs/for-humans/protocol/") and path.endswith(".md"):
         return True
@@ -67,6 +83,9 @@ def gates_for(paths):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--checks"]:
         print("true" if needs_checks(sys.stdin.read().splitlines()) else "false")
+        sys.exit(0)
+    if sys.argv[1:] == ["--pages"]:
+        print("true" if needs_pages(sys.stdin.read().splitlines()) else "false")
         sys.exit(0)
     if sys.argv[1:] == ["--dependencies"]:
         print("true" if needs_dependency_check(sys.stdin.read().splitlines()) else "false")
