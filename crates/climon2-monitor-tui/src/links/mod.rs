@@ -16,6 +16,7 @@ mod bar;
 mod draw;
 mod field;
 mod forms;
+mod needs;
 mod table;
 mod toasts;
 

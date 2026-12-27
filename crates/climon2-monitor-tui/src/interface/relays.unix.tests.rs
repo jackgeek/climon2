@@ -1,11 +1,12 @@
 //! The tests of `relays.rs` that run a transport plugin (#2406), the plugin
 //! stand-in as a real program, which climon2 starts on Unix alone so far.
-use super::super::tests::{Runtime, Stopping, started_on};
+use super::super::tests::{Runtime, Still, Stopping, started_on};
 use super::{
     Interface,
     tests::{record, remember},
 };
 use climon2_core::protocol::TerminalSize;
+use climon2_monitor::{self as library, toast::Kind};
 use climon2_plugin_stand_in::{PluginStandIn, Run};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
@@ -223,4 +224,52 @@ fn prm_06_c_writes_the_address_to_the_hosts_clipboard() {
     asked.offers(false);
     assert!(!asked.answering());
     assert!(asked.interface().device.links.on_table());
+}
+
+/// PRM-02 and TLK-15 (Monitor supplement, #2407): a prompt raises a notice
+/// as it starts waiting, for both relays of its plugin together and in
+/// climon2's own words, and no more while it waits. One that starts again
+/// within five minutes on the interface's clock is told once they are over.
+#[test]
+fn prm_02_a_prompt_raises_one_notice_as_it_starts_waiting() {
+    let mut asked = Asked::new();
+    let clock = std::sync::Arc::new(Still::at(climon2_platform::clock::epoch()));
+    asked.interface().clock = clock.clone();
+    let raised = |asked: &mut Asked| {
+        let interface = asked.interface();
+        interface.link_toasts();
+        let toasts = interface.monitor.toasts();
+        let waiting: Vec<_> = toasts
+            .shown()
+            .into_iter()
+            .chain(toasts.waiting())
+            .cloned()
+            .collect();
+        let of_plugins = waiting
+            .into_iter()
+            .filter(|toast| toast.kind == Kind::Transport);
+        of_plugins.map(|toast| toast.label).collect::<Vec<_>>()
+    };
+    assert_eq!(raised(&mut asked), [""; 0]);
+    let words = json!({"text": "spcaf", "hidden": true});
+    asked.asks(1, "ask", &words);
+    let said = ["transport foo: sign-in needed"];
+    assert_eq!(raised(&mut asked), said);
+    assert_eq!(raised(&mut asked), said);
+
+    // It shows, after the first-run toast, and goes.
+    for _ in 0..2 {
+        asked.show();
+        let dismiss = library::Look::Toast(library::Toasting::Dismiss);
+        asked.interface().ask(library::Action::Look(dismiss));
+    }
+    asked.show();
+    assert_eq!(raised(&mut asked), [""; 0], "it still waits");
+    asked.run.notify("prompt-done", &json!({}));
+    asked.offers(false);
+    assert_eq!(raised(&mut asked), [""; 0]);
+    asked.asks(2, "ask", &words);
+    assert_eq!(raised(&mut asked), [""; 0], "too soon");
+    clock.moved(std::time::Duration::from_secs(5 * 60));
+    assert_eq!(raised(&mut asked), said);
 }

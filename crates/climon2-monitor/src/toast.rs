@@ -61,6 +61,10 @@ pub enum Kind {
     Copy,
     Overflow,
     Notice,
+    /// A notice that a transport plugin needs its user, or cannot be used
+    /// (#2407). Its consumer never cuts it while there is room for more
+    /// lines.
+    Transport,
     /// A link toast: a relay's link is now in this state, whose label the
     /// toast says (#1492).
     Link(SessionState),

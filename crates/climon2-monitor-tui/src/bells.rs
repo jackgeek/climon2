@@ -84,6 +84,7 @@ mod tests {
             Kind::Overflow,
             Kind::Hint,
             Kind::Unconfirmed,
+            Kind::Transport,
         ]
         .map(|kind| toast(kind, "x"));
         assert_eq!(bells.hold(quiet.iter()), 0);

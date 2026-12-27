@@ -98,6 +98,9 @@ pub(crate) enum Wraps {
     /// Input that may not have arrived: the words around the session's name
     /// break, and the name is cut before they are (#2114).
     Doubt,
+    /// A transport plugin's: as a tip's where that fits, and otherwise one
+    /// line, cut, so that no plugin's name keeps it waiting (#2407).
+    Fitting,
 }
 
 impl Lines {
@@ -109,6 +112,7 @@ impl Lines {
             Wraps::No => None,
             Wraps::Whole => tip::wrapped(&self.first, room),
             Wraps::Doubt => doubt::said(&self.first, self.chip(room).1.min(room), room),
+            Wraps::Fitting => Some(tip::fitted(&self.first, room)),
         }
     }
 }
@@ -135,6 +139,7 @@ pub(crate) fn lines(toast: &Toast, (machine, name): (Option<&str>, Option<&str>)
         first,
         named: name.map_or(0, |name| name.width()),
         second: toast.detail.clone(),
+        wraps: [Wraps::No, Wraps::Fitting][usize::from(toast.kind == Kind::Transport)],
         ..Lines::default()
     }
 }
@@ -201,7 +206,7 @@ fn clear_row(
 fn fitting(lines: &Lines, viewport: Rect) -> Option<(u16, u16)> {
     let (width, height) = match lines.wraps {
         Wraps::No => size(lines, viewport),
-        Wraps::Whole | Wraps::Doubt => broken_size(lines, viewport)?,
+        _ => broken_size(lines, viewport)?,
     };
     (width > PADDING && viewport.height >= height).then_some((width, height))
 }
@@ -315,7 +320,7 @@ fn configured(kind: Kind, settings: &ToastColors) -> climon2_core::config::tui::
     match kind {
         Kind::Copy => settings.copy,
         Kind::Overflow => settings.overflow,
-        Kind::Notice => settings.notice,
+        Kind::Notice | Kind::Transport => settings.notice,
         _ => settings.hint,
     }
 }
@@ -786,6 +791,7 @@ pub(crate) mod tests {
             Kind::Notice,
             Kind::Hint,
             Kind::Unconfirmed,
+            Kind::Transport,
         ];
         let colours = kinds.map(|kind| border_colour(kind, theme, &settings));
         assert_eq!(
@@ -799,6 +805,7 @@ pub(crate) mod tests {
                 Color::DarkGray,
                 Color::Magenta,
                 Color::Red,
+                Color::DarkGray,
             ]
         );
         settings.notice = climon2_core::config::tui::Color::Rgb(1, 2, 3);
@@ -812,6 +819,17 @@ pub(crate) mod tests {
                 .iter()
                 .all(|kind| border_colour(*kind, mono, &settings) == Color::Reset)
         );
+    }
+
+    /// #2407 (pure supplement): only what a toast says of a transport
+    /// plugin breaks into lines where it does not fit.
+    #[test]
+    fn only_a_transport_toast_breaks_where_it_does_not_fit() {
+        let wraps = |kind| lines(&toast(kind, "x"), (None, None)).wraps;
+        assert_eq!(wraps(Kind::Transport), Wraps::Fitting);
+        for kind in [Kind::Notice, Kind::Link(SessionState::NoTransport)] {
+            assert_eq!(wraps(kind), Wraps::No);
+        }
     }
 
     /// TST-08 and LNK-08 (pure supplement, #1492): a link toast's border
