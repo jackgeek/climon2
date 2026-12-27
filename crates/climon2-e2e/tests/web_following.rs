@@ -587,8 +587,9 @@ fn wpush_08_a_web_monitor_that_starts_late_says_the_days_that_are_left() {
     let (mut monitor, clock) = started_again(&hub, &service, last);
     monitor.move_clock(&clock, last);
     assert_eq!(subscribed(&hub), Some(vec![phone.0.key_text()]));
-    ended(&hub);
+    // The session ends after it: a running web monitor tells of that.
     monitor.stopped();
+    ended(&hub);
     assert_eq!(
         service.received().len(),
         received + 2,
