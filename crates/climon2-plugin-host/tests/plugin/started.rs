@@ -24,8 +24,10 @@ fn plg_06_a_plugin_is_run_directly_with_one_argument_and_its_users_environment()
         .collect();
     assert_eq!(started.environment, hosts);
     assert_eq!(started.working_directory, scenario.home());
-    // Its three pipes, and nothing else of its host's.
-    assert_eq!(started.descriptors, Some(vec![0, 1, 2]));
+    // Its three pipes, and nothing else of its host's. `windows.rs` holds
+    // what that is on Windows.
+    let descriptors = cfg!(unix).then(|| vec![0, 1, 2]);
+    assert_eq!(started.descriptors, descriptors);
 
     plugin.stop(scenario.now);
     scenario.finish(&mut plugin);

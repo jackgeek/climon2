@@ -8,6 +8,7 @@
 use crate::{
     host_gone::{HUB, Host},
     support::{Kept, PORT, Scenario, sentence},
+    system,
 };
 use climon2_core::plugin::PluginName;
 use climon2_plugin_host::{
@@ -19,7 +20,6 @@ use serde_json::json;
 use std::{
     env, fs,
     net::TcpListener,
-    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -50,7 +50,7 @@ impl Tailscale {
         let executable = scenario.package("tailscale");
         let provider = scenario.provider(Program::Tailscale);
         let program = provider.path().to_str().unwrap();
-        let options = format!("program = \"{program}\"\n{options}");
+        let options = format!("program = '{program}'\n{options}");
         fs::write(scenario.home().join("transport-tailscale.toml"), options).unwrap();
         Self {
             provider,
@@ -237,11 +237,11 @@ fn fp_01_the_packaged_plugin_is_loaded_in_every_role_and_end() {
             Serving::Relay { .. } => drop(packaged.reached(&mut plugin)),
             Serving::Web { .. } => assert_eq!(packaged.reported(&mut plugin), CANNOT_YET),
         }
-        let program = format!("{} serve", packaged.executable.display());
+        let program = system::as_a_plugin(&packaged.executable);
         // It may be running `tailscale` just now.
         let mut processes = packaged.scenario.processes();
-        processes.retain(|process| process.starts_with(packaged.executable.to_str().unwrap()));
-        assert_eq!(processes, [program]);
+        processes.retain(|process| *process == program);
+        assert_eq!(processes.len(), 1);
         plugin.stop(packaged.scenario.now);
         packaged.scenario.finish(&mut plugin);
         let web = matches!(serving, Serving::Web { .. });
@@ -541,7 +541,7 @@ fn fp_05_the_program_is_found_on_path_and_ends_with_a_host_that_is_killed() {
         .env(HUB, "1");
     let host = Host::start(command);
     let call = provider.wait_for_call(status, 1);
-    host.signal("-KILL");
+    host.kill();
     call.wait_for_end();
     wait_for("the plugin to be gone", || {
         scenario.processes().is_empty().then_some(())
@@ -549,10 +549,11 @@ fn fp_05_the_program_is_found_on_path_and_ends_with_a_host_that_is_killed() {
     assert!(decoy.calls().is_empty());
 }
 
-/// OUT-01: the installed files run as nobody but their user, and the
-/// program run by hand starts no provider, on `PATH` or anywhere.
+/// OUT-01: the installed files run as nobody but their user.
+#[cfg(unix)]
 #[test]
-fn out_01_the_installed_plugin_does_nothing_by_hand_and_is_not_privileged() {
+fn out_01_the_installed_plugin_is_not_privileged() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let packaged = Tailscale::new("");
     let ours = fs::metadata(packaged.scenario.home()).unwrap().uid();
     for entry in fs::read_dir(packaged.scenario.version()).unwrap() {
@@ -560,6 +561,12 @@ fn out_01_the_installed_plugin_does_nothing_by_hand_and_is_not_privileged() {
         assert_eq!(metadata.permissions().mode() & 0o7022, 0);
         assert_eq!(metadata.uid(), ours);
     }
+}
+
+/// OUT-01: the program run by hand starts no provider, on `PATH` or anywhere.
+#[test]
+fn out_01_the_installed_plugin_does_nothing_by_hand() {
+    let packaged = Tailscale::new("");
     let about = "climon2-transport-tailscale is a climon2 transport plugin: climon2 starts it.\n";
     for (arguments, said) in [(&[][..], about), (&["login"], about), (&["serve"], "")] {
         let output = Command::new(&packaged.executable)
@@ -601,7 +608,7 @@ fn a_packaged_plugin_ends_with_a_host_that_is_killed() {
     let host = Host::start(Host::command(&packaged.scenario, &["tailscale"]));
     assert_eq!(host.said, ["tailscale: loaded"]);
     assert_eq!(packaged.scenario.processes().len(), 1);
-    host.signal("-KILL");
+    host.kill();
     wait_for("the plugin to be gone", || {
         packaged.scenario.processes().is_empty().then_some(())
     });

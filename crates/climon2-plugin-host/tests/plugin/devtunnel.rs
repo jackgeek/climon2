@@ -15,7 +15,6 @@ use climon2_plugin_stand_in::wait_for;
 use climon2_provider_stand_in::{Program, ProviderStandIn};
 use std::{
     env, fs,
-    os::unix::fs::{MetadataExt, PermissionsExt},
     path::PathBuf,
     process::{Command, Stdio},
 };
@@ -306,7 +305,7 @@ fn fp_05_devtunnel_is_found_on_path_and_ends_with_a_host_that_is_killed() {
         .env(HUB, "1");
     let host = Host::start(command);
     let call = provider.wait_for_call(USER, 1);
-    host.signal("-KILL");
+    host.kill();
     call.wait_for_end();
     wait_for("the plugin to be gone", || {
         scenario.processes().is_empty().then_some(())
@@ -314,11 +313,11 @@ fn fp_05_devtunnel_is_found_on_path_and_ends_with_a_host_that_is_killed() {
     assert!(decoy.calls().is_empty());
 }
 
-/// OUT-01: the installed files run as nobody but their user, and the
-/// program run by hand starts no provider, on `PATH` or anywhere, and
-/// prints nothing but the one line that says what it is.
+/// OUT-01: the installed files run as nobody but their user.
+#[cfg(unix)]
 #[test]
-fn out_01_the_installed_devtunnel_does_nothing_by_hand_and_is_not_privileged() {
+fn out_01_the_installed_devtunnel_is_not_privileged() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let packaged = devtunnel("", "user-not-logged-in");
     let ours = fs::metadata(packaged.scenario.home()).unwrap().uid();
     for entry in fs::read_dir(packaged.scenario.version()).unwrap() {
@@ -326,6 +325,13 @@ fn out_01_the_installed_devtunnel_does_nothing_by_hand_and_is_not_privileged() {
         assert_eq!(metadata.permissions().mode() & 0o7022, 0);
         assert_eq!(metadata.uid(), ours);
     }
+}
+
+/// OUT-01: the program run by hand starts no provider, on `PATH` or anywhere, and
+/// prints nothing but the one line that says what it is.
+#[test]
+fn out_01_the_installed_devtunnel_does_nothing_by_hand() {
+    let packaged = devtunnel("", "user-not-logged-in");
     let about = "climon2-transport-devtunnel is a climon2 transport plugin: climon2 starts it.\n";
     let arguments: [(&[&str], &str); 4] = [
         (&[], about),

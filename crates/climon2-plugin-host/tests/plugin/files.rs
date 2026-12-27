@@ -2,10 +2,16 @@
 //! start on real files, with a real program that is never run when the
 //! check refuses it. The other user's files of PLG-03 are the Host
 //! layer's, where the test supplies each file's owner.
-use crate::support::{LOADED, Scenario, mode, seconds, sentence};
-use climon2_plugin_host::{Serving, Standing};
+use crate::support::{LOADED, Scenario, sentence};
+#[cfg(unix)]
+use crate::{support::seconds, system::mode};
+use climon2_plugin_host::Serving;
+#[cfg(unix)]
+use climon2_plugin_host::Standing;
 use climon2_plugin_stand_in::EVERYTHING;
-use std::{fs, os::unix::fs::symlink, path::Path};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+use std::{fs, path::Path};
 
 const WEB: Serving = Serving::Web { port: 8080 };
 
@@ -54,6 +60,7 @@ fn plg_03_a_directory_in_a_files_place_leaves_the_plugin_not_loaded() {
     refused(&scenario, WEB, "its metadata file cannot be read");
 }
 
+#[cfg(unix)]
 #[test]
 fn plg_03_a_plugin_that_is_not_executable_is_never_started() {
     let scenario = Scenario::new();
@@ -61,6 +68,7 @@ fn plg_03_a_plugin_that_is_not_executable_is_never_started() {
     refused(&scenario, WEB, "not a regular executable file");
 }
 
+#[cfg(unix)]
 #[test]
 fn plg_03_a_file_or_folder_others_may_write_leaves_the_plugin_not_loaded() {
     for writable in [0o020, 0o002] {
@@ -83,6 +91,7 @@ fn plg_03_a_file_or_folder_others_may_write_leaves_the_plugin_not_loaded() {
 
 /// A symbolic link is resolved and its target is checked: one that passes
 /// is run, and what is run is the file the check examined, not the link.
+#[cfg(unix)]
 #[test]
 fn plg_03_a_link_to_a_file_that_passes_is_run() {
     let scenario = Scenario::new();
@@ -100,6 +109,7 @@ fn plg_03_a_link_to_a_file_that_passes_is_run() {
     scenario.finish(&mut plugin);
 }
 
+#[cfg(unix)]
 #[test]
 fn plg_03_a_link_to_a_file_that_fails_is_never_started() {
     let scenario = Scenario::new();
@@ -114,6 +124,7 @@ fn plg_03_a_link_to_a_file_that_fails_is_never_started() {
 
 /// The check runs again before a restart: a file damaged while the plugin
 /// ran ends the restarts, and the damaged file is never run.
+#[cfg(unix)]
 #[test]
 fn plg_03_the_check_runs_again_before_a_restart() {
     let mut scenario = Scenario::new();

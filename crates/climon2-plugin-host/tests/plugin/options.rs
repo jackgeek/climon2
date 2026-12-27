@@ -1,8 +1,8 @@
 //! The Plugin layer of PLG-08: the options file reaches a real plugin
 //! program whole, the same at every start of one host, and a file that
 //! cannot be handed over keeps the program from being run.
-use crate::support::{PORT, Scenario, mode, seconds, sentence};
-use climon2_plugin_host::{Serving, Snapshot, Standing};
+use crate::support::{PORT, Scenario, seconds, sentence};
+use climon2_plugin_host::{Serving, Standing};
 use serde_json::json;
 use std::fs;
 
@@ -75,13 +75,14 @@ fn plg_08_an_options_file_that_cannot_be_handed_over_keeps_the_plugin_from_start
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn plg_08_an_options_file_that_cannot_be_read_keeps_the_plugin_from_starting() {
     let scenario = Scenario::installed();
     fs::write(scenario.options(), "a = 1\n").unwrap();
-    mode(&scenario.options(), 0o000);
-    let snapshot = Snapshot::take(&scenario.layout());
-    mode(&scenario.options(), 0o600);
+    crate::system::mode(&scenario.options(), 0o000);
+    let snapshot = climon2_plugin_host::Snapshot::take(&scenario.layout());
+    crate::system::mode(&scenario.options(), 0o600);
     let plugin = scenario.start_with(&snapshot, WEB);
     assert_eq!(
         sentence(&plugin),
