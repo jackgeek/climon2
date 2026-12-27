@@ -12,7 +12,7 @@
 #[path = "user_path/windows.rs"]
 mod user_path;
 
-use crate::swap;
+use crate::{PLUGINS, metadata_files, swap};
 use std::{
     collections::BTreeSet,
     ffi::OsString,
@@ -48,8 +48,10 @@ pub fn version_files() -> Vec<String> {
     ]
     .map(str::to_owned)
     .into_iter()
+    .chain(PLUGINS.map(|plugin| format!("{plugin}.exe")))
     .chain([climon2_core::layout::client_library_name()])
     .chain(["conpty.dll", "OpenConsole.exe", "THIRD-PARTY-NOTICES.txt"].map(str::to_owned))
+    .chain(metadata_files())
     .collect()
 }
 

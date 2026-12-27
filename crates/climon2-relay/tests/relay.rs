@@ -30,7 +30,7 @@ const COLS: u16 = 60;
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
 const USAGE: &str = "climon2: error: wrong arguments for 'relay'
-usage: c2 relay [-f] [-l <ip>:<port>]...
+usage: c2 relay [-f] [-l <ip>:<port>]... [-t <name>|none]
 Run 'c2 relay --help' for more.
 ";
 

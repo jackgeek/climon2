@@ -11,9 +11,12 @@ The host's code finds and checks a plugin's files on Linux and macOS (#2388,
 `resolve` and `release` and reads `ready` (#2395), and stops, kills and
 restarts a plugin (#2393). It holds a plugin's prompt, `show` or `ask`, and
 answers it (#2394). It is tested against the
-[transcripts](transcripts/README.md) of every message (#2397). No climon2 program
-starts a plugin or draws a prompt yet, and no release contains any part of
-this. Until a release does, version 1 may still change.
+[transcripts](transcripts/README.md) of every message (#2397). A hub monitor
+starts the plugin a relay's record names and dials the candidates it gives
+(#2399), and a relay starts the plugin its user names (#2408). The command
+`c2 monitor pair` starts one for a single pairing and draws its prompts
+(#2402); no other program draws a prompt yet. No web monitor starts a plugin,
+and no release contains any part of this. Until a release does, version 1 may still change.
 
 **Audience:** Integrators and Contributors.
 

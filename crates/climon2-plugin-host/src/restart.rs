@@ -6,7 +6,7 @@
 //! calls [`Plugin::turn`] with the time it read.
 use crate::{
     AtHello, Event, Files, Host, MOST_DIAGNOSTICS, NotLoaded, Options, Pipes, Places, Prompt,
-    PromptNumber, RelayNumber, Reply, Report, Serving, Snapshot, Started, State, Unloaded,
+    PromptNumber, RelayNumber, Reply, Report, Role, Serving, Snapshot, Started, State, Unloaded,
     Violation, sentence,
 };
 use climon2_core::plugin::PluginName;
@@ -21,6 +21,11 @@ pub const LONGEST_DELAY: Duration = Duration::from_secs(60);
 /// How long after its good start a plugin must stay up for the delay to
 /// begin again at [`FIRST_DELAY`].
 pub const STEADY_AFTER: Duration = Duration::from_secs(60);
+
+/// How often a plugin with a process takes its turn. Nothing wakes its
+/// host when the process writes or exits, so its host looks, and notices
+/// each of its deadlines within this.
+pub const TURN_EVERY: Duration = Duration::from_millis(10);
 
 /// Starts a plugin's process. The host's plugin code starts none itself,
 /// so a test hands it pipes in memory.
@@ -127,6 +132,11 @@ impl<P: Pipes> Talking<'_, P> {
     /// As [`Host::state`].
     pub fn state(&self) -> &State {
         self.0.state()
+    }
+
+    /// As [`Host::offers`].
+    pub fn offers(&self, role: Role) -> bool {
+        self.0.offers(role)
     }
 
     /// As [`Host::prompt`].
@@ -271,6 +281,20 @@ impl<L: Launch> Plugin<L> {
         over && self.host.as_ref().is_none_or(Host::finished)
     }
 
+    /// When the plugin next needs a turn, on the clock `now` was read
+    /// from: [`TURN_EVERY`] from now while it has a process, stopping ones
+    /// included, the moment of its restart while one waits, and never once
+    /// it is [`Plugin::finished`]. An owner's loop waits until the soonest
+    /// of its plugins' and may turn sooner; a time already past is due now.
+    /// What the owner itself does to the plugin meanwhile can change it.
+    pub fn next_turn(&self, now: Duration) -> Option<Duration> {
+        match self.course {
+            Course::Waiting(until) => Some(until),
+            _ if self.finished() => None,
+            _ => Some(now + TURN_EVERY),
+        }
+    }
+
     /// Makes the check before a start and starts the plugin's process.
     fn begin(&mut self, now: Duration) {
         self.course = match self.launched(now) {
@@ -293,12 +317,12 @@ impl<L: Launch> Plugin<L> {
 
     /// The checks in their order: the files, then the options. A plugin
     /// whose process cannot be started reads as one that exited before it
-    /// answered.
+    /// answered, or as one this platform has no start for.
     fn launched(&mut self, now: Duration) -> Result<Host<L::Pipes>, NotLoaded> {
         let (files, metadata) = self.places.checked(&self.name, self.serving.role())?;
         let options = self.options.clone()?;
         let pipes = self.launch.launch(&files);
-        let pipes = pipes.map_err(|_| AtHello::Exited)?;
+        let pipes = pipes.map_err(|error| unstarted(&error))?;
         let started = Started {
             name: self.name.clone(),
             serving: self.serving,
@@ -332,6 +356,15 @@ impl<L: Launch> Plugin<L> {
         };
         self.crashed = Some(crashed.crash);
         self.course = Course::Waiting(now + delay);
+    }
+}
+
+/// Why a plugin whose start failed with `error` is not loaded.
+fn unstarted(error: &io::Error) -> NotLoaded {
+    if error.kind() == io::ErrorKind::Unsupported {
+        NotLoaded::NoStart
+    } else {
+        AtHello::Exited.into()
     }
 }
 

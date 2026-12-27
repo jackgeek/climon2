@@ -17,7 +17,7 @@
 //! open or read failed is unreadable instead ([`Unreadable`]): never damage
 //! and never empty. No error carries a value from the file, because the
 //! files hold private keys.
-use crate::json;
+use crate::{json, plugin::PluginName};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 use std::{
     fmt, io,
@@ -174,6 +174,13 @@ pub struct Relay {
     /// before it was added reads as zero.
     #[serde(default)]
     pub reconnects: u64,
+    /// The transport plugin its user chose for reaching it, if one (spec
+    /// #2370; #2399): every monitor of the home asks that plugin where to
+    /// dial it. A record with none has no such field, as every record
+    /// written before it was added; a value that is no plugin's name is
+    /// damage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<PluginName>,
 }
 
 /// A record of one pairing, known by the other side's public key.

@@ -4,10 +4,16 @@
 //! an echoing prompt on a terminal, or from one line of stdin, and from
 //! nowhere else (P13). `c2 monitor forget <relay>` (CM16-18) forgets a
 //! remembered relay, asking nothing and printing nothing.
-use climon2_core::exit::CLIMON2_ERROR;
+//!
+//! A relay reached through a transport plugin, by `--transport` or by its
+//! record, has that plugin started for this one pairing (#2402). It may
+//! prompt in this terminal, once the PIN has been read.
+mod console;
+
+use climon2_core::{exit::CLIMON2_ERROR, plugin::TransportChoice};
 use climon2_monitor::{
     Error, Greeting, Paired, Startup, System,
-    links::{self, Pin},
+    links::{self, Hosting, Pin, Planned, Unpaired},
 };
 use std::io::{self, BufRead, IsTerminal, Write};
 
@@ -16,21 +22,57 @@ const NOT_A_PIN: &str = "a PIN is 8 digits; hyphens and spaces are ignored";
 
 /// Pairs with the relay `address` names, as the user typed it: an address,
 /// or a remembered relay to pair again with, remembering it as `name` when
-/// given. Success prints one line to stdout naming the relay and its key
+/// given, and reaching it through what `transport` chose, if anything.
+/// Success prints one line to stdout naming the relay and its key
 /// fingerprint, to compare with the relay's screen, and exits 0. Every
-/// failure is the climon2 error code, with its reason. What it does is
+/// failure is the climon2 error code, with its reason; a command stopped by
+/// Ctrl+C or a signal while its plugin runs says nothing. What it does is
 /// recorded in the CLI's general log (R1, R14).
-pub(crate) fn run(address: &str, name: Option<&str>) -> Result<u32, Error> {
+pub(crate) fn run(
+    address: &str,
+    name: Option<&str>,
+    transport: Option<TransportChoice>,
+) -> Result<u32, Error> {
     let startup = Startup::read_command()?;
     let pin = typed_pin()?;
+    let paired = logged(&startup, || {
+        let planned = links::plan(&startup.home, address, name, transport);
+        planned.and_then(|planned| paired(&startup, &planned, &pin))
+    })?;
+    ended(paired, name.is_some())
+}
+
+/// How the command ends once the pairing `paired`; `named` says whether a
+/// name was given.
+fn ended(paired: Result<Paired, Unpaired>, named: bool) -> Result<u32, Error> {
+    match paired {
+        Ok(paired) => println!("{}", reported(&paired, named)),
+        Err(Unpaired::Stopped(status)) => return Ok(status),
+        Err(unpaired) => return Err(Error::new(CLIMON2_ERROR, unpaired)),
+    }
+    Ok(0)
+}
+
+/// Pairs as `planned`, through the plugin it names, if it names one. A word
+/// that can name no plugin is a warning.
+fn paired(startup: &Startup, planned: &Planned, pin: &Pin) -> Result<Paired, Unpaired> {
     let largest_record = startup.config.settings().limits.library().wire_frame_bytes;
     let greeting = Greeting::starting(largest_record);
-    let paired = logged(&startup, || {
-        links::pair(&startup.home, address, name, pin, greeting, &System)
-    })?
-    .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
-    println!("{}", reported(&paired, name.is_some()));
-    Ok(0)
+    if planned.plugin().is_none() {
+        if let Some(warning) = planned.misnamed() {
+            warn(&warning);
+        }
+        return planned.pair(pin, greeting, &System);
+    }
+    let version_folder = startup.executable.path().join(startup.version.as_str());
+    let hosting = Hosting::installed(&version_folder, &startup.home);
+    let mut terminal = console::Terminal::open().map_err(Unpaired::Terminal)?;
+    planned.pair_through(hosting, &mut terminal, pin, greeting, &System)
+}
+
+/// Writes a warning, which stops nothing.
+fn warn(warning: &str) {
+    eprintln!("climon2: warning: {warning}");
 }
 
 /// The line that reports a pairing, and, when no name was given, the
@@ -122,6 +164,14 @@ mod tests {
         );
         assert_eq!(reported(&paired("yak", true), false), line("yak"));
         assert_eq!(reported(&paired("yak", false), true), line("yak"));
+    }
+
+    /// PRM-04: a pairing that worked exits 0, and one that was stopped as
+    /// what stopped it says.
+    #[test]
+    fn prm_04_a_pairing_ends_the_command_with_its_status() {
+        assert_eq!(ended(Ok(paired("buildbox", false)), false).unwrap(), 0);
+        assert_eq!(ended(Err(Unpaired::Stopped(130)), false).unwrap(), 130);
     }
 
     fn read(terminal: bool, input: &str) -> (String, String) {

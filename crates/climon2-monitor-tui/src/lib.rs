@@ -105,7 +105,11 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
 /// Runs the link command `link`.
 fn linked(link: Link) -> Result<u32, Error> {
     match link {
-        Link::Pair { relay, name } => pair::run(&relay, name.as_deref()),
+        Link::Pair {
+            relay,
+            name,
+            transport,
+        } => pair::run(&relay, name.as_deref(), transport),
         Link::List { json } => commands::list(json),
         Link::Edit { relay, edit } => commands::edit(&relay, &edit),
         Link::Named { relay, verb } => named(&relay, verb),

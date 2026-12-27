@@ -91,7 +91,8 @@ fn the_platform_and_scenarios_jobs_run_only_when_the_change_affects_windows() {
 }
 
 /// The Platform job runs the whole platform package with no list of test
-/// files, and the launcher's and the installer's tests, and lints the
+/// files, the launcher's and the installer's tests, and those of the plugin
+/// base with the stand-in they start, and lints the
 /// Windows-only code no Linux run compiles. The cross-account test in the
 /// platform package logs on as a second account the job creates first.
 #[test]
@@ -105,8 +106,8 @@ fn the_platform_job_tests_the_platform_package_the_launcher_and_the_installer() 
     assert_eq!(
         runs,
         [
-            "clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install --all-targets -- -D warnings",
-            "test --locked -p climon2-platform -p climon2-launcher -p climon2-install --no-fail-fast",
+            "clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --all-targets -- -D warnings",
+            "test --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --no-fail-fast",
         ]
     );
     let position = |start: &str| {

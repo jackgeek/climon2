@@ -19,7 +19,7 @@ In this ADR the **host** is the climon2 program that starts a plugin: a monitor,
 - **JSON-RPC over JSON lines.** Messages are a strict subset of JSON-RPC 2.0, one JSON object per line: every language can read it, and requests can go both ways. The contract has its own version, apart from climon2's releases, and its growth rules are fixed at version 1. The [contract reference](../for-humans/protocol/transport-plugin/README.md) holds them.
 - **Sign-in goes through the host.** A plugin asks the host to show a message or ask a question. The host labels the prompt with the plugin's name, shows it only on the serving machine, never stores or logs the answer, and gives it only to that plugin.
 - **The host starts, owns and stops it.** One long-lived process serves one role, and for a link one end. Each monitor owns its own plugin processes and shares none with other monitors, which stay unaware of each other. The relay owns one for all its hub homes. An established link is never cut because of what a plugin says or because it crashed.
-- **Stdin closing means stop.** When its standard input closes, a plugin takes down everything it started and exits. That one rule covers a host that exits and one that is killed. On Linux the operating system also ends the plugin when its host dies, and on Windows a job does.
+- **Stdin closing means stop.** When its standard input closes, a plugin takes down everything it started and exits. That one rule covers a host that exits and one that is killed. On Linux a guard process the host starts beside the plugin also ends the plugin, and everything in its process group, when its host dies, and on Windows a job does.
 
 ## Trust
 
@@ -55,6 +55,6 @@ The last three bind climon2's own plugins and are rules for other authors, which
 - **There is no sandbox.** A plugin runs as the user, with the user's full authority. The contract limits what climon2 gives a plugin and accepts from it, not what the plugin can do. Installing someone else's plugin is running their program as yourself, and the user guide must say so.
 - **A plugin can only help.** One that is missing, broken or refused is a warning and costs only its own contribution: addresses typed by hand keep working.
 - **Several instances of a plugin may run for one home**, so an author cannot assume a fixed local port or take a home-wide lock.
-- **macOS has no signal for a parent's death.** A third-party plugin there that ignores its standard input closing can outlive a host that was killed. climon2's own plugins obey it.
+- **macOS has no signal for a parent's death.** A third-party plugin there that ignores its standard input closing can outlive a host that was killed. climon2's own plugins obey it. Linux has such a signal, but it ends one process and not what that process started, so the host uses a guard process there instead (#2396). The guard needs Linux 5.9; on an older kernel Linux has the limit macOS has.
 - **A Windows script plugin has a limit.** climon2 controls only the file it starts, so an interpreter or launcher that hands the script to a packaged program can leave the script's children running.
 - **Third parties will build on the contract.** Once a release ships it, changing the form or breaking version 1 breaks their plugins. Until then it may still change.

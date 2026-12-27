@@ -113,6 +113,19 @@ pub const LISTEN: Flag = Flag {
     repeatable: true,
     help: "An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222",
 };
+/// `relay`'s `--transport`.
+pub const RELAY_TRANSPORT: Flag = Flag {
+    long: "--transport",
+    short: 't',
+    value: Some("<name>|none"),
+    repeatable: false,
+    help: "Use this transport plugin, or none, for this run, in place of the relay.transport setting",
+};
+/// `monitor pair`'s `--transport`.
+pub const PAIR_TRANSPORT: Flag = Flag {
+    help: "Reach the relay through this transport plugin, or none, from now on",
+    ..RELAY_TRANSPORT
+};
 pub const HELP: Flag = Flag {
     long: "--help",
     short: 'h',

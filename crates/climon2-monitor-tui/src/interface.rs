@@ -207,7 +207,9 @@ impl Interface {
         let fades = text_fades(config.tui());
         let beat = Duration::from_millis(config.tui().animation_ms.key_dropped.into());
         let items = config.tui().status_bar.clone();
+        let version_folder = startup.executable.path().join(startup.version.as_str());
         let monitor = Monitor::start(Inputs {
+            transports: library::Transports::installed(&version_folder, &startup.home),
             load: library::load::loader(startup.executable),
             config: startup.config,
             home: startup.home,

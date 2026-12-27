@@ -1,0 +1,23 @@
+[package]
+name = "climon2-transport-tailscale"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# A first-party transport plugin (#2416): of the workspace it may depend on
+# `climon2-plugin-base` alone, and its tests on the stand-ins (FP-09).
+[dependencies]
+climon2-plugin-base = { path = "../climon2-plugin-base" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+climon2-provider-stand-in = { path = "../climon2-provider-stand-in" }
+tempfile = "3.27.0"
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31", features = ["term"] }

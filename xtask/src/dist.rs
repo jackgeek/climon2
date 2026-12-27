@@ -48,8 +48,8 @@ fn host_platform() -> io::Result<Platform> {
 /// Why `listing`, an archive's `tar -t` output, is not `version`'s archive
 /// for `platform`, if it is not: one folder named `climon2-<version>-<suffix>`
 /// holding the installer, the launcher, the license, the third-party crates'
-/// licences, the README and a version folder with the programs and the client
-/// library, and nothing else.
+/// licences, the README and a version folder with the programs, the client
+/// library and the plugins' metadata files, and nothing else.
 fn check_listing(platform: &Platform, version: &str, listing: &str) -> Result<(), String> {
     let root = format!("climon2-{version}-{}", platform.suffix);
     let first = listing.lines().next().unwrap_or_default();
@@ -73,6 +73,8 @@ fn check_listing(platform: &Platform, version: &str, listing: &str) -> Result<()
             _ => format!("{root}/{version}/{binary}"),
         });
     }
+    let metadata = climon2_install::metadata_files();
+    expected.extend(metadata.map(|name| format!("{root}/{version}/{name}")));
     let listed: BTreeSet<String> = listing.lines().map(str::to_owned).collect();
     if listed != expected {
         return Err(format!(
@@ -113,6 +115,11 @@ fn build_payload(root: &Path) -> io::Result<BuiltPayload> {
         package_binary(&platform, &build, binary, &destination)?;
     }
     package_library(&platform, &build, &payload, version)?;
+    for name in climon2_install::metadata_files() {
+        let source = climon2_install::metadata_source(&root.join("crates"), &name);
+        let source = source.expect("a metadata file's name");
+        fs::copy(source, payload.join(version).join(&name))?;
+    }
     for file in ["LICENSE", "README.md"] {
         fs::copy(root.join(file), payload.join(file))?;
     }
@@ -373,6 +380,8 @@ mod tests {
         "1.2.3/climon2-monitor",
         "1.2.3/climon2-relay",
         "1.2.3/libclimon2_client.dylib",
+        "1.2.3/climon2-transport-tailscale",
+        "1.2.3/climon2-transport-tailscale.toml",
     ];
 
     /// #1629: the macOS archive holds exactly its agreed files, the client

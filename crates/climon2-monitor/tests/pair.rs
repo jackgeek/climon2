@@ -7,6 +7,11 @@
 mod common;
 #[path = "pair/instance.rs"]
 mod instance;
+#[allow(dead_code)]
+#[path = "transport/plugins.rs"]
+mod plugins;
+#[path = "pair/through.rs"]
+mod through;
 
 use climon2_core::{layout::HomeLayout, pairing};
 use climon2_link::{
@@ -191,27 +196,13 @@ fn relays(home: &HomeLayout) -> Vec<pairing::Relay> {
 
 fn pair(home: &HomeLayout, address: &str, pin: &Pin) -> Result<Paired, Unpaired> {
     let greeting = Greeting::starting(LARGEST_RECORD);
-    links::pair(
-        home,
-        address,
-        None,
-        pin.clone(),
-        greeting,
-        &climon2_monitor::System,
-    )
+    links::plan(home, address, None, None)?.pair(pin, greeting, &climon2_monitor::System)
 }
 
 /// [`pair`], remembering the relay as `name`, as `--name` asks.
 fn pair_named(home: &HomeLayout, address: &str, name: &str, pin: &Pin) -> Result<Paired, Unpaired> {
     let greeting = Greeting::starting(LARGEST_RECORD);
-    links::pair(
-        home,
-        address,
-        Some(name),
-        pin.clone(),
-        greeting,
-        &climon2_monitor::System,
-    )
+    links::plan(home, address, Some(name), None)?.pair(pin, greeting, &climon2_monitor::System)
 }
 
 /// The name this hub suggests for itself: the host name, cut at a
@@ -248,7 +239,9 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
     let day = Duration::from_secs(1_800_000_000);
     let dated = common::Manual::dated(std::time::UNIX_EPOCH + day);
     let greeting = Greeting::starting(LARGEST_RECORD);
-    let paired = links::pair(&home, &typed, None, pin, greeting, &dated).unwrap();
+    let paired = links::plan(&home, &typed, None, None)
+        .and_then(|planned| planned.pair(&pin, greeting, &dated))
+        .unwrap();
     assert_eq!(
         paired,
         Paired {
@@ -333,9 +326,10 @@ fn log_06_a_pairings_result_is_logged_without_its_pin() {
     );
 
     let (_directory, home) = self::home();
-    let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = listener.local_address().unwrap().to_string();
-    drop(listener);
+    // Held to the end: a port let go could be given to another test's relay,
+    // which would answer the dial (#1180).
+    let nothing = climon2_test_net::Refusing::bind();
+    let address = nothing.address().to_string();
     let logged = logged_pairing(&home, &address, &pin);
     assert!(logged.contains("INFO"), "{logged}");
     assert!(
@@ -376,9 +370,10 @@ fn each_pairing_makes_a_fresh_keypair_and_replaces_only_its_relays_record() {
 #[test]
 fn an_unreachable_relay_is_named_as_such_and_nothing_is_stored() {
     let (_directory, home) = home();
-    let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = listener.local_address().unwrap().to_string();
-    drop(listener);
+    // Held to the end: a port let go could be given to another test's relay,
+    // which would answer the dial (#1180).
+    let nothing = climon2_test_net::Refusing::bind();
+    let address = nothing.address().to_string();
     let refused = pair(&home, &address, &pin("12345678")).unwrap_err();
     assert!(matches!(refused, Unpaired::Unreachable(..)), "{refused:?}");
     assert!(
