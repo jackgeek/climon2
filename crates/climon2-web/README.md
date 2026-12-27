@@ -5366,19 +5366,31 @@ in `climon2-platform`.
 No test selects text in a real console, nor signs a user out or shuts the
 machine down.
 
-That only the user reaches what the web monitor keeps (WREV-07, WCMD-07) is
-shown in full on macOS and Linux alone so far. On Windows the harness holds
-each file and folder the web monitor keeps to the private descriptor, before
-it stops one (`climon2_test_term::web::kept`). Two things are left there:
+- **Another account gets nothing** (WREV-07-W, WCMD-07-W,
+  [#1434](https://github.com/jackgeek/climon2/issues/1434)). Each file the web
+  monitor keeps, and each folder that holds one, carries exactly the private
+  descriptor: the user as owner, and an access list that names the user alone.
+  The command socket has the access list of its folder, the runtime directory.
 
-- The Windows forms of the two scenarios, `WREV-07-W` and `WCMD-07-W`: the
-  owner and the access list of each file, each folder and the command
-  socket are read, and a changed one is refused by name and left as it was
-  ([ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md)).
-- No connection's peer is checked on Windows, which reports none, so the
-  part of WCMD-07 that gives the web monitor another user's identity has no
-  Windows form: the runtime directory's descriptor is the only barrier
-  there.
+What the web monitor keeps is looked at before each use, on every platform. A
+file of paired browsers, passkeys, subscriptions or the notification key, the
+state file, a lock, or a folder that others than its user can reach is
+refused by its name and left as it is, never repaired. Three things are not
+refused so:
+
+- `web-preferences.toml` and `keybindings.toml`, which the user may write by
+  hand and which let nobody in. What the web monitor writes there is private.
+- A `logs` folder that was changed keeps the web monitor from writing a log.
+  It says so, and serves.
+- The command socket's connections, one by one. The runtime directory is
+  looked at when `c2 web` starts and each time a command connects, not at each
+  connection that the web monitor takes. On macOS and Linux it checks who
+  connected. Windows reports nobody, so there the directory's descriptor is
+  the only barrier, and the part of WCMD-07 that gives the web monitor another
+  user's identity has no Windows form.
+
+Whoever Windows lets past every access list, such as an administrator, is not
+kept out ([ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md)).
 
 ## Dependencies
 
@@ -5518,7 +5530,8 @@ The licences of the packages, the font and the icons are in
   run against one),
   `crates/climon2-e2e/tests/web_owner_only.rs` (WREV-07 and WCMD-07, with
   every program started under no umask; what another user is kept from is
-  shown by owners and permissions, since no test can be a second user),
+  shown by owners and permissions, since no test can be a second user
+  there; on Windows `crates/climon2-e2e/tests/web_windows.rs` is one),
   and `crates/climon2-e2e/tests/web_notifications.rs` (WPUSH-01, WPUSH-02,
   WPUSH-03, WPUSH-09 and WLOG-07), which runs on a test build alone: only one is told of the
   push service stand-in, and a release archive sends to real push services
@@ -6724,5 +6737,9 @@ scenario say `supplement` there instead of a layer.
 | WREV-07 Contract: a web monitor that started, paired a browser, added a passkey, made its notification key, took a subscription, saved a preference and opened its log keeps each in a file that is its user's alone, in folders that are its user's alone, beside its locks and its state file, with its command socket alone in such a folder; the home and that folder are listed, and nothing else is there. The stand-in that holds the whole file of paired browsers and no browser's key is admitted with none of the answers it makes from it, and the browser's own answer is | `wrev_07_everything_a_web_monitor_keeps_is_its_users_alone` (`src/push.rs`), `wrev_07_what_the_file_of_paired_browsers_holds_signs_nobody_in` (`src/signin.rs`) |
 | WREV-07 Web: with no umask at all, the packaged web monitor keeps its pairings, passkeys, notification key, subscriptions, locks, state file and log in files with mode 600 that its user owns, in folders with mode 700, the folder of its command socket among them, and the preferences file it wrote is the same; the list is found by listing and holds nothing else; the user opens each; what `c2 web edit` writes while no web monitor runs is the same. The file of paired browsers holds a public key, a name, an address and two dates for each browser; the stand-in that is given all of it gets the one refusal for each answer it makes from it, and the browsers sign in before and after. Against a release archive no subscription is made | `wrev_07_only_the_user_can_open_what_the_web_monitor_keeps`, `wrev_07_what_the_file_of_paired_browsers_holds_signs_no_browser_in` (`climon2-e2e/tests/web_owner_only.rs`) |
 | WREV-07 (supplement, #1365): the harness's check, made as it ends the web monitor of every Web scenario: what is kept is found by listing; any permission of the group or of others, another owner and a link are each said with the name; a scenario whose web monitor keeps such a file, folder or socket fails. The stand-in that holds a file presents each value as a signature and as a key, and would sign in with a file that held a private key | `what_is_kept_is_found_by_listing`, `any_permission_of_another_is_said_with_the_name`, `another_users_file_and_a_link_are_said` (`climon2-test-term`, `src/web/kept.rs`), `what_others_than_the_user_may_open_fails_the_scenario` (`climon2-e2e/tests/web_checks.rs`), `a_file_holder_presents_each_value_as_a_signature_and_as_a_private_key` (`climon2-test-term`, `src/sign_in.rs`) |
+| WREV-07-W Contract, on every platform: a file of paired browsers, a state file and a web monitor's lock whose access was changed, in each way a test can change it, is refused by its name and left as it was, and nothing is read or made in a `web` folder that was changed; `c2 web` does not start with one. Passkeys, subscriptions and the notification key are refused so by the platform's key storage. That a second account is denied what carries the private descriptor is shown in `climon2-platform` | `wrev_07_a_file_whose_access_was_changed_is_refused_and_left_as_it_was`, `wrev_07_a_folder_whose_access_was_changed_is_refused_and_left_as_it_was` (`src/browsers.rs`), `wrev_07_a_state_file_or_a_lock_whose_access_was_changed_is_refused`, `wrev_07_nothing_is_read_in_a_folder_whose_access_was_changed` (`src/state.rs`), `an_unsafe_web_folder_refuses_the_start` (`src/start.rs`), `a_second_account_is_denied_the_runtime_directory_logs_and_metadata` (`climon2-platform`, `tests/cross_account_windows.rs`) |
+| WREV-07-W Web: the packaged web monitor's pairings, passkeys, notification key, locks, state file, log and preferences, and the folders that hold them, each carry exactly the private descriptor; the list is found by listing and holds nothing else. The user opens each, and a second account none, though it opens a file beside them that everyone may read. A changed file or folder is refused by its name and left as it was: by `c2 web`, and by the commands with a web monitor running and without. With a changed `logs` folder it serves, and says that it has no log. The stand-in that is given all of the file of paired browsers is refused with each answer it makes from it. The browser is one the test wrote into the file, and no subscription is made | `wrev_07_w_a_second_account_opens_nothing_the_web_monitor_keeps`, `wrev_07_w_a_changed_file_or_folder_is_refused_and_left_as_it_was`, `wrev_07_w_no_log_is_written_in_a_changed_folder`, `wrev_07_w_what_the_file_of_paired_browsers_holds_signs_no_browser_in` (`climon2-e2e/tests/web_windows.rs`) |
 | WCMD-07 Contract: a web monitor that takes its peers for another user's closes a command's connection unread, and a command that takes its peer for another user's says so and sends nothing; neither starts a pairing. An unknown message closes its connection with no answer and no other: a pairing under way, a connection that said nothing and one that only opened go on and are served. A message of the web-control protocol from a web view that signed in closes its socket, the same lines sent to a listener get no answer, and the command socket holds no connection throughout | `wcmd_07_the_command_socket_is_for_this_users_processes_alone` (`tests/web.rs`), `wcmd_07_an_unknown_message_closes_its_own_connection_alone` (`src/control.rs`), `wcmd_07_nothing_a_browser_sends_reaches_the_command_socket` (`src/serve.rs`) |
 | WCMD-07 Web: the command socket is a socket its user owns with no permission for others, in a folder with mode 700, and the web monitor's internet listeners are its loopback ones alone. Each of eight unknown messages, sent by a program of the user, closes its connection with no answer; a pairing under way then pairs its browser, a silent connection is still held, a web view is told nothing and `c2 web list` is served. A request at the socket's path or with a command's lines gets the refusal of any unknown path; a web view that sends a command's message is closed as a protocol violation; no pairing starts and the file of paired browsers is as it was | `wcmd_07_an_unknown_message_on_the_command_socket_closes_that_connection_alone`, `wcmd_07_no_request_of_a_browser_reaches_the_command_socket` (`climon2-e2e/tests/web_owner_only.rs`) |
+| WCMD-07-W Contract, on every platform: a runtime directory whose access was changed refuses `c2 web` by its name and is left as it was, and no command connects to a socket in one: `c2 web status`, `c2 web list` and `c2 web pair` name the folder and fail. On Windows a second account cannot connect to a socket in the runtime directory | `wlife_05_an_unsafe_runtime_directory_refuses_the_next_start_too` (`src/start.rs`), `wcmd_07_a_socket_in_a_folder_others_can_reach_is_not_connected_to` (`src/question.rs`), `wcmd_07_a_socket_folder_others_can_reach_fails_the_command_by_name` (`src/status.rs`), `no_web_monitor_and_no_terminal_are_each_refused_with_their_reason` (`src/pair.rs`), `a_second_account_is_denied_the_runtime_directory_logs_and_metadata` (`climon2-platform`, `tests/cross_account_windows.rs`) |
+| WCMD-07-W Web: the runtime directory carries exactly the private descriptor and the command socket its access list; a second account cannot connect, and no request of a browser is answered with the socket. Each of four unknown messages, sent by a program of the user, closes its connection with no answer; a silent connection is still held, a web view is told nothing and `c2 web status` is served. A changed directory refuses `c2 web`, `c2 web status` and `c2 web list` by its name and is left as it was, and nobody connects to a socket in it | `wcmd_07_w_only_the_user_reaches_the_command_socket`, `wcmd_07_w_a_changed_runtime_directory_is_refused_and_left_as_it_was` (`climon2-e2e/tests/web_windows.rs`) |

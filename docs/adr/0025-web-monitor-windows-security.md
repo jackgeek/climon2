@@ -33,7 +33,10 @@ Windows, with decisions 5 and 7; the restart for an upgrade is still a plan
    the user and holding exactly the private access list. Otherwise it is
    refused with the "unsafe runtime directory" error, naming the path and
    the problem, and left as it is. Nothing is repaired (ADR 0013, decisions
-   1 and 2).
+   1 and 2). A file that only climon2 writes is held to the same before each
+   use. The preferences and the key bindings are not: the user may write
+   those by hand, with whatever access their editor gives them, and they let
+   nobody in.
 2. **The key that signs notifications** is a key file under ADR 0013's
    decisions 3 and 4. It is read only if it is a regular file, owned by the
    user, with exactly the private access list and not empty. It is replaced
@@ -53,7 +56,8 @@ Windows, with decisions 5 and 7; the restart for an upgrade is still a plan
    uses on every platform (ADR 0003, "Transport"). There is no named pipe.
    Windows reports no peer for such a socket, so the web monitor checks none
    there. The directory's private descriptor is the only barrier, as it is
-   for a session daemon's socket.
+   for a session daemon's socket. It is checked when the web monitor starts,
+   and by each command before it connects.
 5. **The listeners.** The web monitor listens on 127.0.0.1 and on `::1`, and
    sets `SO_EXCLUSIVEADDRUSE` on each socket before it binds (ADR 0013,
    decision 6). It listens on no other address, and climon2 changes no

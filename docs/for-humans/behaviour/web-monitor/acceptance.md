@@ -144,11 +144,12 @@ them out. A scenario that has already failed is not checked.
   each log of a web monitor with the folders it is in. A file that the web
   monitor comes to keep later is therefore checked without a scenario naming
   it. `web-preferences.toml` is not in the list, because the user may write
-  it by hand: WREV-07 shows how the web monitor writes it. No test can be a
-  second user, so the check reads each owner and each permission, and rests
-  on the operating system holding to them. The
-  [Windows forms](#windows) of WREV-07 and WCMD-07 read owners and access
-  lists in its place.
+  it by hand: WREV-07 shows how the web monitor writes it. On macOS and Linux
+  no test can be a second user, so the check reads each owner and each
+  permission, and rests on the operating system holding to them. On Windows
+  it reads owners and access lists in their place, and the
+  [Windows forms](#windows) of WREV-07 and WCMD-07 also try each as a second
+  account.
 
 Each check has tests of its own at each layer it is made at, which leave a
 secret, a stored value, a request or a file that others may open where the

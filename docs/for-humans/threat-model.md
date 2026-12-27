@@ -1076,12 +1076,14 @@ users out:
   hold them carry climon2's private descriptor: the user as owner, and an
   access list that names that user alone. The web monitor checks it before
   each use and refuses a file or folder whose descriptor differs. It never
-  repairs one.
+  repairs one. The two files that the user may write by hand, for
+  preferences and key bindings, are not refused: they let nobody in.
 - The socket that `c2 web`'s commands use is in the runtime directory, which
   carries the same descriptor. On macOS and Linux the web monitor also checks
   that each connection comes from the same OS user. Windows does not report
   who connected, so on Windows the directory's descriptor is the only
-  barrier, as it is for a session daemon.
+  barrier, as it is for a session daemon. It is checked when `c2 web` starts
+  and when a command connects, not at each connection the web monitor takes.
 - The web monitor binds its two loopback addresses so that no other program
   can listen on them at its port while it runs. When it restarts for an
   upgrade the port never closes, so no other OS user can take it then.

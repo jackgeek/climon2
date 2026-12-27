@@ -22,9 +22,10 @@
 //! it, the user's alone. Its owner is not judged: the system names one for
 //! an administrator's program that need not be the user.
 //!
-//! **What it does not show.** A test cannot be a second user. That another
-//! user gets nothing rests on the permissions seen here and on the
-//! operating system holding to them.
+//! **What it does not show.** That another user gets nothing rests on the
+//! permissions seen here and on the operating system holding to them. On
+//! Windows WREV-07-W and WCMD-07-W also try as a second account; on macOS
+//! and Linux no test can be a second user.
 #[cfg(windows)]
 use crate::blanket::descriptor;
 #[cfg(unix)]

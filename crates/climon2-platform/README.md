@@ -390,6 +390,13 @@ link code uses none of them: its callers do, and pass time and randomness in.
 - `private::open_plain_file` opens a file to read only when it is a plain
   file: never through a symlink (`O_NOFOLLOW`) or reparse point, and not a
   directory or FIFO.
+- `private::open_private_file` opens one so and only when it is also private,
+  in a private folder: a file that only climon2 writes and then goes by
+  (#1434). The folder is refused as `private_directory` refuses it, and the
+  file by its name. `private::require_private_directory` asks the folder's
+  part alone, of the folder that holds a socket to connect to. Neither makes
+  or repairs anything. A file the user may write by hand is opened with
+  `open_plain_file`.
 - `process::unix::{wait,try_wait}` own reaping by PID and return core `ExitStatus`
   without portable-pty's lossy signal mapping. Do not also wait through
   portable-pty or `std::process::Child`.
@@ -965,6 +972,13 @@ is read only when the name itself is a plain file
 (`a_plain_file_is_opened_and_read`,
 `a_link_to_a_plain_file_is_never_opened_for_its_target`,
 `a_folder_is_not_opened_as_a_plain_file`).
+A file that only climon2 writes is read only while it and its folder are
+private
+(`a_private_file_in_a_private_folder_is_opened_and_read`,
+`a_private_file_whose_access_was_changed_is_refused_by_name_and_never_repaired`,
+`a_private_file_in_a_folder_others_could_use_is_refused_and_the_folder_kept`,
+`a_missing_private_file_or_folder_is_not_found_and_not_made`,
+`a_link_to_a_private_file_is_not_opened_as_one`).
 `tests/private_unix.rs` (Unix only) holds the Unix facts:
 `issue18_private_directory_refuses_symlink_file_and_permissive_mode_without_repair`,
 `issue18_private_directory_refuses_existing_root_owned_directory_without_repair`,
