@@ -137,15 +137,17 @@ impl Typing {
             return self.pasted(rest);
         }
         match rest.strip_prefix(&[ESCAPE]) {
-            Some(after) if !after.is_empty() && PASTE.starts_with(after) => {
-                (None, self.hold(rest, rest.len()).1)
-            }
-            Some(after) => self.escape(after),
+            Some(after) => self.escape(rest, after),
             None => self.character(rest),
         }
     }
 
-    fn escape<'a>(&mut self, after: &'a [u8]) -> (Option<Stroke>, &'a [u8]) {
+    /// What the Escape that `rest` begins with is, given the bytes `after`
+    /// it. A read that ends within a paste's opening mark is held.
+    fn escape<'a>(&mut self, rest: &'a [u8], after: &'a [u8]) -> (Option<Stroke>, &'a [u8]) {
+        if !after.is_empty() && PASTE.starts_with(after) {
+            return (None, self.hold(rest, rest.len()).1);
+        }
         if let Some(text) = after.strip_prefix(PASTE) {
             self.pasting = true;
             return (None, text);
