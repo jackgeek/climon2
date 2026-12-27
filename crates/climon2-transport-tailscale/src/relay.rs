@@ -7,13 +7,11 @@ use crate::{
     listening::listened_at,
     serve::Serve,
     status::Status,
-    tailnet::{Tailnet, Told},
+    tailnet::{NAMELESS, Tailnet, Told},
     watch::Watch,
 };
 use climon2_plugin_base::{Candidate, Code, Event, Host, State, Trouble};
 use std::time::Duration;
-
-const NAMELESS: &str = "Tailscale gives this machine no name in your tailnet";
 
 pub struct Relay {
     port: u16,
@@ -30,11 +28,15 @@ pub struct Relay {
 
 impl Relay {
     pub fn new(port: u16, watch: Watch) -> Self {
-        let forward = [format!("--tcp={port}"), format!("tcp://127.0.0.1:{port}")];
+        let forward = [
+            "serve",
+            &format!("--tcp={port}"),
+            &format!("tcp://127.0.0.1:{port}"),
+        ];
         Self {
             port,
             tailnet: Tailnet::new(watch),
-            serve: Serve::new(forward.into()),
+            serve: Serve::new(forward.map(str::to_owned).into()),
             forwards: false,
             name: None,
             told: Told::default(),

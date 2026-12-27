@@ -33,6 +33,7 @@ mod declared;
 mod diagnostics;
 mod entry;
 mod envelope;
+mod facts;
 mod file_check;
 mod hello;
 mod host;
@@ -56,6 +57,7 @@ pub use declared::Declared;
 pub use diagnostics::{LONGEST_DIAGNOSTIC, MOST_DIAGNOSTICS};
 pub use entry::Entry;
 pub use envelope::{Code, Fault, Id};
+pub use facts::{Facts, LONGEST_PROVIDER, Reach, Reads};
 pub use hello::{Started, Unloaded};
 pub use host::{
     Answer, LONGEST_ANSWER, LONGEST_PROMPT_CODE, LONGEST_PROMPT_TEXT, LONGEST_PROMPT_URL, Prompt,

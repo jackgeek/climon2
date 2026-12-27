@@ -312,7 +312,7 @@ fn address(address: &Address) -> Option<String> {
     match address {
         Address::Dial(place) => Some(place.to_string()),
         Address::Transport(name) => Some(name.as_str().to_owned()),
-        Address::Web(_) => None,
+        Address::Web(..) => None,
     }
 }
 
@@ -385,7 +385,7 @@ impl Told {
 mod tests {
     use super::*;
     use climon2_plugin_host::{
-        Code, Crash, Fault, HostPort, NotLoaded, TransportAddress, Unloaded, Up, WebAddress,
+        Code, Crash, Facts, Fault, HostPort, NotLoaded, TransportAddress, Unloaded, Up, WebAddress,
     };
     use serde_json::json;
     use std::net::{Ipv4Addr, Ipv6Addr};
@@ -484,7 +484,10 @@ mod tests {
     /// A relay's plugin has no web address to give: one is never shown.
     #[test]
     fn a_web_address_is_no_way_to_a_relay() {
-        let web = Address::Web(WebAddress::read("https://foo.example").unwrap());
+        let web = Address::Web(
+            WebAddress::read("https://foo.example").unwrap(),
+            Facts::default(),
+        );
         assert_eq!(addresses(&up(vec![web, tunnel()], false)), ["abc123.euw"]);
         assert!(addresses(&Standing::Running(Report::Starting)).is_empty());
     }

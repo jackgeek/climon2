@@ -2,6 +2,7 @@
 //! 26). A plugin's words are untrusted: each address is checked here, where
 //! it comes in, and one outside its shape is dropped. Holding one of these
 //! types proves the check was made.
+use crate::facts::Facts;
 use serde_json::Value;
 use std::{
     fmt,
@@ -179,8 +180,9 @@ fn port_written(digits: &str) -> Option<u16> {
 /// One address of an `up` notice, in the shape its role has.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Address {
-    /// The web role's: where a browser reaches the web monitor.
-    Web(WebAddress),
+    /// The web role's: where a browser reaches the web monitor, and what
+    /// the plugin says of it.
+    Web(WebAddress, Facts),
     /// The relay end's, when a hub can dial it as it is.
     Dial(HostPort),
     /// The relay end's, when only the hub's plugin can make sense of it.
@@ -188,10 +190,11 @@ pub enum Address {
 }
 
 impl Address {
-    /// The web role's address in `given`: its `origin`.
+    /// The web role's address in `given`: its `origin`, and the facts beside
+    /// it. No fact makes it unusable.
     pub(crate) fn web(given: &Value) -> Option<Self> {
         let origin = given.get("origin")?.as_str()?;
-        WebAddress::read(origin).map(Self::Web)
+        WebAddress::read(origin).map(|address| Self::Web(address, Facts::read(given)))
     }
 
     /// The relay end's address in `given`: its `transport` where it has

@@ -200,15 +200,14 @@ impl SignIn {
     }
 
     fn answered(&mut self, now: Duration, prompt: Prompt, reply: &Reply, host: &mut Host) {
+        // The host has nowhere to show any prompt, whoever asked.
+        self.mute |= *reply == Reply::Unsupported;
         if self.open != Some(prompt) {
             return;
         }
         self.open = None;
         match reply {
-            Reply::Unsupported => {
-                self.mute = true;
-                self.end_login(host);
-            }
+            Reply::Unsupported => self.end_login(host),
             Reply::Cancelled | Reply::Refused => self.abandoned(now, host),
             Reply::Dismissed | Reply::Typed(_) => {}
         }
@@ -258,7 +257,8 @@ mod tests {
     use super::*;
 
     /// Another part of the plugin may prompt too: what becomes of its
-    /// prompt is nothing to the sign-in.
+    /// prompt is nothing to the sign-in, but for a host that has nowhere to
+    /// show any.
     #[test]
     fn an_answer_to_another_prompt_is_not_the_sign_ins() {
         let mut host = Host::default();
@@ -268,8 +268,11 @@ mod tests {
         sign_in.saw(now, &Standing::Unapproved, None, &mut host);
         let own = sign_in.open.expect("a prompt of its own");
         assert_ne!(own, other);
-        for (prompt, left) in [(other, (Some(own), false)), (own, (None, true))] {
-            let reply = Reply::Unsupported;
+        for (prompt, reply, left) in [
+            (other, Reply::Dismissed, (Some(own), false)),
+            (other, Reply::Unsupported, (Some(own), true)),
+            (own, Reply::Dismissed, (None, true)),
+        ] {
             let answered = Event::Answered { prompt, reply };
             sign_in.turn(now, &answered, &mut host);
             assert_eq!((sign_in.open, sign_in.mute), left);

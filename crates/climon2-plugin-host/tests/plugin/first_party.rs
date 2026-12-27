@@ -1,5 +1,5 @@
 //! climon2's own plugins, packaged: the Plugin layer of FP-01, FP-02,
-//! FP-06, FP-07, OUT-01, TS-02, TS-04, TS-05's relay end and PLG-01's
+//! FP-06, FP-07, OUT-01, TS-01, TS-02, TS-04, TS-05, TS-06 and PLG-01's
 //! version folder. The host's real start code runs the executable a release
 //! ships from a version folder, and only the provider's program is a
 //! stand-in. The plugin runs on the system's
@@ -11,7 +11,8 @@ use crate::{
 };
 use climon2_core::plugin::PluginName;
 use climon2_plugin_host::{
-    Address, Event, HostPort, PromptKind, Report, Serving, Snapshot, Standing,
+    Address, Event, Facts, HostPort, PromptKind, Reach, Reads, Reply, Report, Serving, Snapshot,
+    Standing, WebAddress,
 };
 use climon2_plugin_stand_in::{EVERYTHING, wait_for};
 use climon2_provider_stand_in::{Program, ProviderStandIn, Script};
@@ -29,11 +30,6 @@ const ROLES: [Serving; 3] = [
     Serving::Relay { port: PORT },
     Serving::Hub,
 ];
-
-/// What `tailscale` says of itself in the role that is not built yet
-/// (#2420).
-const CANNOT_YET: &str = "it does not support this; \
-                          the plugin says \"this climon2 cannot set up a Tailscale path yet\"";
 
 /// `tailscale` packaged, with a provider stand-in, and `options` in its
 /// options file after the `program` that names the stand-in.
@@ -64,6 +60,13 @@ impl Tailscale {
     fn plays(&self, status: &str) {
         self.provider.answer(&["version"], script("version"));
         self.provider.answer(&["status", "--json"], script(status));
+    }
+
+    /// The same, and `tailscale serve` and `tailscale funnel` serve.
+    fn serves_with(&self, status: &str) {
+        self.plays(status);
+        self.provider.answer(&["serve"], script("serve-https"));
+        self.provider.answer(&["funnel"], script("funnel"));
     }
 
     fn start(&self, serving: Serving) -> Kept {
@@ -118,12 +121,12 @@ impl Tailscale {
         assert!(matches!(standing, Standing::Running(Report::Up(_))));
     }
 
-    /// Takes turns until the plugin is up at the relay end, and gives where
-    /// it says a hub can dial the relay.
+    /// Takes turns until the plugin is up at the relay end or in the web
+    /// role, and gives where it says the relay or the web monitor is reached.
     fn reached(&self, plugin: &mut Kept) -> Vec<Address> {
         let mut reached = None;
         self.scenario
-            .until(plugin, "the relay to be reached", |plugin, _| {
+            .until(plugin, "the port to be reached", |plugin, _| {
                 if let Standing::Running(Report::Up(up)) = plugin.standing() {
                     assert!(!up.unusable);
                     reached = Some(up.addresses);
@@ -148,12 +151,18 @@ impl Tailscale {
     /// Takes turns until a prompt of the plugin's waits, and gives its
     /// words and its address. The state beside it is `Sign-in needed`.
     fn prompted(&self, plugin: &mut Kept) -> (String, Option<String>) {
+        let shown = self.shown(plugin);
+        assert_eq!(plugin.standing(), SIGN_IN_NEEDED);
+        shown
+    }
+
+    /// The same, beside any state.
+    fn shown(&self, plugin: &mut Kept) -> (String, Option<String>) {
         self.scenario
             .until(plugin, "the plugin to prompt", |_, events| {
                 let prompted = |event: &Event| matches!(event, Event::Prompted(_));
                 events.iter().any(prompted)
             });
-        assert_eq!(plugin.standing(), SIGN_IN_NEEDED);
         let host = plugin.host().unwrap();
         let prompt = host.prompt().expect("a prompt that waits");
         let heading = "From the transport plugin tailscale, not from climon2:";
@@ -229,13 +238,11 @@ fn script_file(name: &str) -> PathBuf {
 fn fp_01_the_packaged_plugin_is_loaded_in_every_role_and_end() {
     for serving in ROLES {
         let packaged = Tailscale::new("");
-        packaged.plays("status-running");
-        packaged.provider.answer(&["serve"], script("serve"));
+        packaged.serves_with("status-certified");
         let mut plugin = packaged.start(serving);
         match serving {
             Serving::Hub => packaged.ready(&mut plugin),
-            Serving::Relay { .. } => drop(packaged.reached(&mut plugin)),
-            Serving::Web { .. } => assert_eq!(packaged.reported(&mut plugin), CANNOT_YET),
+            _ => drop(packaged.reached(&mut plugin)),
         }
         let program = format!("{} serve", packaged.executable.display());
         // It may be running `tailscale` just now.
@@ -244,26 +251,28 @@ fn fp_01_the_packaged_plugin_is_loaded_in_every_role_and_end() {
         assert_eq!(processes, [program]);
         plugin.stop(packaged.scenario.now);
         packaged.scenario.finish(&mut plugin);
-        let web = matches!(serving, Serving::Web { .. });
-        assert_eq!(packaged.provider.calls().is_empty(), web);
     }
 }
 
 #[test]
 fn fp_02_the_users_options_are_accepted_and_an_unknown_one_is_named() {
     let packaged = Tailscale::new("https_port = 8443\nfunnel = true\n");
+    packaged.serves_with("status-certified");
     let mut plugin = packaged.start(ROLES[0]);
-    assert_eq!(packaged.reported(&mut plugin), CANNOT_YET);
+    let both = on_the_web("https://my-laptop.tail0a1b2.ts.net:8443", Reach::Open);
+    assert_eq!(packaged.reached(&mut plugin), both);
     plugin.stop(packaged.scenario.now);
     packaged.scenario.finish(&mut plugin);
 
+    let port = "https_port must be a port number from 1 to 65535";
     for (options, says) in [
         ("funel = true\n", "unknown option funel"),
         ("funnel = \"yes\"\n", "funnel must be true or false"),
-        (
-            "https_port = 0\n",
-            "https_port must be a port number from 1 to 65535",
-        ),
+        ("funnel = \"true\"\n", "funnel must be true or false"),
+        ("funnel = 1\n", "funnel must be true or false"),
+        ("https_port = 0\n", port),
+        ("https_port = 65536\n", port),
+        ("https_port = \"443\"\n", port),
     ] {
         let packaged = Tailscale::new(options);
         let mut plugin = packaged.start(ROLES[0]);
@@ -273,6 +282,132 @@ fn fp_02_the_users_options_are_accepted_and_an_unknown_one_is_named() {
              the plugin says \"{says}\""
         );
         assert_eq!(sentence(&plugin), expected);
+        assert!(packaged.provider.calls().is_empty());
+    }
+}
+
+/// The web monitor as a browser reaches it at `origin`, which the user's own
+/// devices alone can read.
+fn on_the_web(origin: &str, reach: Reach) -> Vec<Address> {
+    let facts = Facts {
+        reads: Some(Reads::Devices),
+        reach: Some(reach),
+    };
+    vec![Address::Web(WebAddress::read(origin).unwrap(), facts)]
+}
+
+/// TS-01 and FP-06: with an options file that opens nothing, one foreground
+/// `tailscale serve` over HTTPS leads to the web monitor's port on loopback,
+/// and the facts say that the tailnet alone gets in. `https_port` moves it,
+/// and `funnel = true` alone makes it `tailscale funnel`, which the facts
+/// say is open. The address is the status's: the commands print another.
+#[test]
+fn ts_01_fp_06_the_web_monitor_is_served_to_the_tailnet_unless_funnel_is_true() {
+    let origin = "https://my-laptop.tail0a1b2.ts.net";
+    let at_8443 = "https://my-laptop.tail0a1b2.ts.net:8443";
+    for (options, command, port, origin, reach) in [
+        ("", "serve", 443, origin, Reach::Gated),
+        ("funnel = false\n", "serve", 443, origin, Reach::Gated),
+        ("https_port = 8443\n", "serve", 8443, at_8443, Reach::Gated),
+        ("funnel = true\n", "funnel", 443, origin, Reach::Open),
+    ] {
+        let packaged = Tailscale::new(options);
+        packaged.serves_with("status-certified");
+        let mut plugin = packaged.start(Serving::Web { port: PORT });
+        assert_eq!(packaged.reached(&mut plugin), on_the_web(origin, reach));
+        assert!(plugin.host().unwrap().prompt().is_none());
+        let serve = packaged.provider.wait_for_call(&[command], 1);
+        assert_eq!(serve.end(), None);
+        plugin.stop(packaged.scenario.now);
+        packaged.scenario.finish(&mut plugin);
+        serve.wait_for_end();
+        let expected = [
+            command,
+            &format!("--https={port}"),
+            &format!("http://127.0.0.1:{PORT}"),
+        ];
+        assert_eq!(packaged.serves(), [expected]);
+    }
+}
+
+/// TS-05, web role: the page that enables certificates is shown, and nothing
+/// serves before a certificate name is in the status. Dismissed, the state
+/// says the same; either way it serves once there is one.
+#[test]
+fn ts_05_the_web_role_asks_for_certificates_and_serves_once_there_are() {
+    let says = "HTTPS certificates must be enabled for your tailnet before Tailscale can \
+                serve the web monitor. This page says how.";
+    let page = "https://tailscale.com/docs/how-to/set-up-https-certificates";
+    for dismissed in [true, false] {
+        let packaged = Tailscale::new("");
+        packaged.serves_with("status-running");
+        let mut plugin = packaged.start(Serving::Web { port: PORT });
+        let shown = packaged.shown(&mut plugin);
+        assert_eq!(shown, (says.to_owned(), Some(page.to_owned())));
+        if dismissed {
+            let mut host = plugin.host().unwrap();
+            let number = host.prompt().unwrap().number();
+            assert!(host.answer(number, Reply::Dismissed));
+            let why = format!("its provider reported a fault; the plugin says \"{says} {page}\"");
+            assert_eq!(packaged.says(&mut plugin, &why), why);
+        }
+        assert_eq!(packaged.serves(), [[""; 0]; 0]);
+        packaged.plays("status-certified");
+        let reached = on_the_web("https://my-laptop.tail0a1b2.ts.net", Reach::Gated);
+        assert_eq!(packaged.reached(&mut plugin), reached);
+        assert!(plugin.host().unwrap().prompt().is_none());
+        plugin.stop(packaged.scenario.now);
+        packaged.scenario.finish(&mut plugin);
+        assert_eq!(packaged.serves().len(), 1);
+    }
+}
+
+/// TS-06: each refusal as its user reads it. A tailnet that does not allow
+/// Funnel is served in no other way.
+#[test]
+fn ts_06_each_refusal_is_a_sentence_and_opens_nothing() {
+    let taken = "Tailscale did not serve the port: sending serve config: updating config: \
+                 listener already exists for port 443";
+    let denied = "Tailscale does not let this user serve a port. \
+                  Run once: sudo tailscale set --operator=$USER";
+    let forbidden = "Your tailnet's policy does not let this machine use Funnel, which the \
+                     option funnel = true asks for. See https://tailscale.com/s/no-funnel";
+    let certified = "status-certified";
+    for (options, status, serve, says, command) in [
+        ("", certified, "serve-denied", denied, Some("serve")),
+        ("", certified, "serve-https-taken", taken, Some("serve")),
+        (
+            "funnel = true\n",
+            certified,
+            "serve-denied",
+            denied,
+            Some("funnel"),
+        ),
+        (
+            "funnel = true\n",
+            "status-certified-no-funnel",
+            "funnel",
+            forbidden,
+            None,
+        ),
+    ] {
+        let packaged = Tailscale::new(options);
+        packaged.plays(status);
+        for command in ["serve", "funnel"] {
+            packaged.provider.answer(&[command], script(serve));
+        }
+        let mut plugin = packaged.start(Serving::Web { port: PORT });
+        let why = format!("its provider reported a fault; the plugin says \"{says}\"");
+        assert_eq!(packaged.says(&mut plugin, &why), why);
+        plugin.stop(packaged.scenario.now);
+        packaged.scenario.finish(&mut plugin);
+        let mut commands: Vec<_> = packaged
+            .serves()
+            .into_iter()
+            .map(|run| run[0].clone())
+            .collect();
+        commands.dedup();
+        assert_eq!(commands, Vec::from_iter(command));
     }
 }
 
@@ -582,8 +717,9 @@ fn plg_01_a_reserved_name_is_run_from_the_version_folder_alone() {
     let scenario = &packaged.scenario;
     let plugins = scenario.plugins();
     scenario.stand_in.install(&plugins, "tailscale", EVERYTHING);
+    packaged.serves_with("status-certified");
     let mut plugin = packaged.start(ROLES[0]);
-    assert_eq!(packaged.reported(&mut plugin), CANNOT_YET);
+    packaged.reached(&mut plugin);
     plugin.stop(scenario.now);
     scenario.finish(&mut plugin);
 

@@ -1,6 +1,6 @@
 # state
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2392). A hub monitor starts the plugin a relay's record names (#2399), and a relay the one its user names (#2408); no web monitor starts one yet. The relay shows its plugin's state on its dashboard (#2408), and a monitor in its links dialog and in `c2 monitor list` (#2404). The two facts the web role adds to `up` have no fields yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2392). A hub monitor starts the plugin a relay's record names (#2399), and a relay the one its user names (#2408); no web monitor starts one yet. The relay shows its plugin's state on its dashboard (#2408), and a monitor in its links dialog and in `c2 monitor list` (#2404). The host's code reads the two facts of a web address (#2420), and nothing shows them yet (#2412).**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)'s
 notice of how its transport is doing: a [JSON-RPC](../TERMS.md#json-rpc)
@@ -30,7 +30,7 @@ starts again from `Starting`.
 | `message` | String | No | With `failed` or `retrying`, beside a `code`: text for the user, treated as an [error's message](errors.md#what-the-user-reads) is. |
 
 ```json
-{"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"origin":"https://my-pc.tail1234.ts.net"}]}}
+{"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"origin":"https://my-pc.tail1234.ts.net","reads":"devices","reach":"gated"}]}}
 {"jsonrpc":"2.0","method":"state","params":{"state":"retrying","code":"provider-error","message":"service returned 503"}}
 ```
 
@@ -73,7 +73,7 @@ Each entry of `addresses` is an object in the one shape its role has.
 
 | Role or end | Fields | Meaning |
 |---|---|---|
-| Web role | `origin` | A web address: where a browser reaches the web monitor. |
+| Web role | `origin`, and beside it `reads`, `provider` and `reach` | A web address: where a browser reaches the web monitor, and [two facts](#the-two-facts-of-a-web-address) about it. |
 | Relay end | `host` and `port` | Somewhere a [hub monitor](../../../../GLOSSARY.md#monitor-links) can dial as it is. |
 | Relay end | `transport` | A [transport address](../../../../GLOSSARY.md#protocol-and-plugin-concepts), which only the same plugin at the hub end can turn into somewhere to dial. |
 | Hub end | None | A hub-end plugin reports no addresses. The host never reads `addresses` there. |
@@ -103,6 +103,40 @@ A host name in `origin` has the shape of a DNS name in `host`.
   `host` and `port` are not looked at.
 - An entry of another role's shape is outside the shape.
 - `addresses` that is not an array reads as absent.
+
+### The two facts of a web address
+
+A web address says who can read the traffic and who can reach the address, so
+that the user is told before they rely on it. Each address has facts of its
+own.
+
+| Field | Type | Required | Value | Meaning |
+|---|---|---|---|---|
+| `reads` | String | No | `devices` | Only the user's own devices can read the traffic. |
+| | | | `provider` | The provider can read and change everything sent through the address. |
+| `provider` | String | With `reads` as `provider` | A name | The provider's name, for the user to read. |
+| `reach` | String | No | `gated` | The provider lets in only the people the user allowed. |
+| | | | `open` | Anyone who knows the address can reach it. |
+
+```json
+{"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"origin":"https://my-pc.example.net","reads":"provider","provider":"Example Tunnels","reach":"open"}]}}
+```
+
+- Report what is in force, not what an option asked for.
+- A fact that is missing, is not a string or has a value the host does not
+  know is not known, and the host never guesses it from the other fact. The
+  user is to be told the worst of it: that a third party can read and change
+  the traffic, or that anyone who knows the address can reach it.
+- No fact makes an address unusable, and one that is not known leaves the
+  other as it is.
+- The host makes `provider` [plain](README.md#plain-text) and keeps its first
+  40 characters. With `reads` as `provider` and no name that can be shown, the
+  provider reads the traffic and is unnamed. With any other `reads` the field
+  is ignored.
+- The facts are the plugin's word. The host does not test them, and nothing
+  it protects depends on them: whoever reaches the web monitor still needs a
+  paired browser.
+- At the relay end the host reads none of these fields.
 
 Agreed for the web role, and coming with
 [#2411](https://github.com/jackgeek/climon2/issues/2411): while a plugin is

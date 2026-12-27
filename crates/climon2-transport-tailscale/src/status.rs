@@ -1,7 +1,7 @@
 //! What `tailscale status --json` prints: the few fields this plugin reads,
 //! every other ignored.
 use climon2_plugin_base::{Code, Trouble};
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use std::{collections::BTreeMap, net::IpAddr};
 
 /// Tailscale on this machine, as it was when it was asked.
@@ -14,6 +14,10 @@ pub struct Status {
     /// The tailnet's other machines, by their keys.
     #[serde(rename = "Peer")]
     peers: Option<BTreeMap<String, Machine>>,
+    /// The names Tailscale can get this machine an HTTPS certificate for.
+    /// None while the tailnet has HTTPS certificates turned off.
+    #[serde(rename = "CertDomains")]
+    certificates: Option<Vec<String>>,
 }
 
 /// One machine of the tailnet.
@@ -28,7 +32,16 @@ struct Machine {
     /// Whether its key has expired. Absent when it has not.
     #[serde(rename = "Expired", default)]
     expired: bool,
+    /// What the tailnet's policy allows it, in the older of Tailscale's two
+    /// forms and in the newer.
+    #[serde(rename = "Capabilities")]
+    allowed: Option<Vec<String>>,
+    #[serde(rename = "CapMap")]
+    allowed_with: Option<BTreeMap<String, IgnoredAny>>,
 }
+
+/// What a machine must be allowed for Tailscale to open Funnel on it.
+const FUNNEL: &str = "funnel";
 
 /// How Tailscale stands on this machine.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,6 +87,17 @@ impl Status {
     pub fn name(&self) -> Option<String> {
         let name = self.this.as_ref().map(|machine| plain(&machine.name));
         name.filter(|name| !name.is_empty())
+    }
+
+    /// Whether Tailscale can get this machine an HTTPS certificate.
+    pub fn has_certificates(&self) -> bool {
+        let mut names = self.certificates.iter().flatten();
+        names.any(|name| !name.is_empty())
+    }
+
+    /// Whether the tailnet's policy lets this machine use Funnel.
+    pub fn may_funnel(&self) -> bool {
+        self.this.as_ref().is_some_and(Machine::may_funnel)
     }
 
     /// This machine's addresses in its tailnet.
@@ -127,6 +151,12 @@ fn why_not_up(backend: &str) -> &'static str {
 impl Machine {
     fn addresses(&self) -> &[IpAddr] {
         self.addresses.as_deref().unwrap_or_default()
+    }
+
+    fn may_funnel(&self) -> bool {
+        let older = self.allowed.iter().flatten();
+        let newer = self.allowed_with.iter().flat_map(BTreeMap::keys);
+        older.chain(newer).any(|allowed| allowed == FUNNEL)
     }
 }
 

@@ -9,6 +9,9 @@ use crate::{
 use climon2_plugin_base::{Event, Host, State};
 use std::{path::Path, time::Duration};
 
+/// Why a machine that has no name in its tailnet has no address there.
+pub const NAMELESS: &str = "Tailscale gives this machine no name in your tailnet";
+
 pub struct Tailnet {
     watch: Watch,
     sign_in: SignIn,

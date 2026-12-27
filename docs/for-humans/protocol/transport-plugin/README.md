@@ -235,9 +235,10 @@ working:
 
 ## Not settled here
 
-The web role adds two facts to an `up` notice: who can read the traffic and
-who can reach the address. They get their fields with the change that shows
-them ([#2412](https://github.com/jackgeek/climon2/issues/2412)).
+The web role adds [two facts](state.md#the-two-facts-of-a-web-address) to each
+address: who can read the traffic and who can reach the address. The sentences
+the user reads for them come with the change that shows them
+([#2412](https://github.com/jackgeek/climon2/issues/2412)).
 
 The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md) say
 what automated evidence shows the contract is met.
