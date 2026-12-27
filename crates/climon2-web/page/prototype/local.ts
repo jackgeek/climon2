@@ -97,7 +97,7 @@ function status() {
     `${current.name} · ${ready ? "ready" : "drawing"} / Assistant: ${phase}${pending.has(assistant) ? " · needs attention" : ""} / Shell: ${sessionStatus(shell).status}${program.busy ? " · busy" : ""}`;
   parent.document.getElementById("interrupt")!.hidden = !program.busy;
   const busy = phase !== "idle" && phase !== "editing";
-  parent.document.getElementById("skip")!.toggleAttribute("disabled", busy);
+  parent.document.getElementById("skip")!.toggleAttribute("disabled", busy || !parent.document.getElementById("startup")!.hidden);
   const cancel = parent.document.getElementById("cancel")!;
   cancel.hidden = !busy;
   cancel.textContent = phase === "question" ? "Cancel question" : "Cancel work";
@@ -259,6 +259,7 @@ function request(m: any) {
     case "ack":
       if (m.restoration === restoration && !ready && m.bytes >= required) {
         ready = true;
+        (parent as any).ready();
         acknowledgeViewed();
         status();
       }
@@ -334,4 +335,3 @@ setInterval(() => say({type:"ping"}), 5000);
   },
   request: edit,
 };
-(parent as any).ready();

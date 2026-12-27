@@ -12,6 +12,7 @@ h1 { font-size:clamp(26px,3.2vw,44px); line-height:1.12; margin:.4em 0 }
 p,summary { color:#bbc6d7 }
 #shell-help { white-space:pre-line }
 small,code,output { color:#84e4c6 }
+a { color:#a8ceff }
 button { font:inherit; padding:10px 14px; border:1px solid #455773; border-radius:10px; background:#233149; color:inherit; margin:3px 0; cursor:pointer }
 button.primary { background:#84e4c6; color:#102121; font-weight:650 }
 button:disabled { opacity:.5 }
@@ -33,7 +34,7 @@ main.wide { flex-direction:column; gap:12px }
 .wide aside { max-width:1100px; width:100% }
 .wide section { width:min(100%,1200px); overflow:auto; border-radius:10px }
 .wide iframe { min-width:760px }
-article { position:absolute; inset:0; background:linear-gradient(155deg,#253759,#13332f); padding:24px; text-align:center }
+article,#startup { position:absolute; inset:0; overflow:auto; background:linear-gradient(155deg,#253759,#13332f); padding:24px; text-align:center }
 article button.primary { display:block; width:100%; margin:42px 0 12px; text-align:left; padding:18px }
 @media(max-width:760px) {
 main { flex-direction:column; padding:12px; gap:12px }
@@ -41,6 +42,13 @@ aside { max-width:390px }
 p { margin:.5em 0 }
 section { height:75dvh }
 }
+body:has(main.expanded) { overflow:hidden }
+main.expanded { position:fixed; inset:0; height:100dvh; padding:0; flex-direction:column; gap:0; background:#10151e }
+.expanded aside { max-width:none; text-align:center }
+.expanded aside > :not(nav) { display:none }
+.expanded section { width:100%; flex:1; min-height:0; border:none; border-radius:0 }
+.expanded:not(.wide) section { max-width:600px }
+.wide #keyboard { position:sticky; left:0; width:100% }
 </style>
 <main>
 <aside>
@@ -49,15 +57,23 @@ section { height:75dvh }
 <p>Answer your coding assistant by phone.</p>
 <small>Real UI. Simulated sessions and commands.</small>
 <div>
-<button class="primary" id="try">Try it</button>
-<button id="skip">Skip to explore</button>
+<button class="primary" id="try" disabled>Try it</button>
+<button id="skip" disabled>Skip to explore</button>
 <button id="cancel" hidden></button>
 </div>
 <p id="hint"></p>
-<button id="layout">Wide view</button>
+<nav aria-label="Demo view">
+<button id="layout" disabled>Wide view</button>
+<button id="expand" aria-keyshortcuts="Alt+Shift+F" disabled>Fullscreen</button>
+</nav>
 <button id="restart">Restart demo</button>
 <button id="interrupt" hidden>Interrupt Shell</button>
 <details><summary>Session status</summary><output id="state">Loading...</output></details>
+<details><summary>About this demo</summary>
+<p>Real climon2 web monitor. Simulated sessions, commands and notifications.</p>
+<p>Development preview · <a href="https://github.com/jackgeek/climon2/commit/068e33e020ef73517d968005c3ae7d36ee128ad8">068e33e02</a></p>
+<p>Alt+Shift+F toggles fullscreen, even from the terminal.</p>
+</details>
 <details><summary>Shell help</summary><p id="shell-help"></p></details>
 <details><summary>Things to try</summary>
 <p>Assistant: <code>fix the parser</code>, <code>review my code</code>, <code>tell me a joke</code>.</p>
@@ -65,8 +81,9 @@ section { height:75dvh }
 </details>
 </aside>
 <section>
-<iframe title="climon2 web monitor" allow="publickey-credentials-get 'none'; publickey-credentials-create 'none'"></iframe>
+<iframe inert title="climon2 web monitor" allow="publickey-credentials-get 'none'; publickey-credentials-create 'none'"></iframe>
 <div id="keyboard" role="group" aria-label="Simulated keyboard" hidden></div>
+<div id="startup" role="status">Loading monitor…<noscript> Enable JavaScript and reload to try the demo.</noscript></div>
 <article hidden>
 <h2>Notification preview</h2>
 <p>With notifications enabled, climon2 can notify you when the web monitor is in the background. This demo shows a preview only.</p>
@@ -89,9 +106,37 @@ window.guideHint = (selected, question) => {
   else hint.textContent = selected ? "Type y or n, then Enter." : "Jump to attention.";
 };
 const demo = () => frame.contentWindow.demo;
+const main = document.querySelector("main");
+const expand = button("expand");
+function expanded(on) {
+  main.classList.toggle("expanded", on);
+  expand.textContent = on ? "Exit fullscreen" : "Fullscreen";
+  expand.focus();
+}
+expand.onclick = async () => {
+  if (document.fullscreenElement === main) {
+    await document.exitFullscreen();
+  } else if (main.classList.contains("expanded")) {
+    expanded(false);
+  } else {
+    expanded(true);
+    // The viewport layout also works in browsers without native fullscreen.
+    await main.requestFullscreen?.().catch(() => {});
+  }
+};
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement) expanded(false);
+});
+function shortcut(event) {
+  if (event.code !== "KeyF" || !event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (!event.repeat) expand.click();
+}
+window.addEventListener("keydown", shortcut, true);
 button("layout").onclick = () => {
   demo()?.hideKeyboard();
-  const wide = document.querySelector("main").classList.toggle("wide");
+  const wide = main.classList.toggle("wide");
   button("layout").textContent = wide ? "Phone view" : "Wide view";
   frame.scrollIntoView({block:"nearest"});
 };
@@ -101,8 +146,17 @@ button("cancel").onclick = () => {
   demo().cancel();
   button("skip").focus();
 };
-button("try").disabled = button("skip").disabled = true;
-window.ready = () => { button("try").disabled = button("skip").disabled = false };
+const startup = button("startup");
+window.ready = () => {
+  if (startup.hidden) return;
+  startup.hidden = true;
+  frame.inert = false;
+  frame.contentWindow.addEventListener("keydown", shortcut, true);
+  button("try").disabled = button("skip").disabled = button("layout").disabled = expand.disabled = false;
+};
+frame.onload = () => {
+  if (!demo()) startup.textContent = "Monitor unavailable. Restart demo to try again with fresh sessions.";
+};
 button("try").onclick = () => {
   demo().hideKeyboard();
   exploring = false;
