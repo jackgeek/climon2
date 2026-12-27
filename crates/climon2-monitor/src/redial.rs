@@ -15,6 +15,10 @@
 //! counts passes, not candidates. An "incompatible" reply comes before the
 //! pinned-key handshake, so nothing proves the relay sent it: it ends a
 //! pass only when no later candidate does (#2399; [`Answer::Unproven`]).
+//!
+//! A relay's transport plugin may say that asking it again is worth it. Its
+//! `ready` skips a wait of the ordinary backoff, and nothing else a plugin
+//! says changes when a relay is dialled (#2400; [`Skips`]).
 
 use crate::{
     down::{Behind, Label},
@@ -22,7 +26,10 @@ use crate::{
 };
 use climon2_core::{config::Backoff, monitor_status::Cause};
 use climon2_link::{Ended, HubClose, HubLink, Link, Opening, RelayClose, Revisions};
-use std::{ops::ControlFlow, time::Duration};
+use std::{
+    ops::ControlFlow,
+    time::{Duration, Instant},
+};
 
 /// The pace against a refusing relay, in milliseconds: a release constant.
 const SLOW_MS: u64 = 60_000;
@@ -303,6 +310,43 @@ impl Redial {
     }
 }
 
+/// Which waits a plugin's `ready` may skip, for one relay (#2400;
+/// resolution #901, items 14 and 15): one on the ordinary backoff, never
+/// one at the slow pace. A wait that was skipped still runs: until the
+/// moment it would have ended, no `ready` skips another. A pass that fails
+/// at once begins the next wait at once, so one skip for each wait would
+/// let a plugin that always says `ready` have its relay dialled without
+/// end. This way the skipped waits never overlap, and `ready` adds at most
+/// one pass for each delay the backoff has counted out in full.
+#[derive(Debug, Default)]
+pub(crate) struct Skips {
+    /// When the wait under way ends, while `ready` may skip it.
+    until: Option<Instant>,
+    /// When the wait skipped last would have ended.
+    skipped: Option<Instant>,
+}
+
+impl Skips {
+    /// The relay waits after `ending` for its next pass at `next`, if there
+    /// is to be one.
+    pub(crate) fn waits(&mut self, ending: Ending, next: Option<Instant>) {
+        self.until = next.filter(|_| ending.pace == Pace::Backoff);
+    }
+
+    /// The relay's plugin said `ready` by `now`: whether that ends the
+    /// wait under way.
+    pub(crate) fn ready(&mut self, now: Instant) -> bool {
+        if self.skipped.is_some_and(|skipped| now < skipped) {
+            return false;
+        }
+        let Some(until) = self.until.take() else {
+            return false;
+        };
+        self.skipped = Some(until);
+        true
+    }
+}
+
 /// The slow pace, varied by `percent` either way.
 fn slow(percent: u32, random: u64) -> Duration {
     Duration::from_millis(backoff::jittered(SLOW_MS, percent, random))
@@ -530,6 +574,47 @@ mod tests {
             label,
         };
         assert_eq!(ending, expected);
+    }
+
+    /// TLK-06 (R14-15): the first `ready` of an ordinary wait ends it, and
+    /// the rest of that wait skips no other: only from the moment it would
+    /// have ended does `ready` end the wait under way then.
+    #[test]
+    fn tlk_06_ready_skips_a_wait_and_no_other_until_that_one_would_have_ended() {
+        let start = climon2_platform::clock::epoch();
+        let at = |seconds: u32| start + seconds * SECOND;
+        let mut skips = Skips::default();
+        assert!(!skips.ready(start), "nothing waits yet");
+        skips.waits(LOST, Some(at(4)));
+        assert!(skips.ready(at(1)));
+        assert!(!skips.ready(at(4)), "that wait was skipped already");
+        skips.waits(LOST, Some(at(9)));
+        assert!(!skips.ready(at(1)));
+        assert!(!skips.ready(at(4) - Duration::from_nanos(1)));
+        assert!(skips.ready(at(4)));
+        skips.waits(LOST, Some(at(12)));
+        assert!(!skips.ready(at(9) - Duration::from_nanos(1)));
+        assert!(skips.ready(at(9)));
+    }
+
+    /// TLK-06 (R15): `ready` ends no wait at the slow pace, and none of a
+    /// relay that is never dialled again; neither uses up the next skip.
+    #[test]
+    fn tlk_06_ready_skips_no_wait_at_the_slow_pace() {
+        let start = climon2_platform::clock::epoch();
+        let next = Some(start + 60 * SECOND);
+        let mut skips = Skips::default();
+        for (ending, next) in [
+            (closed(RelayClose::Busy), next),
+            (incompatible(Behind::Relay), next),
+            (NOT_PAIRED, None),
+        ] {
+            skips.waits(LOST, next);
+            skips.waits(ending, next);
+            assert!(!skips.ready(start), "{ending:?}");
+        }
+        skips.waits(LOST, next);
+        assert!(skips.ready(start));
     }
 
     /// #2398 (resolution #901, items 4, 5, 12 and 13): a pass tries its

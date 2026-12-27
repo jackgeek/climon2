@@ -163,8 +163,12 @@ Three other boundaries have their own records and are not repeated here:
   handshake is not proof of who sent it, and never stops the monitor from
   trying the addresses left. A pairing gives the PIN's one try to a single
   relay: once a pairing run has begun with the machine at one address, no
-  other address is tried. A plugin's addresses are used for one attempt
-  and are never kept with the pairing. While a link made through one is up,
+  other address is tried. When the monitor dials is its own to decide too: a
+  plugin may say that it is ready, during an attempt or after it, which skips
+  the wait before the next one, but never one the relay's own refusal set,
+  and at most one more attempt is made for each such wait however often the
+  plugin says it. A plugin's addresses are used for one attempt and are never
+  kept with the pairing. While a link made through one is up,
   the monitor's status file, which only the user can read, names it for
   `c2 monitor list`. This does not hide from the plugin, or from the
   provider behind it, which relays the user links to and when; and a plugin

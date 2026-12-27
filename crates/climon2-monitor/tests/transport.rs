@@ -17,6 +17,8 @@ mod owner;
 mod plugins;
 #[path = "transport/prompts.rs"]
 mod prompts;
+#[path = "transport/redial.rs"]
+mod redial;
 #[path = "transport/shown.rs"]
 mod shown;
 
@@ -370,8 +372,9 @@ fn tlk_03_candidates_are_tried_in_the_plugins_order_and_the_first_to_link_wins()
 }
 
 /// TLK-03 (R6): a candidate that accepts the connection and never speaks
-/// fails at the handshake deadline, on the test's clock, and the pass
-/// moves on to the next, which links.
+/// fails once the 10 seconds it has to answer the opening have passed on
+/// the test's clock, which moves well past them, and the pass moves on to
+/// the next, which links.
 #[test]
 fn tlk_03_a_candidate_that_never_speaks_moves_the_pass_on_at_its_deadline() {
     let relay = TestRelay::new();
@@ -432,12 +435,12 @@ fn an_unproven_incompatible_reply_ends_a_pass_in_which_nothing_links() {
     hub.leave();
 }
 
-/// #2399 (R4-5, K8): what the paired relay itself says after the
+/// TLK-05 (R13, K8): what the paired relay itself says after the
 /// handshake ends the pass at once. A relay that is busy is asked nothing
 /// more: the candidate after it, where it would answer too, is never
 /// dialled.
 #[test]
-fn the_paired_relays_own_refusal_ends_the_pass_at_once() {
+fn tlk_05_the_paired_relays_own_refusal_ends_the_pass_at_once() {
     let relay = TestRelay::new();
     let next_candidate = relay.moved();
     let (stored, own) = through(&relay, "buildbox", TRANSPORT_ADDRESS, "foo");
