@@ -23,14 +23,14 @@ export class Turned {
   /** Before that the bar came alone, as it does with a keyboard that is no on-screen one. */
   private alone = false;
   /** What was covered while the user could type, and of a page of which height, until nothing is. */
-  private covers = { by: 0, whole: 0 };
+  private covers: { by: number; whole: number } | undefined;
   /** What the keyboard covered last, for each height of the page. */
   private readonly covered = new Map<number, number>();
 
   /** The user turned the phone. What the browser says while it turns is of neither side. */
   turns(): void {
     this.turned = true;
-    this.covers.by = 0;
+    this.covers = undefined;
   }
 
   /** What a keyboard leaves of a page that is `laid` out so, or nothing where there is none. */
@@ -59,14 +59,13 @@ export class Turned {
 
   /** Nothing is covered any longer: what was covered last is what the keyboard covers. */
   private closed(): void {
-    const { by, whole } = this.covers;
-    if (by > BAR) {
-      this.covered.set(whole, by);
+    if (this.covers && this.covers.by > BAR) {
+      this.covered.set(this.covers.whole, this.covers.by);
       this.alone = false;
-    } else if (by > 0 && !this.turned) {
+    } else if (this.covers && !this.turned) {
       this.alone = true;
     }
-    this.covers.by = 0;
+    this.covers = undefined;
   }
 }
 

@@ -48,6 +48,8 @@ test("a keyboard that was never counted is estimated, for each side of the phone
   // Up to 100 pixels are a bar, and more are a keyboard.
   expect(turned().leaves(says(712), UPRIGHT)).toEqual({ height: 812 - 385, top: 0 });
   expect(turned().leaves(says(711), UPRIGHT)).toEqual({ height: 711, top: 0 });
+  // A page as high as it is wide has the smaller estimate.
+  expect(turned().leaves(says(334), { ...SIDEWAYS, wide: 402 })).toEqual({ height: 402 - 255, top: 0 });
 });
 
 test("a keyboard that is counted after a turn is believed and remembered", () => {
@@ -97,6 +99,8 @@ test("a bar that came alone before a turn is one after it, until a keyboard come
   phone.leaves(KEYBOARD, UPRIGHT);
   phone.leaves(NONE, UPRIGHT);
   expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
+  // One of 100 pixels is a bar still, and no keyboard to remember.
+  expect(turned(says(712)).leaves(BAR, UPRIGHT)).toEqual({ height: 744, top: 0 });
   // A turn with nothing covered before it says nothing of a bar.
   expect(turned(NONE).leaves(BAR, UPRIGHT)).toEqual({ height: 812 - 385, top: 0 });
   // After a turn a bar alone is no sign of another keyboard.
