@@ -17,14 +17,17 @@
 //! so no call waits for the plugin.
 use super::{MOST_READ, Output};
 use crate::{
-    process::windows::exited,
+    process::windows::{exited, open},
     windows::{Attributes, check, command_line, kill_on_close_job, started, wide},
 };
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::File,
     io::{self, Read, Write},
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+    os::windows::{
+        ffi::OsStringExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+    },
     path::Path,
     ptr,
     sync::{Mutex, PoisonError},
@@ -40,7 +43,8 @@ use windows_sys::Win32::{
         Threading::{
             CREATE_NO_WINDOW, CreateProcessW, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
             PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION,
-            STARTF_USESTDHANDLES, STARTUPINFOEXW, WaitForSingleObject,
+            PROCESS_NAME_WIN32, QueryFullProcessImageNameW, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+            WaitForSingleObject,
         },
     },
 };
@@ -58,6 +62,9 @@ const PIECE: usize = 4_096;
 
 /// The exit code of what a kill ends.
 const KILLED: u32 = 1;
+
+/// The most code units a Windows path can hold.
+const LONGEST_PATH: usize = 32_767;
 
 /// The most processes of one plugin's job that can be counted.
 const MOST_COUNTED: usize = 1_024;
@@ -249,7 +256,9 @@ impl Process {
         look(&mut self.diagnostics, MOST_READ)
     }
 
-    /// The job holds the plugin, while it runs, and what it started.
+    /// The job holds the plugin, while it runs, what it started, and the
+    /// system's own host of each console among them, which is no program of
+    /// the plugin's.
     pub(super) fn left_running(&self) -> io::Result<usize> {
         let mut members = Members::default();
         // The job is open, and the call writes at most one `Members`.
@@ -263,7 +272,8 @@ impl Process {
             )
         })?;
         let running = members.pids.iter().take(members.listed as usize);
-        Ok(running.filter(|&&pid| pid != self.pid as usize).count())
+        let started = running.filter(|&&pid| pid != self.pid as usize);
+        Ok(started.filter(|&&pid| !hosts_a_console(pid as u32)).count())
     }
 
     pub(super) fn kill(&mut self) {
@@ -299,6 +309,34 @@ impl Default for Members {
             pids: [0; MOST_COUNTED],
         }
     }
+}
+
+/// Whether the process `pid` runs the system's console host. One that
+/// cannot be looked at is taken for a program of the plugin's.
+fn hosts_a_console(pid: u32) -> bool {
+    let name = open(pid).ok().flatten().and_then(|process| image(&process));
+    name.is_some_and(|name| {
+        let file = Path::new(&name).file_name().unwrap_or_default();
+        file.eq_ignore_ascii_case("conhost.exe")
+    })
+}
+
+/// The full path of the program that `process` runs.
+fn image(process: &OwnedHandle) -> Option<OsString> {
+    let mut name = vec![0u16; LONGEST_PATH];
+    let mut length = LONGEST_PATH as u32;
+    // The handle is open with PROCESS_QUERY_LIMITED_INFORMATION; the call
+    // writes at most `length` units, and sets it to how many it wrote.
+    let read = unsafe {
+        QueryFullProcessImageNameW(
+            process.as_raw_handle(),
+            PROCESS_NAME_WIN32,
+            name.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    check(read).ok()?;
+    Some(OsString::from_wide(&name[..length as usize]))
 }
 
 /// How many bytes `pipe` holds now, or `None` once every writer has closed

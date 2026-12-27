@@ -149,12 +149,15 @@ impl Running {
 #[test]
 fn a_plugin_gets_one_argument_and_the_folder_its_host_names_to_work_in() {
     let (folder, home) = (Folder::new(), Folder::new());
-    let process = plugin_process::start(&folder.plugin(), home.path()).unwrap();
+    // The form a climon2 home and its plugins' paths have on Windows.
+    let [program, place] =
+        [&folder.plugin(), home.path()].map(|path| fs::canonicalize(path).unwrap());
+    let process = plugin_process::start(&program, &place).unwrap();
     let mut plugin = Started::of(process, folder);
     assert_eq!(plugin.ask("arguments"), format!("[{ONLY_ARGUMENT:?}]"));
     assert_eq!(ONLY_ARGUMENT, "serve");
-    let expected = fs::canonicalize(home.path()).unwrap();
-    assert_eq!(plugin.ask("folder"), expected.display().to_string());
+    assert_eq!(plugin.ask("folder"), place.display().to_string());
+    assert_eq!(plugin.ask("program"), program.display().to_string());
     let environment: Vec<_> = std::env::vars_os().collect();
     assert_eq!(plugin.ask("environment"), format!("{environment:?}"));
 }

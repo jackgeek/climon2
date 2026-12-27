@@ -55,7 +55,7 @@ pub(super) fn start_time(pid: u32) -> io::Result<Option<u64>> {
 }
 
 /// Only "no such process" (`ERROR_INVALID_PARAMETER`) means there is none.
-fn open(pid: u32) -> io::Result<Option<OwnedHandle>> {
+pub(crate) fn open(pid: u32) -> io::Result<Option<OwnedHandle>> {
     // Opening a process by PID has no memory-safety preconditions.
     let handle = unsafe {
         OpenProcess(
