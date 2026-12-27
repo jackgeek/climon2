@@ -5,8 +5,8 @@
 //! its relay, why the link is down and what happens next; otherwise it
 //! gives one state mark per relay. Pure: the time is the links' clock's.
 use crate::{
+    SessionState,
     redial::{self, Ending, Pace},
-    state::SessionState,
 };
 use climon2_link::Revisions;
 use std::time::{Duration, Instant};

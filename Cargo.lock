@@ -265,6 +265,7 @@ dependencies = [
  "toml_edit",
  "tracing",
  "tracing-subscriber",
+ "unicode-width",
  "uuid",
 ]
 
@@ -450,6 +451,7 @@ dependencies = [
  "climon2-monitor-tui",
  "climon2-platform",
  "climon2-test-net",
+ "climon2-tui-look",
  "climon2-vt",
  "libc",
  "ratatui",
@@ -560,6 +562,16 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "climon2-tui-look"
+version = "0.1.0-rc.1"
+dependencies = [
+ "climon2-core",
+ "ratatui",
+ "ratatui-core",
+ "unicode-width",
 ]
 
 [[package]]

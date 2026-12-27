@@ -1,0 +1,22 @@
+[package]
+name = "climon2-tui-look"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# The themes and dialog looks that the tests of the terminal interfaces draw
+# with; only their dev-dependencies turn it on.
+test-fixtures = []
+
+[dependencies]
+climon2-core = { path = "../climon2-core" }
+ratatui = { version = "0.30.2", default-features = false }
+# Only for a cell's underline colour, which the backdrop darkens;
+# `ratatui/underline-color` would also lock every optional backend.
+ratatui-core = { version = "0.1.2", default-features = false, features = ["underline-color"] }
+unicode-width = "0.2.3"
+
+[lints]
+workspace = true

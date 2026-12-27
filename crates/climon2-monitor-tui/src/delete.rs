@@ -12,7 +12,7 @@
 use crate::{
     buttons::{Button, Foot},
     dialog,
-    press::{Press, press},
+    press::{Press, Pressing, press},
     router::Routed,
     theme::Theme,
 };

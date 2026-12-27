@@ -15,7 +15,7 @@ use crate::{
     buttons::{Button, Foot},
     keys,
     mouse::Mouse,
-    press::{Press, press},
+    press::{Press, Pressing, press},
     query,
     router::Key as HostKey,
     router::Routed,

@@ -13,7 +13,7 @@ use crate::{
     scroll_bar::{self, Scrolled},
     theme::Theme,
 };
-use climon2_monitor::truncate;
+use climon2_core::fit::truncate;
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Rect},
@@ -31,10 +31,10 @@ const ROOMY_ROWS: u16 = 10;
 
 /// How a dialog's title is drawn unless a setting styles it: bold, in the
 /// default foreground.
-pub(crate) const TITLE: Style = Style::new().fg(Color::Reset).add_modifier(Modifier::BOLD);
+pub const TITLE: Style = Style::new().fg(Color::Reset).add_modifier(Modifier::BOLD);
 
 /// How wide a dialog capped at `cap` cells is on a host `cols` wide.
-pub(crate) fn across(cols: u16, cap: u16) -> u16 {
+pub fn across(cols: u16, cap: u16) -> u16 {
     if cols < ROOMY_COLS {
         return cols;
     }
@@ -43,7 +43,7 @@ pub(crate) fn across(cols: u16, cap: u16) -> u16 {
 
 /// The most rows a dialog capped at `cap` takes in `under`, the host's
 /// rows below the band.
-pub(crate) fn tallest(under: Rect, cap: u16) -> u16 {
+pub fn tallest(under: Rect, cap: u16) -> u16 {
     let rows = under.bottom();
     if rows < ROOMY_ROWS {
         return under.height;
@@ -53,7 +53,7 @@ pub(crate) fn tallest(under: Rect, cap: u16) -> u16 {
 
 /// A box of `width` by `height` centred on the host, whose rows below the
 /// band are `under`, and kept inside them.
-pub(crate) fn centred(under: Rect, (width, height): (u16, u16)) -> Rect {
+pub fn centred(under: Rect, (width, height): (u16, u16)) -> Rect {
     let (width, height) = (width.min(under.width), height.min(under.height));
     Rect {
         x: under.x + (under.width - width) / 2,
@@ -64,20 +64,20 @@ pub(crate) fn centred(under: Rect, (width, height): (u16, u16)) -> Rect {
 }
 
 /// The rows a dialog's line, or its heading with none, takes from its box.
-pub(crate) fn frame_rows(titled: bool, lined: bool) -> u16 {
+pub fn frame_rows(titled: bool, lined: bool) -> u16 {
     [u16::from(titled), 2][usize::from(lined)]
 }
 
 /// Where a dialog's content goes: `across` the box inside any line, which
 /// a highlight or a list spans, and its `text`, a cell in on each side.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Inside {
-    pub(crate) across: Rect,
-    pub(crate) text: Rect,
+pub struct Inside {
+    pub across: Rect,
+    pub text: Rect,
 }
 
 /// The inside of the dialog drawn in `area`.
-pub(crate) fn inside(area: Rect, titled: bool, lined: bool) -> Inside {
+pub fn inside(area: Rect, titled: bool, lined: bool) -> Inside {
     let across = if lined {
         area.inner(Margin::new(1, 1))
     } else {
@@ -94,21 +94,21 @@ pub(crate) fn inside(area: Rect, titled: bool, lined: bool) -> Inside {
 
 /// What every dialog is drawn with.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Look {
+pub struct Look {
     /// Chrome on draws the line.
-    pub(crate) lined: bool,
+    pub lined: bool,
     /// The line's gray ([`crate::theme::Colours::dialog_line`]).
-    pub(crate) line: Color,
+    pub line: Color,
     /// Its title: [`TITLE`], but for the sessions list's, which is a
     /// drawer's ([`Theme::drawer_title`]).
-    pub(crate) title: Style,
+    pub title: Style,
     /// The drawers' background, if it can be made.
-    pub(crate) tint: Option<Color>,
+    pub tint: Option<Color>,
     /// What darkens the cells behind it.
-    pub(crate) backdrop: Backdrop,
+    pub backdrop: Backdrop,
     /// The track of a scroll bar in it
     /// ([`crate::theme::Colours::track`]).
-    pub(crate) track: Color,
+    pub track: Color,
 }
 
 impl Look {
@@ -119,7 +119,7 @@ impl Look {
     /// Draws an empty dialog in `area` over whatever `buffer` holds, which
     /// it darkens, titled `title` unless that is empty; returns where its
     /// content goes.
-    pub(crate) fn draw(self, area: Rect, title: &str, buffer: &mut Buffer) -> Inside {
+    pub fn draw(self, area: Rect, title: &str, buffer: &mut Buffer) -> Inside {
         // On a host too small for a dialog there is nothing to be behind.
         if !area.is_empty() {
             self.backdrop.behind_dialog(buffer);
@@ -138,7 +138,7 @@ impl Look {
     /// Draws the [scroll bar](crate::scroll_bar) of a list whose rows in
     /// view are `list`, in the dialog's text: down the padding after them,
     /// which no text reaches.
-    pub(crate) fn scroll_bar(self, list: Rect, scrolled: Scrolled, buffer: &mut Buffer) {
+    pub fn scroll_bar(self, list: Rect, scrolled: Scrolled, buffer: &mut Buffer) {
         let column = Rect {
             x: list.right(),
             width: u16::from(!list.is_empty()),
@@ -178,7 +178,7 @@ impl Look {
 
     /// A rule across the dialog in `area` on host row `y`, joined to its
     /// line, or a cell in on each side without one.
-    pub(crate) fn rule(self, area: Rect, y: u16, buffer: &mut Buffer) {
+    pub fn rule(self, area: Rect, y: u16, buffer: &mut Buffer) {
         let [left, right] = [[" ", " "], ["├", "┤"]][usize::from(self.lined)];
         let cells = usize::from(area.width.saturating_sub(2));
         let rule = format!("{left}{}{right}", "─".repeat(cells));
@@ -190,7 +190,7 @@ impl Look {
     /// holds, as wide and tall as they need and `under`, the host below the
     /// band, allows; returns where. The buttons keep the last row on a host
     /// too short for it all.
-    pub(crate) fn confirm(
+    pub fn confirm(
         self,
         (title, lines): (&str, Vec<Line<'static>>),
         (foot, buttons, theme): (&Foot, &[Button], Theme),
@@ -221,7 +221,7 @@ impl Look {
     }
 
     /// The most cells a line of a confirmation has in `under`.
-    pub(crate) fn room(self, under: Rect) -> usize {
+    pub fn room(self, under: Rect) -> usize {
         let width = across(under.width, u16::MAX);
         usize::from(width.saturating_sub(self.sides()))
     }
@@ -237,17 +237,18 @@ pub(crate) fn last_row(area: Rect) -> Rect {
     }
 }
 
-pub(crate) fn cells(count: usize) -> u16 {
+pub fn cells(count: usize) -> u16 {
     u16::try_from(count).unwrap_or(u16::MAX)
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-fixtures"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod tests {
     use super::*;
 
     /// How a dialog is drawn with chrome on, and with it off, on a host
     /// that reported no colours.
-    pub(crate) const LINED: Look = Look {
+    pub const LINED: Look = Look {
         lined: true,
         line: Color::DarkGray,
         title: TITLE,
@@ -255,7 +256,7 @@ pub(crate) mod tests {
         backdrop: Backdrop::NONE,
         track: Color::DarkGray,
     };
-    pub(crate) const BARE: Look = Look {
+    pub const BARE: Look = Look {
         lined: false,
         ..LINED
     };
