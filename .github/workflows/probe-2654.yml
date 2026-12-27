@@ -22,7 +22,7 @@ jobs:
           run() {
             cargo test --locked -p climon2-daemon --test lifecycle --no-run
             failed=0
-            for round in 1 2 3; do
+            for round in 1 2 3 4 5 6; do
               pids=()
               for n in $(seq 16); do
                 cargo test --locked -p climon2-daemon --test lifecycle -- revision1::idle >"$1-$round-$n.log" 2>&1 &
@@ -30,11 +30,9 @@ jobs:
               done
               for pid in "${pids[@]}"; do wait "$pid" || failed=$((failed + 1)); done
             done
-            echo "== $1: $failed of 48 copies failed"
+            echo "== $1: $failed of 96 copies failed"
             cat "$1"-*.log | grep -E "^test .*FAILED" | sort | uniq -c || true
+            grep -hE "by step|left:|right:|panicked" "$1"-*.log | sort | uniq -c || true
           }
-          git checkout -q a24df3b5b -- crates
-          run before
-          git checkout -q HEAD -- crates
           run after
           [ "$failed" = 0 ]
