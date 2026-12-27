@@ -1,9 +1,10 @@
-// The on-screen keyboard of an iPhone once the phone has been turned (#2545).
+// The on-screen keyboard of an iPhone whose phone has been turned (#2545).
 // iOS 27.3 then no longer tells a web app of the Home Screen how much of the
 // page the keyboard covers (https://bugs.webkit.org/show_bug.cgi?id=259902).
 // It counts only the bar above the keyboard, and at times still counts a
-// keyboard that is gone. It is right again once the user leaves the app and
-// comes back. Nothing that a page can do makes it right, so what the keyboard
+// keyboard that is gone. That outlives a reload of the page, so a page cannot
+// know whether the phone was turned before it. It is right again once the user
+// leaves the app and comes back. Nothing that a page can do makes it right, so what the keyboard
 // covers is remembered here from when iOS counted it, or else estimated.
 import { type Uncovered, type Viewport, uncovered } from "./uncovered";
 
@@ -14,14 +15,15 @@ const BAR = 100;
 const UPRIGHT = 385;
 const SIDEWAYS = 255;
 
+/** The keys that an iPhone's on-screen keyboard does not have. */
+const ELSEWHERE = /^(Alt|Arrow|Control|End|Escape|Home|Meta|Page|Tab)/;
+
 /** The page as it is laid out, in CSS pixels, and whether the keyboard focus is in something that takes text. */
 export type Laid = { whole: number; wide: number; typing: boolean };
 
 export class Turned {
-  /** The phone has been turned since the page was loaded. */
-  private turned = false;
-  /** Before that the bar came alone, as it does with a keyboard that is no on-screen one. */
-  private alone = false;
+  /** The user types on a keyboard that is not on the screen, above which there is the bar alone. */
+  private attached = false;
   /** What was covered while the user could type, and of a page of which height, until nothing is. */
   private covers: { by: number; whole: number } | undefined;
   /** What the keyboard covered last, for each height of the page. */
@@ -29,8 +31,14 @@ export class Turned {
 
   /** The user turned the phone. What the browser says while it turns is of neither side. */
   turns(): void {
-    this.turned = true;
     this.covers = undefined;
+  }
+
+  /** The user pressed `key`, whose name is the browser's. Whether that shows for the first time that their keyboard is not on the screen. */
+  pressed(key: string): boolean {
+    const shows = !this.attached && ELSEWHERE.test(key);
+    this.attached ||= shows;
+    return shows;
   }
 
   /** What a keyboard leaves of a page that is `laid` out so, or nothing where there is none. */
@@ -40,18 +48,20 @@ export class Turned {
       this.closed();
       return undefined;
     }
-    const by = whole - above.height;
-    if (typing) {
-      this.covers = { by, whole };
-    }
-    if (!this.turned || viewport.scale > 1) {
+    if (viewport.scale > 1) {
       return above;
     }
     // No keyboard is up where nothing takes text.
     if (!typing) {
       return undefined;
     }
-    if (by > BAR || this.alone) {
+    const by = whole - above.height;
+    this.covers = { by, whole };
+    if (by > BAR) {
+      this.attached = false;
+      return above;
+    }
+    if (this.attached) {
       return above;
     }
     return { ...above, height: whole - (this.covered.get(whole) ?? (whole > wide ? UPRIGHT : SIDEWAYS)) };
@@ -61,9 +71,6 @@ export class Turned {
   private closed(): void {
     if (this.covers && this.covers.by > BAR) {
       this.covered.set(this.covers.whole, this.covers.by);
-      this.alone = false;
-    } else if (this.covers && !this.turned) {
-      this.alone = true;
     }
     this.covers = undefined;
   }

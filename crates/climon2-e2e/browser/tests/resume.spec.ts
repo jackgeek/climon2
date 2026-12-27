@@ -126,7 +126,7 @@ test("WLOSS-10: a page that was gone for longer than the web monitor waits has i
   await program.gets("z");
 });
 
-test("WLOSS-10: a session that another tab took meanwhile shows the take control screen, and being seen again takes nothing @all @windows", async ({ page, context, web, clocks, used }, info) => {
+test("WLOSS-10: a session that another tab took meanwhile is taken by nobody's coming back, and is once the user does @all @windows", async ({ page, context, web, clocks, used }, info) => {
   await watched(page);
   let refused = false;
   await page.routeWebSocket(/\/socket/, (socket) => {
@@ -147,28 +147,29 @@ test("WLOSS-10: a session that another tab took meanwhile shows the take control
   await shows(second, clocks, "ready");
   refused = false;
   await page.bringToFront();
-  await seen(page);
+  // The page was there all along, and connects again by itself.
+  await page.evaluate(() => dispatchEvent(new Event("online")));
   await connected(page);
   await expect(page.locator("#take-control-says")).toHaveText(NOT_CONTROLLED);
   await page.clock.runFor(FRAME);
   await expect(page.locator("#terminal .xterm-rows")).not.toContainText("ready");
   await page.screenshot({ path: info.outputPath("taken.png") });
 
-  // Seen again, it takes nothing.
-  await settled(page);
-  await expect(placeholder(page)).toBeVisible();
   await expect(placeholder(second)).toBeHidden();
   await second.keyboard.type("a");
   await program.gets("a");
 
-  await page.getByRole("button", { name: "Take control" }).click();
+  // Its user comes back to it.
+  await seen(page);
   await shows(page, clocks, "ready");
+  await expect(placeholder(page)).toBeHidden();
+  await page.locator("#terminal textarea").focus();
   await page.keyboard.type("b");
   await program.gets("ab");
   await expect(second.locator("#take-control-says")).toHaveText(ELSEWHERE);
 });
 
-test("WLOSS-10: a hidden tab stays connected and keeps its session, and takes none when it is seen again @all", async ({ page, context, web, clocks, used }) => {
+test("WLOSS-10: a hidden tab stays connected and keeps its session, and takes back one that was taken meanwhile when it is seen again @all", async ({ page, context, web, clocks, used }) => {
   const sent = new Frames(page);
   await watched(page);
   const program = await shown(page, web, clocks, used);
@@ -194,13 +195,25 @@ test("WLOSS-10: a hidden tab stays connected and keeps its session, and takes no
   await signedIn(second);
   await shows(second, clocks, "meanwhile");
   await expect(page.locator("#take-control-says")).toHaveText(ELSEWHERE);
-  const { length } = sent.requests;
   await hides(page, "visible");
-  await settled(page);
-  await expect(placeholder(page)).toBeVisible();
-  expect(sent.requests.length).toBe(length);
-  await second.keyboard.type("b");
+  await expect(placeholder(page)).toBeHidden();
+  await expect(second.locator("#take-control-says")).toHaveText(ELSEWHERE);
+  expect(sent.requests.at(-1)).toBe("session_take_control");
+  await page.bringToFront();
+  await shows(page, clocks, "meanwhile");
+  await page.locator("#terminal textarea").focus();
+  await page.keyboard.type("b");
   await program.gets("ab");
+
+  // It is taken from the page that is there: it stays taken.
+  const { length } = sent.requests;
+  await second.bringToFront();
+  await second.getByRole("button", { name: "Take control" }).click();
+  await expect(page.locator("#take-control-says")).toHaveText(ELSEWHERE);
+  await shows(second, clocks, "meanwhile");
+  await second.keyboard.type("c");
+  await program.gets("abc");
+  expect(sent.requests.length).toBe(length);
 });
 
 test("WLOSS-10: a session that comes back under an open confirmation of a Delete stays covered, and its keys go to neither @windows", async ({ page, context, web, clocks, used }) => {
@@ -235,4 +248,35 @@ test("WLOSS-10: a session that ended while its page was gone comes back as its h
   await connects(page, context);
   await shows(page, clocks, "last words");
   await expect(page.locator("#banner")).toContainText("read-only history");
+});
+
+test("WSEL-03: a page that is opened, reloaded or seen again takes its session from a terminal, with no question @all", async ({ page, context, web, clocks, used }) => {
+  const sent = new Frames(page);
+  const program = await shown(page, web, clocks, used);
+  const terminal = web.terminal(["attach", program.session]);
+  const taken = () => expect(page.locator("#take-control-says")).toHaveText(ELSEWHERE);
+  await taken();
+
+  // The user reloads the page, as opening it anew does.
+  await page.reload();
+  await signedIn(page);
+  await shows(page, clocks, "ready");
+  await expect(placeholder(page)).toBeHidden();
+  await page.locator("#terminal textarea").focus();
+  await page.keyboard.type("a");
+  await program.gets("a");
+
+  // The page is left for longer than the web monitor waits, so that the terminal has the session, and is opened again.
+  await page.goto("about:blank");
+  await clocks.advance(GRACE);
+  const opened = await context.newPage();
+  await opened.goto(web.address);
+  await signedIn(opened);
+  await shows(opened, clocks, "ready");
+  await expect(placeholder(opened)).toBeHidden();
+  await opened.locator("#terminal textarea").focus();
+  await opened.keyboard.type("b");
+  await program.gets("ab");
+  expect(sent.requests.filter((request) => request === "session_take_control").length).toBe(1);
+  terminal.end();
 });

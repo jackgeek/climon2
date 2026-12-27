@@ -181,6 +181,10 @@ for (const standalone of [true, false]) {
       await onScreenKeyboard(page, 0);
       await both(page, APP.height);
     };
+    // A page that was loaded after a turn is told of the bar alone from the start.
+    await covers(BAR);
+    await both(page, APP.height - (standalone ? 385 : BAR));
+    await goes();
     await covers(KEYBOARD);
     await both(page, APP.height - KEYBOARD);
     await goes();
@@ -195,6 +199,11 @@ for (const standalone of [true, false]) {
       await both(page, APP.height - (standalone ? KEYBOARD : BAR));
       await goes();
     }
+    // A key that no on-screen keyboard has: this one is attached, and has the bar alone.
+    await covers(BAR);
+    await page.keyboard.press("ArrowUp");
+    await both(page, APP.height - BAR);
+    await goes();
     // Once iOS counts the keyboard again, the page goes by that.
     await covers(KEYBOARD - 20);
     await both(page, APP.height - KEYBOARD + 20);

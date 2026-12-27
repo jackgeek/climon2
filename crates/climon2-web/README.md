@@ -924,8 +924,16 @@ What it promises:
   browser, and it goes with the pairing. It is saved before the web view is
   told that it has the session. If it cannot be saved, the choice stands and
   the log has a record, which does not name the session.
-- Such a page takes its session from another web view and from no other
-  client (`src/library/opening.rs`, `Choice::Reopen` of the monitor library).
+- The web monitor gives such a page its session from another web view and from
+  no other client (`src/library/opening.rs`, `Choice::Reopen` of the monitor
+  library). From any other client the page takes it: see the next item.
+- **A user who comes to the page has its session with no question**
+  ([#2578](https://github.com/jackgeek/climon2/issues/2578)). There is only
+  ever one user. When they open the page, come back to it, or it reloads
+  itself while it can be seen, and somebody else has the session, the page
+  asks for control as Take control does, once (`Arrival` in
+  `page/src/take.ts`). It does not when the session is taken from a page that
+  is there, nor when a page that was seen all along connects again.
   With no session remembered, or one that has ended or is not listed, it has
   none and is told no error. The page then shows the sessions list: the
   sidebar, or the list over the session where no sidebar shows, which
@@ -2970,13 +2978,15 @@ What it promises:
   ([#2545](https://github.com/jackgeek/climon2/issues/2545)). In a web app of
   the Home Screen, iOS 27.3 then counts only the bar above the keyboard, until
   the user leaves the app and comes back
-  ([WebKit bug 259902](https://bugs.webkit.org/show_bug.cgi?id=259902)). The
-  page takes the height that the keyboard had when iOS last counted it, for
-  each side of the phone. Where iOS never did since the page was loaded, the
-  page has an estimate that is a little high. Two limits: a keyboard that has
-  another height by then, such as that of the emoji, leaves a gap or covers a
-  part, and with a keyboard that is not on the screen, attached only after the
-  turn, there is a gap until the app is left once.
+  ([WebKit bug 259902](https://bugs.webkit.org/show_bug.cgi?id=259902)). A
+  reload does not end that, so a page cannot know whether the phone was turned
+  before it. Whenever only the bar is counted, the page takes the height that
+  the keyboard had when iOS last counted it, for each side of the phone. Where
+  iOS never did since the page was loaded, the page has an estimate that is a
+  little high. Two limits: a keyboard that has another height by then, such as
+  that of the emoji, leaves a gap or covers a part, and with a keyboard that
+  is not on the screen there is a gap until the user presses a key that only
+  such a keyboard has, as an arrow key or Tab.
 
 - **A phone's page is not zoomed by accident.** Two fingers, a double tap and
   a field that takes the keyboard zoom nothing, unless the user turned on
@@ -4423,8 +4433,9 @@ What the user sees:
   **Retry now**.
 - **Once it is connected, the web view is there again**, with the session
   that the page showed last, if no other web view or client had it since.
-  Otherwise that session has its take control screen. The page says that it
-  connected by itself, so it takes nothing from anybody. No panel is open,
+  Otherwise that session has its take control screen, unless its user has just
+  come to the page, which then takes control. The page says that it
+  connected by itself, so the web monitor takes nothing from anybody. No panel is open,
   but the annotations editor is if it had
   [unsaved text](#text-that-is-not-saved).
 - **A page that slept looks at the clock first.** When it is seen again,
