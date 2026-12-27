@@ -122,7 +122,8 @@ fn new(folder: &Path) -> ! {
 
 /// The new relay, before it takes anything: compares what it holds with what
 /// the old relay does, handle by handle. Of the old relay's files, sockets
-/// and pipes it holds its own standard handles alone. Then it takes the
+/// and pipes it holds its own standard handles alone, and its console, which
+/// Windows gives every program that starts in one. Then it takes the
 /// hand-over and ends.
 fn new_that_looks(folder: &Path) {
     let own = held::files(std::process::id());
@@ -147,8 +148,12 @@ fn new_that_looks(folder: &Path) {
     ];
     let shared = held::files(relay).into_iter().filter(holds);
     let is_standard = |one: &OwnedHandle| standard.iter().any(|other| held::same(one, other));
-    let others = shared.filter(|one| !is_standard(one)).count();
-    assert_eq!(others, 0, "it holds more than the standard handles");
+    let others = shared.filter(|one| !is_standard(one));
+    let others: Vec<_> = others.map(|one| held::object(&one)).collect();
+    assert!(
+        others.iter().all(|one| *one == held::Object::Console),
+        "it holds more than its console and the standard handles: {others:?}"
+    );
     Handover::take(&value, &lock_path(folder)).unwrap();
     fs::write(folder.join("looked"), "looked").unwrap();
 }

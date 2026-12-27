@@ -14,7 +14,10 @@ use std::{
     ptr,
 };
 use windows_sys::{
-    Wdk::System::Threading::{NtQueryInformationProcess, PROCESSINFOCLASS},
+    Wdk::{
+        Foundation::{NtQueryObject, OBJECT_INFORMATION_CLASS},
+        System::Threading::{NtQueryInformationProcess, PROCESSINFOCLASS},
+    },
     Win32::{
         Foundation::{
             CompareObjectHandles, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE,
@@ -42,6 +45,9 @@ use windows_sys::{
 /// windows-sys does not name.
 const HANDLES: PROCESSINFOCLASS = 51;
 const COMMAND_LINE: PROCESSINFOCLASS = 60;
+/// `OBJECT_INFORMATION_CLASS` of an object's name, which it does not name
+/// either.
+const OBJECT_NAME: OBJECT_INFORMATION_CLASS = 1;
 
 /// One handle of a process, as `PROCESS_HANDLE_TABLE_ENTRY_INFO` has it.
 #[repr(C)]
@@ -179,8 +185,11 @@ pub enum Object {
     Listener(SocketAddr),
     /// Another socket, or a pipe.
     Pipe,
-    /// A console, or a device such as `NUL`.
-    Device,
+    /// The console, or a part of it. Windows itself gives every program that
+    /// starts in a console a handle on it.
+    Console,
+    /// Another device, such as `NUL`, by the name the system gives it.
+    Device(String),
 }
 
 /// What `handle` is on. Windows answers for one on which another process
@@ -191,8 +200,29 @@ pub fn object(handle: &OwnedHandle) -> Object {
     match unsafe { GetFileType(handle.as_raw_handle()) } {
         FILE_TYPE_DISK => Object::File(path(handle)),
         FILE_TYPE_PIPE => listens(handle).map_or(Object::Pipe, Object::Listener),
-        _ => Object::Device,
+        _ => match name(handle) {
+            name if name.starts_with(r"\Device\ConDrv") => Object::Console,
+            name => Object::Device(name),
+        },
     }
+}
+
+/// The system's name of what `handle` is on.
+fn name(handle: &OwnedHandle) -> String {
+    let mut memory = vec![0_usize; 512];
+    let size = u32::try_from(mem::size_of_val(memory.as_slice())).expect("a size");
+    // The handle is open, and the memory has the size that is told.
+    let status = unsafe {
+        NtQueryObject(
+            handle.as_raw_handle(),
+            OBJECT_NAME,
+            memory.as_mut_ptr().cast(),
+            size,
+            ptr::null_mut(),
+        )
+    };
+    assert!(status >= 0, "the name of an object: {status:#x}");
+    text(&memory)
 }
 
 /// The whole path of the open file `handle`, without the `\\?\` prefix.
@@ -236,15 +266,22 @@ pub fn command_line(pid: u32) -> Option<String> {
     if ended(&process).is_some() {
         return None;
     }
-    let memory = asked(&process, COMMAND_LINE);
-    // The answer is a string's header and then its text, in this memory.
+    Some(text(&asked(&process, COMMAND_LINE)))
+}
+
+/// The string that an answer of the system in `memory` is: its header, and
+/// then its text in the same memory.
+fn text(memory: &[usize]) -> String {
     let text = unsafe { *memory.as_ptr().cast::<UNICODE_STRING>() };
     let units = usize::from(text.Length) / size_of::<u16>();
+    if units == 0 {
+        return String::new();
+    }
     let inside = memory.as_ptr_range();
-    assert!(inside.contains(&text.Buffer.cast::<usize>().cast_const()) || units == 0);
+    assert!(inside.contains(&text.Buffer.cast::<usize>().cast_const()));
     // The text is `units` long, aligned for them and inside the memory.
     let text = unsafe { std::slice::from_raw_parts(text.Buffer, units) };
-    Some(String::from_utf16_lossy(text))
+    String::from_utf16_lossy(text)
 }
 
 /// The status that `process`, open for asking, ended with, if it has.
@@ -376,7 +413,8 @@ mod tests {
         assert_eq!(held(stream.into()), Object::Pipe);
         assert_eq!(object(&reader.into()), Object::Pipe);
         let nul = File::open("NUL").unwrap();
-        assert_eq!(object(&nul.into()), Object::Device);
+        let nul = object(&nul.into());
+        assert_eq!(nul, Object::Device(r"\Device\Null".to_owned()));
     }
 
     /// A process that runs has the command line it was started with, and

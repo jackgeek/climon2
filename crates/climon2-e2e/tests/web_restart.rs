@@ -637,14 +637,33 @@ mod windows {
             Object::File(path) => path.file_name().unwrap().to_string_lossy().into_owned(),
             Object::Listener(address) => address.to_string(),
             Object::Pipe => "a pipe".to_owned(),
-            Object::Device => "a device".to_owned(),
+            Object::Console => "the console".to_owned(),
+            Object::Device(name) => name,
         };
-        let mut names: Vec<_> = shared.iter().map(named).collect();
+        // Several handles may be on one of them, as when a program between
+        // the two gave its standard handles on.
+        let mut distinct: Vec<&OwnedHandle> = Vec::new();
+        for one in &shared {
+            if !distinct.iter().any(|other| held::same(one, other)) {
+                distinct.push(one);
+            }
+        }
+        let mut names: Vec<_> = distinct.into_iter().map(named).collect();
         names.sort();
         // The harness gives `c2 web` the device NUL to read, and a pipe each
-        // for what it prints and for its errors.
+        // for what it prints and for its errors. Windows gives every program
+        // that starts in a console a handle on it.
         let mut expected: Vec<_> = web.addresses().iter().map(ToString::to_string).collect();
-        expected.extend(["a device", "a pipe", "a pipe", "web.lock"].map(str::to_owned));
+        expected.extend(
+            [
+                r"\Device\Null",
+                "a pipe",
+                "a pipe",
+                "the console",
+                "web.lock",
+            ]
+            .map(str::to_owned),
+        );
         expected.sort();
         assert_eq!(names, expected);
 
@@ -653,8 +672,8 @@ mod windows {
             for one in &shared {
                 let what = held::object(one);
                 let holds = held.iter().any(|other| held::same(one, other));
-                let standard = matches!(what, Object::Pipe | Object::Device);
-                assert!(standard || !holds, "{waits:?} holds {what:?}");
+                let handed = matches!(what, Object::File(_) | Object::Listener(_));
+                assert!(!(handed && holds), "{waits:?} holds {what:?}");
             }
         }
         drop((old, shared));
