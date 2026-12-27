@@ -1,0 +1,14 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "Measured of a second `tailscale serve --tcp` on one port, of 1.104.2 on Linux, for #944, with an invented port. That it is printed to standard error, and the exit code, are written from the documentation"
+  },
+  "run": [
+    {
+      "stderr": "sending serve config: updating config: listener already exists for port 49152\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

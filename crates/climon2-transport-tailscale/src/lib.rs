@@ -7,14 +7,21 @@
 //! - `status` reads what `tailscale status --json` prints;
 //! - `watch` finds the program and asks it again and again;
 //! - `sign_in` signs the machine in through the host's prompts (#2418);
-//! - `hub` is the hub end (#2417).
+//! - `tailnet` is those three together, which every role is built on;
+//! - `hub` is the hub end (#2417);
+//! - `listening` finds out whether the relay is in the tailnet already;
+//! - `serve` keeps one foreground `tailscale serve` running;
+//! - `relay` is the relay end (#2419).
 //!
-//! The relay end (#2419) and the web role (#2420) say that they are not
-//! built and start nothing.
+//! The web role (#2420) says that it is not built and starts nothing.
 mod hub;
+mod listening;
 mod program;
+mod relay;
+mod serve;
 mod sign_in;
 mod status;
+mod tailnet;
 mod watch;
 
 use climon2_plugin_base::{
@@ -22,6 +29,7 @@ use climon2_plugin_base::{
     Trouble,
 };
 use hub::Hub;
+use relay::Relay;
 use std::time::Duration;
 use watch::Watch;
 
@@ -56,14 +64,15 @@ pub const PLUGIN: Plugin = Plugin {
     ],
 };
 
-/// What the user reads after the host's sentence in the roles that are not
+/// What the user reads after the host's sentence in the role that is not
 /// built yet.
 const NOT_YET: &str = "this climon2 cannot set up a Tailscale path yet";
 
 /// The started transport.
 pub enum Tailscale {
     Hub(Box<Hub>),
-    /// The web role and the relay end, which start nothing yet.
+    Relay(Box<Relay>),
+    /// The web role, which starts nothing yet.
     NotYet,
 }
 
@@ -73,13 +82,15 @@ impl Transport for Tailscale {
         let watch = Watch::new(&options)?;
         Ok(match serving {
             Serving::Hub => Self::Hub(Box::new(Hub::new(watch))),
-            Serving::Web { .. } | Serving::Relay { .. } => Self::NotYet,
+            Serving::Relay { port } => Self::Relay(Box::new(Relay::new(port, watch))),
+            Serving::Web { .. } => Self::NotYet,
         })
     }
 
     fn turn(&mut self, now: Duration, event: Event, host: &mut Host) {
         match self {
             Self::Hub(hub) => hub.turn(now, event, host),
+            Self::Relay(relay) => relay.turn(now, &event, host),
             Self::NotYet => {
                 host.state(&State::Failed(Trouble::new(Code::Unsupported, NOT_YET)));
             }
@@ -89,6 +100,7 @@ impl Transport for Tailscale {
     fn wakes(&self) -> Option<Duration> {
         match self {
             Self::Hub(hub) => hub.wakes(),
+            Self::Relay(relay) => relay.wakes(),
             Self::NotYet => None,
         }
     }

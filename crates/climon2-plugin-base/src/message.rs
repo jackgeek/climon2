@@ -38,8 +38,7 @@ impl Trouble {
     }
 }
 
-/// How the transport is doing. `Up` reports no addresses yet: the tickets
-/// that bring a transport up give it theirs.
+/// How the transport is doing.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum State {
@@ -51,7 +50,13 @@ pub enum State {
         #[serde(skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
+    /// Up, with no address to report: a hub end has none.
     Up,
+    /// Up at the relay end, with where a hub monitor can dial the relay.
+    #[serde(rename = "up")]
+    UpAt {
+        addresses: Vec<Candidate>,
+    },
     /// Not up, and the plugin goes on trying.
     Retrying(Trouble),
     /// Not up, and the plugin has given up.

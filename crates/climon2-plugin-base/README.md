@@ -81,6 +81,13 @@ one line to type. It prints nothing for the user itself.
 The text of a prompt is the plugin's own. The host refuses one over 1,000
 characters; the base does not cut or check it.
 
+## Saying that the transport is up
+
+`State::Up` is for a hub end, which reports no address. A relay end says
+`State::UpAt`, with each host and port where a hub monitor can dial the relay
+as it is. A transport address and the web role's `origin` have no form yet: the
+tickets that need them add it.
+
 ## Running the provider's program
 
 A transport never starts a process itself. There are three ways, each built on

@@ -110,6 +110,35 @@ pub fn denied() -> &'static str {
     }
 }
 
+pub const PORT: u16 = 49_152;
+
+/// The forward of the relay end, to the relay's port on loopback.
+pub const SERVE: &[&str] = &["serve", "--tcp=49152", "tcp://127.0.0.1:49152"];
+
+/// What the command says once it serves.
+pub const SERVES: &str = "Press Ctrl+C to exit.";
+
+/// The state once a hub can dial the relay at `host` and `port`.
+pub fn up_at(host: &str, port: u16) -> Value {
+    state(json!({"state": "up", "addresses": [{"host": host, "port": port}]}))
+}
+
+/// This machine's name in the statuses the scripts play.
+pub const NAME: &str = "my-laptop.tail0a1b2.ts.net";
+
+/// What a user whom Tailscale lets serve nothing reads.
+pub fn not_the_operator() -> String {
+    if cfg!(windows) {
+        "Tailscale did not serve the port: \
+         sending serve config: Access denied: serve config denied"
+            .to_owned()
+    } else {
+        "Tailscale does not let this user serve a port. \
+         Run once: sudo tailscale set --operator=$USER"
+            .to_owned()
+    }
+}
+
 /// The plugin at the hub end, driving `provider`.
 pub struct Hub {
     pub served: Served,
@@ -149,6 +178,36 @@ impl Hub {
     }
 }
 
+/// The plugin at the relay end, for a relay on [`PORT`], driving
+/// `provider`.
+pub struct Relay {
+    pub served: Served,
+    pub provider: ProviderStandIn,
+    _folder: tempfile::TempDir,
+}
+
+impl Relay {
+    pub fn new(status: &str, serve: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let provider = provider(folder.path(), status);
+        provider.answer(&["serve"], script(serve));
+        let program = json!({"program": provider.path()});
+        let mut served = Served::relay::<Tailscale>(&PLUGIN, PORT, program);
+        assert_eq!(served.next(), state(json!({"state": "starting"})));
+        Self {
+            served,
+            provider,
+            _folder: folder,
+        }
+    }
+
+    /// The next status plays `status`.
+    pub fn becomes(&mut self, status: &str) {
+        self.provider.answer(STATUS, script(status));
+        self.served.advance(POLL);
+    }
+}
+
 /// The plugin with no loop and no process: the test plays its loop.
 pub struct Bare {
     pub session: Session<Tailscale>,
@@ -157,12 +216,17 @@ pub struct Bare {
 
 impl Bare {
     pub fn started(program: &Path) -> Self {
+        let options = json!({"options": {"program": program}});
+        Self::serving("hub", options)
+    }
+
+    /// The plugin at `end` of the link role, which `start` starts.
+    fn serving(end: &str, start: Value) -> Self {
         let mut bare = Self {
             session: Session::new(&PLUGIN),
             now: Duration::from_millis(86_400_123),
         };
-        let hello = json!({"versions": [1], "role": "link", "end": "hub"});
-        let start = json!({"options": {"program": program}});
+        let hello = json!({"versions": [1], "role": "link", "end": end});
         for (id, method, params) in [(1, "hello", hello), (2, "start", start)] {
             let line = json!({"id": id, "method": method, "params": params}).to_string();
             let next = bare.session.hear(bare.now, line.as_bytes());
@@ -204,7 +268,17 @@ impl Bare {
     /// The plugin at the hub end with `tailscale` found, before its first
     /// status.
     pub fn watching() -> Self {
-        let mut bare = Self::started(&std::env::current_exe().unwrap());
+        Self::found(Self::started(&std::env::current_exe().unwrap()))
+    }
+
+    /// The same at the relay end, for a relay on `port`.
+    pub fn forwarding(port: u16, mut options: Value) -> Self {
+        options["program"] = json!(std::env::current_exe().unwrap());
+        let start = json!({"port": port, "options": options});
+        Self::found(Self::serving("relay", start))
+    }
+
+    fn found(mut bare: Self) -> Self {
         let run = bare.asked(&["version"]);
         bare.answers(run, "1.104.2");
         bare.said();

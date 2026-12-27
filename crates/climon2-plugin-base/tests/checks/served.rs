@@ -38,7 +38,7 @@ impl Clock for Moved {
     }
 }
 
-/// A started plugin at the hub end.
+/// A started plugin at an end of the link role.
 pub struct Served {
     input: Option<io::PipeWriter>,
     output: BufReader<io::PipeReader>,
@@ -52,6 +52,16 @@ pub struct Served {
 impl Served {
     /// Starts `plugin` at the hub end with `options`.
     pub fn hub<T: Transport>(plugin: &'static Plugin, options: Value) -> Self {
+        Self::link::<T>(plugin, "hub", json!({"options": options}))
+    }
+
+    /// Starts `plugin` at the relay end, for a relay on `port`.
+    pub fn relay<T: Transport>(plugin: &'static Plugin, port: u16, options: Value) -> Self {
+        let start = json!({"port": port, "options": options});
+        Self::link::<T>(plugin, "relay", start)
+    }
+
+    fn link<T: Transport>(plugin: &'static Plugin, end: &str, start: Value) -> Self {
         let (input, host_writes) = io::pipe().unwrap();
         let (host_reads, output) = io::pipe().unwrap();
         let clock = Moved(Arc::new(Mutex::new(BEGINS)));
@@ -65,9 +75,9 @@ impl Served {
             asked: 0,
             served,
         };
-        let hello = json!({"versions": [1], "role": "link", "end": "hub"});
+        let hello = json!({"versions": [1], "role": "link", "end": end});
         started.ask("hello", hello);
-        let answer = started.ask("start", json!({"options": options}));
+        let answer = started.ask("start", start);
         assert_eq!(answer["result"], json!({}), "{answer}");
         started
     }
