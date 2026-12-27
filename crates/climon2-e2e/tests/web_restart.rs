@@ -716,7 +716,9 @@ mod windows {
             drop(held);
             saves(package, "config.toml", &config(port, ""));
             let mut command = c2(package, &["web"]);
-            command.env("CLIMON2_WEB_CLOCK", clock.file());
+            if !archive() {
+                command.env("CLIMON2_WEB_CLOCK", clock.file());
+            }
             let mut terminal = package.isolation.terminal(command, 30, 120);
             let serves = support::found(&mut terminal, |screen| {
                 let taken = screen.contains("cannot listen on");

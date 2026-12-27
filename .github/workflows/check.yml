@@ -487,6 +487,18 @@ jobs:
           CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
           export CLIMON2_E2E_ARCHIVE
           cargo test --locked -p climon2-e2e --test web_views --test web_show --test web_slow --test web_share --test web_grace --test web_behind --test web_history --test web_delete --test web_stop --test web_resume --no-fail-fast
+      # The upgrade restart (#1438): the zip's own launcher, CLI and web monitor,
+      # restarted into the second-release fixture installed beside them.
+      - name: Test the upgrade restart of the package's web monitor
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: |
+          CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
+          export CLIMON2_E2E_ARCHIVE
+          cargo build --locked -p climon2-second-release
+          cargo test --locked -p climon2-e2e --test web_restart --no-fail-fast
       # The scenarios of those files that move a clock, give `c2` another build or
       # stand in for a push service, which the zip's programs cannot (#1435):
       # they pass without running above, and run here on the programs that
@@ -503,6 +515,14 @@ jobs:
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
         run: cargo test --locked -p climon2-e2e --test web_views --test web_slow --test web_grace --test web_history --test web_stop --test web_resume --no-fail-fast
+      - name: Test the web monitor's upgrade restart on a test build
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: |
+          cargo build --locked -p climon2-second-release
+          cargo test --locked -p climon2-e2e --test web_restart --no-fail-fast
       # Without CLIMON2_E2E_ARCHIVE the archive tests pass without running;
       # the Windows Archive job runs them.
       - name: Test the installer

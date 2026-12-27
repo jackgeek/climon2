@@ -482,7 +482,8 @@ fn wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds() {
 }
 
 /// WCMD-05 (C14-15, P16) with WLIFE-03, evidence for THR-14: a web monitor
-/// that restarted for an upgrade is known as any other is. One that is kept
+/// that restarted for an upgrade is known as any other is. One that answers
+/// closes its web views and runs on. One that is kept
 /// from answering is killed at 5,000 ms: the process that serves, which the
 /// command names. On Windows every process that waited for it ends with it,
 /// so nothing of the web monitor is left on any system. No browser is left
@@ -499,6 +500,12 @@ fn wcmd_05_a_web_monitor_that_restarted_is_killed_as_any_other() {
     let (mut web, clock) = restart::started(&package);
     let phone = pair(&package, &web, "Phone");
     restart::upgraded(&package, &mut web, &clock, restart::LOOK, |_| {});
+    // One that answers is asked, and not killed.
+    let mut view = opened(&phone);
+    assert_done(&revoke_all(&package), CONFIRMED);
+    assert_closed(&mut view, "the phone's web view");
+    assert!(web.runs());
+    let phone = pair(&package, &web, "Phone");
     let mut view = opened(&phone);
     #[cfg(windows)]
     let chain = climon2_test_term::held::Observed::up_to(web.pid(), web.root());

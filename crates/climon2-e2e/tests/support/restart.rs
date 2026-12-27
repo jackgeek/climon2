@@ -5,7 +5,7 @@
 use super::{
     Package,
     forker::Forker,
-    library::{VERSION, install_second_release},
+    library::{VERSION, archive, install_second_release},
     pair::{command_line, runs},
     web::{c2, config},
 };
@@ -29,7 +29,8 @@ pub fn web_of(version: &str, flags: &[&str]) -> String {
 
 /// A web monitor that `c2 web` started with [`FLAGS`] in `package`'s
 /// home, on a free port, with its clock standing still at its start until
-/// the test moves it.
+/// the test moves it. A release archive has no such clock, and looks for a
+/// new version on the system's.
 pub fn started(package: &Package) -> (WebMonitor, WebClock) {
     started_with(package, &FLAGS, "")
 }
@@ -40,7 +41,9 @@ pub fn started_with(package: &Package, flags: &[&str], rest: &str) -> (WebMonito
     let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
     let mut command = c2(package, &["web"]);
     command.args(flags);
-    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    if !archive() {
+        command.env("CLIMON2_WEB_CLOCK", clock.file());
+    }
     let web =
         WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
             .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
