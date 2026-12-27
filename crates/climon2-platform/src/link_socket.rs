@@ -711,6 +711,38 @@ mod tests {
         assert_eq!(clock.read(), 3);
     }
 
+    /// A peer that is still sending when the stream closes still gets the
+    /// stream's last words: the stream waits for the peer to end too,
+    /// reading what it sends meanwhile, so nothing it sends resets the
+    /// connection (#549). The peer talks after the stream's last words and
+    /// before the close; whether some of it is still on its way as the
+    /// close starts is up to the scheduler. It reads the last words only
+    /// once it is done talking, so a reset would lose them. The clock the
+    /// close reads stands still, so [`LINGER`] never passes, however long
+    /// the scheduler keeps the peer waiting (#2603).
+    #[test]
+    fn a_stream_closed_while_its_peer_sends_still_delivers_what_it_sent() {
+        use std::io::Read;
+        let (mut closing, mut peer) = with_peer();
+        closing.write_all(b"goodbye").unwrap();
+        let (talking, talks) = std::sync::mpsc::channel();
+        let sender = std::thread::spawn(move || {
+            for said in 0..16 {
+                peer.write_all(b"still talking").expect("the peer talks");
+                if said == 0 {
+                    talking.send(()).expect("the test listens");
+                }
+                std::thread::yield_now();
+            }
+            let mut words = [0; 7];
+            peer.read_exact(&mut words).expect("the last words arrive");
+            words
+        });
+        talks.recv().expect("the peer talks");
+        closing.close(|| Duration::ZERO);
+        assert_eq!(&sender.join().unwrap(), b"goodbye");
+    }
+
     /// A stream that never wrote has nothing to deliver, and closes without
     /// waiting for anything, however its peer behaves: a relay turning a
     /// connection away waits for nothing (SEC-05).

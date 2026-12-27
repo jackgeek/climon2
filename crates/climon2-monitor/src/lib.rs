@@ -44,7 +44,6 @@ mod session;
 mod shutdown;
 mod snapshot;
 mod startup;
-mod state;
 mod status;
 mod subject;
 mod supervisor;
@@ -57,6 +56,7 @@ pub use attention::NO_ATTENTION;
 /// A one-line diagnostic for a consumer to print with the climon2 error
 /// code.
 pub use climon2_core::failure::Failure as Error;
+pub use climon2_core::{fit::truncate, state::SessionState};
 /// The client library loader a monitor is given.
 pub use climon2_embed::load;
 /// A relay's public key, by which a consumer names it, and the PIN of a
@@ -74,14 +74,13 @@ pub use monitor::{
     Clock, Event, HolderId, Inputs, LinkNews, Monitor, Returning, Short, System, TICK, Taking,
     Target,
 };
-pub use registry::{Detail, LOCAL, News, Offer, Recovery, View, truncate};
+pub use registry::{Detail, LOCAL, News, Offer, Recovery, View};
 pub use relays::{Offers, Paired, RelayView};
 pub use remote::LinkState;
 pub use session::{Canvas, GONE, Session, TakeControlScreen, diagnostic};
 pub use shutdown::{Shutdown, Verdict, now as shutdown_now};
 pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};
-pub use state::SessionState;
 pub use terminal::{Authority, Control, Restoration, Unrestored};
 
 /// The integration tests' give-up code, for the unit tests' waits: the one

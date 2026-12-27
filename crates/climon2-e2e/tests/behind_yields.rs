@@ -58,7 +58,7 @@ use support::{
     },
     kill_session,
     library::no_library,
-    pair::{RelayHome, StillLinks, hub_monitor_in, leave, pair, rename, says, times},
+    pair::{RelayHome, StillLinks, hub_monitor_in, leave, logged, pair, rename, says, times},
     remote::{enter, finish, local_monitor, shows, watched},
 };
 
@@ -448,15 +448,17 @@ const PAST_BACKOFF: Duration = Duration::from_secs(30);
 /// for good; the clock of everything else stands still unless the
 /// scenario moves it. Its sessions are all the relay's, so it loads no
 /// client library into this process ([`no_library`]).
-struct Retaking {
+struct Retaking<'a> {
+    /// The relay's machine, whose log a wait that gives up shows.
+    relay: &'a Package,
     monitor: Monitor,
     clock: Arc<Standing>,
     recorded: Recorded,
     holder: HolderId,
 }
 
-impl Retaking {
-    fn on(hub: &Package) -> Self {
+impl<'a> Retaking<'a> {
+    fn on(hub: &Package, relay: &'a Package) -> Self {
         let clock = Standing::new();
         let recorded = Recorded::default();
         let writer = CappedWriter::new(recorded.clone());
@@ -477,6 +479,7 @@ impl Retaking {
         monitor.part(HolderId::SOLE);
         let holder = monitor.join(Returning::Retake);
         Self {
+            relay,
             monitor,
             clock,
             recorded,
@@ -491,12 +494,27 @@ impl Retaking {
         self.monitor.painted(&Shown);
     }
 
-    /// Takes rounds until `done`.
+    /// Takes rounds until `done`. Giving up shows what the library and the
+    /// relay logged: whether the session's client was started again, opened
+    /// or ended is only there (#2598).
     fn until<T>(&mut self, what: &str, done: impl Fn(&Self) -> Option<T>) -> T {
-        give_up::wait_for(what, || {
+        let found = give_up::poll_for(|| {
             self.round();
             done(self)
+        });
+        found.unwrap_or_else(|| {
+            let relay = logged(self.relay, "relay-");
+            panic!(
+                "gave up waiting for {what}; the library logged:\n{}\nthe relay logged:\n{relay}",
+                self.logged()
+            )
         })
+    }
+
+    /// What the library has logged so far.
+    fn logged(&self) -> String {
+        let log = self.recorded.0.lock().unwrap();
+        String::from_utf8_lossy(&log).into_owned()
     }
 
     /// The row of the relay's session `id`, once its client is connected.
@@ -535,9 +553,7 @@ impl Retaking {
 
     /// How many times the library has scheduled a new start of a client.
     fn scheduled(&self) -> usize {
-        let log = self.recorded.0.lock().unwrap();
-        let log = String::from_utf8_lossy(&log);
-        log.matches("client retry scheduled").count()
+        self.logged().matches("client retry scheduled").count()
     }
 
     /// Takes rounds until the library has scheduled a new start of a
@@ -592,7 +608,7 @@ fn lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_contro
     state_is(&relay.package, &flooded, &free());
     pair(&hub, &mut relay);
     let yields = || times(&relay.package, "relay-", YIELDED);
-    let mut retaking = Retaking::on(&hub);
+    let mut retaking = Retaking::on(&hub, &relay.package);
     let flood_row = retaking.listed(&flooded);
     retaking.chooses(&flood_row);
     state_is(&relay.package, &flooded, &controlled());

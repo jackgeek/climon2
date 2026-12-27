@@ -114,6 +114,8 @@ const WINDOWS_WORKSPACE: &[&[&str]] = &[
         "climon2-vt",
         "-p",
         "climon2-config",
+        "-p",
+        "climon2-tui-look",
     ],
     // The whole platform package, with no list of test files (#1630).
     &["-p", "climon2-platform"],

@@ -4,8 +4,8 @@
 //! consumer's.
 use crate::machine::SessionAt;
 use crate::{
+    SessionState,
     registry::{self, Kind, Recovery, Registry},
-    state::SessionState,
     terminal::{Control, Terminal},
 };
 use climon2_vt::view as vt;
@@ -245,6 +245,7 @@ pub(crate) fn take_control_screen(kind: Kind, control: Control) -> bool {
 mod tests {
     use super::*;
     use crate::{
+        SessionState,
         registry::View,
         terminal::{self, Presentation},
     };

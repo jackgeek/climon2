@@ -346,6 +346,7 @@ mod tests {
     use climon2_core::pairing::PublicKey as StoredKey;
     use climon2_link::{Introduction, Invitations};
     use climon2_test_home::{TempHome, temp_home};
+    use climon2_test_net::{OwnPort, listens};
     use climon2_test_term::give_up::wait_for;
     use std::{cell::RefCell, net::Ipv4Addr};
 
@@ -588,10 +589,10 @@ mod tests {
         assert!(!relay.view().upgrade.unwrap().waiting);
     }
 
-    /// A relay's links serving from a fresh home, on any loopback port.
-    fn serving(climon2_home: &TempHome) -> start::Serving {
+    /// A relay's links serving from a fresh home, on `port`.
+    fn serving(climon2_home: &TempHome, port: &OwnPort) -> start::Serving {
         let arguments = RelayArgs {
-            listen: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
+            listen: vec![port.address()],
         };
         let startup = start::Startup::in_home(arguments, climon2_home.path(), &[]).unwrap();
         startup.serve()
@@ -611,12 +612,18 @@ mod tests {
     #[test]
     fn rev_08_a_restart_that_cannot_run_the_launcher_fails_with_its_error() {
         let climon2_home = temp_home();
+        let port = OwnPort::claim();
         let mut released = false;
         let release = || {
             released = true;
             None
         };
-        let error = ended(restart(&climon2_home), serving(&climon2_home), release).unwrap_err();
+        let error = ended(
+            restart(&climon2_home),
+            serving(&climon2_home, &port),
+            release,
+        )
+        .unwrap_err();
         assert!(released);
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert!(
@@ -634,19 +641,16 @@ mod tests {
     #[test]
     fn a_signal_during_a_restart_stops_the_relay_instead() {
         let climon2_home = temp_home();
+        let port = OwnPort::claim();
         for &signal in climon2_platform::terminal::STOPPING_SIGNALS {
-            let serving = serving(&climon2_home);
-            let address = serving.addresses[0];
+            let serving = serving(&climon2_home, &port);
             let ending = ended(restart(&climon2_home), serving, || {
                 Some(Ending::Signal(signal))
             });
             assert_eq!(ending.unwrap(), Ending::Signal(signal));
-            assert!(
-                std::net::TcpStream::connect(address).is_err(),
-                "nothing listens"
-            );
+            assert!(!listens(port.address()).unwrap());
         }
-        drop(serving(&climon2_home));
+        drop(serving(&climon2_home, &port));
     }
 
     /// An ending is returned as it is, with the terminal left to the
@@ -657,7 +661,7 @@ mod tests {
         let release = || panic!("nothing restarts");
         let ending = ended(
             Outcome::Ended(Ending::Signal(15)),
-            serving(&climon2_home),
+            serving(&climon2_home, &OwnPort::claim()),
             release,
         );
         assert_eq!(ending.unwrap(), Ending::Signal(15));

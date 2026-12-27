@@ -17,6 +17,7 @@ use climon2_platform::{
     home_lock::{self, Held, Taken},
     link_socket::{self, LinkListener},
 };
+use climon2_test_net::{OwnPort, listens};
 use climon2_test_term::held;
 use std::{
     env, fs,
@@ -71,8 +72,11 @@ fn lock_path(folder: &Path) -> PathBuf {
 fn old(name: &str, folder: &Path) {
     climon2_platform::private::private_directory(&folder.join("links")).unwrap();
     let lock = locked(&lock_path(folder));
-    let listeners: Vec<_> = (0..2)
-        .map(|_| link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap())
+    // Claimed until this process ends, which is after the new relay's checks.
+    let ports = [OwnPort::claim(), OwnPort::claim()];
+    let listeners: Vec<_> = ports
+        .iter()
+        .map(|port| link_socket::listen(port.address()).unwrap())
         .collect();
     fs::write(folder.join("address"), addresses(&listeners)).unwrap();
     let error = Handover::new(listeners, lock).restart(copy(name, "new", folder));
@@ -111,10 +115,7 @@ fn new(folder: &Path) -> ! {
     drop((listeners, lock));
     assert!(!busy(&lock_path(folder)), "the old relay holds the lock");
     for address in bound {
-        assert!(
-            TcpStream::connect(address).is_err(),
-            "the old relay holds a listener"
-        );
+        assert!(!listens(address).unwrap(), "the old relay holds a listener");
     }
     fs::write(folder.join("let go"), "let go").unwrap();
     std::process::exit(STATUS as i32)
@@ -273,8 +274,8 @@ fn a_program_started_while_a_hand_over_is_prepared_holds_neither() {
     climon2_platform::private::private_directory(&folder.path().join("links")).unwrap();
     let lock_path = lock_path(folder.path());
     let lock = locked(&lock_path);
-    let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = listener.local_address().unwrap();
+    let port = OwnPort::claim();
+    let listener = link_socket::listen(port.address()).unwrap();
     let mut command = Command::new(env::current_exe().unwrap());
     Handover::new(vec![listener], lock)
         .pass(&mut command)
@@ -294,7 +295,7 @@ fn a_program_started_while_a_hand_over_is_prepared_holds_neither() {
 
     assert!(!busy(&lock_path), "the other program holds the lock");
     assert!(
-        TcpStream::connect(address).is_err(),
+        !listens(port.address()).unwrap(),
         "the other program holds the listener"
     );
 

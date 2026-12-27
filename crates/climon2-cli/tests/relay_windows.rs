@@ -19,12 +19,13 @@ use climon2_link_peers::{
     hub::{self, HubLink},
     stand_in::{LinkClock, archive},
 };
+use climon2_test_net::{OwnPort, listens};
 use climon2_test_term::{
     HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh, rerun_outside,
 };
 use std::{
     fs,
-    net::{SocketAddr, TcpStream},
+    net::SocketAddr,
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::atomic::{AtomicBool, Ordering},
@@ -164,8 +165,9 @@ fn exited(terminal: &mut Terminal, home: &Home, status: u32) {
 }
 
 /// RLY-01, RLY-03 (X11, CM4), RLY-02-W: `c2 relay` binds its listener at
-/// the start, to the port Windows picked for port 0, shows that port, and
-/// stops from its menu with 0, closing the listener. WLNK-05: on loopback
+/// the start, shows its address, and stops from its menu with 0, closing the
+/// listener. The port is the test's own, so no other test's listener is
+/// taken for the relay's (#2562). WLNK-05: on loopback
 /// it warns of no firewall. A listener on an address that is not loopback,
 /// which the relay's unit tests warn of, is not started here: Windows
 /// Defender Firewall may ask the desktop's user about each new executable.
@@ -173,27 +175,19 @@ fn the_relay_listens_and_stops_from_its_menu(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let (mut terminal, address) = relay(
-        &package,
-        &home,
-        &pwsh,
-        model,
-        "c2 relay --listen 127.0.0.1:0",
-    );
-    assert_eq!(address.ip().to_string(), "127.0.0.1");
-    assert_ne!(address.port(), 0, "the screen shows the port bound");
+    let port = OwnPort::claim();
+    let command = format!("c2 relay --listen {}", port.address());
+    let (mut terminal, address) = relay(&package, &home, &pwsh, model, &command);
+    assert_eq!(address, port.address());
     assert!(
         !terminal.screen().contains("Firewall"),
         "{}",
         terminal.screen()
     );
-    TcpStream::connect(address).expect("the listener is bound");
+    assert!(listens(address).unwrap());
     terminal.send("s").unwrap();
     exited(&mut terminal, &home, 0);
-    assert!(
-        TcpStream::connect(address).is_err(),
-        "a stopped relay listens no more"
-    );
+    assert!(!listens(address).unwrap());
 }
 
 #[test]

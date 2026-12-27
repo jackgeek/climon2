@@ -6,7 +6,7 @@
 use super::Field;
 use crate::{
     buttons::{Button, Foot},
-    press::{Press, press},
+    press::{Press, Pressing, press},
     router::Routed,
 };
 use climon2_monitor::{Change, Linking, Paired, Pin, PublicKey, RelayView};

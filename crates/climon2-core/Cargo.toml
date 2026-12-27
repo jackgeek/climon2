@@ -5,6 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# The state table other crates' tests check labels against (`state::labels`);
+# only their dev-dependencies turn it on.
+test-fixtures = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -20,6 +25,7 @@ serde_path_to_error = "0.1.20"
 strsim = "0.11.1"
 # Byte spans of a setting in config.toml, for `c2 config set` (#1058). Read only.
 toml_edit = "0.25.21"
+unicode-width = "0.2.3"
 
 [lints]
 workspace = true

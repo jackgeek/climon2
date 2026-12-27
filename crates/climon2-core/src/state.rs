@@ -85,7 +85,7 @@ impl SessionState {
 
     /// The text of its label: for the two failed states, the text before
     /// the exact code or signal number.
-    pub(crate) fn text(self) -> &'static str {
+    pub fn text(self) -> &'static str {
         TEXTS[self as usize]
     }
 
@@ -152,8 +152,8 @@ const TEXTS: [&str; 20] = [
 /// Whether `label` is a label the state table gives `state`, written from
 /// the table rather than from [`SessionState::text`], so a test that reads
 /// rows checks each label against its state.
-#[cfg(test)]
-pub(crate) fn labels(state: SessionState, label: &str) -> bool {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn labels(state: SessionState, label: &str) -> bool {
     let numbered = |start: &str| {
         let number = label
             .strip_prefix(start)
@@ -169,7 +169,7 @@ pub(crate) fn labels(state: SessionState, label: &str) -> bool {
 
 /// Whether `label` is an NTSTATUS exit's: `Failed (0x<code>)`, the code
 /// eight upper-case hexadecimal digits with its high bit set (#658).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 fn ntstatus(label: &str) -> bool {
     let digits = label
         .strip_prefix("Failed (0x")
@@ -180,7 +180,7 @@ fn ntstatus(label: &str) -> bool {
 }
 
 /// Each state's label in the state table, but the failed ones.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 const TABLE: [(SessionState, &str); 18] = [
     (SessionState::NeedsAttention, "Needs attention"),
     (SessionState::Acknowledged, "Acknowledged"),

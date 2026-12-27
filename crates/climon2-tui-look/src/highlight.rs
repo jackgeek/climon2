@@ -12,7 +12,7 @@ use ratatui::{
 
 /// How a highlighted row is drawn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Highlight {
+pub struct Highlight {
     /// What its cells have before its text is drawn over them: reversed,
     /// where it is not brightened.
     under: Style,
@@ -29,7 +29,7 @@ impl Highlight {
 
     /// Whether it draws its row reversed, so that a label to stand apart
     /// from the row, as the machine chip does, is drawn the other way about.
-    pub(crate) fn reverses(self) -> bool {
+    pub fn reverses(self) -> bool {
         self.under.add_modifier.contains(Modifier::REVERSED)
     }
 
@@ -48,7 +48,7 @@ impl Highlight {
     /// text-selection.md, "Drawing"): each takes the highlight's fill, the
     /// terminal's background brightened, behind its character, which keeps
     /// its colour; where the highlight is not brightened, each is reversed.
-    pub(crate) fn select(self, area: Rect, buffer: &mut Buffer) {
+    pub fn select(self, area: Rect, buffer: &mut Buffer) {
         for position in area.intersection(buffer.area).positions() {
             let cell = &mut buffer[position];
             match self.host {
@@ -73,7 +73,7 @@ fn fill(host: &Palette, cell: &mut Cell) {
 /// Draws a row with `draw`, highlighted over `area` with `highlight`, if
 /// any. A label `draw` gives a style of its own alone, as
 /// [`crate::theme::restyle`] does, is not reversed with the row.
-pub(crate) fn lit(
+pub fn lit(
     highlight: Option<Highlight>,
     area: Rect,
     buffer: &mut Buffer,

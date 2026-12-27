@@ -10,17 +10,14 @@
 
 mod annotations;
 mod attention;
-mod backdrop;
 mod bells;
 mod bindings;
-mod buttons;
 mod characters;
 mod click_paste;
 mod clipboard;
 mod command_palette;
 mod commands;
 mod delete;
-mod dialog;
 mod drawer;
 mod failstop;
 mod field;
@@ -28,27 +25,22 @@ mod frames;
 #[cfg(test)]
 #[path = "../tests/support/give_up.rs"]
 mod give_up;
-mod highlight;
 mod host;
 mod interface;
 mod keys;
 mod links;
 mod logging;
-mod mix;
 mod mouse;
 mod paint;
 mod pair;
-mod palette;
 mod preferences;
 mod press;
 mod queries;
 mod query;
 mod router;
 mod screen;
-mod scroll_bar;
 mod selection;
 mod snapshot;
-mod theme;
 mod tips;
 mod title;
 mod toast;
@@ -70,6 +62,7 @@ use climon2_monitor::{
     view::{self as vt, Modes, MouseReporting},
 };
 use climon2_platform::{descriptor_limit, patience::Patience, terminal};
+use climon2_tui_look::{backdrop, buttons, dialog, highlight, palette, scroll_bar, theme};
 use delete::{Asking, Confirmation, Decision};
 use frames::Frames;
 use host::{Ending, Event, Host, Output};

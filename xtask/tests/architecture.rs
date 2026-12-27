@@ -21,6 +21,7 @@ const PACKAGES: &[&str] = &[
     "climon2-install",
     "climon2-monitor",
     "climon2-monitor-tui",
+    "climon2-tui-look",
     "climon2-embed",
     "climon2-relay",
     "climon2-vt",
@@ -156,7 +157,12 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
             // ADR 0011: the hub monitor's side of monitor links (#501).
             "climon2-link",
         ],
-        "climon2-monitor-tui" => &["climon2-core", "climon2-platform", "climon2-monitor"],
+        "climon2-monitor-tui" => &[
+            "climon2-core",
+            "climon2-platform",
+            "climon2-monitor",
+            "climon2-tui-look",
+        ],
         // ADR 0011: the web monitor is a consumer of the monitor library,
         // as the terminal interface is. It makes the monitor's check of
         // `config.toml` through the config checks (#1056, #1325). It never
@@ -167,6 +173,9 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
             "climon2-config",
             "climon2-monitor",
         ],
+        // #2333: the look the terminal interfaces share, without the monitor
+        // library or the link code.
+        "climon2-tui-look" => &["climon2-core"],
         _ => &[],
     }
 }
@@ -394,6 +403,11 @@ fn dependency_guard_rejects_forbidden_edges() {
         ("climon2-monitor-tui", "climon2-daemon", None, Some(".")),
         ("climon2-monitor-tui", "climon2-cli", None, Some(".")),
         ("climon2-cli", "climon2-monitor-tui", None, Some(".")),
+        ("climon2-monitor", "climon2-tui-look", None, Some(".")),
+        ("climon2-tui-look", "climon2-monitor", None, Some(".")),
+        ("climon2-tui-look", "climon2-monitor-tui", None, Some(".")),
+        ("climon2-tui-look", "climon2-link", None, Some(".")),
+        ("climon2-tui-look", "climon2-platform", None, Some(".")),
         // ADR 0011, rule 2: the relay never depends on the monitor library,
         // and, rule 4, only the daemon and the monitor library on climon2-vt.
         ("climon2-relay", "climon2-monitor", None, Some(".")),
@@ -480,6 +494,8 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
         ),
         ("climon2-monitor-tui", "climon2-monitor", None),
         ("climon2-monitor-tui", "climon2-core", None),
+        ("climon2-monitor-tui", "climon2-tui-look", None),
+        ("climon2-tui-look", "climon2-core", None),
         ("climon2-monitor-tui", "climon2-platform", None),
         ("climon2-monitor-tui", "climon2-vt", Some("dev")),
         ("climon2-cli", "climon2-cli", Some("dev")),
@@ -522,7 +538,9 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
 /// ADR 0011, rule 1: the packages that never depend on a terminal, HTTP or
 /// WebSocket crate and never read or write the process's terminal, each
 /// with the only third-party crates it may link. An allowlist, so a crate
-/// nobody thought to forbid is rejected too.
+/// nobody thought to forbid is rejected too. The TUI look (#2333) draws into
+/// a Ratatui buffer, and is held to the rest: no parser or cryptography, and
+/// no use of the process's terminal.
 const HEADLESS: &[(&str, &[&str])] = &[
     ("climon2-embed", &["tracing"]),
     (
@@ -534,6 +552,10 @@ const HEADLESS: &[(&str, &[&str])] = &[
             "tracing",
             "unicode-width",
         ],
+    ),
+    (
+        "climon2-tui-look",
+        &["ratatui", "ratatui-core", "unicode-width"],
     ),
 ];
 

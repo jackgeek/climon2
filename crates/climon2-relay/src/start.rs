@@ -435,6 +435,7 @@ fn listen(addresses: &[SocketAddr]) -> io::Result<(Vec<LinkListener>, Vec<Socket
 mod tests {
     use super::*;
     use climon2_test_home::{TempHome, temp_home};
+    use climon2_test_net::{OwnPort, listens};
     use std::{
         fs,
         net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
@@ -479,8 +480,19 @@ mod tests {
         assert_eq!(address.ip(), Ipv4Addr::LOCALHOST);
         assert_ne!(address.port(), 0);
         TcpStream::connect(address).expect("the listener is bound");
+    }
+
+    #[test]
+    fn a_start_let_go_listens_no_more() {
+        let home = home();
+        let port = OwnPort::claim();
+        let arguments = RelayArgs {
+            listen: vec![port.address()],
+        };
+        let startup = Startup::in_home(arguments, home.path(), &[]).unwrap();
+        assert!(listens(port.address()).unwrap());
         drop(startup);
-        assert!(TcpStream::connect(address).is_err());
+        assert!(!listens(port.address()).unwrap());
     }
 
     #[test]

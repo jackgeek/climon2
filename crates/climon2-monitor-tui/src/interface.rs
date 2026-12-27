@@ -81,6 +81,8 @@ pub(super) struct Interface {
     freezing: bool,
     /// The start's hint, first-run or tip, until its text has been written.
     hint: Option<notices::Hint>,
+    /// When the hint's toast began, once a frame drew its full text.
+    hint_drawn: Option<Instant>,
     /// The bells rung for toasts Snapshot mode held (#1508).
     bells: crate::bells::Bells,
 }
@@ -256,6 +258,7 @@ impl Interface {
             resize: bool::default(),
             freezing: false,
             hint: None,
+            hint_drawn: None,
             bells: crate::bells::Bells::default(),
         };
         let screen = &mut interface.device.screen;
@@ -565,6 +568,7 @@ impl Interface {
         self.held_bells(now);
         let freezing = mem::take(&mut self.freezing);
         let titling = self.monitor.titling(now, &self.device);
+        self.hinting(titling);
         let rows = self.previewed();
         let relays = self.monitor.relays();
         let slot = self.slot(now, &rows);
@@ -676,7 +680,7 @@ impl Interface {
         if let Some(toast) = self.device.screen.written() {
             let events = self.monitor.titled(toast, self.clock.now());
             self.deliver(events);
-            self.hinted();
+            self.hinted(toast);
         }
         if let Some(bytes) = self.device.screen.commit() {
             self.output.queue(&bytes);

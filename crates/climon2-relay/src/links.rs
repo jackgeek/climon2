@@ -1085,8 +1085,9 @@ mod tests {
     use climon2_link::Carrier;
     use climon2_link::{HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayStream};
     use climon2_platform::link_socket;
+    use climon2_test_net::{OwnPort, listens};
     use climon2_test_term::give_up::wait_for;
-    use std::{sync::mpsc::Sender, thread::JoinHandle};
+    use std::{net::Ipv4Addr, sync::mpsc::Sender, thread::JoinHandle};
 
     const WAIT: Duration = Duration::from_secs(20);
 
@@ -1612,7 +1613,12 @@ mod tests {
                 load(version)
             });
             let embedding = (folder, embedding);
-            let relay = running_from(RelayPairings::default(), embedding, |sessions| sessions);
+            let relay = running_from(
+                any_port(),
+                RelayPairings::default(),
+                embedding,
+                |sessions| sessions,
+            );
             relay.links.clock.stand_still();
             (relay, slow)
         }
@@ -1630,7 +1636,7 @@ mod tests {
                 let discover = Box::new(discover);
                 Sessions { own, discover }
             };
-            let relay = running_from(RelayPairings::default(), embedding, found);
+            let relay = running_from(any_port(), RelayPairings::default(), embedding, found);
             relay.links.clock.stand_still();
             (relay, slow)
         }
@@ -1892,14 +1898,25 @@ mod tests {
     /// A relay's links, as [`running`] makes them, remembering `pairings`
     /// from the start.
     fn running_with(pairings: RelayPairings) -> Running {
+        running_at(any_port(), pairings)
+    }
+
+    fn any_port() -> SocketAddr {
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0))
+    }
+
+    /// A relay's links, as [`running_with`] makes them, listening on
+    /// `listen`.
+    fn running_at(listen: SocketAddr, pairings: RelayPairings) -> Running {
         let embedding = crate::streams::tests::embedding(&["2.4.0"]);
-        running_from(pairings, embedding, |sessions| sessions)
+        running_from(listen, pairings, embedding, |sessions| sessions)
     }
 
     /// A relay's links, as [`running_with`] makes them, whose streams'
     /// clients are made from `embedding`, kept in its folder, and whose
     /// sessions are what `found` makes of those the test feeds.
     fn running_from(
+        listen: SocketAddr,
         pairings: RelayPairings,
         (embedded, embedding): (tempfile::TempDir, Embedding),
         found: impl FnOnce(Sessions) -> Sessions,
@@ -1907,7 +1924,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let refused = Refusals::of(folder.path());
         let files = KeyStore::open(&folder.path().join("links")).unwrap();
-        let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = link_socket::listen(listen).unwrap();
         let address = listener.local_address().unwrap();
         let identity = key();
         let remembered = Remembered::new(
@@ -3124,10 +3141,11 @@ mod tests {
     /// X8: a stopped relay listens no more.
     #[test]
     fn dropping_the_links_closes_the_listener() {
-        let relay = running();
-        let address = relay.address;
+        let port = OwnPort::claim();
+        let relay = running_at(port.address(), RelayPairings::default());
+        assert!(listens(port.address()).unwrap());
         drop(relay.links);
-        assert!(link_socket::dial(address, WAIT).is_err());
+        assert!(!listens(port.address()).unwrap());
     }
 
     /// A hub monitor with `own` links over `wire`, opens a stream on session

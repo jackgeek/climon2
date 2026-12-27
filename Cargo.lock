@@ -346,6 +346,7 @@ dependencies = [
  "climon2-discovery",
  "climon2-link-peers",
  "climon2-platform",
+ "climon2-test-net",
  "climon2-test-term",
  "filetime",
  "libc",
@@ -400,6 +401,7 @@ dependencies = [
  "toml_edit",
  "tracing",
  "tracing-subscriber",
+ "unicode-width",
  "uuid",
 ]
 
@@ -591,6 +593,7 @@ dependencies = [
  "climon2-monitor-tui",
  "climon2-platform",
  "climon2-test-net",
+ "climon2-tui-look",
  "climon2-vt",
  "libc",
  "ratatui",
@@ -610,6 +613,7 @@ dependencies = [
  "climon2-core",
  "climon2-fixtures",
  "climon2-platform",
+ "climon2-test-net",
  "climon2-test-term",
  "filetime",
  "getrandom 0.4.3",
@@ -635,6 +639,7 @@ dependencies = [
  "climon2-platform",
  "climon2-relay",
  "climon2-test-home",
+ "climon2-test-net",
  "climon2-test-term",
  "libc",
  "nix 0.31.3",
@@ -719,6 +724,16 @@ dependencies = [
  "climon2-test-term",
  "rcgen",
  "rustls",
+]
+
+[[package]]
+name = "climon2-tui-look"
+version = "0.1.0-rc.1"
+dependencies = [
+ "climon2-core",
+ "ratatui",
+ "ratatui-core",
+ "unicode-width",
 ]
 
 [[package]]

@@ -23,6 +23,8 @@ tracing = "0.1.44"
 unicode-width = "0.2.3"
 
 [dev-dependencies]
+# The state table that the registry's tests check labels against.
+climon2-core = { path = "../climon2-core", features = ["test-fixtures"] }
 # An address that refuses every dial (#1180).
 climon2-test-net = { path = "../climon2-test-net" }
 # Temporary climon2 homes whose runtime directories go with them (#2246).

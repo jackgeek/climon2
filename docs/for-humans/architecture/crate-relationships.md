@@ -20,6 +20,7 @@ flowchart TB
     daemon["climon2-daemon"]
     install["climon2-install"]
     tui["climon2-monitor-tui"]
+    look["climon2-tui-look"]
     monitor["climon2-monitor"]
     embed["climon2-embed"]
     relay["climon2-relay"]
@@ -63,6 +64,8 @@ flowchart TB
     web --> core
     web --> monitor
     web --> platform
+    tui --> look
+    look --> core
     platform --> core
     config --> core
     config --> vt
@@ -81,6 +84,7 @@ flowchart TB
 | `climon2-vt` | The virtual terminal of the session daemon and of the monitor library's per-session models: a pure, platform-neutral adapter around upstream Alacritty that keeps every engine type private. |
 | `climon2-discovery` | Session discovery shared by the CLI, which runs whole passes, and the [monitor](../../../GLOSSARY.md#sessions) and the relay, which run incremental, bounded passes. |
 | `climon2-monitor-tui` | The monitor's terminal interface, with the `climon2-monitor` binary that `c2 monitor` starts: it owns the host terminal, decodes its input into the monitor library's actions and paints what the library offers with Ratatui. |
+| `climon2-tui-look` | The TUI look: how climon2's own boxes, buttons, highlighted rows, titles and theme colours are drawn into a Ratatui buffer. It never touches a terminal: the terminal interface hands it the settings and the colours the host terminal reported. |
 | `climon2-monitor` | The [monitor library](../../../GLOSSARY.md#sessions): a whole monitor with no interface of its own, which tracks every live session and decides what each action does. One consumer thread steps it; the terminal interface is its one consumer today. |
 | `climon2-embed` | [Client embedding](../../../GLOSSARY.md#sessions): loading a release's client library and running one client instance for one session. The monitor uses it for local sessions, and the relay for each session stream. |
 | `climon2-relay` | The [relay](../../../GLOSSARY.md#monitor-links) that `c2 relay` runs on macOS, Linux and Windows (#548), with a terminal interface of its own. It binds its listener, mints link invitations, pairs with hub monitors, accepts their links and, while linked, advertises its home's sessions and runs a client for each session stream its hub monitor opens. It never depends on the monitor library. |
@@ -106,7 +110,8 @@ flowchart TB
 | --- | --- |
 | `climon2-link`, `climon2-core` | Exist today; described under the first diagram. |
 
-The plan keeps Ratatui in `climon2-monitor-tui` and `climon2-relay` only, and
+The plan keeps Ratatui in `climon2-monitor-tui`, `climon2-tui-look` and
+`climon2-relay` only, and
 keeps `climon2-vt` to the session daemon and the monitor library, which
 re-exports its read-only views; both hold for the crates built so far.
 `climon2-web` does not depend on `climon2-vt`, Ratatui or `climon2-relay`,
@@ -197,6 +202,9 @@ flowchart TB
     relay -.->|"dev"| test_home
     web -.->|"dev"| test_home
     monitor -.->|"dev"| test_net
+    relay -.->|"dev"| test_net
+    platform -.->|"dev"| test_net
+    cli -.->|"dev, Windows"| test_net
     tui -.->|"dev"| test_net
     transport -.->|"dev"| test_term
     e2e -.->|"dev"| transport
@@ -243,7 +251,7 @@ flowchart TB
 | Crate | Purpose |
 | --- | --- |
 | `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. It also holds the Web harness, which runs the web monitor in a test home with no terminal, lists what it listens on and sends it requests, and the blanket checks that end every scenario of the monitor links and of the web monitor. |
-| `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It also holds the readers that find the monitor's header, small sessions drawer and toasts in a screen's text, which the interface's own tests, the packaged suites and the measurement harness share. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
+| `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it, and a port of a test's own, on which to check that a listener has closed. It also holds the readers that find the monitor's header, small sessions drawer and toasts in a screen's text, which the interface's own tests, the packaged suites and the measurement harness share. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
 | `climon2-test-home` | Temporary climon2 homes for tests, whose runtime directories, which the product keeps outside the home, are removed with them. `climon2-test-term` depends on the monitor, the relay and the web monitor, so their own tests use this crate directly. |
 | `climon2-transport-stand-in` | The [transport stand-in](../../../GLOSSARY.md#testing): a local HTTPS front that gives a web monitor a public address, with a certificate that exists only in the test that opened it. It is the one crate that links a TLS library, and it depends on no workspace crate. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
@@ -304,13 +312,15 @@ third-party dependencies are limited by the architecture guard to
 saves, #853, #974), `tracing` and `unicode-width`, so it links no terminal,
 HTTP or WebSocket crate.
 `climon2-monitor-tui` is the terminal interface and owns the `climon2-monitor`
-binary. It consumes `core`, `platform` and the monitor library, and only its
+binary. It consumes `core`, `platform`, the monitor library and, since #2333,
+`climon2-tui-look`, and only its
 tests also consume `vt`, to build the terminal models they show; that `dev`
 edge joins two shipped crates, so no diagram draws it. Neither crate consumes
 the CLI, client or daemon crates. `climon2-test-term` consumes the terminal
 interface only to unify `test-hooks`, which it passes on to the library, into
 the test build. Ratatui (with `ratatui-core`, enabled for underline colours)
-is a dependency of the terminal interface and, since #499, of `climon2-relay`; third-party crates are
+is a dependency of the terminal interface, of `climon2-tui-look` and, since
+#499, of `climon2-relay`; third-party crates are
 deliberately excluded from these workspace-only diagrams. Before #490 the
 monitor was one crate, `climon2-monitor`, with both the library and the
 binary (#74).
@@ -339,7 +349,17 @@ load each session's release and run a client instance for each session
 stream. Its
 real-terminal tests consume `climon2-test-term` on Unix, and the harness
 consumes it only to unify `test-hooks` into the test build. Ratatui is a
-dependency of this crate as well as of the monitor's terminal interface.
+dependency of this crate as well as of the monitor's terminal interface and
+`climon2-tui-look`.
+
+**Current (#2333):** `climon2-tui-look` holds the drawing code that was the
+terminal interface's: the theme, the colour on and off rule, the boxes, the
+backdrop, the buttons, the highlight and the titles. It consumes `core` alone.
+The architecture guard rejects any other workspace edge, any third-party crate
+but Ratatui and `unicode-width`, and any use of the process's terminal, so
+that another terminal interface can use the look without the monitor library
+or the link code. The state a status label shows and the cutting of text to
+its cells, which the monitor library also uses, moved to `core` with it.
 
 **Current (#1325):** `climon2-web` exists, with the `climon2-web` binary
 that `c2 web` starts. It consumes `climon2-core` for the command's arguments,

@@ -106,6 +106,7 @@ pub(crate) const SHIPPED: &[&str] = &[
     "crates/climon2-install/src",
     "crates/climon2-monitor/src",
     "crates/climon2-monitor-tui/src",
+    "crates/climon2-tui-look/src",
     "crates/climon2-embed/src",
     "crates/climon2-relay/src",
     "crates/climon2-web/src",
