@@ -223,10 +223,14 @@ fn toggled(terminal: &mut Terminal) {
     until(terminal, "the first frame", |screen| {
         !screen.trim().is_empty()
     });
+    let mark = terminal.received_total();
     terminal.send("\x10toggle bell\r").unwrap();
-    until(terminal, "the bell's notice", |screen| {
-        toasts(screen)
+    // The host's screen can show the notice before the end of its frame has
+    // come, and [`said`] reads only whole frames (#2579).
+    until(terminal, "the bell's notice in a whole frame", |_| {
+        frames::since(terminal, mark)
             .iter()
+            .flat_map(|frame| toasts(frame))
             .any(|toast| toast[0].starts_with("Bell o"))
     });
 }
