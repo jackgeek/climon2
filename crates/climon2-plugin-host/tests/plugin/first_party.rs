@@ -351,25 +351,33 @@ fn ts_05_the_web_role_asks_for_certificates_and_serves_once_there_are() {
     }
 }
 
+/// What the user reads when Tailscale does not let them serve a port. Windows
+/// has no operator to set, and there it is Tailscale's own line.
+const DENIED: &str = if cfg!(windows) {
+    "Tailscale did not serve the port: \
+     sending serve config: Access denied: serve config denied"
+} else {
+    "Tailscale does not let this user serve a port. \
+     Run once: sudo tailscale set --operator=$USER"
+};
+
 /// TS-06: each refusal as its user reads it. A tailnet that does not allow
 /// Funnel is served in no other way.
 #[test]
 fn ts_06_each_refusal_is_a_sentence_and_opens_nothing() {
     let taken = "Tailscale did not serve the port: sending serve config: updating config: \
                  listener already exists for port 443";
-    let denied = "Tailscale does not let this user serve a port. \
-                  Run once: sudo tailscale set --operator=$USER";
     let forbidden = "Your tailnet's policy does not let this machine use Funnel, which the \
                      option funnel = true asks for. See https://tailscale.com/s/no-funnel";
     let certified = "status-certified";
     for (options, status, serve, says, command) in [
-        ("", certified, "serve-denied", denied, Some("serve")),
+        ("", certified, "serve-denied", DENIED, Some("serve")),
         ("", certified, "serve-https-taken", taken, Some("serve")),
         (
             "funnel = true\n",
             certified,
             "serve-denied",
-            denied,
+            DENIED,
             Some("funnel"),
         ),
         (
@@ -495,21 +503,13 @@ fn ts_02_a_relay_in_the_tailnet_itself_is_reported_and_not_forwarded() {
 }
 
 /// TS-06's first refusal, at the relay end: the sentence its user reads.
-/// Windows has no operator to set, and the user reads Tailscale's own line.
 #[test]
 fn a_refused_forward_says_what_its_user_can_do() {
     let packaged = Tailscale::new("");
     packaged.plays("status-running");
     packaged.provider.answer(&["serve"], script("serve-denied"));
     let mut plugin = packaged.start(Serving::Relay { port: PORT });
-    let why = if cfg!(windows) {
-        "Tailscale did not serve the port: \
-         sending serve config: Access denied: serve config denied"
-    } else {
-        "Tailscale does not let this user serve a port. \
-         Run once: sudo tailscale set --operator=$USER"
-    };
-    let refused = format!("its provider reported a fault; the plugin says \"{why}\"");
+    let refused = format!("its provider reported a fault; the plugin says \"{DENIED}\"");
     assert_eq!(packaged.says(&mut plugin, &refused), refused);
     plugin.stop(packaged.scenario.now);
     packaged.scenario.finish(&mut plugin);
