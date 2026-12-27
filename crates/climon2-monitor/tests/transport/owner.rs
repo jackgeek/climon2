@@ -32,6 +32,20 @@ impl Hub {
         change(edited.expect("the relay is remembered"));
         remember(&self.root, &stored);
     }
+
+    /// Steps the monitor until it has read that `relay` is reached through
+    /// the plugin `transport`. Each monitor of a home looks at the store by
+    /// itself, and until it has, it dials the relay as it was (#2652).
+    fn read(&mut self, relay: &TestRelay, transport: &str) {
+        let key = relay.identity.public();
+        give_up::wait_for("an edited transport to be read", || {
+            self.monitor.step(&Clock, &Fake);
+            let relays = self.monitor.relays();
+            let edited = relays.iter().find(|view| view.relay == key)?;
+            let named = edited.transport.as_ref()?;
+            (named.name == transport).then_some(())
+        });
+    }
 }
 
 /// The handles of the paths the plugin `name` was told to release.
@@ -115,6 +129,7 @@ fn tlk_09_each_monitor_owns_one_process_for_each_plugin_its_relays_use() {
     // until the relay is next dialled.
     hub.edit(&birch, |record| record.transport = PluginName::parse("bar"));
     other.ended("foo");
+    hub.read(&birch, "bar");
     assert!(hub.plugins.running("foo"));
     assert_eq!(released(&hub.plugins, "foo").len(), 1);
     moving.drop_link();

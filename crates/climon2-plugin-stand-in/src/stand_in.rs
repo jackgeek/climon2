@@ -382,6 +382,14 @@ impl Process {
         });
     }
 
+    /// Whether it has ended by now. The record hears of an end a moment
+    /// after the system has made it, so one with no end in the record is
+    /// asked, as in [`Process::catch_up`] (#2655).
+    fn gone(&self) -> bool {
+        self.catch_up();
+        self.read(|process| process.gone)
+    }
+
     fn wait_until_gone(&self) {
         let what = self.read(|process| process.kind.describe());
         self.wait_for(&format!("{what} to be gone"), |process| {
@@ -527,9 +535,9 @@ impl Run {
         self.0.read(|process| process.input_closed)
     }
 
-    /// Whether it has ended.
+    /// Whether it has ended: one that has not answers that it runs.
     pub fn gone(&self) -> bool {
-        self.0.read(|process| process.gone)
+        self.0.gone()
     }
 
     /// Waits until it has ended.
@@ -559,9 +567,9 @@ impl Child {
         self.0.read(|process| process.typed.clone())
     }
 
-    /// Whether it has ended.
+    /// Whether it has ended: one that has not answers that it runs.
     pub fn gone(&self) -> bool {
-        self.0.read(|process| process.gone)
+        self.0.gone()
     }
 
     /// Waits until it has ended.
@@ -690,3 +698,44 @@ fn mode(path: &Path, mode: u32) {
 
 #[cfg(not(unix))]
 fn mode(_path: &Path, _mode: u32) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether a process that is asked is said to be gone: one that
+    /// answers, or one that ends instead, of which the record has not heard.
+    fn gone(answers: bool) -> bool {
+        let shared = Arc::<Shared>::default();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let process = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (program, _) = listener.accept().unwrap();
+        let reading = BufReader::new(program.try_clone().unwrap());
+        let started = ChildStarted {
+            of: 1,
+            pid: 2,
+            console: Console::default(),
+        };
+        let index = admit(&shared, program, Some(FromProgram::Child(started))).unwrap();
+        let recording = shared.clone();
+        thread::spawn(move || serve(&recording, index, reading));
+        thread::spawn(move || {
+            let mut told = BufReader::new(process.try_clone().unwrap());
+            while let Some(ToProgram::Ping) = wire::receive(&mut told) {
+                if !answers {
+                    return;
+                }
+                wire::send(&process, &FromProgram::Alive);
+            }
+        });
+        Child(Process { shared, index }).gone()
+    }
+
+    /// #2655: a process that ended is gone though the record has yet to
+    /// hear of it, and one that runs is not.
+    #[test]
+    fn a_process_that_ended_is_gone_before_the_record_hears_of_it() {
+        assert!(gone(false), "said to run");
+        assert!(!gone(true), "said to be gone");
+    }
+}
