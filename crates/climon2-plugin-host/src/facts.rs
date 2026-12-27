@@ -50,16 +50,23 @@ impl Facts {
     /// Both facts on one line (#938, item 34): the short form of each, and
     /// of one that is not known the worst there is.
     pub fn short(&self) -> String {
-        let reader = match &self.reads {
+        let (reader, reach) = (self.reader(), self.reached());
+        format!("read by {reader}, {reach}")
+    }
+
+    fn reader(&self) -> &str {
+        match &self.reads {
             Some(Reads::Devices) => "your devices only",
             Some(Reads::Provider(name)) => name.as_deref().unwrap_or("the provider"),
             None => "a third party",
-        };
-        let reach = match self.reach {
+        }
+    }
+
+    fn reached(&self) -> &'static str {
+        match self.reach {
             Some(Reach::Gated) => "gated by the provider",
             Some(Reach::Open) | None => "open to anyone",
-        };
-        format!("read by {reader}, {reach}")
+        }
     }
 }
 

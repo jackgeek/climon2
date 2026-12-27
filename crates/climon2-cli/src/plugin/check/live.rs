@@ -126,6 +126,23 @@ pub struct Run {
     pub others: Vec<&'static str>,
 }
 
+impl Run {
+    /// How to run the plugin as what else it supports, when the user chose
+    /// no role.
+    fn others_told(&self) -> Option<String> {
+        let others = self.others.join(" or --role ");
+        let told = format!("To run it as what else it supports: --role {others}.");
+        (!self.others.is_empty()).then_some(told)
+    }
+
+    /// How to ask about a relay, in a run at the hub end that asks nothing.
+    fn address_told(&self) -> Option<String> {
+        let silent = self.role == Role::Hub && self.address.is_none();
+        let told = "To ask it where a relay is: --address <the relay's address>.";
+        silent.then(|| told.to_owned())
+    }
+}
+
 /// What a live run came to.
 pub struct Ended {
     pub findings: Findings,
@@ -251,20 +268,22 @@ struct Port {
 
 impl Port {
     fn held(role: Role) -> io::Result<Self> {
-        if role == Role::Hub {
-            return Ok(Self {
+        match role {
+            Role::Web => Self::listening(|port| Serving::Web { port }),
+            Role::Relay => Self::listening(|port| Serving::Relay { port }),
+            Role::Hub => Ok(Self {
                 serving: Serving::Hub,
                 listener: None,
-            });
+            }),
         }
+    }
+
+    /// A free port, listened on, for a plugin that is `serving` it.
+    fn listening(serving: impl FnOnce(u16) -> Serving) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
-        let port = listener.local_addr()?.port();
         Ok(Self {
-            serving: match role {
-                Role::Web => Serving::Web { port },
-                _ => Serving::Relay { port },
-            },
+            serving: serving(listener.local_addr()?.port()),
             listener: Some(listener),
         })
     }
@@ -328,24 +347,15 @@ impl Session<'_> {
             "{LINE}Running it {role}, with your options and its real provider. Press Ctrl+C to stop it."
         )];
         lines.extend(self.port.explained());
-        if !self.run.others.is_empty() {
-            let others = self.run.others.join(" or --role ");
-            lines.push(format!(
-                "To run it as what else it supports: --role {others}."
-            ));
-        }
-        if self.run.role == Role::Hub && self.run.address.is_none() {
-            lines.push("To ask it where a relay is: --address <the relay's address>.".to_owned());
-        }
+        lines.extend(self.run.others_told());
+        lines.extend(self.run.address_told());
         if !self.console.prompts() {
             let unshown = "There is no terminal here, so a question or a sign-in message of the plugin's is not shown.";
             lines.push(unshown.to_owned());
+            self.plugin.cannot_prompt();
         }
         let text = lines.join(LINE);
         self.console.draw(&format!("{text}{LINE}{LINE}"));
-        if !self.console.prompts() {
-            self.plugin.cannot_prompt();
-        }
     }
 
     /// Takes turns until the plugin has ended, or something ends the
@@ -365,16 +375,12 @@ impl Session<'_> {
     /// judged. One that crashed is not started again: its author is here.
     fn over(&mut self) -> bool {
         let standing = self.plugin.standing();
-        let (check, seen) = match &standing {
-            Standing::NotLoaded(refusal) => refused(refusal),
-            Standing::Restarting(crash) => crashed(*crash),
+        let ((check, seen), word) = match &standing {
+            Standing::NotLoaded(refusal) => (refused(refusal), Condition::NotLoaded.to_string()),
+            Standing::Restarting(crash) => (crashed(*crash), "Stopped by itself".to_owned()),
             _ => return false,
         };
         self.findings.failed(check, seen);
-        let word = match standing {
-            Standing::Restarting(_) => "Stopped by itself".to_owned(),
-            _ => Condition::NotLoaded.to_string(),
-        };
         self.tell(&with_reason(&word, standing.why(self.name)));
         true
     }
@@ -487,11 +493,7 @@ impl Session<'_> {
             self.due |= self.run.address.is_some() && !self.findings.was_made(Check::Resolved);
             return String::new();
         }
-        if up.unusable {
-            self.findings.failed(Check::Addresses, UNUSABLE_ADDRESS);
-        } else if !up.addresses.is_empty() {
-            self.findings.passed(Check::Addresses);
-        }
+        self.judge_addresses(up);
         if up.addresses.is_empty() {
             return below("it gave no address that can be used");
         }
@@ -499,6 +501,14 @@ impl Session<'_> {
             .iter()
             .map(|address| below(&shown(address)))
             .collect()
+    }
+
+    fn judge_addresses(&mut self, up: &Up) {
+        if up.unusable {
+            self.findings.failed(Check::Addresses, UNUSABLE_ADDRESS);
+        } else if !up.addresses.is_empty() {
+            self.findings.passed(Check::Addresses);
+        }
     }
 
     /// Asks where the user's address leads, once the plugin can be asked.
@@ -512,15 +522,8 @@ impl Session<'_> {
     }
 
     fn resolved(&mut self, answer: Result<Candidates, Unresolved>) {
-        let (judged, line) = match answer {
-            Ok(found) => found_at(&found),
-            Err(Unresolved::Refused(fault)) => (None, fault.shown(self.name)),
-            Err(Unresolved::Late) => {
-                let late = format!("no answer within {} seconds", RESOLVE_WITHIN.as_secs());
-                (Some(Err(late.clone())), late)
-            }
-            // What ended the plugin is shown and judged by itself.
-            Err(Unresolved::Gone) => return,
+        let Some((judged, line)) = answered(answer, self.name) else {
+            return;
         };
         if let Some(judged) = judged {
             self.findings.settle(Check::Resolved, judged);
@@ -653,9 +656,25 @@ fn shown(address: &Address) -> String {
     }
 }
 
-/// What a `resolve` that was answered is judged as, if it shows anything,
-/// and how it is shown.
-fn found_at(found: &Candidates) -> (Option<Result<(), String>>, String) {
+/// What came of a `resolve` is judged as, if it shows anything, and how it
+/// is shown.
+type Judged = (Option<Result<(), String>>, String);
+
+/// None for a plugin that ended before it answered: that is shown and
+/// judged by itself.
+fn answered(answer: Result<Candidates, Unresolved>, name: &PluginName) -> Option<Judged> {
+    match answer {
+        Ok(found) => Some(found_at(&found)),
+        Err(Unresolved::Refused(fault)) => Some((None, fault.shown(name))),
+        Err(Unresolved::Late) => {
+            let late = format!("no answer within {} seconds", RESOLVE_WITHIN.as_secs());
+            Some((Some(Err(late.clone())), late))
+        }
+        Err(Unresolved::Gone) => None,
+    }
+}
+
+fn found_at(found: &Candidates) -> Judged {
     let places: Vec<String> = found.addresses.iter().map(ToString::to_string).collect();
     let line = match places.as_slice() {
         [] => "it offers no address".to_owned(),
@@ -674,15 +693,23 @@ fn well_stated(params: &Value, reported: bool) -> Result<(), String> {
     if !reported {
         return Err("a `state` that names none of them".to_owned());
     }
-    let (state, code) = (&params["state"], params["code"].as_str());
-    let failed = state == "failed";
-    match code {
-        None if failed => Err("a `failed` with no code".to_owned()),
-        Some(code) if (failed || state == "retrying") && Code::parse(code).is_none() => {
-            Err("a code that is not in the contract".to_owned())
-        }
-        _ => Ok(()),
+    let state = params["state"].as_str().unwrap_or_default();
+    match ["failed", "retrying"].contains(&state) {
+        true => well_coded(state, params["code"].as_str()),
+        // A code beside any other state is ignored.
+        false => Ok(()),
     }
+}
+
+/// Whether `code` may stand beside `state`: only a `failed` must have one.
+fn well_coded(state: &str, code: Option<&str>) -> Result<(), String> {
+    let fault = match code {
+        Some(code) => Code::parse(code)
+            .is_none()
+            .then_some("a code that is not in the contract"),
+        None => (state == "failed").then_some("a `failed` with no code"),
+    };
+    fault.map_or(Ok(()), |fault| Err(fault.to_owned()))
 }
 
 /// The check a plugin fails that did not get as far as acknowledging

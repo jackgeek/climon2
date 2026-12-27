@@ -75,25 +75,58 @@ pub fn run(
     let home = home::named()?;
     let places = places(&home)?;
     println!("{}", heading(kind, &name, &places));
-    let mut clock = deadlines::now;
-    let clock = with_deadlines.then_some(&mut clock as Clock);
-    let findings = check(&home, &places, &name, clock)?;
-    let failed = findings.any_failed();
-    let Some(live) = live else {
-        print!("{findings}");
-        return Ok(status(failed));
-    };
-    let Some(serving) = live.serving(&places, &name) else {
-        print!("{}\n{NO_ROLE}\n{UNTESTED}", findings.lines());
-        return Ok(status(true));
-    };
-    print!("{}", findings.lines());
-    let ended = live::on_this_terminal(&home, &places, &name, &serving, with_deadlines)?;
-    // A terminal that is gone cannot be told, and the plugin has ended.
-    let _ = write!(io::stdout(), "\n{}", ended.findings);
-    Ok(ended
-        .status
-        .unwrap_or_else(|| status(failed || ended.findings.any_failed())))
+    Checked {
+        home,
+        places,
+        name,
+        with_deadlines,
+    }
+    .report(live)
+}
+
+/// The plugin to check, and whether its deadlines are.
+struct Checked {
+    home: HomeLayout,
+    places: Places,
+    name: PluginName,
+    with_deadlines: bool,
+}
+
+impl Checked {
+    /// Makes the default run, and the one `live` asks for after it. Gives
+    /// the status to exit with.
+    fn report(&self, live: Option<Asked>) -> Result<u32, Error> {
+        let mut clock = deadlines::now;
+        let clock = self.with_deadlines.then_some(&mut clock as Clock);
+        let findings = check(&self.home, &self.places, &self.name, clock)?;
+        let failed = findings.any_failed();
+        let Some(live) = live else {
+            print!("{findings}");
+            return Ok(status(failed));
+        };
+        print!("{}", findings.lines());
+        self.live(live, failed)
+    }
+
+    /// The live run, after a default run in which a check `failed` or none
+    /// did.
+    fn live(&self, asked: Asked, failed: bool) -> Result<u32, Error> {
+        let Some(run) = asked.serving(&self.places, &self.name) else {
+            print!("\n{NO_ROLE}\n{UNTESTED}");
+            return Ok(status(true));
+        };
+        let ended = live::on_this_terminal(
+            &self.home,
+            &self.places,
+            &self.name,
+            &run,
+            self.with_deadlines,
+        )?;
+        // A terminal that is gone cannot be told, and the plugin has ended.
+        let _ = write!(io::stdout(), "\n{}", ended.findings);
+        let found = status(failed || ended.findings.any_failed());
+        Ok(ended.status.unwrap_or(found))
+    }
 }
 
 /// Said of a plugin whose metadata file names no role for a live run.

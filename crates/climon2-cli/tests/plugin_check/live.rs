@@ -800,3 +800,42 @@ fn kit_04_a_process_left_behind_fails_and_is_killed() {
         .run();
     assert_eq!(failures(&seen.findings), [Check::LiveLeftRunning]);
 }
+
+/// A plugin that goes away while it is asked about an address has answered
+/// nothing: it is told of once, as what ended the run.
+#[test]
+fn kit_04_a_plugin_that_ends_while_it_is_asked_is_told_of_once() {
+    let (setup, clock) = (Setup::installed(), Cell::default());
+    setup.stand_in.always(exact().resolving(Resolve::Silent));
+    let seen = scene(&setup, Role::Hub, &clock)
+        .about("box:1")
+        .once("Started", |run| state(run, json!({"state": "starting"})))
+        .once("Starting", |run| {
+            run.wait_for_message("resolve");
+            run.crash();
+        })
+        .run();
+    let shown = "  0:00  Started: it accepted your options\n  0:00  Starting\n  \
+                   0:00  Stopped by itself: it exited unexpectedly\n";
+    assert_eq!(seen.shown, shown);
+    assert_eq!(failures(&seen.findings), [Check::KeepsRunning]);
+    let none = Verdict::Skipped("it gave no address");
+    assert_eq!(*verdict(&seen.findings, Check::Resolved), none);
+}
+
+/// What a plugin writes to its standard error is shown nowhere.
+#[test]
+fn kit_04_standard_error_is_not_shown() {
+    let (setup, clock) = (Setup::installed(), Cell::default());
+    let seen = scene(&setup, Role::Web, &clock)
+        .once("Started", |run| {
+            let number = run.complain(b"debug noise\n", 1);
+            climon2_plugin_stand_in::wait_for("the complaint", || run.done(number).then_some(()));
+            state(run, json!({"state": "starting"}));
+        })
+        .once("Starting", |run| state(run, json!({"state": "starting"})))
+        .ended_by("Starting", 130)
+        .run();
+    assert!(!seen.shown.contains("noise"), "{}", seen.shown);
+    held(&seen, &[Check::States]);
+}

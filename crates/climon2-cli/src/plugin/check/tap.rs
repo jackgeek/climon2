@@ -199,6 +199,15 @@ impl Seen {
         }
     }
 
+    /// Notes what a look at the plugin's standard output gave.
+    fn took(&mut self, read: &Read) {
+        match read {
+            Read::Bytes(bytes) => self.read(bytes),
+            Read::Closed => self.exited = true,
+            Read::Nothing => {}
+        }
+    }
+
     /// Notes what the host tells the plugin on `line`.
     fn told(&mut self, line: &[u8]) {
         let error = &message(line)["error"];
@@ -270,12 +279,7 @@ impl Pipes for Tap {
             true => self.next_line(),
             false => self.program.read(),
         };
-        let mut seen = self.seen.borrow_mut();
-        match &read {
-            Read::Bytes(bytes) => seen.read(bytes),
-            Read::Closed => seen.exited = true,
-            Read::Nothing => {}
-        }
+        self.seen.borrow_mut().took(&read);
         read
     }
 

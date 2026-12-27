@@ -707,22 +707,28 @@ fn plugin_options(operands: &[OsString]) -> Result<PluginArgs, UsageError> {
 /// without it.
 fn plugin_check(arguments: &[OsString]) -> Result<PluginArgs, UsageError> {
     let mut operands = arguments.to_vec();
-    let more = LiveArgs {
-        role: taken_value(&mut operands, &ROLE)?,
-        address: taken_value(&mut operands, &RESOLVED)?,
-    };
-    let live = taken(&mut operands, &LIVE);
-    if !live && more != LiveArgs::default() {
-        return Err(UsageError);
-    }
+    let live = live_args(&mut operands)?;
     let deadlines = !taken(&mut operands, &NO_DEADLINES);
     let (kind, name) = plugin_named(&operands)?;
     Ok(PluginArgs::Check {
         kind,
         name,
         deadlines,
-        live: live.then_some(more),
+        live,
     })
+}
+
+/// Takes `--live` and what says more of it out of `operands`.
+fn live_args(operands: &mut Vec<OsString>) -> Result<Option<LiveArgs>, UsageError> {
+    let more = LiveArgs {
+        role: taken_value(operands, &ROLE)?,
+        address: taken_value(operands, &RESOLVED)?,
+    };
+    let live = taken(operands, &LIVE);
+    if !live && more != LiveArgs::default() {
+        return Err(UsageError);
+    }
+    Ok(live.then_some(more))
 }
 
 /// Takes `flag` out of `operands`, once. Says whether it was there.
