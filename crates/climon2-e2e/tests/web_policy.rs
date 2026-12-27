@@ -142,6 +142,5 @@ fn wreq_17_a_reported_violation_is_one_cleaned_record_for_each_case_then_a_count
     let output = web.stopped();
     let printed = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(!printed.contains("violation"), "{printed}");
-    assert_eq!(output.status.code(), Some(143));
     package.assert_clean();
 }

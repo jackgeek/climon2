@@ -31,7 +31,7 @@ use std::{
 };
 use support::{
     Package,
-    remote::{finish, watched},
+    remote::{finish, watched, watched_named},
     web::{c2, pair, started},
 };
 
@@ -121,7 +121,7 @@ fn a_scenario_that_leaves_nothing_behind_ends_well() {
     }
     let package = Package::new();
     let title = "Quillfeather";
-    watched(&package, title);
+    watched_named(&package, title);
     let web = started(&package, "");
     let browser = pair(&package, &web, "Phone");
     // A web view's connection, which the web monitor holds as it is checked.
@@ -179,7 +179,11 @@ fn session_text_in_a_file_of_the_home_fails_the_scenario() {
     let title = "Marrowfield";
     watched(&package, title);
     let web = started(&package, "");
-    let file = package.isolation.climon2_home().join("web/recent.json");
+    let file = package
+        .isolation
+        .climon2_home()
+        .join("web")
+        .join("recent.json");
     // As the web monitor keeps a file, which the harness checks first.
     keeps(&file, &format!("{{\"title\":\"{title}\"}}"));
     drop(web);
@@ -271,7 +275,7 @@ fn what_others_than_the_user_may_open_fails_the_scenario() {
     let log = web.log_file();
     // A file that the web monitor is not known to keep, made as it makes
     // its own: nothing is wrong with it yet.
-    let later = home.join("web/later.json");
+    let later = home.join("web").join("later.json");
     keeps(&later, "{}");
     web.check_kept();
     web.stopped();
@@ -317,7 +321,7 @@ mod windows {
     };
     use portable_pty::CommandBuilder;
     use std::{
-        env,
+        env, fs,
         net::TcpListener,
         path::{Path, PathBuf},
         process::Command,
@@ -358,7 +362,7 @@ mod windows {
         let home = PathBuf::from(env::var_os("CLIMON2_HOME").unwrap());
         let file = state_file(&home);
         private::private_directory(file.parent().unwrap()).unwrap();
-        let _ = std::fs::remove_file(&file);
+        let _ = fs::remove_file(&file);
         println!("{printed}");
         let state = serde_json::json!({
             "addresses": [],
@@ -385,9 +389,24 @@ mod windows {
         format!("the web monitor keeps what is not its user's alone: {exposed}")
     }
 
-    /// Makes what is at `path` its user's alone again.
+    /// Makes what is at `path` its user's alone again. The system's own tool
+    /// takes a user off an access list but leaves the list marked, so the
+    /// file or the folder is made anew, with what it held.
     pub fn set(path: &Path, _mode: u32) {
-        icacls(path, &["/remove:g", "*S-1-1-0"]);
+        if path.is_dir() {
+            let aside = path.with_extension("aside");
+            fs::rename(path, &aside).unwrap();
+            private::private_directory(path).unwrap();
+            for held in fs::read_dir(&aside).unwrap() {
+                let held = held.unwrap();
+                fs::rename(held.path(), path.join(held.file_name())).unwrap();
+            }
+            fs::remove_dir(aside).unwrap();
+        } else {
+            let held = fs::read_to_string(path).unwrap();
+            fs::remove_file(path).unwrap();
+            keeps(path, &held);
+        }
         assert_eq!(Kept::at(path).unwrap().exposed(), None);
     }
 
