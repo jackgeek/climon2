@@ -42,6 +42,15 @@ pub fn watched_later(package: &Package, title: &str, later: u64) -> String {
 
 /// What a [`watched`] session titled `title` runs. The title is session
 /// text, which the blanket check of a web monitor scenario looks for.
+#[cfg(windows)]
+fn watching(title: &str) -> String {
+    climon2_test_term::blanket::web::session_text(title);
+    super::programs::named("watched", title)
+}
+
+/// What a [`watched`] session titled `title` runs. The title is session
+/// text, which the blanket check of a web monitor scenario looks for.
+#[cfg(unix)]
 fn watching(title: &str) -> String {
     climon2_test_term::blanket::web::session_text(title);
     format!(
@@ -107,14 +116,19 @@ pub fn ordinary(package: &Package, title: &str) -> String {
     ordinary_running(package, title, &watching(title), "SIZE 24 80")
 }
 
-/// [`ordinary`], running `script` in bash, which shows `started` once it
+/// [`ordinary`], running the program `script`, which shows `started` once it
 /// runs, and what `$HOME/<title>.say` holds, as [`watched`] does.
 pub fn ordinary_running(package: &Package, title: &str, script: &str, started: &str) -> String {
     let before: Vec<_> = package.list().iter().map(id_of).collect();
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
     let mut command = package.command("c2");
-    command.args(["exec", "/bin/bash", "-c", script]);
+    let (program, named) = super::program(script);
+    command.arg("exec");
+    command.args(program);
+    if let Some((name, value)) = named {
+        command.env(name, value);
+    }
     if !archive() {
         command.env("CLIMON2_DAEMON_CLOCK", &clock);
     }
@@ -140,7 +154,8 @@ pub fn listed(package: &Package) -> Vec<String> {
     package.list().iter().map(id_of).collect()
 }
 
-/// A kept session running `script` in bash on `package`'s machine,
+/// A kept session running the program `script` ([`super::program`]) on
+/// `package`'s machine,
 /// its daemon reading a turn clock nothing advances ([`T0`]): its status
 /// never times out, and it never loses a reader for taking no progress.
 pub fn kept(package: &Package, script: &str) -> String {
@@ -175,11 +190,13 @@ pub fn kept_hooked(
     if !archive() {
         hooks.push(("CLIMON2_DAEMON_CLOCK", clock.as_path()));
     }
-    let command = ["--detached", "/bin/bash", "-c", script];
+    let (program, named) = super::program(script);
+    hooks.extend(named);
+    let program: Vec<_> = program.iter().map(String::as_str).collect();
     let output = super::scripted_with(
         package,
         "c2",
-        &[&["exec"], options, &command].concat(),
+        &[&["exec"], options, &["--detached"], &program].concat(),
         std::process::Stdio::piped(),
         &hooks,
     );

@@ -14,16 +14,20 @@
 //! what may pass. Falling behind is `web_slow.rs`'s. Reconnecting, the
 //! other case of WTERM-04, comes with its own ticket, as does what the page
 //! does with what it is sent.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     blanket::web::session_text,
     browser_signin::{Heard, VIOLATION},
+    rerun_outside,
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::fs;
 use support::{
@@ -32,6 +36,13 @@ use support::{
     view::{Page, gets, got, says},
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// WTERM-04 (B, BH) for a choice, a change of size and a switch, with
 /// the painting of each restoration delayed and keys typed throughout.
@@ -46,6 +57,9 @@ use support::{
 /// one session is `web_share.rs`'s.
 #[test]
 fn wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -144,7 +158,7 @@ fn wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session() {
     ] {
         assert!(!log.contains(text), "{text}: {log}");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
@@ -156,6 +170,9 @@ fn wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session() {
 /// session's as it is now is refused and reaches nothing.
 #[test]
 fn wterm_05_a_paste_is_bracketed_as_the_program_asked() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, "");
@@ -178,16 +195,16 @@ fn wterm_05_a_paste_is_bracketed_as_the_program_asked() {
     let bracketed = "\u{1b}[200~a[201~b\u{1b}[201~";
     gets(&package, "Alpha", &format!("one\rtwo\rk{bracketed}z"));
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
 
 /// What the hostile session writes, once for `mark`: every kind of
 /// sequence that asks for something outside its grid, between two texts
-/// that are shown.
-fn hostile(mark: &str) -> String {
-    [
+/// that are shown. Each is written as `printf` takes it.
+fn hostile(mark: &str) -> Vec<String> {
+    let sequences = [
         // A title, a link, a clipboard write and a question, as
         // operating-system commands ended either way.
         r"\033]0;TITLE-OUT\007",
@@ -220,11 +237,61 @@ fn hostile(mark: &str) -> String {
         r"\302\2350;TITLE-C1\302\234",
         r"\302\233c",
         r"\205\204\210\215",
-    ]
-    .iter()
-    .fold(format!("printf 'BEGIN-{mark}'; "), |script, sequence| {
-        format!("{script}printf '{sequence}'; ")
-    }) + &format!("printf 'END-{mark}'; ")
+    ];
+    let mut written = vec![format!("BEGIN-{mark}")];
+    written.extend(sequences.map(str::to_owned));
+    written.push(format!("END-{mark}"));
+    written
+}
+
+/// A kept session that writes what [`hostile`] gives, once as it starts and
+/// once more when `$HOME/again` is there.
+#[cfg(unix)]
+fn writing_hostile(package: &Package) -> String {
+    let [first, live] = ["FIRST", "LIVE"].map(|mark| {
+        let written = hostile(mark).into_iter();
+        let written = written.map(|sequence| format!("printf '{sequence}'; "));
+        written.collect::<String>()
+    });
+    let script = format!(
+        "stty raw -echo; {first}until [ -e \"$HOME/finish\" ]; do \
+         if [ -e \"$HOME/again\" ]; then rm \"$HOME/again\"; {live}fi; \
+         sleep 0.05; done"
+    );
+    kept(package, &script)
+}
+
+/// A kept session that writes what [`hostile`] gives, once as it starts and
+/// once more when `$HOME/again` is there.
+#[cfg(windows)]
+fn writing_hostile(package: &Package) -> String {
+    for (name, mark) in [("hostile-1", "FIRST"), ("hostile-2", "LIVE")] {
+        let written: Vec<u8> = hostile(mark).iter().flat_map(|one| printed(one)).collect();
+        fs::write(package.isolation.home().join(name), written).unwrap();
+    }
+    kept(package, "hostile")
+}
+
+/// The bytes that `printf` writes of `format`: of its escapes there are only
+/// `\\` and three octal digits here.
+#[cfg(windows)]
+fn printed(format: &str) -> Vec<u8> {
+    let (mut bytes, mut rest) = (Vec::new(), format.as_bytes());
+    while let Some((&byte, after)) = rest.split_first() {
+        rest = after;
+        if byte != b'\\' {
+            bytes.push(byte);
+        } else if let Some(after) = rest.strip_prefix(b"\\") {
+            bytes.push(b'\\');
+            rest = after;
+        } else {
+            let (digits, after) = rest.split_at(3);
+            let digits = std::str::from_utf8(digits).unwrap();
+            bytes.push(u8::from_str_radix(digits, 8).unwrap());
+            rest = after;
+        }
+    }
+    bytes
 }
 
 /// The page's own list of what may pass, held to every byte it was sent:
@@ -266,6 +333,9 @@ fn permitted(bytes: &[u8]) {
 /// the Page layer's.
 #[test]
 fn wterm_02_nothing_but_permitted_text_and_cell_control_reaches_a_browser() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     for text in [
         "BEGIN-FIRST",
@@ -276,14 +346,7 @@ fn wterm_02_nothing_but_permitted_text_and_cell_control_reaches_a_browser() {
     ] {
         session_text(text);
     }
-    let script = format!(
-        "stty raw -echo; {}until [ -e \"$HOME/finish\" ]; do \
-         if [ -e \"$HOME/again\" ]; then rm \"$HOME/again\"; {}fi; \
-         sleep 0.05; done",
-        hostile("FIRST"),
-        hostile("LIVE"),
-    );
-    let session = kept(&package, &script);
+    let session = writing_hostile(&package);
     let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");
     let mut page = Page::open(&browser, 100, 30);
@@ -309,7 +372,7 @@ fn wterm_02_nothing_but_permitted_text_and_cell_control_reaches_a_browser() {
     assert!(page.bytes.len() > restored);
     permitted(&page.bytes);
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }

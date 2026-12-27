@@ -15,6 +15,7 @@ use climon2_link::{
 };
 use climon2_link_peers::stand_in::LinkClock;
 use climon2_test_term::{give_up, hook_clock::StillClock};
+#[cfg(unix)]
 use nix::unistd::Pid;
 use serde_json::{Value, json};
 use std::{
@@ -31,6 +32,7 @@ pub fn relay_limits(limits: Value) -> String {
 }
 
 /// The packaged hub monitor's process in `hub`'s home.
+#[cfg(unix)]
 pub fn monitor_process(hub: &Package) -> Pid {
     let monitors = hub.monitor_pids();
     assert_eq!(monitors.len(), 1, "{monitors:?}");
@@ -93,13 +95,17 @@ impl<'a> Dialled<'a> {
     fn readable(&mut self, wait: Option<Duration>) -> bool {
         let (stream, clock, woken) = (&self.stream, &self.clock, &mut self.woken);
         let due = wait.map(|wait| clock.running() + wait);
-        let readable = give_up::poll_ready_for(stream, libc::POLLIN, || {
+        let look = || {
             if arrived(stream) {
                 return Some(true);
             }
             let passed = due.is_some_and(|due| clock.running() >= due);
             (passed || woken.as_mut().is_some_and(|woken| woken())).then_some(false)
-        });
+        };
+        #[cfg(unix)]
+        let readable = give_up::poll_ready_for(stream, libc::POLLIN, look);
+        #[cfg(windows)]
+        let readable = give_up::poll_for(look);
         readable.expect("gave up on the relay: no bytes, deadline or change outside the link")
     }
 }
@@ -310,6 +316,9 @@ pub const YIELDED: &str = "session yielded as its stream fell behind";
 /// decides whether the daemon drops the relay's client before the relay's
 /// stream falls behind.
 pub fn flooding(relay: &RelayHome) -> String {
+    #[cfg(windows)]
+    let script = "flooding";
+    #[cfg(unix)]
     let script = "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Flood\\007'; \
          n=0; while :; do if [ -e \"$HOME/go$n\" ]; then \
          head -c 4000000 /dev/zero | tr '\\0' x; printf '\\r\\nFLOODED %s\\r\\n' \"$n\"; \

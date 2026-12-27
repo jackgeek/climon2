@@ -18,13 +18,16 @@
 //! the web monitor already has is not seen from outside a session's daemon
 //! and its controller. `holders_library.rs` proves it with real session
 //! daemons, on the monitor library that the web monitor runs.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
+mod support;
 
-use climon2_test_term::{Terminal, give_up};
-use nix::sys::signal::Signal;
+use climon2_test_term::{Terminal, give_up, rerun_outside};
 use serde_json::{Value, json};
 use support::{
     Package, detach,
@@ -35,6 +38,13 @@ use support::{
     view::{Page, gets, got, says},
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The size a [`watched`] session shows in the monitor of
 /// [`local_monitor`]: its host less its top row.
@@ -86,6 +96,9 @@ fn held(package: &Package, id: &str) -> (u64, bool) {
 /// monitor's log.
 #[test]
 fn wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     // The monitor in a terminal controls the one session it finds.
     let gamma = watched(&package, "Gamma");
@@ -183,7 +196,7 @@ fn wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held() {
     for text in ["gamma-later", "SIZE 20 90", "SIZE 40 120", "LOST"] {
         assert!(!log.contains(text), "{text}: {log}");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     terminal.send(TAKE_CONTROL).unwrap();
     controls(&mut terminal, IN_TERMINAL);
     detach(&mut terminal, &beta);
@@ -206,6 +219,9 @@ fn wsel_01_a_choice_takes_a_session_at_once_from_wherever_it_is_held() {
 /// what a web view types at a session it lost reaches no session.
 #[test]
 fn wsel_09_take_control_acts_once_and_the_last_takeover_wins() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -323,7 +339,7 @@ fn wsel_09_take_control_acts_once_and_the_last_takeover_wins() {
     assert_eq!(got(&package, "Beta"), "");
 
     detach(&mut terminal, &alpha);
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }

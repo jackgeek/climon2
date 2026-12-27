@@ -176,7 +176,10 @@ fn spawn_hub(
         command.env(name, value);
     }
     let mut terminal = Terminal::spawn(command, HUB_ROWS, cols).unwrap();
+    #[cfg(unix)]
     let checked = hub.isolation.climon2_home();
+    // No hub monitor in a terminal runs here on Windows.
+    #[cfg(unix)]
     terminal
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
     terminal.send("\x07").unwrap();
@@ -449,6 +452,7 @@ impl RelayHome {
 
     /// Kills the relay outright, as a crash or a power loss ends it: it
     /// leaves nothing and closes nothing deliberately.
+    #[cfg(unix)]
     pub fn kill(&mut self) {
         let relay = self.package.pid_of("climon2-relay");
         nix::sys::signal::kill(
@@ -474,12 +478,14 @@ impl RelayHome {
     }
 
     /// The relay's process, by its ID.
+    #[cfg(unix)]
     pub fn pid(&self) -> i32 {
         self.package.pid_of("climon2-relay")
     }
 
     /// The command line the relay's process runs: its program, as it was
     /// started, and its arguments.
+    #[cfg(unix)]
     pub fn command_line(&self) -> String {
         command_line(self.pid())
     }
@@ -495,7 +501,7 @@ impl RelayHome {
     /// what is left on its screen.
     pub fn exited(&mut self) -> (i32, String) {
         let status = self.terminal.wait_exit().unwrap();
-        (status, self.terminal.screen())
+        (i32::try_from(status).unwrap(), self.terminal.screen())
     }
 
     /// Ends the home's session, once the relay has ended, and checks that
@@ -776,6 +782,7 @@ fn hook<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a s
 /// The command line process `pid` runs: its program, as it was started,
 /// and its arguments. A relay restarting for an upgrade keeps its pid
 /// while the launcher and the CLI run in it on the way to the new relay.
+#[cfg(unix)]
 pub fn command_line(pid: i32) -> String {
     let output = Command::new("/bin/ps")
         .args(["-p", &pid.to_string(), "-o", "args="])
@@ -788,6 +795,7 @@ pub fn command_line(pid: i32) -> String {
 /// the process has ended, as a relay does whose upgrade restart could not
 /// run the new version, the test fails at once, not at the give-up of the
 /// wait that asks (#1594).
+#[cfg(unix)]
 pub fn runs(pid: i32, end: &str) -> bool {
     let line = command_line(pid);
     assert!(
@@ -841,8 +849,13 @@ fn listening_or_linked(terminal: &mut Terminal) -> Option<SocketAddr> {
 /// A kept session that runs until the test ends it
 /// ([`RelayHome::end_session`]): a real session daemon in `package`'s home.
 fn kept_session(package: &Package) -> String {
-    let script = format!(r#"until [ -e "$HOME/{SESSION_DONE}" ]; do sleep 0.1; done"#);
-    kept(package, &["/bin/bash", "-c", &script])
+    #[cfg(windows)]
+    return super::remote::kept(package, &super::programs::named("until", SESSION_DONE));
+    #[cfg(unix)]
+    {
+        let script = format!(r#"until [ -e "$HOME/{SESSION_DONE}" ]; do sleep 0.1; done"#);
+        kept(package, &["/bin/bash", "-c", &script])
+    }
 }
 
 /// The file in a relay home's `HOME` that ends its kept session.

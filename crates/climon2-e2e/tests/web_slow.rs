@@ -8,13 +8,16 @@
 //!
 //! The session writes far more than the limits hold, in bursts that the
 //! test asks for: how fast the machine is decides nothing.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
+mod support;
 
-use climon2_test_term::blanket::web::session_text;
-use nix::sys::signal::Signal;
+use climon2_test_term::{blanket::web::session_text, rerun_outside};
 use serde_json::Value;
 use std::fs;
 use support::{
@@ -24,6 +27,13 @@ use support::{
     view::{Page, gets, got, says},
     web::{pair, stopped_clock},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The most bytes that a web view was sent and has not acknowledged.
 const UNACKNOWLEDGED_MOST: u64 = 524_288;
@@ -36,6 +46,9 @@ const PING_EVERY: u64 = 5000;
 /// each number the test puts in `$HOME/burst` it writes 4 MiB and more,
 /// then `BURST <number> END` on the first row of a cleared screen, and has
 /// that as its title. What it is sent goes to `$HOME/Flood.got`.
+#[cfg(windows)]
+const FLOOD: &str = "flood";
+#[cfg(unix)]
 const FLOOD: &str = "printf '\\033]2;Flood\\007'; stty raw -echo; \
      cat </dev/tty >\"$HOME/Flood.got\" & printf 'READY'; \
      until [ -e \"$HOME/finish\" ]; do \
@@ -72,6 +85,9 @@ fn bursts(package: &Package, page: &mut Page, session: &str, number: u32) {
 /// before reach none.
 #[test]
 fn wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     for text in ["Flood", "FILLING-THE-WINDOW", "BURST 1 END", "BURST 2 END"] {
         session_text(text);
@@ -168,7 +184,7 @@ fn wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else() {
     ] {
         assert!(!log.contains(text), "{text}: {log}");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }

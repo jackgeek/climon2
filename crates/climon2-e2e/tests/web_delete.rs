@@ -10,12 +10,16 @@
 //!
 //! What a web view was told is read until each step's own message came, and
 //! nothing here waits for time to pass.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
+mod support;
 
-use nix::sys::signal::Signal;
+use climon2_test_term::rerun_outside;
 use serde_json::{Value, json};
 use support::{
     Package,
@@ -24,6 +28,13 @@ use support::{
     view::{Page, gets, got},
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 const NOT_CONTROLLED: &str = "This session is not controlled here.";
 
@@ -85,6 +96,9 @@ fn falls(page: &mut Page, session: &str) -> String {
 /// nowhere. The last session deleted leaves no selection.
 #[test]
 fn wsel_11_a_deleted_session_is_gone_everywhere_and_its_neighbour_is_taken_from_nobody() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     for title in ["Alpha", "Beta", "Gamma"] {
         watched(&package, title);
@@ -171,7 +185,7 @@ fn wsel_11_a_deleted_session_is_gone_everywhere_and_its_neighbour_is_taken_from_
     for text in [gone_title.as_str(), below_title.as_str(), "LOST"] {
         assert!(!log.contains(text), "{text}: {log}");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.assert_clean();
 }
 
@@ -181,11 +195,16 @@ fn wsel_11_a_deleted_session_is_gone_everywhere_and_its_neighbour_is_taken_from_
 /// removes it from every web view, and the history with it.
 #[test]
 fn wsel_11_a_session_that_ended_meanwhile_is_deleted_only_as_it_is_offered_now() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
-    let alpha = kept(
-        &package,
-        "printf '\\033]2;Alpha\\007KEPT-LINE'; until [ -e \"$HOME/end\" ]; do sleep 0.05; done",
-    );
+    #[cfg(windows)]
+    let program = "kept-line";
+    #[cfg(unix)]
+    let program =
+        "printf '\\033]2;Alpha\\007KEPT-LINE'; until [ -e \"$HOME/end\" ]; do sleep 0.05; done";
+    let alpha = kept(&package, program);
     let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");
     let mut first = Page::open(&browser, 80, 24);
@@ -211,7 +230,7 @@ fn wsel_11_a_session_that_ended_meanwhile_is_deleted_only_as_it_is_offered_now()
     assert_eq!(first.selects(2, &alpha), refused("gone"));
     assert_eq!(second.deletes(3, &alpha, "remove"), refused("gone"));
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     sessions_until(&package, <[String]>::is_empty);
     package.assert_clean();
 }
@@ -224,6 +243,9 @@ fn wsel_11_a_session_that_ended_meanwhile_is_deleted_only_as_it_is_offered_now()
 /// session ends, and it is not listed any more.
 #[test]
 fn wsel_11_a_disconnected_session_is_deleted_once_its_daemon_is_reached() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -259,7 +281,7 @@ fn wsel_11_a_disconnected_session_is_deleted_once_its_daemon_is_reached() {
     assert_eq!(listed(&package), [beta]);
     assert_eq!(got(&package, "Beta"), "");
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     drop(between);
     finish(&package);
     sessions_until(&package, <[String]>::is_empty);

@@ -863,6 +863,14 @@ pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
     });
 }
 
+/// The command of a session that runs `script`, which is bash's here, and
+/// the variables it needs. On Windows it names one of
+/// `tests/windows/programs.rs`.
+#[allow(dead_code)]
+pub fn program(script: &str) -> (Vec<String>, Option<(&'static str, &Path)>) {
+    (["/bin/bash", "-c", script].map(str::to_owned).into(), None)
+}
+
 /// Explicit detach: [`DETACH`] sent exactly once, then status 0 and the
 /// reattach hint on stderr. It works while the client's screen is still
 /// being restored too (#2213).
