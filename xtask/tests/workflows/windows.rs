@@ -271,6 +271,8 @@ fn the_test_hooks_job_runs_every_suite_with_a_branch_only_a_test_build_takes() {
     // Without an archive the installer's archive tests pass without running
     // (`Test the installer`): their other branch checks nothing.
     assert!(asking.remove("climon2-install/archive_windows"));
+    // The Windows test job runs it on the test build (`windows_page.rs`).
+    assert!(asking.remove("climon2-e2e/web_windows_notifications"));
     let check = workflow("check.yml");
     let lines = job(&check, "windows-test-hooks");
     let tests = lines

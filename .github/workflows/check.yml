@@ -467,6 +467,14 @@ jobs:
           CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
           export CLIMON2_E2E_ARCHIVE
           cargo test --locked -p climon2-e2e --test web --test web_requests --test web_page --test web_windows --no-fail-fast
+      # The web monitor's notifications (#1439), without CLIMON2_E2E_ARCHIVE: a
+      # release sends to real push services alone, so only a test build, which
+      # the steps above made, is told of the stand-in for one.
+      - name: Test the web monitor's notifications
+        if: ${{ !cancelled() }}
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo test --locked -p climon2-e2e --test web_notifications --test web_sending --test web_looking --test web_following --test web_windows_notifications --no-fail-fast
       # Without CLIMON2_E2E_ARCHIVE the archive tests pass without running;
       # the Windows Archive job runs them.
       - name: Test the installer

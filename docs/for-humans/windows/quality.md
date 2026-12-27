@@ -171,8 +171,15 @@ page's script runs. The
 What `c2 web` does with no browser is tested in the Test job, against the same
 zip: `web.rs`, `web_requests.rs` and `web_page.rs` of
 `crates/climon2-e2e/tests`, which run on macOS and Linux too, and
-`web_windows.rs`, which holds what is promised on Windows alone. They are the
-only tests of that package that build on Windows.
+`web_windows.rs`, which holds what is promised on Windows alone.
+
+Notifications are tested in the same job on a test build, because the zip's
+programs send to real push services only and no test contacts one
+([#1439](https://github.com/jackgeek/climon2/issues/1439)):
+`web_notifications.rs`, `web_sending.rs`, `web_looking.rs` and
+`web_following.rs`, which run on macOS and Linux too, and
+`web_windows_notifications.rs`, for Windows alone. No other test file of that
+package builds on Windows.
 
 ### When a change affects Windows
 

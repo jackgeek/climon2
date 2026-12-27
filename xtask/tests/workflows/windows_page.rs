@@ -85,7 +85,7 @@ fn the_windows_page_job_tests_the_exact_windows_zip_in_chromium() {
 
 /// #1433: the Windows Test job builds the web monitor's program, and then runs the
 /// Web layer against the exact zip, with no scenario left to a build of the
-/// workspace.
+/// workspace but those of notifications.
 #[test]
 fn the_windows_test_job_runs_the_web_layer_against_the_zip() {
     let check = workflow("check.yml");
@@ -112,6 +112,29 @@ fn the_windows_test_job_runs_the_web_layer_against_the_zip() {
                 "cargo test --locked -p climon2-e2e --test web --test web_requests --test web_page --test web_windows --no-fail-fast"
             )
     );
+}
+
+/// #1439: the Windows Test job runs the scenarios of notifications on the test
+/// build, which alone is told of a push service stand-in: against a zip each
+/// passes without running, so nothing names one to that step.
+#[test]
+fn the_windows_test_job_runs_the_notification_scenarios_on_the_test_build() {
+    let check = workflow("check.yml");
+    let test = job(&check, "windows-test");
+    let step = &test[at(&test, "- name: Test the web monitor's notifications")..];
+    let run = at(
+        step,
+        "run: cargo test --locked -p climon2-e2e --test web_notifications --test web_sending --test web_looking --test web_following --test web_windows_notifications --no-fail-fast",
+    );
+    let named = |line: &&str| line.contains("CLIMON2_E2E_ARCHIVE");
+    assert!(!step[..run].iter().any(named), "{step:#?}");
+    assert!(
+        !test
+            .iter()
+            .any(|line| line.trim_start().starts_with("CLIMON2_E2E_ARCHIVE:"))
+    );
+    let web = at(&test, "run: cargo test --locked -p climon2-web --no-run");
+    assert!(web < test.len() - step.len(), "its program is built first");
 }
 
 /// The Platforms job tells its script the pull request's own branch, by which
