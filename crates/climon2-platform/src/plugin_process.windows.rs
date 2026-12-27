@@ -335,10 +335,12 @@ struct Members {
 
 impl Default for Members {
     fn default() -> Self {
+        // The call writes them before anything reads them. Spelled with
+        // their types: any other start is an equivalent mutant.
         Self {
-            assigned: 0,
-            listed: 0,
-            pids: [0; MOST_COUNTED],
+            assigned: 0u32,
+            listed: 0u32,
+            pids: [0usize; MOST_COUNTED],
         }
     }
 }
@@ -396,7 +398,9 @@ fn look(pipe: &mut File, most: usize) -> Output {
     let Some(held) = held(pipe) else {
         return Output::Closed;
     };
-    let mut bytes = vec![0; held.min(most).min(MOST_READ)];
+    // Spelled `0u8`: what is not read into is cut off, so any other start is
+    // an equivalent mutant.
+    let mut bytes = vec![0u8; held.min(most).min(MOST_READ)];
     if bytes.is_empty() {
         return Output::Nothing;
     }
