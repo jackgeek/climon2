@@ -126,7 +126,7 @@ fn plg_05_a_plugin_not_loaded_is_a_notice_and_the_stored_address_is_dialled() {
         let why = if exposed {
             let program = plugins.join("climon2-transport-foo");
             fs::set_permissions(program, fs::Permissions::from_mode(0o775)).unwrap();
-            "writable by group or others"
+            "writable by group or"
         } else {
             fs::remove_dir_all(plugins).unwrap();
             "not installed"
@@ -136,8 +136,10 @@ fn plg_05_a_plugin_not_loaded_is_a_notice_and_the_stored_address_is_dialled() {
         let text = "transport foo: not loaded";
         toasted(&monitor, text);
         open(&mut monitor);
-        let line = format!("Transport foo · Not loaded: {why} · linked through the stored address");
-        shows(&mut monitor, LINKS, &[&line]);
+        // The line is cut to the dialog's width in its reason.
+        let state = format!("Transport foo · Not loaded: {why}");
+        let through = "· linked through the stored address";
+        shows(&mut monitor, LINKS, &[&state, through]);
         close(&mut monitor);
         assert_eq!(toasts(&monitor), [text]);
         assert!(bordered(&monitor, text, NOTICE), "it is no notice");
