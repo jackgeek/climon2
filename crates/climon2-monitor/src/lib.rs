@@ -12,6 +12,11 @@
 //! never reads or writes the process's terminal, and takes the time, the
 //! client library loader and the climon2 home as inputs.
 
+/// The test support that unit tests share with the tests beside the crate
+/// names it from outside.
+#[cfg(test)]
+extern crate self as climon2_monitor;
+
 mod action;
 pub mod annotations;
 mod attention;

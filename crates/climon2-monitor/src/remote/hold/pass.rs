@@ -57,8 +57,10 @@ impl Linking {
     /// no candidates when it contributes nothing or the monitor's plugins
     /// are gone. The host's plugin code bounds the wait. A wait the
     /// monitor's stop or the store ends, as [`Linking::abandon`] says, is
-    /// left where it stands, with nothing given and the path released, so
-    /// that an answer to the question left open is never used.
+    /// left where it stands, with nothing given, and an answer that comes
+    /// later is never used. The relay still uses the plugin then: the next
+    /// turn, which reads the record again, asks again or releases the path
+    /// (#2401).
     fn resolved(&self, relay: &Relay, plugin: &PluginName) -> Option<Vec<HostPort>> {
         let (address, label) = (&relay.address, &relay.name);
         let answer = self.transports.resolve(plugin, self.number, address, label);
@@ -67,7 +69,6 @@ impl Linking {
                 return Some(candidates);
             }
             if self.abandon(relay) {
-                self.release();
                 return None;
             }
         }
@@ -203,8 +204,9 @@ mod tests {
 
     /// #2399: the wait for a plugin's answer is left once the monitor
     /// stops or the store withdraws the relay, as a dial under way is:
-    /// the pass ends there with nothing, and the path is released so that
-    /// the question left open is never answered.
+    /// the pass ends there with nothing. #2401: the path stays held until
+    /// the next turn reads what the record says now, so that an edited
+    /// address does not stop a plugin the relay goes on using.
     #[test]
     fn a_wait_for_a_plugin_is_left_when_the_monitor_stops_or_the_store_withdraws_the_relay() {
         for stops in [false, true] {
@@ -230,7 +232,8 @@ mod tests {
                 waiting.join().unwrap()
             });
             assert_eq!(found, None);
-            assert_eq!(requests(&asked, 1), ["release foo 7"]);
+            let released: Vec<_> = asked.iter().collect();
+            assert_eq!(released, [""; 0]);
         }
     }
 

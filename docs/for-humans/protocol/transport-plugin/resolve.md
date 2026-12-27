@@ -52,6 +52,8 @@ relay's **path**.
   [`release`](release.md) that names it. Every `resolve` for the relay in
   between carries the same handle. After `release` the host never uses that
   handle again.
+- A path is for one stored address. When the user edits the relay's address,
+  the host releases the path before it asks again, under a new handle.
 - A plugin keeps the path up in between, with no further request, while the
   relay is linked too. It may start a path again when the next `resolve` finds
   it down.

@@ -53,6 +53,9 @@ impl Source for Owned {
 /// What a plugin answers one `resolve` with.
 #[derive(Clone, Debug)]
 pub enum Says {
+    /// The address it was asked about as its one candidate, or none when
+    /// that is no host and port.
+    Stored,
     /// These candidates, each a host and a port.
     Candidates(Vec<(String, u16)>),
     /// This error code.
@@ -91,6 +94,9 @@ struct Plugin {
     /// What it wrote to its standard error and its host has not read.
     errors: Vec<u8>,
     exited: bool,
+    /// Whether it ignores `stop` and its standard input closing, so that
+    /// only a kill ends it.
+    stubborn: bool,
 }
 
 impl Plugin {
@@ -114,37 +120,47 @@ impl Plugin {
                     "capabilities": []}),
             ),
             Some("start") => self.result(id, &json!({})),
-            Some("resolve") => self.resolves(id),
-            Some("stop") => self.exited = true,
+            Some("resolve") => self.resolves(id, &message["params"]["address"]),
+            Some("stop") => self.stopped(),
             _ => {}
         }
     }
 
-    fn resolves(&mut self, id: &Value) {
+    fn stopped(&mut self) {
+        self.exited = !self.stubborn;
+    }
+
+    fn resolves(&mut self, id: &Value, address: &Value) {
         let says = match self.script.len() {
             0 => Says::Candidates(Vec::new()),
             1 => self.script[0].clone(),
             _ => self.script.remove(0),
         };
-        self.unresolved.push(id.clone());
         match says {
-            Says::Candidates(candidates) => self.offer(&candidates),
-            Says::Error(code) => {
-                let id = self.unresolved.pop().unwrap();
-                self.send(&json!({"jsonrpc": "2.0", "id": id,
-                    "error": {"code": -32000, "message": "", "data": {"code": code}}}));
+            Says::Stored => {
+                let port = |(host, port): (&str, &str)| Some((host.to_owned(), port.parse().ok()?));
+                let stored = address.as_str().unwrap().rsplit_once(':').and_then(port);
+                self.offers(id, &Vec::from_iter(stored));
             }
-            Says::Silent => {}
+            Says::Candidates(candidates) => self.offers(id, &candidates),
+            Says::Error(code) => self.send(&json!({"jsonrpc": "2.0", "id": id,
+                "error": {"code": -32000, "message": "", "data": {"code": code}}})),
+            Says::Silent => self.unresolved.push(id.clone()),
         }
     }
 
-    fn offer(&mut self, candidates: &[(String, u16)]) {
-        let id = self.unresolved.remove(0);
+    /// Answers the `resolve` of this `id` with `candidates`.
+    fn offers(&mut self, id: &Value, candidates: &[(String, u16)]) {
         let candidates: Vec<_> = candidates
             .iter()
             .map(|(host, port)| json!({"host": host, "port": port}))
             .collect();
-        self.result(&id, &json!({"candidates": candidates}));
+        self.result(id, &json!({"candidates": candidates}));
+    }
+
+    fn offer(&mut self, candidates: &[(String, u16)]) {
+        let id = self.unresolved.remove(0);
+        self.offers(&id, candidates);
     }
 }
 
@@ -211,6 +227,16 @@ impl Plugins {
     /// The running process of the plugin `name` exits.
     pub fn crash(&self, name: &str) {
         self.with(name, |plugin| plugin.exited = true);
+    }
+
+    /// The plugin `name` stops only when it is killed.
+    pub fn ignores_stop(&self, name: &str) {
+        self.with(name, |plugin| plugin.stubborn = true);
+    }
+
+    /// Whether a process of the plugin `name` runs.
+    pub fn running(&self, name: &str) -> bool {
+        self.with(name, |plugin| plugin.starts > 0 && !plugin.exited)
     }
 
     /// How many processes of the plugin `name` were started.
@@ -317,7 +343,7 @@ impl Pipes for Memory {
     }
 
     fn close(&mut self) {
-        self.running((), |plugin| plugin.exited = true);
+        self.running((), Plugin::stopped);
     }
 
     fn diagnostics(&mut self) -> Read {

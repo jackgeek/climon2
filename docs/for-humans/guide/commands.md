@@ -789,6 +789,11 @@ value is the option's default or, where the default is not a fixed value, an
 example. Retired options come last: the plugin still accepts them but no
 longer uses them. `transport` is the plugin's kind, the only one there is.
 
+A monitor reads the options files once, when it starts. A file you add or edit
+takes effect for a monitor that is already running only after you leave it and
+start it again; until then it goes on using what it read, also for a plugin it
+restarts.
+
 The command always shows the defaults, not what your options file sets. It
 reads only the plugin's metadata file, starts no plugin and saves nothing.
 Control characters in the plugin's text are removed and a description longer

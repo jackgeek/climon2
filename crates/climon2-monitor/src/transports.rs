@@ -7,9 +7,12 @@
 //!
 //! The plugins belong to one thread of their own, so nothing a plugin
 //! does or fails to do holds up the monitor's thread or another relay's
-//! link. A plugin is started when a link thread first asks for it, and
-//! all are stopped when the monitor stops. Every deadline is the host
-//! code's (`climon2-plugin-host`), on the links' clock.
+//! link. The monitor owns every process it starts and shares none (#2401):
+//! a plugin is started when a link thread first asks for it, is restarted
+//! by the host code when it crashes, and is stopped once no relay uses it
+//! any more, or when the monitor stops. Another monitor of the home has
+//! processes of its own. Every deadline is the host code's
+//! (`climon2-plugin-host`), on the links' clock.
 //!
 //! [`Transports`] is what a monitor's consumer gives it: the plugins
 //! installed with climon2 and in the home, run as programs, or whatever a
@@ -24,17 +27,17 @@ use std::{
     collections::BTreeMap,
     io,
     path::Path,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::mpsc::{self, Receiver, RecvError, RecvTimeoutError, Sender},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
-
-/// How often the plugins' thread lets each plugin take its turn while one
-/// of them runs: the host code's deadlines are noticed within it.
-const TICK: Duration = Duration::from_millis(10);
 
 /// The wait for a plugin's answer, as the links' clock hears it kept.
 const RESOLVE_WAIT: &str = "resolve wait";
+
+/// The wait for a plugin's next turn while no answer is waited for, as the
+/// links' clock hears it kept: for a restart, or for a stop to end.
+const PLUGIN_WAIT: &str = "plugin wait";
 
 /// What starts the plugins' thread on the links' clock.
 type Start = Box<dyn FnOnce(LinkClock, tracing::Dispatch) -> io::Result<Running> + Send>;
@@ -68,6 +71,7 @@ impl Transports {
                 options,
                 plugins: BTreeMap::new(),
                 open: Vec::new(),
+                now: Duration::ZERO,
             };
             let run = move || {
                 tracing::dispatcher::with_default(&dispatch, || owner.run(&asked, &*clock));
@@ -150,8 +154,10 @@ impl Asking {
     /// dialled, giving it the relay's stored `address` and its user's
     /// `label` for it. What it receives is the candidates to dial, in the
     /// plugin's order: none when the plugin contributes nothing, and no
-    /// answer at all once the monitor stops. The plugin holds the relay's
-    /// path from now until [`Asking::release`].
+    /// answer at all once the monitor stops. The relay uses the plugin,
+    /// which holds its path, from now until [`Asking::release`]. Asking
+    /// again gives up a question still open for it, and asking for another
+    /// `address` begins another path.
     pub(crate) fn resolve(
         &self,
         plugin: &PluginName,
@@ -172,9 +178,9 @@ impl Asking {
         candidates
     }
 
-    /// Tells `plugin` that the path of the relay its caller numbers
-    /// `relay` is no longer needed. A question still open for it is given
-    /// up.
+    /// The relay its caller numbers `relay` no longer uses `plugin`, which
+    /// is told that its path is no longer needed. A question still open for
+    /// it is given up. A plugin that no relay uses is stopped.
     pub(crate) fn release(&self, plugin: &PluginName, relay: RelayNumber) {
         let _ = self.0.send(Request::Release(plugin.clone(), relay));
     }
@@ -217,142 +223,244 @@ impl Asking {
     }
 }
 
-/// One monitor's plugins, one process for each name, and the questions
-/// its link threads wait on.
-struct Owner<L: Launch> {
-    launch: L,
-    places: Places,
-    options: Snapshot,
-    plugins: BTreeMap<PluginName, Plugin<L>>,
-    open: Vec<Question>,
+/// One plugin of a monitor, and the relays that use it.
+struct Kept<L: Launch> {
+    plugin: Plugin<L>,
+    /// Each relay whose path the plugin holds, or is to hold, with the
+    /// address it was last asked about. With none the plugin is stopped.
+    users: BTreeMap<RelayNumber, String>,
 }
 
-impl<L: Launch + Clone> Owner<L> {
-    /// Serves the link threads until the monitor stops or is gone, then
-    /// stops every plugin and waits for each to have ended. While no
-    /// plugin runs it only waits to be asked.
-    fn run(mut self, asked: &Receiver<Request>, clock: &dyn crate::Clock) {
-        let base = clock.now();
-        let mut stopped = false;
-        while !(stopped && self.idle()) {
-            let request = self.next(asked);
-            let now = clock.now();
-            let time = now.saturating_duration_since(base);
-            stopped = self.took(request, stopped, time);
-            self.turn(time);
-            if !self.open.is_empty() {
-                clock.kept(RESOLVE_WAIT, now);
-            }
+impl<L: Launch> Kept<L> {
+    /// `relay` uses the plugin, at `address`: whether it did not before.
+    /// Its path begins anew when `afresh`, or when it had another address.
+    fn used(&mut self, relay: RelayNumber, address: &str, afresh: bool) -> bool {
+        let before = self.users.insert(relay, address.to_owned());
+        if afresh || before.as_deref() != Some(address) {
+            self.release(relay);
         }
+        before.is_none()
     }
 
-    /// What a link thread asks next: waited for without end while no
-    /// plugin needs a turn, and for one tick otherwise. Link threads that
-    /// are gone ask nothing, which also takes one tick.
-    fn next(&self, asked: &Receiver<Request>) -> Option<Request> {
-        if self.idle() {
-            return asked.recv().ok().or(Some(Request::Stop));
-        }
-        match asked.recv_timeout(TICK) {
-            Ok(request) => Some(request),
-            Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => {
-                crate::System.pause(TICK);
-                Some(Request::Stop)
-            }
-        }
-    }
-
-    /// Does what `request` asks, at `now`. A stop, the first of them,
-    /// stops every plugin, and nothing asked after it is done: whether
-    /// the monitor has stopped.
-    fn took(&mut self, request: Option<Request>, stopped: bool, now: Duration) -> bool {
-        stopped || request.is_some_and(|request| self.asked(request, now))
-    }
-
-    /// Whether no plugin runs or is to run: nothing here needs a turn.
-    fn idle(&self) -> bool {
-        self.plugins.values().all(Plugin::finished)
-    }
-
-    /// Does what `request` asks: whether it was to stop.
-    fn asked(&mut self, request: Request, now: Duration) -> bool {
-        match request {
-            Request::Resolve(question) => {
-                self.started(&question.plugin, now);
-                self.open.push(question);
-            }
-            Request::Release(plugin, relay) => self.release(&plugin, relay),
-            Request::Stop => {
-                self.stop(now);
-                return true;
-            }
-        }
-        false
-    }
-
-    /// Starts the plugin `name` if this monitor has not started it yet.
-    /// One that fails a check before its start is not loaded, which the
-    /// log says.
-    fn started(&mut self, name: &PluginName, now: Duration) {
-        if self.plugins.contains_key(name) {
-            return;
-        }
-        let launch = self.launch.clone();
-        let (places, options) = (&self.places, &self.options);
-        let mut plugin = Plugin::start(launch, places, options, name.clone(), Serving::Hub, now);
-        // No monitor shows a plugin's prompt yet.
-        plugin.cannot_prompt();
-        stands(name, &Standing::Stopped, &plugin.standing());
-        self.plugins.insert(name.clone(), plugin);
-    }
-
-    /// The relay's path is over: its open question is given up, and a
-    /// plugin that runs is told.
-    fn release(&mut self, plugin: &PluginName, relay: RelayNumber) {
-        self.open
-            .retain(|question| (&question.plugin, question.relay) != (plugin, relay));
-        let talking = self.plugins.get_mut(plugin).and_then(Plugin::host);
-        if let Some(mut talking) = talking {
+    /// The process the plugin has now, if it holds a path for `relay`,
+    /// is told that it is no longer needed.
+    fn release(&mut self, relay: RelayNumber) {
+        if let Some(mut talking) = self.plugin.host() {
             talking.release(relay);
         }
     }
 
-    /// Each plugin takes its turn at the time `now`: what it resolved
-    /// answers the question that waited for it, and each question not yet
-    /// put is put to its plugin, or answered with nothing.
-    fn turn(&mut self, now: Duration) {
-        for (name, plugin) in &mut self.plugins {
-            let stood = plugin.standing();
-            for event in plugin.turn(now) {
+    /// Whether the plugin was stopped and nothing of it runs any more.
+    fn gone(&self) -> bool {
+        self.plugin.finished() && self.plugin.standing() == Standing::Stopped
+    }
+}
+
+/// One monitor's plugins, one process for each name, and the questions
+/// its link threads wait on. Each is used by a relay, or on its way out.
+struct Owner<L: Launch> {
+    launch: L,
+    places: Places,
+    options: Snapshot,
+    plugins: BTreeMap<PluginName, Kept<L>>,
+    open: Vec<Question>,
+    /// The time of the turn in hand.
+    now: Duration,
+}
+
+impl<L: Launch + Clone> Owner<L> {
+    /// Serves the link threads until the monitor stops, or every one of
+    /// them is gone, then stops every plugin and returns once each has
+    /// ended.
+    fn run(mut self, asked: &Receiver<Request>, clock: &dyn crate::Clock) {
+        let base = clock.now();
+        while let Ok(request) = next(asked, self.wait(clock)) {
+            self.turn(clock, base, |owner| owner.asked(request));
+        }
+        self.turn(clock, base, Self::stop);
+        while let Some(wait) = self.wait(clock) {
+            crate::System.pause(wait);
+            self.turn(clock, base, |_| ());
+        }
+    }
+
+    /// One turn, at what `clock` reads now, `base` being its reading when
+    /// the owner began: `act`, then every plugin's own. The clock hears
+    /// what is still waited for.
+    fn turn(&mut self, clock: &dyn crate::Clock, base: Instant, act: impl FnOnce(&mut Self)) {
+        let now = clock.now();
+        self.now = now.saturating_duration_since(base);
+        act(self);
+        self.turned();
+        self.kept(clock, now);
+    }
+
+    /// How long until a plugin next needs a turn, as `clock` is waited on;
+    /// none does while nothing of any runs or is to run.
+    fn wait(&self, clock: &dyn crate::Clock) -> Option<Duration> {
+        let plugins = self.plugins.values();
+        let next = plugins.filter_map(|kept| kept.plugin.next_turn(self.now));
+        let next = next.min()?;
+        Some(clock.look(next.saturating_sub(self.now)))
+    }
+
+    /// Tells `clock` that what the plugins wait for had not come at its
+    /// reading `now`.
+    fn kept(&self, clock: &dyn crate::Clock, now: Instant) {
+        if !self.open.is_empty() {
+            clock.kept(RESOLVE_WAIT, now);
+        } else if self.wait(clock).is_some() {
+            clock.kept(PLUGIN_WAIT, now);
+        }
+    }
+
+    /// Does what `request` asks, if there is one.
+    fn asked(&mut self, request: Option<Request>) {
+        match request {
+            Some(Request::Resolve(question)) => self.resolve(question),
+            Some(Request::Release(plugin, relay)) => self.release(&plugin, relay),
+            _ => {}
+        }
+    }
+
+    /// The relay of `question` uses its plugin, which is started if this
+    /// monitor does not run it. One that is not loaded gets the checks
+    /// before a start afresh when another relay comes to want it.
+    fn resolve(&mut self, question: Question) {
+        let relay = question.relay;
+        let afresh = self.give_up(&question.plugin, relay);
+        if let Some(kept) = self.plugins.get_mut(&question.plugin) {
+            let new = kept.used(relay, &question.address, afresh);
+            if new && matches!(kept.plugin.standing(), Standing::NotLoaded(_)) {
+                kept.plugin.stop(self.now);
+            }
+        } else {
+            let plugin = self.started(&question.plugin);
+            let users = BTreeMap::from([(relay, question.address.clone())]);
+            let kept = Kept { plugin, users };
+            self.plugins.insert(question.plugin.clone(), kept);
+        }
+        self.open.push(question);
+    }
+
+    /// Starts the plugin `name`. One that fails a check before its start
+    /// is not loaded, which the log says.
+    fn started(&self, name: &PluginName) -> Plugin<L> {
+        let launch = self.launch.clone();
+        let (places, options) = (&self.places, &self.options);
+        let hub = Serving::Hub;
+        let mut plugin = Plugin::start(launch, places, options, name.clone(), hub, self.now);
+        // No monitor shows a plugin's prompt yet.
+        plugin.cannot_prompt();
+        stands(name, &Standing::Stopped, &plugin.standing());
+        plugin
+    }
+
+    /// The question open for `relay` at `plugin` is given up: whether
+    /// there was one.
+    fn give_up(&mut self, plugin: &PluginName, relay: RelayNumber) -> bool {
+        let before = self.open.len();
+        self.open
+            .retain(|question| (&question.plugin, question.relay) != (plugin, relay));
+        self.open.len() < before
+    }
+
+    /// The relay no longer uses the plugin `name`, which is told, and is
+    /// stopped if that was the last to use it.
+    fn release(&mut self, name: &PluginName, relay: RelayNumber) {
+        self.give_up(name, relay);
+        let Some(kept) = self.plugins.get_mut(name) else {
+            return;
+        };
+        kept.release(relay);
+        kept.users.remove(&relay);
+        if kept.users.is_empty() {
+            kept.plugin.stop(self.now);
+        }
+    }
+
+    /// Each plugin takes its turn: what it resolved answers the question
+    /// that waited for it, and each question not yet put is put to its
+    /// plugin, or answered with nothing.
+    fn turned(&mut self) {
+        for (name, kept) in &mut self.plugins {
+            let stood = kept.plugin.standing();
+            for event in kept.plugin.turn(self.now) {
                 heard(name, event, &mut self.open);
             }
-            stands(name, &stood, &plugin.standing());
+            stands(name, &stood, &kept.plugin.standing());
         }
-        let plugins = &mut self.plugins;
+        self.settle();
+        let (plugins, now) = (&mut self.plugins, self.now);
         self.open.retain_mut(|question| {
             question.put || {
-                let plugin = plugins.get_mut(&question.plugin);
-                put(question, plugin, now)
+                let kept = plugins.get_mut(&question.plugin);
+                put(question, kept.map(|kept| &mut kept.plugin), now)
             }
         });
     }
 
-    /// Stops every plugin at the time `now`; nothing waits for an answer
-    /// any more.
-    fn stop(&mut self, now: Duration) {
+    /// Each stopped plugin that is gone is forgotten, or started again if
+    /// a relay came to use it while it stopped: there is never more than
+    /// one process of a name.
+    fn settle(&mut self) {
+        self.plugins
+            .retain(|_, kept| !(kept.gone() && kept.users.is_empty()));
+        let gone = self.plugins.iter().filter(|(_, kept)| kept.gone());
+        let wanted: Vec<_> = gone.map(|(name, _)| name.clone()).collect();
+        for name in wanted {
+            let plugin = self.started(&name);
+            if let Some(kept) = self.plugins.get_mut(&name) {
+                kept.plugin = plugin;
+            }
+        }
+    }
+
+    /// Stops every plugin, which no relay uses any more; nothing waits for
+    /// an answer.
+    fn stop(&mut self) {
         self.open.clear();
-        for plugin in self.plugins.values_mut() {
-            plugin.stop(now);
+        for kept in self.plugins.values_mut() {
+            kept.users.clear();
+            kept.plugin.stop(self.now);
         }
     }
 }
 
+/// What a link thread asks next, waited for as long as `wait` says and
+/// without end when it says nothing; nothing asked in that time is no
+/// request. An error once the monitor stops, or no link thread is left to
+/// ask anything.
+fn next(asked: &Receiver<Request>, wait: Option<Duration>) -> Result<Option<Request>, RecvError> {
+    match received(asked, wait) {
+        Ok(Request::Stop) | Err(RecvTimeoutError::Disconnected) => Err(RecvError),
+        Err(RecvTimeoutError::Timeout) => Ok(None),
+        Ok(request) => Ok(Some(request)),
+    }
+}
+
+/// The request that comes within `wait`, or whenever it comes with none.
+fn received(
+    asked: &Receiver<Request>,
+    wait: Option<Duration>,
+) -> Result<Request, RecvTimeoutError> {
+    match wait {
+        Some(wait) => asked.recv_timeout(wait),
+        None => Ok(asked.recv()?),
+    }
+}
+
 /// Puts `question` to `plugin` at the time `now` if it can be asked yet:
-/// whether the question still waits, to be put or to be answered. A
+/// whether the question still waits, to be put or to be answered. One for
+/// a plugin on its way out waits for the process started after it. A
 /// plugin that is not loaded, has crashed or cannot be asked contributes
 /// nothing, which answers the question now.
 fn put<L: Launch>(question: &mut Question, plugin: Option<&mut Plugin<L>>, now: Duration) -> bool {
+    if let Some(stopping) = &plugin
+        && stopping.standing() == Standing::Stopped
+    {
+        return true;
+    }
     let Some(mut talking) = plugin.and_then(Plugin::host) else {
         return nothing(question);
     };
@@ -407,5 +515,85 @@ fn stands(name: &PluginName, stood: &Standing, now: &Standing) {
             tracing::warn!(plugin = %name, %why, "transport plugin crashed");
         }
         _ => {}
+    }
+}
+
+/// The plugins in memory of `tests/transport.rs`, which names this crate.
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/transport/plugins.rs"]
+mod plugins;
+
+#[cfg(test)]
+mod tests {
+    use super::{plugins::Plugins, *};
+    use crate::give_up::wait_for;
+    use std::{
+        sync::{Arc, Mutex},
+        time::SystemTime,
+    };
+
+    /// A clock the test moves, how far it did, that keeps how long each
+    /// wait on it was to be.
+    #[derive(Default)]
+    struct Looks {
+        moved: Mutex<Duration>,
+        waits: Mutex<Vec<Duration>>,
+    }
+
+    impl crate::Clock for Looks {
+        fn now(&self) -> Instant {
+            climon2_platform::clock::epoch() + *self.moved.lock().unwrap()
+        }
+
+        fn wall(&self) -> SystemTime {
+            SystemTime::UNIX_EPOCH
+        }
+
+        fn look(&self, left: Duration) -> Duration {
+            self.waits.lock().unwrap().push(left);
+            Duration::from_millis(1)
+        }
+    }
+
+    /// #2401: the plugins' thread waits as long as its plugins let it: 10
+    /// milliseconds while one runs, and the whole of a restart's delay.
+    /// Once every link thread is gone it stops the plugins, though nobody
+    /// told it to, and ends when they have.
+    #[test]
+    fn the_plugins_thread_waits_for_the_next_turn_and_stops_with_the_link_threads() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(directory.path()).unwrap();
+        Plugins::install(&root, "foo");
+        let (plugins, clock) = (Plugins::default(), Arc::new(Looks::default()));
+        let transports = plugins.transports(&root);
+        let links = Arc::clone(&clock) as LinkClock;
+        let running = transports.start(links, tracing::Dispatch::none()).unwrap();
+        let foo = PluginName::parse("foo").unwrap();
+        let answer = running.asking.resolve(&foo, 7, "desk:7420", "desk");
+        assert_eq!(answer.recv(), Ok(Vec::new()));
+        let looked = |wanted: Duration| {
+            wait_for("a wait of the plugins' thread", || {
+                let looks = clock.waits.lock().unwrap();
+                (looks.last() == Some(&wanted)).then_some(())
+            });
+        };
+        looked(climon2_plugin_host::TURN_EVERY);
+        plugins.crash("foo");
+        looked(climon2_plugin_host::FIRST_DELAY);
+        let advance = |millis| *clock.moved.lock().unwrap() += Duration::from_millis(millis);
+        advance(400);
+        looked(Duration::from_millis(600));
+        advance(600);
+        wait_for("the restart", || {
+            (plugins.sent("foo", "start").len() == 2).then_some(())
+        });
+
+        drop(running.asking);
+        wait_for("the plugins' thread to end", || {
+            running.thread.is_finished().then_some(())
+        });
+        assert_eq!(plugins.sent("foo", "stop").len(), 1);
+        assert!(!plugins.running("foo"));
     }
 }

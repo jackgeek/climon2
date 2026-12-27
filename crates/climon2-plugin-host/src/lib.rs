@@ -61,7 +61,7 @@ pub use places::{Files, Found, Listed, NeverRun, Origin, Places};
 pub use program::{Program, Programs};
 pub use report::{MOST_ADDRESSES, Report, Up};
 pub use restart::{
-    Crash, FIRST_DELAY, LONGEST_DELAY, Launch, Plugin, STEADY_AFTER, Standing, Talking,
+    Crash, FIRST_DELAY, LONGEST_DELAY, Launch, Plugin, STEADY_AFTER, Standing, TURN_EVERY, Talking,
 };
 pub use sentence::UNUSABLE_ADDRESS;
 pub use start::{AtStart, Serving};
