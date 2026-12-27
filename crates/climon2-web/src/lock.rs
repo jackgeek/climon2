@@ -16,9 +16,15 @@
 //!   fails with the lock's name ([`late`]). Only `c2 web revoke --all`,
 //!   which removes the files whole, goes on without one
 //!   ([`crate::state::remove`]).
+//! - Whoever waits for another program that has the file of paired browsers
+//!   open, as Windows makes it wait (ADR 0025, decision 2), lets go of the
+//!   lock meanwhile: each try takes it anew ([`patiently`]). So does whoever
+//!   removes one of the files. A key file's replace waits inside the key
+//!   store, for a second at most, and there the lock is held.
 use crate::{clock::Clock, question::WITHIN};
 use climon2_platform::{
     home_lock::{self, Held, Taken},
+    patience::Patience,
     waiting::{self, Watch},
 };
 use std::{
@@ -63,6 +69,34 @@ pub(crate) fn had(lock: &Path, waits: &mut dyn FnMut() -> bool) -> io::Result<He
             let unheld = Unheld(lock.to_path_buf());
             return Err(io::Error::new(io::ErrorKind::WouldBlock, unheld));
         }
+    }
+}
+
+/// Does `attempt`, which reads, replaces or removes `file` and is given the
+/// lock `lock` or the failure to have it, again while another program holds
+/// the file and `patience` lasts. The lock is waited for as `waits` says, the
+/// first time before any of `patience` is spent.
+pub(crate) fn patiently<T>(
+    file: &Path,
+    lock: &Path,
+    waits: &mut dyn FnMut() -> bool,
+    patience: &mut Patience,
+    attempt: impl FnMut(io::Result<Held>) -> io::Result<T>,
+) -> io::Result<T> {
+    patience.attempt(file, each_with(lock, waits, attempt))
+}
+
+/// `attempt` with `lock` had for it now, and anew for each time after the
+/// first: between two of them nobody holds it.
+fn each_with<T>(
+    lock: &Path,
+    waits: &mut dyn FnMut() -> bool,
+    mut attempt: impl FnMut(io::Result<Held>) -> T,
+) -> impl FnMut() -> T {
+    let mut first = Some(had(lock, waits));
+    move || {
+        let alone = first.take();
+        attempt(alone.unwrap_or_else(|| had(lock, waits)))
     }
 }
 
@@ -153,6 +187,32 @@ mod tests {
             late,
             format!("{said} and did not let go of it within 5 seconds")
         );
+    }
+
+    /// Each time has the lock, the first from before it: nobody holds it
+    /// between two of them, and it is waited for again after that.
+    #[test]
+    fn each_time_has_the_lock_and_nobody_holds_it_between_two() {
+        let folder = Folder::new();
+        let lock = folder.path().join("some.lock");
+        let free = || had(&lock, &mut || false).is_ok();
+        let mut waited = 0;
+        let mut waits = || {
+            waited += 1;
+            false
+        };
+        let mut has = each_with(&lock, &mut waits, |alone| alone.is_ok() && !free());
+        assert!(!free(), "it is had before the first");
+        assert!(has());
+        assert!(free());
+        assert!(has());
+        assert!(free());
+        let other = home_lock::wait(&lock).unwrap();
+        assert!(!has());
+        drop(other);
+        assert!(has());
+        drop(has);
+        assert_eq!(waited, 1);
     }
 
     /// A lock that cannot be tried at all is a failure that names it, and

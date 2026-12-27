@@ -46,8 +46,8 @@ message with exactly these fields:
   [UTF-8](../TERMS.md#unicode-and-utf-8). The page refuses a longer paste
   before it sends anything, and tells its user the limit.
 - The session is given a long paste as fast as it takes it. Until all of it
-  has gone to the session, other input for that session is discarded, since
-  it would come in the middle of the paste. The web view is told so with
+  has gone to the session, other input for that session, a
+  [`break`](break.md) included, is discarded, since it would come in the middle of the paste. The web view is told so with
   [`input_discarded`](input-discarded.md). Another paste is `unavailable`
   meanwhile. Input that comes after that follows the paste.
 - A paste is cut short when the session is restored again before all of it

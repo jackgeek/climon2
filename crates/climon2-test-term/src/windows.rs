@@ -9,6 +9,7 @@
 mod account;
 mod apps;
 mod conpty;
+pub mod held;
 mod host;
 mod host_timing;
 mod isolation;
@@ -17,6 +18,7 @@ mod keys;
 mod local_app_data;
 mod outside;
 mod package;
+mod program;
 mod pwsh;
 mod session;
 
@@ -32,6 +34,7 @@ pub use local_app_data::{
 };
 pub use outside::{Finished, Outside, relay_outside, rerun_outside};
 pub use package::Package;
+pub use program::{Console, SESSION_PROGRAM, session_command, session_home, session_program};
 pub use pwsh::{PWSH_PROMPT, controlled_pwsh, pwsh};
 pub use session::{SESSION_VARIABLES, outside_any_session, process_outside_any_session};
 

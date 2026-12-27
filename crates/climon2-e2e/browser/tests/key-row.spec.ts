@@ -24,7 +24,7 @@ declare global {
 
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
 const DEFAULT = [
-  ..."Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix".split(" "),
+  ..."Esc Tab Ctrl Alt Shift Enter Left Down Up Right PageUp PageDown Home End Delete prefix".split(" "),
   ..."web.compose web.copy web.font_smaller web.font_larger web.full_screen web.settings".split(" "),
 ];
 const TERMINAL = "Terminal input";
@@ -184,13 +184,13 @@ function requested(page: Page, type: string): Promise<Record<string, unknown>[]>
 test("#1393: each key sends what a keyboard's does, in the modes of the terminal @all", async ({ page, web, clocks }) => {
   await device(page);
   const functions = Array.from({ length: 12 }, (_, at) => `F${at + 1}`);
-  const names = ["Esc", "Tab", "Left", "Down", "Up", "Right", "PageUp", "PageDown", "Home", "End", "Delete"];
+  const names = ["Esc", "Tab", "Enter", "Left", "Down", "Up", "Right", "PageUp", "PageDown", "Home", "End", "Delete"];
   const symbols = ["|", "/", "-", "~", ":"];
   await opened(page, web, clocks, [...names, "Shift", ...functions, ...symbols, "web.settings"]);
   // Off the row's own focus: the keys are the session's though a button has the keyboard.
   await page.locator("#key-settings").focus();
-  await clicks(page, "Esc", "Tab", "Left", "Down", "Up", "Right");
-  await sends(page, "\x1b\t\x1b[D\x1b[B\x1b[A\x1b[C");
+  await clicks(page, "Esc", "Tab", "Enter", "Left", "Down", "Up", "Right");
+  await sends(page, "\x1b\t\r\x1b[D\x1b[B\x1b[A\x1b[C");
   await clicks(page, "Page up, PgUp", "Page down, PgDn", "Home", "End", "Delete, Del");
   await sends(page, "\x1b[5~\x1b[6~\x1b[H\x1b[F\x1b[3~");
   await clicks(page, ...functions);
@@ -232,7 +232,7 @@ test("#1393: the row has the order that the user gave it, in every change, and k
   const names = () =>
     page.locator("#key-row button:visible").evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.key ?? one.id));
   const buttons = ["key-compose", "key-copy", "key-smaller-font", "key-larger-font", "key-full-screen", "key-settings"];
-  expect(await names()).toEqual([...DEFAULT.slice(0, 15), ...buttons]);
+  expect(await names()).toEqual([...DEFAULT.slice(0, 16), ...buttons]);
   for (const button of await page.locator("#key-row button:visible").all()) {
     const { width = 0, height = 0 } = (await button.boundingBox()) ?? {};
     expect(Math.min(width, height)).toBeGreaterThanOrEqual(40);
@@ -396,7 +396,7 @@ test("#2256: a held key runs a command once, and the other keys do not repeat @a
   await page.mouse.up();
   expect((await requested(page, "session_select")).map(({ session }) => session)).toEqual(["2"]);
   expect(await input(page)).toEqual([]);
-  for (const [name, sent] of [["Esc", "\x1b"], ["Tab", "\t"], ["Home", "\x1b[H"], ["End", "\x1b[F"]]) {
+  for (const [name, sent] of [["Esc", "\x1b"], ["Tab", "\t"], ["Enter", "\r"], ["Home", "\x1b[H"], ["End", "\x1b[F"]]) {
     await holds(page, key(page, name));
     await clocks.advance(1000);
     expect(await input(page)).toEqual([]);

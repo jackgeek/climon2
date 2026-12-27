@@ -41,8 +41,10 @@ pub(super) fn freeze(pid: u32) {
     send(pid, Signal::SIGSTOP);
 }
 
+/// Lets the process `pid` go on. One that has ended meanwhile stays so.
 pub(super) fn thaw(pid: u32) {
-    send(pid, Signal::SIGCONT);
+    let pid = Pid::from_raw(i32::try_from(pid).expect("a process ID"));
+    let _ = signal::kill(pid, Signal::SIGCONT);
 }
 
 pub(super) fn kill(pid: u32) {

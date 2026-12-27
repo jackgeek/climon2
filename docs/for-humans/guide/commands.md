@@ -599,6 +599,9 @@ list in a sheet that opens from the bottom.
   that lets a page have the Escape key, such as Chrome or Edge, Escape goes to
   the session and holding it leaves full screen. In any other, such as Firefox
   or Safari, Escape leaves full screen.
+- **Ctrl+Break** (Ctrl and the Pause key) reaches the program of a session on
+  Windows, while the keyboard is in that session. Elsewhere it does nothing. A
+  Mac's keyboard and an on-screen keyboard have no such key.
 - **On a tablet or a phone** choosing a session leaves the on-screen keyboard
   down. Tap the session to bring it up.
 - **On a phone** the row of a session in the list says what is wrong with it.
@@ -1265,7 +1268,9 @@ Nothing is asked first. The command does this, in this order:
 
 1. It removes the files of paired browsers, of passkeys and of notification
    subscriptions, and the key that sends notifications. From that moment no
-   browser can connect, to this web monitor or to one you start later.
+   browser can connect, to this web monitor or to one you start later. On
+   Windows it waits up to a second for another program that has one of these
+   files open.
 2. It has a web monitor that runs close every web view and end the pairing
    code that is out, and waits for it to say that it has.
 

@@ -12,7 +12,8 @@ use climon2_platform::{
     waiting,
 };
 use climon2_test_term::{
-    HostModel, HostSettings, Key, Modifiers, Options, Terminal, give_up::wait_for,
+    HostModel, HostSettings, Key, Modifiers, Options, Terminal,
+    give_up::{until, wait_for},
 };
 use portable_pty::CommandBuilder;
 use std::{
@@ -99,10 +100,24 @@ impl Report {
     }
 
     /// The report, once the program has written it.
-    fn read(&self, _terminal: &Terminal) -> String {
-        wait_for("the program's report", || {
-            fs::read_to_string(self.path()).ok()
+    fn read(&self, terminal: &Terminal) -> String {
+        until(|gave_up| {
+            let report = fs::read_to_string(self.path()).ok();
+            assert!(!gave_up || report.is_some(), "{}", self.missing(terminal));
+            report
         })
+    }
+
+    /// What a test whose program never reports fails with: each read the
+    /// program noted (`note_reads`), and its screen, which shows its panic
+    /// if it had one.
+    fn missing(&self, terminal: &Terminal) -> String {
+        let reads = fs::read_to_string(self.path().with_extension("reads"));
+        format!(
+            "gave up waiting for the program's report\nITS READS: {}\nITS SCREEN:\n{}",
+            reads.as_deref().unwrap_or("none noted"),
+            terminal.screen()
+        )
     }
 
     /// Whether the program has said it is ready, in a file beside the report.
@@ -132,6 +147,16 @@ fn write_report(report: &Path, text: &str) {
     let written = report.with_extension("written");
     fs::write(&written, text).unwrap();
     fs::rename(written, report).unwrap();
+}
+
+/// Notes every read so far beside `report`, for a test whose report never
+/// comes.
+fn note_reads(report: &Path, reads: &[Vec<u8>]) {
+    let shown: Vec<_> = reads
+        .iter()
+        .map(|read| format!("\"{}\"", read.escape_ascii()))
+        .collect();
+    fs::write(report.with_extension("reads"), shown.join(" ")).unwrap();
 }
 
 fn say_ready(report: &Path) {
@@ -200,13 +225,14 @@ fn keys(report: &Path) -> i32 {
     // Input waits in several chunks before the first read, so each must be
     // signalled: nothing is read until the test has typed it all.
     wait_beside(report, "typed");
-    let mut typed = Vec::new();
-    while !typed.ends_with(b".") {
+    let mut reads: Vec<Vec<u8>> = Vec::new();
+    while !reads.concat().ends_with(b".") {
         let read = read_ready(&mut console);
         assert_ne!(read, [0u8; 0], "the console hung up");
-        typed.extend(read);
+        reads.push(read);
+        note_reads(report, &reads);
     }
-    write_report(report, &format!("{typed:?}"));
+    write_report(report, &format!("{:?}", reads.concat()));
     0
 }
 
@@ -482,6 +508,28 @@ fn the_key_table_arrives_as_the_expected_bytes_under_windows_terminal() {
 #[test]
 fn the_key_table_arrives_as_the_expected_bytes_under_vs_code() {
     the_key_table_arrives_as_the_expected_bytes(HostModel::VsCode);
+}
+
+/// #2576: a program that never reports fails its test with what it had
+/// read and what its screen shows.
+#[test]
+fn a_missing_report_shows_what_the_program_read_and_its_screen() {
+    let (mut terminal, report) = hosted_by("keys", HostModel::VsCode);
+    report.wait_ready(&terminal);
+    terminal.press(Key::Up, Modifiers::NONE).unwrap();
+    terminal.type_text("a").unwrap();
+    report.mark("typed");
+    // The keys may come in one read or in two, and the program's first line
+    // may be shown after them.
+    wait_for("the keys and the screen in the message", || {
+        let missing = report.missing(&terminal);
+        let (reads, screen) = missing.split_once("ITS SCREEN:\n")?;
+        let read = reads.replace("\" \"", "").contains(r#""\x1b[Aa""#);
+        (read && screen.contains("running 1 test")).then_some(())
+    });
+    terminal.type_text(".").unwrap();
+    report.read(&terminal);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 #[test]

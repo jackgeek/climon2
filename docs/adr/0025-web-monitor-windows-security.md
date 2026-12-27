@@ -20,8 +20,9 @@ peer.
 Tickets [#1432](https://github.com/jackgeek/climon2/issues/1432) to
 [#1442](https://github.com/jackgeek/climon2/issues/1442) build it. Since
 [#1433](https://github.com/jackgeek/climon2/issues/1433) `c2 web` runs on
-Windows, with decisions 5 and 7; the restart for an upgrade is still a plan
-([#1438](https://github.com/jackgeek/climon2/issues/1438)).
+Windows, with decisions 5 and 7, and since
+[#1438](https://github.com/jackgeek/climon2/issues/1438) it restarts for an
+upgrade as decision 6 says.
 
 #### What protects the web monitor on Windows
 
@@ -42,8 +43,12 @@ Windows, with decisions 5 and 7; the restart for an upgrade is still a plan
    user, with exactly the private access list and not empty. It is replaced
    through a private temporary file and a rename that a reader never sees
    half done. A read or a replace that another program holds up waits for up
-   to one second. It stays a plain file: no DPAPI and no Credential Manager,
-   for ADR 0013's reasons.
+   to one second. So does every other replace and removal of a file that the
+   web monitor or a `c2 web` command makes, with one second for all that
+   `c2 web revoke --all` removes
+   ([#1439](https://github.com/jackgeek/climon2/issues/1439),
+   [#2565](https://github.com/jackgeek/climon2/issues/2565)). It stays a
+   plain file: no DPAPI and no Credential Manager, for ADR 0013's reasons.
 3. **The home lock and the state file.** The web monitor holds a home lock
    of ADR 0013's kind (decision 5) for its life: an open of the lock file
    that lets others only read it, released by Windows when the process ends,
@@ -87,6 +92,16 @@ Windows, with decisions 5 and 7; the restart for an upgrade is still a plan
    through a handle list that names only the console's standard handles, so
    no web view's connection, no file and no command socket that it has open
    reaches the new version or the launcher and the CLI in between.
+
+   What the monitor remembers of control goes the same way
+   ([#1438](https://github.com/jackgeek/climon2/issues/1438)). It is in a
+   pipe in the system's memory, on which no handle can be inherited, and the
+   new web monitor takes it from the old one through the code that takes the
+   listeners and the lock. It is in no file, no argument and no variable.
+
+   While the old web monitor waits it does nothing else. It has let go of the
+   notification subscriptions and the key that signs notifications, so
+   after a revocation no process that waits sends anything.
 
    Amended 2026-12-22
    ([#1897](https://github.com/jackgeek/climon2/issues/1897)). This decision
@@ -218,8 +233,7 @@ GitHub. None contradicts a decision here:
   push service's certificate, and loads no certificate library of Windows.
 
 **Not measured yet:** Windows 11 on x64, which the owner's VM is; a phone
-reading the QR code; a sign-out and a shutdown; and the web monitor's own
-restart, which `WLIFE-03-W` shows when it is built. On 2026-12-22 the owner
+reading the QR code; and a sign-out and a shutdown. On 2026-12-22 the owner
 decided that the hosted measurements are enough to build on, and that the
 x64 VM is measured, with the two checks by hand, before the web monitor's
 feature branch goes to `main`.
@@ -252,5 +266,5 @@ to the owner, who decides again, as happened twice for ADR 0013.
 - The key storage, home lock, socket and hand-over seams' contract suites,
   which already run on Windows for ADR 0013, cover the code the web monitor
   reuses. They hand on a relay's listener and lock. The web monitor's own
-  restart, with both its listeners, is shown by `WLIFE-03-W` when
-  [#1438](https://github.com/jackgeek/climon2/issues/1438) builds it.
+  restart, with both its listeners, is shown by `WLIFE-03-W`, which also
+  looks at what the new process and those that wait really hold.

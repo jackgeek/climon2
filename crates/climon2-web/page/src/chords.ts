@@ -12,6 +12,7 @@ type Raw = Pick<Chord, "key" | "keyCode">;
 const NAMED: Record<string, Raw | undefined> = {
   Esc: { key: "Escape", keyCode: 27 },
   Tab: { key: "Tab", keyCode: 9 },
+  Enter: { key: "Enter", keyCode: 13 },
   PageUp: { key: "PageUp", keyCode: 33 },
   PageDown: { key: "PageDown", keyCode: 34 },
   End: { key: "End", keyCode: 35 },

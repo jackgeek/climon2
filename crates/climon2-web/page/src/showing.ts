@@ -153,6 +153,14 @@ export class Showing {
     }
   }
 
+  /** The user pressed Ctrl+Break on what the screen shows: it goes where a key typed now goes, and nowhere else. */
+  breaks(): void {
+    const seen = this.driven;
+    if (seen && this.pasting.types()) {
+      this.send(JSON.stringify({ type: "break", restoration: seen.number }));
+    }
+  }
+
   /** Whether what the user does now is for a session: its live picture is on the screen, which has room for it. */
   get drives(): boolean {
     return this.driven !== undefined;

@@ -5,6 +5,9 @@
 //! - The page's unit tests, and the Page tests with their harness, use no real
 //!   time (`AGENTS.md`, "Tests use no real timers"), as `cargo test -p xtask
 //!   --test test_timing` holds the Rust tests to it.
+//! - A Page test takes its browser offline by a helper, which ends the page's
+//!   connection first (#2574): Chromium may otherwise hold back the end of it
+//!   for a minute.
 //!
 //! `tools/page-gate/eslint.config.js` holds the rules. There is no list of
 //! allowed faults, and no comment turns a rule off.
@@ -31,7 +34,9 @@ pub(super) fn check(root: &Path, eslint: impl Fn(&Path) -> Command) -> io::Resul
     let fixture = root.join(FIXTURE);
     let marked = marked(&fixture, &["crates"])?;
     prove(FIXTURE, &marked, &faults(&fixture, &eslint)?)?;
-    eprintln!("Verified that ESLint finds real time in a test and a type check turned off.");
+    eprintln!(
+        "Verified that ESLint finds real time in a test, a type check turned off and a test that goes offline first."
+    );
     let found = faults(root, &eslint)?;
     if found.is_empty() {
         eprintln!("The web monitor's page: it breaks no rule of ESLint's.");
@@ -80,7 +85,7 @@ fn reported(root: &Path, report: &Output) -> io::Result<Vec<Fault>> {
 }
 
 /// The rule that `message` is of, and what it says. A rule of our own on
-/// time is an option of `no-restricted-syntax` and starts its message with its
+/// time or on going offline is an option of `no-restricted-syntax` and starts its message with its
 /// name.
 /// What is of no rule, such as a script that does not parse, is ESLint's.
 fn named(message: &Value) -> (&str, &str) {
@@ -117,6 +122,7 @@ mod tests {
             [
                 "chosen-limit",
                 "eslint",
+                "offline-first",
                 "playwright/no-networkidle",
                 "playwright/no-slowed-test",
                 "playwright/no-wait-for-timeout",

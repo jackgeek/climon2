@@ -3,12 +3,15 @@
 //! in Chromium, against the programs of the release zip.
 //!
 //! It fetches the pinned Node, Playwright and Chromium for Windows, unpacks
-//! the zip, installs it with its own installer into a folder of its own, and
-//! runs `crates/climon2-e2e/browser/windows` there. The full Page tests run
-//! on Linux (`page_tests.rs`), against the same page (`page_build.rs`).
-use crate::page_tools::{self, System, succeed};
+//! the zip, installs it with its own installer into a folder of its own,
+//! builds the test tools of the harness, and runs the tests of
+//! `crates/climon2-e2e/browser/tests` that are marked for Windows. The full
+//! Page tests run on Linux (`page_tests.rs`), against the same page
+//! (`page_build.rs`).
+use crate::page_tools::{self, BLANKET, System, TERMINAL, succeed};
 use std::{
     env,
+    env::consts::EXE_SUFFIX,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
@@ -17,6 +20,11 @@ use std::{
 
 /// Playwright's configuration for these tests.
 const CONFIGURATION: &str = "windows.config.ts";
+/// The build of the harness's test tools, which no release holds.
+const BUILD: &[&str] = &["build", "--locked", "--package", "climon2-test-term"];
+/// What a session of a scenario runs, and what starts one outside the
+/// runner's job: a test tool that Windows alone needs.
+const SESSION: &str = "climon2-page-session";
 
 /// Runs the tests against the archive that `args` name.
 pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
@@ -29,6 +37,7 @@ pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
 fn test(root: &Path, system: System, archive: &Path) -> io::Result<()> {
     let target = page_tools::target(root, env::var_os("CARGO_TARGET_DIR"));
     let tools = page_tools::provide(system, &target.join("page-tools"))?;
+    succeed(Command::new(env!("CARGO")).args(BUILD).current_dir(root))?;
     let scratch = tempfile::Builder::new()
         .prefix("page-smoke-")
         .tempdir_in(&target)?;
@@ -36,11 +45,20 @@ fn test(root: &Path, system: System, archive: &Path) -> io::Result<()> {
     let results = page_tools::results(&target, env::var_os("CLIMON2_TEST_EVIDENCE"));
     fs::create_dir_all(&results)?;
     let mut playwright = page_tools::playwright(root, &tools, system, &results);
-    succeed(
-        playwright
-            .args(["--config", CONFIGURATION])
-            .env("CLIMON2_PAGE_PROGRAMS", home),
-    )
+    succeed(tested(&mut playwright, &home, &target))
+}
+
+/// Adds to the test run `command` its configuration, the programs installed
+/// in `home`, and the test tools and the pinned ConPTY of the folder `target`.
+fn tested<'a>(command: &'a mut Command, home: &Path, target: &Path) -> &'a mut Command {
+    let tool = |name| target.join("debug").join(format!("{name}{EXE_SUFFIX}"));
+    command
+        .args(["--config", CONFIGURATION])
+        .env("CLIMON2_PAGE_PROGRAMS", home)
+        .env("CLIMON2_PAGE_BLANKET", tool(BLANKET))
+        .env("CLIMON2_PAGE_TERMINAL", tool(TERMINAL))
+        .env("CLIMON2_PAGE_SESSION", tool(SESSION))
+        .env("CLIMON2_TEST_CONPTY_CACHE", target.join("conpty"))
 }
 
 /// This machine's system, which must be Windows.
@@ -159,6 +177,29 @@ mod tests {
         let home = installed(System::Linux, &archive, &scratch).unwrap();
         let program = fs::read_to_string(home.join("c2.exe")).unwrap();
         assert_eq!(program, "--no-modify-path --dir\n");
+    }
+
+    /// The tests find the installed programs, the test tools and the pinned
+    /// ConPTY by the paths named to them.
+    #[test]
+    fn the_tests_are_given_the_programs_the_tools_and_the_configuration() {
+        let mut command = Command::new("node");
+        let (home, target) = (Path::new("/home"), Path::new("/w/target"));
+        tested(&mut command, home, target);
+        let given: Vec<_> = command.get_args().collect();
+        assert_eq!(given, ["--config", "windows.config.ts"]);
+        let tool = |name: &str| target.join("debug").join(format!("{name}{EXE_SUFFIX}"));
+        let expected = [
+            ("CLIMON2_PAGE_BLANKET", tool("climon2-blanket")),
+            ("CLIMON2_PAGE_PROGRAMS", home.to_owned()),
+            ("CLIMON2_PAGE_SESSION", tool("climon2-page-session")),
+            ("CLIMON2_PAGE_TERMINAL", tool("climon2-page-terminal")),
+            ("CLIMON2_TEST_CONPTY_CACHE", target.join("conpty")),
+        ];
+        let named = command
+            .get_envs()
+            .map(|(name, value)| (name.to_str().unwrap(), PathBuf::from(value.unwrap())));
+        assert_eq!(named.collect::<Vec<_>>(), expected);
     }
 
     /// The release's own installer, told to leave the user's `PATH` alone.

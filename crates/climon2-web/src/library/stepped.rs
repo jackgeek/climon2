@@ -290,6 +290,11 @@ impl Sessions for Stepped {
         self.hears(events);
     }
 
+    fn breaks(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
+        let events = self.acts(holder, Action::Drive(Drive::Break), views);
+        self.hears(events);
+    }
+
     /// The library brackets the paste and gives it to the session as that
     /// takes it. One that comes while the one before still goes is refused.
     fn paste(&mut self, holder: HolderId, bytes: Vec<u8>, views: &Viewers<HolderId>) -> Answer {

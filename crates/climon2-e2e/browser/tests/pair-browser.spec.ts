@@ -9,7 +9,7 @@
 // The web monitor is real, and so is each browser: every one is a browser
 // context of its own, with its own key.
 import type { Page } from "@playwright/test";
-import { cut, watched } from "../attempts";
+import { goesOffline, watched } from "../attempts";
 import { stored } from "../blanket";
 import { PREFERENCES, asked, fed, sessions, tell } from "../fed";
 import { expect, test } from "../harness";
@@ -354,8 +354,7 @@ test("WSIGN-08 a pairing survives its web view's loss and returns in its browser
   await expect(dialog(rival)).toBeHidden();
 
   // The browser that started it loses its network, and its web view its connection.
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await expect(page.locator("#lost")).toBeVisible();
   // The dialog shows what it was last told, and asks for nothing.
   await expect(dialog(page).locator("#pair-code")).toHaveText(code);

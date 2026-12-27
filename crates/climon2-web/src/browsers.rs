@@ -29,7 +29,7 @@
 //! monitor does ([`pair`], [`used`]) waits as a turn may. What a command
 //! does too ([`end`], [`remove`], [`rename`]) waits as its caller says.
 use crate::{json, key::PublicKey, lock, pairing::Browser, state, supplied::Supplied};
-use climon2_platform::{home_lock, private};
+use climon2_platform::{patience::Patience, private};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -79,13 +79,6 @@ impl Life {
 /// changed under it too ([`crate::push`]).
 pub(crate) fn lock(folder: &Path) -> std::path::PathBuf {
     folder.join(LOCK)
-}
-
-/// That lock of `folder`, waited for as `waits` says. Nothing is made in a
-/// folder that others than its user can reach: it is refused by its name.
-fn locked(folder: &Path, waits: &mut dyn FnMut() -> bool) -> io::Result<home_lock::Held> {
-    private::require_private_directory(folder)?;
-    lock::had(&lock(folder), waits)
 }
 
 /// A paired browser, as the file holds it.
@@ -223,13 +216,26 @@ fn text(browsers: &[Paired]) -> String {
 /// browsers that `change` is given are those its result replaces. The file
 /// is written only when they are others than before: whole under a new
 /// name, owner-only, and renamed into place, so it is never seen half
-/// written. Nothing is read or changed without the lock ([`locked`]).
+/// written. Nothing is read or changed without the file's lock, which is
+/// waited for as `waits` says, nor in a folder that others than its user can
+/// reach: that is refused by its name. When another program holds the file,
+/// all of it is done anew for up to a second, on what the file holds then.
 fn changed<T>(
     folder: &Path,
     waits: &mut dyn FnMut() -> bool,
-    change: impl FnOnce(&mut Vec<Paired>) -> T,
+    mut change: impl FnMut(&mut Vec<Paired>) -> T,
 ) -> io::Result<T> {
-    let _alone = locked(folder, waits)?;
+    private::require_private_directory(folder)?;
+    let (file, lock) = (folder.join(FILE), lock(folder));
+    let patience = &mut Patience::default();
+    lock::patiently(&file, &lock, waits, patience, |alone| {
+        let _alone = alone?;
+        rewritten(folder, &mut change)
+    })
+}
+
+/// One try of [`changed`], by whoever has the file's lock.
+fn rewritten<T>(folder: &Path, change: impl FnOnce(&mut Vec<Paired>) -> T) -> io::Result<T> {
     let were = read(folder)?;
     let mut browsers = were.clone();
     let made = change(&mut browsers);
@@ -372,7 +378,7 @@ pub(crate) fn end(
 ) -> io::Result<Vec<Paired>> {
     changed(folder, waits, |browsers| {
         let all = std::mem::take(browsers);
-        let (gone, kept) = all.into_iter().partition(ends);
+        let (gone, kept) = all.into_iter().partition(&ends);
         *browsers = kept;
         gone
     })
@@ -382,13 +388,18 @@ pub(crate) fn end(
 /// holds, a damaged one too: nobody is paired from then on. It goes under
 /// the file's lock, so no change of another process puts it back, and
 /// without it, as a failure, once `waits` says so ([`state::remove`]).
+/// Another program that holds the file is waited for with `patience`.
 /// True when there was a file. A home that has no `web` folder has none,
 /// and no folder is made for the asking.
-pub(crate) fn clear(folder: &Path, waits: &mut dyn FnMut() -> bool) -> io::Result<bool> {
+pub(crate) fn clear(
+    folder: &Path,
+    waits: &mut dyn FnMut() -> bool,
+    patience: &mut Patience,
+) -> io::Result<bool> {
     if !folder.exists() {
         return Ok(false);
     }
-    state::remove(&folder.join(FILE), &lock(folder), waits)
+    state::remove(&folder.join(FILE), &lock(folder), waits, patience)
 }
 
 /// Gives the paired browser with the browser ID `id` the name `name`, at
@@ -447,7 +458,7 @@ pub(crate) fn named(browsers: &[Paired], named: &str) -> Result<String, Unnamed>
 /// Writes `text` to a new owner-only file at `fresh`, in place of any that
 /// an interrupted write left, and has the system store it.
 fn write(fresh: &Path, text: &str) -> io::Result<()> {
-    state::cleared(fs::remove_file(fresh))?;
+    state::gone(fs::remove_file(fresh))?;
     let mut file = private::create_private_file(fresh)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()
@@ -855,31 +866,31 @@ pub(crate) mod tests {
         let folder = crate::key_files::private_tempdir();
         add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).unwrap();
         add(folder.path(), &browser(DOUBLED, "Laptop"), THEN).unwrap();
-        assert!(clear(folder.path(), &mut || false).unwrap());
+        assert!(clear(folder.path(), &mut || false, &mut Patience::default()).unwrap());
         assert!(!file(&folder).exists());
         assert_eq!(read(folder.path()).unwrap(), []);
         assert!(
-            !clear(folder.path(), &mut || false).unwrap(),
+            !clear(folder.path(), &mut || false, &mut Patience::default()).unwrap(),
             "nothing was there"
         );
 
         crate::key_files::owner_only_file_anew(file(&folder), "{");
         assert!(read(folder.path()).is_err(), "it is damaged");
         assert!(
-            clear(folder.path(), &mut || false).unwrap(),
+            clear(folder.path(), &mut || false, &mut Patience::default()).unwrap(),
             "a damaged file goes too"
         );
         assert!(!file(&folder).exists());
 
         let missing = folder.path().join("no such folder");
-        assert!(!clear(&missing, &mut || false).unwrap());
+        assert!(!clear(&missing, &mut || false, &mut Patience::default()).unwrap());
         assert!(!missing.exists(), "no folder was made");
 
         // Without the lock it goes too, and that is a failure.
         add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).unwrap();
         fs::remove_file(folder.path().join(LOCK)).unwrap();
         fs::create_dir(folder.path().join(LOCK)).unwrap();
-        assert!(clear(folder.path(), &mut || false).is_err());
+        assert!(clear(folder.path(), &mut || false, &mut Patience::default()).is_err());
         assert!(!file(&folder).exists());
     }
 

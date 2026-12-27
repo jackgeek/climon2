@@ -19,7 +19,7 @@ test("only the arrows, Delete, Page up and Page down repeat", () => {
   for (const name of ["Left", "Down", "Up", "Right", "PageUp", "PageDown", "Delete"]) {
     expect(repeats(name)).toBe(true);
   }
-  for (const name of ["Ctrl", "Alt", "Shift", "prefix", "Esc", "Tab", "Home", "End", "F1", "F12", "a", "|"]) {
+  for (const name of ["Ctrl", "Alt", "Shift", "prefix", "Esc", "Tab", "Enter", "Home", "End", "F1", "F12", "a", "|"]) {
     expect(repeats(name)).toBe(false);
   }
 });

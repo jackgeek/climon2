@@ -14,6 +14,11 @@ import { Program } from "../program";
 import { REST, noticed, resizeWindow } from "../room";
 import { shown } from "../shown";
 
+declare global {
+  /** What got the keyboard focus, in order, from when the test began to look. */
+  var went: string[];
+}
+
 /** `web.wide_from_px` where nobody set it. */
 const WIDE_FROM = 700;
 /** The shorter side of the smallest screen that is a tablet's. */
@@ -284,6 +289,18 @@ for (const up of [false, true]) {
     await expect(page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
     await page.keyboard.type("again");
     await program.gets("typedagain");
+    // It does while the session has the keyboard focus and the keyboard was
+    // put away: an iPhone brings it up only for a field that comes from
+    // another one (#2582).
+    await page.evaluate(() => {
+      globalThis.went = [];
+      document.addEventListener("focusin", ({ target }) => went.push((target as Element).className));
+    });
+    await touch.taps(await middle(page, "#strip-keyboard"));
+    expect(await page.evaluate(() => went)).toEqual(["between", "xterm-helper-textarea"]);
+    await expect(page.locator(".between")).toHaveCount(0);
+    await page.keyboard.type("!");
+    await program.gets("typedagain!");
   });
 }
 
@@ -343,6 +360,75 @@ test("WUI-04: a swipe along the strip goes to the next or the previous session",
   await expect.poll(() => selected(page)).toEqual(["gamma", "beta", "alpha", "beta"]);
   expect(await takesText(page)).toBe(false);
   await expect(page.locator(SHEET)).toBeHidden();
+});
+
+// An iPhone clicks nothing once the page took any of the finger's way, and
+// Playwright's WebKit has no such rule. So this asks what the page takes.
+test("#2582: a finger that slips on a button of the strip stays the browser's to tap with, and one that goes on is the page's @all", async ({ page, web }) => {
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha", "beta")), selection("alpha")]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  const taken = await page.locator("#strip-keyboard").evaluate((button) => {
+    const { x, y } = button.getBoundingClientRect();
+    const at = (type: string, across: number) =>
+      new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 7, clientX: x - across, clientY: y });
+    // Not every browser lets a page make a touch of its own.
+    const moves = (...ways: number[]) => {
+      const event = new Event("touchmove", { bubbles: true, cancelable: true });
+      const touches = ways.map((across) => ({ clientX: x - across, clientY: y }));
+      Object.defineProperty(event, "touches", { value: touches });
+      return !button.dispatchEvent(event);
+    };
+    button.dispatchEvent(at("pointerdown", 0));
+    const all = [moves(1), moves(6), moves(40), moves(40, 0)];
+    button.dispatchEvent(at("pointerup", 40));
+    return all;
+  });
+  expect(taken).toEqual([false, false, true, false]);
+});
+
+// An iPhone makes no click of two quick taps, or of a finger that slipped too
+// far. Playwright's WebKit makes one. So only the finger is told of here.
+test("#2582: a finger lifted from a Keyboard button brings up the keyboard with no click, and one lifted elsewhere does not @all", async ({ page, web }) => {
+  await device(page);
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  const lifts = (button: string, from: number, right: number, down: number, held = 0, more = 0) =>
+    page.locator(button).evaluate(
+      (element, [from, right, down, held, more]) => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        const box = element.getBoundingClientRect();
+        const place = { clientX: box.left + box.width * from + right, clientY: box.top + box.height * from + down };
+        const event = new Event("touchend", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "changedTouches", { value: Array(1 + more).fill(place) });
+        Object.defineProperty(event, "touches", { value: Array(held).fill(place) });
+        const taken = !element.dispatchEvent(event);
+        return [taken, document.activeElement?.matches("input, textarea") === true];
+      },
+      [from, right, down, held, more] as const,
+    );
+  for (const [size, button] of [
+    [PHONE, "#strip-keyboard"],
+    [{ width: WIDE_FROM, height: WIDE_FROM }, "#touch-keyboard"],
+  ] as const) {
+    await resizeWindow(page, size.width, size.height);
+    await expect(page.locator(button)).toBeVisible();
+    // In its middle, twice, and at each of its corners.
+    for (const from of [0.5, 0.5, 0, 1]) {
+      expect(await lifts(button, from, 0, 0)).toEqual([true, true]);
+    }
+    // Just past each edge, while another finger is down, and two at once.
+    for (const [from, right, down] of [
+      [0, -1, 0],
+      [0, 0, -1],
+      [1, 1, 0],
+      [1, 0, 1],
+    ] as const) {
+      expect(await lifts(button, from, right, down)).toEqual([false, false]);
+    }
+    expect(await lifts(button, 0.5, 0, 0, 1)).toEqual([false, false]);
+    expect(await lifts(button, 0.5, 0, 0, 0, 1)).toEqual([false, false]);
+  }
 });
 
 test("WUI-04: a session is searched for and chosen in the sheet, and swiped to", async ({ page, web, clocks, used }) => {
@@ -535,7 +621,7 @@ for (const [layout, window, bar, id] of [
   test(`#2386: ☰ is at the left of the title bar, wherever the key row was moved, in the ${layout} layout @all`, async ({ page, web }) => {
     await device(page);
     await resizeWindow(page, window.width, window.height);
-    const names = "Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix F1 F2 F3 F4 F5 F6 F7 F8 F9".split(" ");
+    const names = "Esc Tab Ctrl Alt Shift Enter Left Down Up Right PageUp PageDown Home End Delete prefix F1 F2 F3 F4 F5 F6 F7 F8 F9".split(" ");
     await fed(page, web, [{ ...PREFERENCES, key_row: [...names, "web.settings"] }, sessions(titled("alpha")), selection("alpha")]);
     await expect(page.locator("#load-screen")).toBeHidden();
     // It is there once: in the bar, and not in the row too.

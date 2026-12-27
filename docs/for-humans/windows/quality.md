@@ -159,14 +159,26 @@ jobs carry their result to Windows
   file that differs. So what the page tests prove on Linux holds for the page
   built on Windows.
 - **Windows page.** `cargo xtask page-smoke --archive <zip>` installs the zip
-  and runs the tests of `crates/climon2-e2e/browser/windows` against it, in
-  Chromium. Node, Playwright and Chromium are pinned by hash in
+  and runs the [Windows set](../behaviour/web-monitor/acceptance.md#windows)
+  against it, in Chromium: the page tests of `crates/climon2-e2e/browser/tests`
+  that have `@windows` in their title
+  ([#1441](https://github.com/jackgeek/climon2/issues/1441)). Node, Playwright and Chromium are pinned by hash in
   `pins/page-tests.txt`, at the versions Linux has.
 
-So far one test runs there: the zip's web monitor serves its page, and the
-page's script runs. The
-[Windows set](../behaviour/web-monitor/acceptance.md#windows) comes beside it
-([#1441](https://github.com/jackgeek/climon2/issues/1441)).
+The Windows set are the same tests as on Linux, with the same harness. What
+differs is in `machine.ts`, beside the harness:
+
+- The zip's programs have no test hooks. The test moves the page's clock alone,
+  and the web monitor's is the machine's. So a test that waits for the web
+  monitor's time to pass cannot be in the set.
+- `c2 web pair` runs in the pinned ConPTY, by the same test tool as on Linux.
+- No shell of Windows reads and writes a terminal's bytes. A session runs the
+  test tool `climon2-page-session`, which takes the same orders as the bash
+  program of the other systems. A test that gives that program shell commands
+  (`Program.runs`) cannot be in the set.
+- The hosted runner's job lets no process leave it, and a session's daemon must.
+  So `climon2-page-session` starts each session outside that job, as the
+  Rust tests do.
 
 What `c2 web` does with no browser is tested in the Test job, against the same
 zip, by these files of `crates/climon2-e2e/tests`:
@@ -180,11 +192,84 @@ zip, by these files of `crates/climon2-e2e/tests`:
   `web_revoke_all.rs`: pairing, signing in and the commands of `c2 web`
   ([#1435](https://github.com/jackgeek/climon2/issues/1435)). They run on
   macOS and Linux too.
+- `web_views.rs`, `web_show.rs`, `web_slow.rs`, `web_share.rs`,
+  `web_grace.rs`, `web_behind.rs`, `web_history.rs`, `web_delete.rs`,
+  `web_stop.rs` and `web_resume.rs`: real sessions that web views show, drive
+  and share ([#1436](https://github.com/jackgeek/climon2/issues/1436)). They
+  run on macOS and Linux too. The sessions there run a few lines of bash. Here
+  they run the test program once more, as a full-screen program that writes
+  the same bytes (`tests/windows/programs.rs`).
+- `web_addresses.rs`, `web_start.rs` and `web_close_codes.rs`: public
+  addresses, what `c2 web` says of them, its flags, and how a web view is
+  closed ([#1437](https://github.com/jackgeek/climon2/issues/1437)). They run
+  on macOS and Linux too.
 
-Some scenarios of the last group move a clock or have a `c2` state another
-version. The zip's programs have no test hooks, so these scenarios pass there
-without running, and the job runs their files a second time on a test build.
-No other test file of that package builds on Windows.
+- The rest ([#1440](https://github.com/jackgeek/climon2/issues/1440)): what a
+  web view shows and sends, its clipboard, toasts, annotations and links, and
+  the web monitor's limits, records, visitors, settings and preferences. They
+  run on macOS and Linux too, all but `web_owner_only.rs`, which is about file
+  modes. The Windows forms of its scenarios are in `web_windows.rs` and
+  `web_windows_notifications.rs`.
+
+Which file shows which scenario is listed in the
+[acceptance documents](../behaviour/web-monitor/acceptance.md#windows). A test
+fails when a scenario has no place in that list, or when this job does not run
+what it lists.
+
+Some scenarios of the last four groups move a clock, have a `c2` state another
+version, or need a transport that reports an address. The zip's programs have
+no test hooks, so these scenarios pass there without running, and the job runs
+their files a second time on a test build. A file with no other scenario runs
+there alone. `web_records.rs` runs there with the machine in a time zone ahead
+of UTC, because the terminal and the log tell local time.
+
+Notifications are tested in the same job on a test build alone, because the
+zip's programs send to real push services only and no test contacts one
+([#1439](https://github.com/jackgeek/climon2/issues/1439)):
+`web_notifications.rs`, `web_sending.rs`, `web_looking.rs` and
+`web_following.rs`, which run on macOS and Linux too, and
+`web_windows_notifications.rs`, for Windows alone. The package's tests of
+anything but the web monitor do not build on Windows.
+
+### The web monitor's Windows platform files
+
+The web monitor's own package, `climon2-web`, holds no Windows-only code. What
+Windows does otherwise is in the
+[Windows platform files](#terms) of `climon2-platform`, which the
+[native-only gate](#the-native-only-gate-on-windows) judges by that package's
+own tests. A file's name is all that registers it: none of these is in
+`xtask/src/native-sources.txt`. The files of each part of `climon2-platform`
+that `climon2-web` names in its code:
+
+| File | What the web monitor has from it |
+| --- | --- |
+| `connection.windows.rs` | Whether anybody listens at the command socket, and sends to it |
+| `descriptor_limit.windows.rs` | Nothing to raise: Windows has no soft limit on open handles |
+| `handover.windows.rs` | The upgrade restart: starting the new version and waiting for it |
+| `handover.handles.windows.rs` | The listeners and the home's lock, taken from the old web monitor |
+| `home.windows.rs` | Where the climon2 home is |
+| `home_lock.windows.rs` | One web monitor for each climon2 home, and the locks of its files |
+| `key_storage.windows.rs` | Private files read and replaced whole: paired browsers, passkeys, subscriptions and the notification key |
+| `logging.windows.rs` | Its log file |
+| `loopback.windows.rs` | The exclusive listeners on `127.0.0.1` and `::1` |
+| `memo.windows.rs` | What it remembers of control, kept over an upgrade restart |
+| `patience.windows.rs` | The wait of up to a second for a file that another program holds open |
+| `peer.windows.rs` | Connections to the command socket, whose user Windows does not report |
+| `presentation.windows.rs` | Local time in the terminal and the log |
+| `private.windows.rs` | The private descriptor of its files and folders, and its check before a use |
+| `process.windows.rs` | A process told by its ID and creation time, stopping one, and ending itself with a full status |
+| `runtime.windows.rs` | The runtime directory and the command socket in it |
+| `terminal.windows.rs` | Its console: the events that stop it, and what it prints |
+| `terminal.bridge.windows.rs` | The console of `c2 web pair`'s dialog |
+| `terminal.line.windows.rs` | The question of `c2 web pair` that takes a line |
+| `terminal.prompt.windows.rs` | Nothing of its own: the question before a nested session, in the same part |
+| `waiting.windows.rs` | One wait for sockets or for events |
+| `lib.giving.windows.rs` | What the hand-over and the memo share: handles that one process takes from another |
+
+`cargo test -p xtask qualify` fails when `climon2-web` uses a part of
+`climon2-platform` whose Windows files are not all listed here, or when a
+listed file is gone. The monitor library beneath the web monitor uses more of
+that package, as it does for the terminal monitor.
 
 ### When a change affects Windows
 
@@ -426,9 +511,10 @@ or a mismatch fails the job. No mirror is kept.
 ([#330](https://github.com/jackgeek/climon2/issues/330)). A release needs all
 of these from Windows:
 
-1. Test, Test hooks, Archive, Smoke, Platform and Scenarios pass. The Release workflow
-   calls the checks for its tag, which always run every Windows job: a tag
-   and a release are no pull request, so Windows runs in full.
+1. Test, Test hooks, Archive, Smoke, Platform, Scenarios, Page equality and
+   Windows page pass. The Release workflow calls the checks for its tag, which
+   always run every Windows job: a tag and a release are no pull request, so
+   Windows runs in full.
 2. The native-only gate passes over every Windows platform file, after the
    sentinel and coverage probes: Release calls the checks with `mutate_all`,
    which runs the Quality job's `cargo xtask mutate --native-only
@@ -452,7 +538,12 @@ which apply to Windows alone:
 | IDs | Scenarios | Layer |
 | --- | --- | --- |
 | `WIN-01` to `WIN-14` | The Windows-only scenario groups | Contract |
-| `WINM-01` to `WINM-16` | The manual checklist items | Host manual |
+| `WINM-01` to `WINM-22` | The manual checklist items | Host manual |
+
+The [web monitor's scenarios](qualification.md#web-monitor-scenarios) have no
+evidence records yet, but for the checklist items `WINM-21` and `WINM-22`. The
+Test, Page equality and Windows page jobs show them, and a release needs those
+jobs.
 
 `WIN-01` to `WIN-14` take their results from the tests that
 `crates/climon2-cli/README.md` names for them. Every Windows record also

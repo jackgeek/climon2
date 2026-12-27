@@ -28,6 +28,7 @@ import { Items } from "./items";
 import { Jump } from "./jump";
 import { KeyRow } from "./key-row";
 import { KeysPanel } from "./keys-panel";
+import { breaks } from "./keys";
 import { type Layout, type Place } from "./layout";
 import { LargeList } from "./large-list";
 import { LinksDialog } from "./links-dialog";
@@ -351,6 +352,12 @@ export class View {
    * button does: the keyboard is the session's once it is shown. With no
    * such screen, and while the connection is lost, it does nothing.
    */
+  /** Takes control of the session for a user who came to the page. The keyboard stays where it is. */
+  takes(): void {
+    this.take.press(this.told.selection);
+    this.draw();
+  }
+
   private takeControl(): void {
     if (this.take.screen(this.told.selection) && !this.page.thrown()) {
       this.take.press(this.told.selection);
@@ -860,11 +867,26 @@ export class View {
       return true;
     }
     const place = made && !where.roams ? "session" : keyboard;
+    if (place === "session" && breaks(event)) {
+      this.breaks(event);
+      return true;
+    }
     const does = this.hearsKey(() => this.router.press(event, place, this.inside, made));
     if (place === "session" && !this.layout.panel && leaves(event, does) && this.thaws("session") && !does.used) {
       return this.passes(event);
     }
     return does.used;
+  }
+
+  /**
+   * Gives the session Ctrl+Break by `press`, once however long the key is
+   * held. It has no byte, and no command can have it: a prefix that waits,
+   * the key mode and Snapshot mode do not hear of it.
+   */
+  private breaks({ repeat }: KeyboardEvent): void {
+    if (!repeat && !this.mode.on && !this.layout.panel) {
+      this.page.breaks();
+    }
   }
 
   /** The session has `press`, which ended Snapshot mode, as if it had been pressed there. Whether that is used up here. */

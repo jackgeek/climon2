@@ -392,7 +392,10 @@ test("WLOSS-03: a page whose connection is lost sends nothing more, whatever its
 
 test("WLOSS-03: Take control is disabled while the connection is lost", async ({ page, web }) => {
   const elsewhere = { view: "placeholder", control: "not_controlling", message: "This session is being viewed elsewhere." };
-  await fed(page, web, [PREFERENCES, sessions([row("1", { title: "vim" })]), { type: "selection", session: "1", ...elsewhere, older_omitted: false }]);
+  const has = { view: "live", control: "controlling", message: null };
+  // The page had the session, and another took it: it does not take it back by itself (WSEL-03).
+  const told = [has, elsewhere].map((state) => ({ type: "selection", session: "1", ...state, older_omitted: false }));
+  await fed(page, web, [PREFERENCES, sessions([row("1", { title: "vim" })]), ...told]);
   const button = page.getByRole("button", { name: "Take control" });
   await expect(button).toBeEnabled();
   await page.evaluate(() => ends());

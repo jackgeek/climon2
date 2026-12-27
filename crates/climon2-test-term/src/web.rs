@@ -42,6 +42,7 @@
 use crate::{Isolation, Terminal, blanket, give_up, process_command};
 use portable_pty::CommandBuilder;
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, Read},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
@@ -79,6 +80,8 @@ pub use kept::exposed;
 pub use kept::{Kept, Kind, kept};
 #[cfg(windows)]
 pub use native::interrupter;
+#[cfg(windows)]
+pub(crate) use native::reads_raw;
 pub use printed::{
     ADVICE_LINE, NOTIFICATIONS_LINE, lines, localhost_lines, start_line, start_lines,
 };
@@ -177,12 +180,16 @@ pub struct WebMonitor {
     /// The process the test started. On macOS and Linux it is the web
     /// monitor itself, because the launcher and the CLI become it without
     /// starting a new process. On Windows it is the launcher, which waits
-    /// for the web monitor and ends with its status. Locked, so that a check can ask whether it has ended while the
-    /// test only borrows the web monitor.
+    /// for the web monitor and ends with its status. Locked, so that a
+    /// check can ask whether it has ended while the test only borrows the
+    /// web monitor.
     child: Mutex<Child>,
     stdout: JoinHandle<Vec<u8>>,
     stderr: JoinHandle<Vec<u8>>,
     state: State,
+    /// The processes that had its place before it ([`Self::restarted`]). On
+    /// macOS and Linux each is its own.
+    before: Vec<u32>,
     state_file: PathBuf,
     /// Its climon2 home.
     home: PathBuf,
@@ -244,6 +251,7 @@ impl WebMonitor {
                 stdout,
                 stderr,
                 state,
+                before: Vec::new(),
                 state_file,
                 home,
                 clock: WebClock::named_in(command),
@@ -300,7 +308,8 @@ impl WebMonitor {
         self.state.port
     }
 
-    /// What its state file said when it began to serve.
+    /// What its state file said when it began to serve, or when it served
+    /// again after a restart that [`Self::restarted`] saw.
     pub fn state(&self) -> &State {
         &self.state
     }
@@ -315,9 +324,19 @@ impl WebMonitor {
     }
 
     /// Every TCP address the process listens on, as the operating system
-    /// lists them, in order.
+    /// lists them, in order. Windows lists a socket under the process that
+    /// made it, also once another has it, so those of the processes that had
+    /// this one's place are among them.
     pub fn listeners(&self) -> Vec<SocketAddr> {
-        listeners(self.pid())
+        let mut listeners: Vec<_> = self.processes().into_iter().flat_map(listeners).collect();
+        listeners.sort();
+        listeners
+    }
+
+    /// Its process, and each that had its place before and is another one.
+    fn processes(&self) -> BTreeSet<u32> {
+        let before = self.before.iter().copied();
+        before.chain([self.pid()]).collect()
     }
 
     /// Whether the process still runs.
@@ -326,6 +345,38 @@ impl WebMonitor {
             .try_wait()
             .expect("poll the web monitor")
             .is_none()
+    }
+
+    /// Returns once its home's state file says what `new` knows as the web
+    /// monitor that took this one's place in an upgrade restart. From then on
+    /// that one is meant by everything here: its process, its port, its log.
+    /// On macOS and Linux it runs in the same process, and on Windows in one
+    /// that the old one started and waits for. What the old one's file said.
+    ///
+    /// # Panics
+    ///
+    /// When the web monitor ends first, or does not restart within the
+    /// give-up limit.
+    pub fn restarted(&mut self, new: impl Fn(&State) -> bool) -> State {
+        let read = || State::parse(&fs::read_to_string(&self.state_file).ok()?);
+        let found = give_up::wait_for("the web monitor to serve again after a restart", || {
+            let ended = self.has_ended().then_some(None);
+            read().filter(|state| new(state)).map(Some).or(ended)
+        });
+        let Some(state) = found else {
+            let (stdout, stderr) = self.printed();
+            let [stdout, stderr] = [stdout, stderr].map(|text| lines(&text));
+            panic!("the web monitor ended in its restart: {stdout:?} {stderr:?}");
+        };
+        let before = std::mem::replace(&mut self.state, state);
+        self.before.push(before.pid);
+        before
+    }
+
+    /// The process that the test started: the web monitor's own on macOS and
+    /// Linux, and on Windows the launcher, which waits for it.
+    pub fn root(&self) -> u32 {
+        self.child.lock().expect("the web monitor's process").id()
     }
 
     /// Moves `clock`, this web monitor's, to `millis` past its start, and
@@ -445,9 +496,16 @@ impl WebMonitor {
     ///
     /// When a socket reaches beyond the machine, naming its address.
     pub fn check_contacts(&self) {
-        if let Some(beyond) = reaches_beyond(self.pid(), || self.has_ended()) {
-            panic!("the web monitor {beyond}");
+        if let Some(beyond) = self.contacted() {
+            panic!("{beyond}");
         }
+    }
+
+    /// What [`Self::check_contacts`] fails with, when it fails.
+    fn contacted(&self) -> Option<String> {
+        let beyond = |process| reaches_beyond(process, || self.has_ended());
+        let beyond = self.processes().into_iter().find_map(beyond)?;
+        Some(format!("the web monitor {beyond}"))
     }
 
     /// Everything it keeps now, found by listing ([`kept`]): its home's
@@ -554,18 +612,17 @@ impl Drop for WebMonitor {
     /// printed.
     fn drop(&mut self) {
         let failed = thread::panicking();
-        if !failed {
-            self.check_contacts();
-        }
         // Looked at while it runs, and said once it is ended.
-        let exposed = self.exposed().filter(|_| !failed);
+        let wrong = (!failed)
+            .then(|| self.contacted().or_else(|| self.exposed()))
+            .flatten();
         if matches!(self.process_mut().try_wait(), Ok(None)) {
             run::end(self.state.pid);
         }
         let _ = self.process_mut().kill();
         let _ = self.process_mut().wait();
-        if let Some(exposed) = exposed {
-            panic!("{exposed}");
+        if let Some(wrong) = wrong {
+            panic!("{wrong}");
         }
         if !failed {
             let (stdout, stderr) = self.printed();
@@ -600,6 +657,24 @@ pub fn reaches_beyond(pid: u32, ended: impl Fn() -> bool) -> Option<String> {
 /// `c2 web` itself never ends with.
 pub fn was_killed(status: ExitStatus) -> bool {
     run::was_killed(status)
+}
+
+/// Keeps the process `pid` from doing anything, without ending it, until
+/// [`thaw`]: a session's daemon, say. [`WebMonitor::freeze`] is for a web
+/// monitor.
+pub fn freeze(pid: u32) {
+    run::freeze(pid);
+}
+
+/// Lets the process `pid` go on after [`freeze`]. One that has ended
+/// meanwhile stays so.
+pub fn thaw(pid: u32) {
+    run::thaw(pid);
+}
+
+/// Ends the process `pid` outright: it runs nothing more.
+pub fn kill(pid: u32) {
+    run::kill(pid);
 }
 
 /// Types `keys` at the command in `terminal` while it reads nothing, and

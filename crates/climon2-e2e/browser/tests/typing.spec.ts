@@ -40,7 +40,7 @@ async function cell(page: Page, row: number, column: number): Promise<[number, n
   ];
 }
 
-test("WTERM-05: each key is sent once, as the program asked for it, and a held key again and again @all", async ({ page, web, clocks, used }) => {
+test("WTERM-05: each key is sent once, as the program asked for it, and a held key again and again @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const typed = new Typed(program);
   const { keyboard } = page;
@@ -85,7 +85,7 @@ test("WTERM-05: each key is sent once, as the program asked for it, and a held k
   await typed.gets("\x1b[A");
 });
 
-test("WTERM-05: a dead key, an emoji and a character no key has are each sent once @all", async ({ page, web, clocks, used }) => {
+test("WTERM-05: a dead key, an emoji and a character no key has are each sent once @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const typed = new Typed(program);
   // A dead key whose next key gives the letter with its accent.
@@ -125,7 +125,7 @@ test("WTERM-05: a dead key, an emoji and a character no key has are each sent on
   await typed.gets("Xy\r");
 });
 
-test("WTERM-05: an input method's text is sent once, when it is chosen @all", async ({ page, web, clocks, used }) => {
+test("WTERM-05: an input method's text is sent once, when it is chosen @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const typed = new Typed(program);
   await does(page, [{ taken: true }, { compose: ["に", "にほ", "にほん", "日本"] }]);
@@ -146,7 +146,7 @@ test("WTERM-05: an input method's text is sent once, when it is chosen @all", as
   await typed.gets("x");
 });
 
-test("WTERM-05: text that is being composed is shown where it will be typed, until it is sent @all", async ({ page, web, clocks, used }) => {
+test("WTERM-05: text that is being composed is shown where it will be typed, until it is sent @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   await draws(page, clocks, program, "\x1b[4;8H");
   const composing = page.locator("#terminal .composition-view");
@@ -170,7 +170,7 @@ test("WTERM-05: text that is being composed is shown where it will be typed, unt
   await expect(composing).toBeHidden();
 });
 
-test("WTERM-05: Chromium's own input method support sends a composition once", async ({ page, web, clocks, used }) => {
+test("WTERM-05: Chromium's own input method support sends a composition once @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const typed = new Typed(program);
   // The composition and its events are the browser's own here: the protocol
@@ -202,7 +202,7 @@ test("WTERM-05: Chromium's own input method support sends a composition once", a
   await typed.gets("\r");
 });
 
-test("WTERM-05: the on-screen keyboard's own corrections change what was typed @all", async ({ page, web, clocks, used }) => {
+test("WTERM-05: the on-screen keyboard's own corrections change what was typed @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const typed = new Typed(program);
   // One that sends each letter, and then puts another word in its place.
@@ -233,7 +233,7 @@ test("WTERM-05: the on-screen keyboard's own corrections change what was typed @
   await typed.gets(`\r${DEL}x`);
 });
 
-test("WTERM-05: a paste is bracketed as the program asked, with a carriage return for each line end @all", async ({ page, web, clocks, used }) => {
+test("WTERM-05: a paste is bracketed as the program asked, with a carriage return for each line end @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const typed = new Typed(program);
   const text = "one\r\ntwo\nthree\rfour\t日本 😀\n";
@@ -253,7 +253,7 @@ test("WTERM-05: a paste is bracketed as the program asked, with a carriage retur
   await typed.gets("x\ry");
 });
 
-test("WTERM-05: Ctrl+V and the browser's own key for a paste paste from the clipboard @all", async ({ page, web, clocks, used }) => {
+test("WTERM-05: Ctrl+V and the browser's own key for a paste paste from the clipboard @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const typed = new Typed(program);
   await draws(page, clocks, program, "\x1b[?2004h");
@@ -276,7 +276,7 @@ test("WTERM-05: Ctrl+V and the browser's own key for a paste paste from the clip
   }
 });
 
-test("WTERM-05: the mouse is reported as the program asked, and not when it did not @all", async ({ page, web, clocks, used }) => {
+test("WTERM-05: the mouse is reported as the program asked, and not when it did not @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const typed = new Typed(program);
   const { mouse } = page;
@@ -346,7 +346,7 @@ async function dragsWithShift(page: Page, clocks: Clocks, program: Program): Pro
   return typed;
 }
 
-test("WTERM-05: a drag with Shift selects text, and the program is told nothing of it @all", async ({ page, web, clocks, used }) => {
+test("WTERM-05: a drag with Shift selects text, and the program is told nothing of it @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const typed = await dragsWithShift(page, clocks, program);
   // What is selected is no part of what an input method types next.

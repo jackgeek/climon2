@@ -8,9 +8,13 @@
 //! close codes, never taken from the code under test.
 //!
 //! Nothing here waits for time to pass.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -19,7 +23,6 @@ use climon2_test_term::{
     give_up,
     web::WebMonitor,
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::fs;
 use support::{
@@ -29,6 +32,13 @@ use support::{
     view::{Page, closed, connects},
     web::{pair, refusal, refused, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 const SIZE: (u16, u16) = (80, 24);
 
@@ -57,14 +67,15 @@ const fn least(show: u64) -> u64 {
 /// `<title>-<rows>`, and ends once [`ends`] says so.
 fn printing(package: &Package, title: &str, rows: u32) -> String {
     session_text(title);
-    kept(
-        package,
-        &format!(
-            r#"printf '\033]7501;state=working\033\\\033]2;{title}\007'
-            i=0; while [ $i -lt {rows} ]; do i=$((i+1)); printf '{title}-%s\r\n' $i; done
-            until [ -e "$HOME/{title}.end" ]; do sleep 0.05; done"#
-        ),
-    )
+    #[cfg(windows)]
+    let script = support::programs::named("counting", &format!("{title} {rows}"));
+    #[cfg(unix)]
+    let script = format!(
+        r#"printf '\033]7501;state=working\033\\\033]2;{title}\007'
+        i=0; while [ $i -lt {rows} ]; do i=$((i+1)); printf '{title}-%s\r\n' $i; done
+        until [ -e "$HOME/{title}.end" ]; do sleep 0.05; done"#
+    );
+    kept(package, &script)
 }
 
 fn ends(package: &Package, title: &str) {
@@ -98,8 +109,7 @@ fn let_in(page: &mut Page) -> bool {
 
 /// Stops `web`, and gives what its terminal said of web views.
 fn said(web: WebMonitor) -> Vec<String> {
-    let stopped = web.stop(Signal::SIGTERM);
-    assert_eq!(stopped.status.code(), Some(143));
+    let stopped = web.stopped();
     let printed = String::from_utf8(stopped.stdout).unwrap();
     let lines = printed
         .lines()
@@ -116,6 +126,9 @@ fn said(web: WebMonitor) -> Vec<String> {
 /// setting to raise.
 #[test]
 fn wlim_02_history_yields_first_then_a_web_view_then_the_new_one_is_refused() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     const LAST: u32 = 8500;
     const LARGE: u64 = 6 * 1_048_576;
     let package = Package::new();
@@ -186,6 +199,9 @@ fn wlim_02_history_yields_first_then_a_web_view_then_the_new_one_is_refused() {
 /// page is let in.
 #[test]
 fn wlim_02_with_nobody_to_give_way_one_opened_by_hand_is_refused() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     const LARGEST: u64 = 67_108_864;
     const { assert!(5 * CLIENT > CLIENT + MODEL) };
     let package = Package::new();
@@ -240,6 +256,9 @@ fn wlim_02_with_nobody_to_give_way_one_opened_by_hand_is_refused() {
 /// session.
 #[test]
 fn wlim_02_limits_that_cannot_hold_a_session_and_a_web_view_stop_the_start() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     for (show, setting) in [
         (SHOW, ""),

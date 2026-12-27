@@ -16,6 +16,7 @@ import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
+import { named } from "./machine";
 import type { WebMonitor } from "./web-monitor";
 
 /** A thing the run used, as `climon2-blanket search` reads it. */
@@ -215,10 +216,7 @@ export async function stored(context: BrowserContext, web: WebMonitor): Promise<
  * what it found when it fails.
  */
 function checked(args: string[]): Promise<string | undefined> {
-  const program = process.env.CLIMON2_PAGE_BLANKET;
-  if (!program) {
-    throw new Error("CLIMON2_PAGE_BLANKET is not set: run these tests with cargo xtask page-tests");
-  }
+  const program = named("CLIMON2_PAGE_BLANKET");
   return new Promise((resolve, reject) => {
     execFile(program, args, (error, _, said) => {
       if (!error) {

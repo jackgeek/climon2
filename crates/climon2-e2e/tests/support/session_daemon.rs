@@ -11,14 +11,11 @@
 //! same: a client that comes again after its connection failed is told the
 //! same again. It answers nothing else, and never ends a session.
 use super::Package;
+use climon2_platform::runtime::{self, SocketStream};
 use serde_json::{Value, json};
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
     path::PathBuf,
     sync::{
         Arc,
@@ -94,9 +91,8 @@ impl SessionDaemon {
         let session = format!("57a9d1b0-0000-4000-8000-0000000000{number:02x}");
         let real_socket = PathBuf::from(record["socket_path"].as_str().unwrap());
         let socket = real_socket.with_file_name(format!("stand-in-{number:02x}.sock"));
-        let listener = UnixListener::bind(&socket).expect("the stand-in binds its socket");
         // Its user's alone, as a session daemon's socket is.
-        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+        let listener = runtime::bind(&socket).expect("the stand-in binds its socket");
         let pid = std::process::id();
         let started = climon2_platform::process::start_time(pid).unwrap().unwrap();
         record["session_id"] = json!(session);
@@ -154,7 +150,7 @@ impl Drop for SessionDaemon {
         let _ = fs::remove_file(&self.metadata);
         self.stopped.store(true, Ordering::Release);
         // Wakes the thread that accepts.
-        let _ = UnixStream::connect(&self.socket);
+        let _ = SocketStream::connect(&self.socket);
         if let Some(accepting) = self.accepting.take() {
             let _ = accepting.join();
         }
@@ -172,7 +168,7 @@ fn frame(kind: u8, body: &Value) -> Vec<u8> {
 
 /// The next frame of `stream`: its type and its body. None when the
 /// client closed the connection.
-fn read(stream: &mut UnixStream) -> Option<(u8, Vec<u8>)> {
+fn read(stream: &mut SocketStream) -> Option<(u8, Vec<u8>)> {
     let mut length = [0; 4];
     stream.read_exact(&mut length).ok()?;
     let mut rest = vec![0; u32::from_be_bytes(length) as usize];
@@ -195,7 +191,7 @@ impl Told {
     /// Serves one connection until its client closes it: the hello, and
     /// then for each Open its answer, Initial metadata and the
     /// annotations.
-    fn serve(self, mut stream: UnixStream) {
+    fn serve(self, mut stream: SocketStream) {
         if !matches!(read(&mut stream), Some((HELLO, _))) {
             return;
         }

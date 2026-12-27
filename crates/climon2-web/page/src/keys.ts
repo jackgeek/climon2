@@ -107,6 +107,18 @@ export function counts(press: Key): boolean {
   return !(press.metaKey || isTaken(press) || press.key === "Dead" || MODIFIERS.includes(press.key));
 }
 
+/**
+ * What browsers call the Pause key with `Ctrl`, which is Ctrl+Break: by the
+ * system it is another key than Pause alone (Windows: `Cancel`; X11: Break,
+ * which Chromium calls `Attn`).
+ */
+const BREAK = ["Cancel", "Pause", "Attn"];
+
+/** Whether `press` is Ctrl+Break, whatever else is held. */
+export function breaks(press: Key): boolean {
+  return press.ctrlKey && counts(press) && BREAK.includes(press.key);
+}
+
 /** Whether the key that the library calls `name` edits text in a text field, on a `mac` or elsewhere. */
 export function edits(name: string | undefined, mac: boolean): boolean {
   return EDITING[mac ? "mac" : "other"].has(name);

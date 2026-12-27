@@ -70,13 +70,14 @@ const EVER_ADDED_TO_THE_WEB: [(&str, Kind); 14] = [
 const GONE_FROM_THE_KEY_ROW: [&str; 1] = ["sessions.large"];
 
 /// Every name a key row could ever hold: a list like the ones above.
-const EVER_IN_A_KEY_ROW: [&str; 39] = [
+const EVER_IN_A_KEY_ROW: [&str; 40] = [
     "sessions.large",
     "Esc",
     "Tab",
     "Ctrl",
     "Alt",
     "Shift",
+    "Enter",
     "Left",
     "Down",
     "Up",

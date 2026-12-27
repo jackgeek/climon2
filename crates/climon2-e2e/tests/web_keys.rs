@@ -5,13 +5,16 @@
 //! what a web view is told for WKEY-06, whose layer is Page. Every
 //! expectation is written here from those rows, the keyboard design and the
 //! web view protocol.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{browser_signin::Socket, give_up, web::lines};
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::fs;
 use support::{
@@ -20,6 +23,13 @@ use support::{
     view::Page,
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The most messages that `view` is told before the one that a test is for.
 const PASSED: usize = 60;
@@ -52,6 +62,9 @@ fn why<'a>(availability: &'a Value, id: &str) -> &'a Value {
 /// move between the areas of the page are among them, with fixed keys.
 #[test]
 fn a_web_view_is_told_the_commands_by_their_names() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");
@@ -85,6 +98,9 @@ fn a_web_view_is_told_the_commands_by_their_names() {
 /// its web views. The entry is ignored and the others hold.
 #[test]
 fn wkey_04_a_damaged_entry_is_said_and_refuses_no_start() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let saved = "version = 1\n[bindings]\nexit = \"Hyper+X\"\npalette = \"Ctrl+Y\"\n";
     let home = package.isolation.climon2_home();
@@ -101,7 +117,7 @@ fn wkey_04_a_damaged_entry_is_said_and_refuses_no_start() {
     // The key that the user gave to another command.
     assert_eq!(keys(&bindings, "clipboard.copy"), [""; 0]);
     let log = web.log_file();
-    let printed = web.stop(Signal::SIGTERM);
+    let printed = web.stopped();
     let printed = lines(&[printed.stdout, printed.stderr].concat());
     let said = printed.iter().filter(|line| line.ends_with(notice));
     assert_eq!(said.count(), 1, "{printed:?}");
@@ -127,6 +143,9 @@ fn set(id: u64, key: &str, replace: bool) -> Value {
 /// entry stays as it was. A key that is refused changes nothing.
 #[test]
 fn wkey_03_a_changed_key_is_every_web_views_and_the_files() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let file = package.isolation.climon2_home().join("keybindings.toml");
     let kept = "# mine\nversion = 1\n[bindings]\n\"some.later\" = \"Q\"\n";
@@ -176,6 +195,9 @@ fn wkey_03_a_changed_key_is_every_web_views_and_the_files() {
 /// monitor starts again.
 #[test]
 fn wkey_04_a_key_that_cannot_be_saved_holds_for_the_run() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let file = package.isolation.climon2_home().join("keybindings.toml");
     let web = unhurried(&package, "");
@@ -189,7 +211,7 @@ fn wkey_04_a_key_that_cannot_be_saved_holds_for_the_run() {
     let mut later = browser.view();
     assert_eq!(keys(&told(&mut later, "bindings"), "exit"), ["X", "Ctrl+A"]);
     let log = web.log_file();
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     let log = fs::read_to_string(log).unwrap();
     assert_eq!(log.matches("key bindings not saved").count(), 1);
     fs::remove_dir(&file).unwrap();
@@ -223,6 +245,9 @@ fn takes_control(page: &mut Page, reason: &Value) -> Value {
 /// one took can take control, and the one that holds it cannot.
 #[test]
 fn each_web_view_is_told_what_can_run_there() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, "");
@@ -248,7 +273,7 @@ fn each_web_view_is_told_what_can_run_there() {
     let lost = takes_control(&mut first, &Value::Null);
     assert_eq!(why(&lost, "session.delete"), &Value::Null);
     assert!(why(&lost, "exit").is_string());
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }

@@ -6,13 +6,14 @@ import { type Browser, type Page, expect } from "@playwright/test";
 import type { Used } from "./blanket";
 import type { Clocks } from "./harness";
 import type { Terminal } from "./terminal";
+import { WINDOWS } from "./machine";
 import type { WebMonitor } from "./web-monitor";
 
 /** How often a browser that waits for approval asks after its pairing, in ms. */
 export const ASK_EVERY = 2_000;
 
 /** What a browser suggests as its name, by Playwright's name for it. */
-export const SUGGESTED = { chromium: "Chrome, Linux", firefox: "Firefox, Linux", webkit: "Safari, Mac" };
+export const SUGGESTED = { chromium: WINDOWS ? "Chrome, Windows" : "Chrome, Linux", firefox: "Firefox, Linux", webkit: "Safari, Mac" };
 
 /** A pairing code as it is shown: two groups of four of the characters it is made of. */
 export const CODE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4} [23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/;

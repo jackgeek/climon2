@@ -167,8 +167,8 @@ such as `0xC000013A`
 
 For workspace crate consumption, see the [crate diagram](crate-relationships.md).
 
-`climon2-test-term` also builds `climon2-blanket` as test tooling on Linux
-and macOS, never as a release payload. It makes the
+`climon2-test-term` also builds `climon2-blanket` as test tooling, never as a
+release payload. It makes the
 [blanket checks](../behaviour/web-monitor/README.md) of the web monitor's
 scenarios for the page tests, whose harness is not written in Rust, and
 poses as a web monitor for the tests of those checks. It builds
@@ -178,7 +178,9 @@ poses as a web monitor for the tests of those checks. It builds
 [impostor stand-in](../../../GLOSSARY.md#testing) for the page tests, which
 answers at loopback ports that a test names. And `climon2-page-model`: it
 draws bytes into the monitor library's terminal model, with which the page
-tests compare what the page draws.
+tests compare what the page draws. On Windows alone it builds
+`climon2-page-session` too, which starts a session for the page tests that run
+there and is the program in it.
 
 `climon2-transport-stand-in` builds `climon2-page-transport` as test
 tooling, never as a release payload. It runs the
@@ -569,6 +571,11 @@ running web monitor a tenth of a second. A process that does not have the
 lock by then changes nothing in that file and reports a failure.
 `c2 web revoke --all` alone removes the files whoever holds a lock.
 
+**Current (#2565):** on Windows another program that has a file open can
+refuse its replacement or removal. The web monitor and the `c2 web` commands
+wait up to a second for such a program. The lock of the paired browsers is let
+go of meanwhile when it is their own file that is waited for.
+
 **Current (#1337):** the web monitor runs a whole monitor of its own, beside
 any monitor in a terminal: it finds the sessions of its climon2 home, loads
 the client library of each session's release from the executable home it was
@@ -598,8 +605,7 @@ where `<monitor>` is the first 8 hexadecimal digits of the monitor instance ID
 of the monitor that opened the stream
 ([#746](https://github.com/jackgeek/climon2/issues/746)). The Windows release ships it as `climon2-relay.exe` (#548), and it runs
 the same on Windows, with a firewall warning when it listens off loopback
-([ADR 0013](../../adr/0013-windows-link-security.md)). Its upgrade restart is
-not built on Windows yet ([#551](https://github.com/jackgeek/climon2/issues/551)).
+([ADR 0013](../../adr/0013-windows-link-security.md)).
 
 **Current (#509):** a relay restarts itself when its installation's
 `current` file names a new version. On macOS and Linux it closes its links,

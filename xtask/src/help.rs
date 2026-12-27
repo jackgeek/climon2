@@ -173,9 +173,9 @@ page-tests -g clock the tests whose title matches.",
                 )],
                 details: &[
                     "\
-page-smoke installs a Windows release zip into a folder of its own and runs the Playwright
-tests of crates/climon2-e2e/browser/windows against it, in Chromium. It downloads the tools
-as page-tests does.",
+page-smoke installs a Windows release zip into a folder of its own and runs the tests of
+crates/climon2-e2e/browser/tests that have @windows in their title against it, in Chromium.
+It downloads the tools as page-tests does, and builds the harness's own.",
                     "It runs on x86_64 Windows only.",
                 ],
             },

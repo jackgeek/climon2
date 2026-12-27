@@ -10,6 +10,9 @@
 // tests, this is for the TypeScript ones, the page's unit tests and the Page
 // tests. The one place that may name real time is the Playwright
 // configuration, whose limits only end a hung test.
+//
+// A Page test takes its browser offline by a helper, which ends the page's
+// connection first.
 import parser from "@typescript-eslint/parser";
 import playwright from "eslint-plugin-playwright";
 
@@ -17,6 +20,8 @@ const SCRIPTS = "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
 const PAGE_TESTS = "crates/climon2-e2e/browser";
 const PAGE = "crates/climon2-web/page";
 const UNIT_TESTS = `${PAGE}/tests`;
+/** Has the helpers that take a page's browser offline, and so may do it. */
+const ATTEMPTS = `${PAGE_TESTS}/attempts.ts`;
 /** Playwright's configuration, held to rules of its own. */
 const CONFIGURATION = `${PAGE_TESTS}/*.config.*`;
 
@@ -93,6 +98,13 @@ const REAL_PAGE = [
   "MemberExpression[object.property.name='clock'][property.name=/^(install|resume)$/]",
 ];
 
+/** A browser that goes offline by anything but the helpers of `ATTEMPTS`. */
+const OFFLINE_FIRST = [
+  "offline-first",
+  "call goesOffline, which ends the connection first: Chromium may hold back the end of one for a minute once it is offline. Where that does not fit, call onlyOffline and say why.",
+  "CallExpression[callee.property.name='setOffline']:not([arguments.0.value=false])",
+];
+
 const TEST_LIMIT = "Property[key.name='timeout']";
 const EXPECT = "Property[key.name='expect']";
 const LIMIT = "Property[key.name=/^(timeout|\\w+Timeout)$/]";
@@ -156,12 +168,16 @@ export default [
       "playwright/no-wait-for-timeout": "error",
       "playwright/no-slowed-test": "error",
       "playwright/no-networkidle": "error",
-      ...restricted(...realTime(IN_PAGE), CHOSEN_LIMIT),
+      ...restricted(...realTime(IN_PAGE), CHOSEN_LIMIT, OFFLINE_FIRST),
     },
   },
   {
+    files: [ATTEMPTS],
+    rules: restricted(...realTime(IN_PAGE), CHOSEN_LIMIT),
+  },
+  {
     files: [`${PAGE_TESTS}/tests/${SCRIPTS}`],
-    rules: restricted(...realTime(IN_PAGE), CHOSEN_LIMIT, REAL_PAGE),
+    rules: restricted(...realTime(IN_PAGE), CHOSEN_LIMIT, OFFLINE_FIRST, REAL_PAGE),
   },
   {
     files: [CONFIGURATION],

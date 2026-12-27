@@ -81,7 +81,7 @@ The **key row** is the row of keys that a page shows on a touch screen.
 
 | Name | Key or button |
 |---|---|
-| `"Esc"`, `"Tab"`, `"Ctrl"`, `"Alt"`, `"Shift"`, `"Left"`, `"Down"`, `"Up"`, `"Right"`, `"PageUp"`, `"PageDown"`, `"Home"`, `"End"`, `"Delete"`, `"F1"` to `"F12"`, `"|"`, `"/"`, `"-"`, `"~"`, `":"` | That key |
+| `"Esc"`, `"Tab"`, `"Ctrl"`, `"Alt"`, `"Shift"`, `"Enter"`, `"Left"`, `"Down"`, `"Up"`, `"Right"`, `"PageUp"`, `"PageDown"`, `"Home"`, `"End"`, `"Delete"`, `"F1"` to `"F12"`, `"|"`, `"/"`, `"-"`, `"~"`, `":"` | That key |
 | `"prefix"` | The escape prefix |
 | `"web.compose"` | Compose |
 | `"web.copy"` | Select and copy |

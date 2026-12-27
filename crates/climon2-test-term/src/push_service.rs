@@ -37,8 +37,8 @@ use sha2_current::Sha256;
 use std::{
     ffi::OsString,
     io::{self, Read, Write as _},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
-    path::Path,
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
 };
@@ -374,8 +374,10 @@ pub struct PushService {
     shared: Arc<Shared>,
     /// Its certificate, in DER.
     certificate: Vec<u8>,
-    /// The file that holds the certificate while the stand-in lives.
-    file: tempfile::NamedTempFile,
+    /// The file that holds the certificate, in a folder that lives as long
+    /// as the stand-in.
+    file: PathBuf,
+    _folder: tempfile::TempDir,
 }
 
 /// A TLS server that shows `certificate`, whose key is `key`.
@@ -394,6 +396,16 @@ fn server(certificate: &rcgen::CertifiedKey) -> Arc<ServerConfig> {
     Arc::new(config)
 }
 
+/// Closes `stream` once its client has, as a server does, though the request
+/// is held: on Windows a client that gave up reads on until then. It takes
+/// what else the client sends, which is nothing after its one request.
+fn closes_after_its_client(mut stream: TcpStream) {
+    thread::spawn(move || {
+        let _ = io::copy(&mut stream, &mut io::sink());
+        let _ = stream.shutdown(Shutdown::Both);
+    });
+}
+
 /// One connection: the TLS handshake, one request, which `shared` keeps,
 /// and the answer it gives once the request may be answered.
 fn serve(mut stream: TcpStream, config: &Arc<ServerConfig>, shared: &Shared) -> io::Result<()> {
@@ -403,13 +415,15 @@ fn serve(mut stream: TcpStream, config: &Arc<ServerConfig>, shared: &Shared) -> 
     let mut tls = ServerConnection::new(Arc::clone(config)).map_err(io::Error::other)?;
     let mut secure = rustls::Stream::new(&mut tls, &mut stream);
     let request = request(&mut secure)?;
+    closes_after_its_client(secure.sock.try_clone()?);
     let (status, headers) = shared.keeps(request);
     let answer = format!(
         "HTTP/1.1 {status} Answered\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
     );
     secure.write_all(answer.as_bytes())?;
     secure.conn.send_close_notify();
-    secure.flush()
+    secure.flush()?;
+    secure.sock.shutdown(Shutdown::Write)
 }
 
 impl PushService {
@@ -425,8 +439,11 @@ impl PushService {
         let names = NAMES.map(str::to_owned).to_vec();
         let made = rcgen::generate_simple_self_signed(names).expect("a certificate");
         let certificate = made.cert.der().to_vec();
-        let mut file = tempfile::NamedTempFile::new().expect("a file for the certificate");
-        file.write_all(&certificate).expect("write the certificate");
+        // In a folder of its own: the temporary folder holds the tests' homes,
+        // and Windows refuses a new file that takes a folder's name.
+        let folder = tempfile::tempdir().expect("a folder for the certificate");
+        let file = folder.path().join("certificate.der");
+        std::fs::write(&file, &certificate).expect("write the certificate");
         let config = server(&made);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback port");
         let address = listener.local_addr().expect("its address");
@@ -449,6 +466,7 @@ impl PushService {
             shared,
             certificate,
             file,
+            _folder: folder,
         }
     }
 
@@ -518,7 +536,7 @@ impl PushService {
     /// stand-in lives: what [`CERTIFICATE`] is set to.
     #[must_use]
     pub fn certificate_file(&self) -> &Path {
-        self.file.path()
+        &self.file
     }
 
     /// The variables that tell a test build of the web monitor of this
@@ -527,7 +545,7 @@ impl PushService {
     pub fn variables(&self) -> [(&'static str, OsString); 2] {
         [
             (VARIABLE, self.address.to_string().into()),
-            (CERTIFICATE, self.file.path().into()),
+            (CERTIFICATE, self.file.as_path().into()),
         ]
     }
 
@@ -812,6 +830,24 @@ mod tests {
         service.hang_up(false);
         assert!(send("/send/a").starts_with("HTTP/1.1 410 "));
         assert_eq!(service.received().len(), 5);
+    }
+
+    /// A client that gives its request up while it is held sees the
+    /// connection end, though the request is still held.
+    #[test]
+    fn a_client_that_gives_up_a_held_request_sees_the_connection_end() {
+        let service = PushService::start();
+        service.hold(None);
+        let mut stream = connected(&service, service.certificate(), "push.example.net");
+        let request = b"POST /send/a HTTP/1.1\r\nContent-Length: 0\r\n\r\n";
+        stream.write_all(request).unwrap();
+        assert_eq!(service.awaited(1).len(), 1);
+        stream.sock.shutdown(Shutdown::Write).unwrap();
+        let read = thread::spawn(move || io::copy(&mut stream.sock, &mut io::sink()));
+        give_up::wait_for("the end of the connection", || {
+            read.is_finished().then_some(())
+        });
+        assert_eq!(service.shared.held().open, 1, "still held");
     }
 
     /// The stand-in speaks TLS alone, and its certificate is for the

@@ -227,8 +227,8 @@ pub(crate) mod tests {
             "font_size_wide": 13,
             "font_size_phone": 12,
             "key_row": [
-                "Esc", "Tab", "Ctrl", "Alt", "Shift", "Left", "Down", "Up",
-                "Right", "PageUp", "PageDown", "Home", "End", "Delete", "prefix",
+                "Esc", "Tab", "Ctrl", "Alt", "Shift", "Enter", "Left", "Down",
+                "Up", "Right", "PageUp", "PageDown", "Home", "End", "Delete", "prefix",
                 "web.compose", "web.copy", "web.font_smaller", "web.font_larger",
                 "web.full_screen", "web.settings",
             ],

@@ -16,21 +16,28 @@
 //!
 //! A release archive sends to real push services alone and has no clock that
 //! a test moves, so these scenarios do not run against one.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{blanket, push_service::Subscription};
 use serde_json::json;
-use std::fs;
 use support::{
     library::archive,
     looks::hidden,
-    push::{steer, steered},
-    remote::linked,
+    push::{ended, linked, steer, steered},
     scene::Scene,
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
 
 const ATTENTION: &str = "Needs attention";
 const MORE: &str = "More events occurred. Open climon2";
@@ -46,6 +53,11 @@ const MORE: &str = "More events occurred. Open climon2";
 #[test]
 fn wpush_05_five_notifications_a_minute_then_one_that_says_more_occurred() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let titles = [
@@ -120,6 +132,11 @@ fn wpush_05_attention_is_not_repeated_until_the_session_was_viewed() {
     if archive() {
         return;
     }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let title = "Deploy-walrus-33";
     blanket::web::session_text(title);
     let (hub, mut relay) = linked(&["laptop"]);
@@ -146,7 +163,7 @@ fn wpush_05_attention_is_not_repeated_until_the_session_was_viewed() {
     scene.turns_on("phone");
     scene.turns_on("tablet");
     scene.ends();
-    fs::write(relay.package.isolation.home().join("finish"), "").unwrap();
+    ended(&relay.package);
 }
 
 /// WPUSH-06 (N32, M36; D11), on the test's clock. A send that cannot reach
@@ -160,6 +177,11 @@ fn wpush_05_attention_is_not_repeated_until_the_session_was_viewed() {
 #[test]
 fn wpush_06_a_send_is_tried_again_only_when_the_push_service_is_out_of_reach_or_asks_to_wait() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let titles = [
@@ -261,6 +283,11 @@ fn wpush_06_a_send_is_tried_again_only_when_the_push_service_is_out_of_reach_or_
 #[test]
 fn wpush_06_at_most_four_sends_run_at_once_and_one_that_hangs_holds_up_no_other_browser() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let (amber, beryl, coral) = ("Amber-heron-11", "Beryl-otter-22", "Coral-finch-33");

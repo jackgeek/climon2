@@ -4,11 +4,16 @@ The default macOS and GNU/Linux packaged acceptance tier (#38), using the public
 the PATH launcher, real sibling binaries and `climon2-test-term` PTYs.
 On Windows only the test files of the packaged web monitor build
 ([#1433](https://github.com/jackgeek/climon2/issues/1433),
-[#1435](https://github.com/jackgeek/climon2/issues/1435)): `web_windows.rs`,
-and the files every platform runs that
+[#1435](https://github.com/jackgeek/climon2/issues/1435),
+[#1436](https://github.com/jackgeek/climon2/issues/1436),
+[#1437](https://github.com/jackgeek/climon2/issues/1437),
+[#1439](https://github.com/jackgeek/climon2/issues/1439),
+[#1440](https://github.com/jackgeek/climon2/issues/1440)): `web_windows.rs`,
+`web_windows_notifications.rs`, and the files every platform runs that
 [Windows quality](../../docs/for-humans/windows/quality.md#the-web-monitors-page)
 lists. `tests/windows/mod.rs` gives them there what
-`tests/support/mod.rs` gives them elsewhere.
+`tests/support/mod.rs` gives them elsewhere, and a session that runs a few
+lines of bash elsewhere runs a program of `tests/windows/programs.rs` there.
 There are no nested Cargo builds, ignored packaged tests, test retries, or shortened
 production deadlines. A client discards keys typed during a restoration, the detach
 keys excepted (#2213), which every grant starts (a new attachment, take control or hand-back), and nothing on the screen

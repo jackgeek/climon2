@@ -32,6 +32,10 @@
 //!   at most. One that somebody else still holds is a failure: it may
 //!   write what it read before. When a web monitor that confirmed had written
 //!   something, it is asked again, within the same 5 seconds.
+//! - **Another program that has a file open is waited for** on Windows,
+//!   where it can refuse the file's removal (ADR 0025, decision 2): up to a
+//!   second for all the files and both removals together. No lock is held
+//!   meanwhile.
 //! - **Running it again ends in the same state**, after a failure or
 //!   after it was ended half way: what is gone stays gone, and what is
 //!   left is done.
@@ -52,7 +56,7 @@ use crate::{
     state,
 };
 use climon2_core::layout::HomeLayout;
-use climon2_platform::{process, randomness};
+use climon2_platform::{patience::Patience, process, randomness};
 use std::{
     io::{self, Write},
     path::Path,
@@ -126,12 +130,13 @@ fn carried(
     stop: Stop<'_>,
 ) -> Result<u32, Error> {
     let until = question::deadline(clock);
-    // What this could not remove, the removal after it cannot either.
-    let _ = removed(folder, &mut || false);
+    let patience = &mut Patience::default();
+    // What this could not remove, the removal after it tries again.
+    let _ = removed(folder, &mut || false, patience);
     loop {
         let web = shut(folder, clock, until, stop);
         let mut over = None;
-        let removed = removed(folder, &mut || lock::waits(clock, &mut over));
+        let removed = removed(folder, &mut || lock::waits(clock, &mut over), patience);
         if !again(&web, &removed) {
             return ended(web, removed, said);
         }
@@ -140,13 +145,18 @@ fn carried(
 
 /// Removes the file of paired browsers, the file of passkeys and what
 /// sends notifications from `folder`, waiting with `waits` for a lock that
-/// somebody holds. Each removal stands for itself: one that fails does
+/// somebody holds, and with `patience` for another program that holds a
+/// file. Each removal stands for itself: one that fails does
 /// not keep the others from being done, and the first failure is the one
 /// given. True when anything was there.
-fn removed(folder: &Path, waits: &mut dyn FnMut() -> bool) -> io::Result<bool> {
-    let browsers = browsers::clear(folder, waits);
-    let passkeys = Passkeys::of(folder, randomness::fill).clear(waits);
-    let sending = push::forget(folder);
+fn removed(
+    folder: &Path,
+    waits: &mut dyn FnMut() -> bool,
+    patience: &mut Patience,
+) -> io::Result<bool> {
+    let browsers = browsers::clear(folder, waits, patience);
+    let passkeys = Passkeys::of(folder, randomness::fill).clear(waits, patience);
+    let sending = push::forget(folder, patience);
     Ok(browsers? | passkeys? | sending?)
 }
 

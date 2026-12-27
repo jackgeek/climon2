@@ -12,9 +12,13 @@
 //! pass. A release archive has no such clock, and these tests have nothing
 //! to say of one. What an announcement looks like on the page is the Page
 //! layer's.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -25,7 +29,6 @@ use climon2_test_term::{
     give_up,
     web::{WebClock, WebMonitor, lines},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 use support::{
@@ -36,6 +39,13 @@ use support::{
     view::{Page, closed, raises, settled},
     web::{pair, stopped_clock},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// How long a toast shows, in milliseconds of the web monitor's clock.
 const SHOWN: u64 = 3_000;
@@ -134,12 +144,12 @@ fn revoke(package: &Package, named: &str) {
 /// `pages` stays connected: the web monitor stands still while the clock
 /// moves, and finds what each web view sent meanwhile when it goes on.
 fn leap(web: &WebMonitor, clock: &WebClock, millis: u64, pages: &mut [&mut Page]) {
-    web.signal(Signal::SIGSTOP);
+    web.freeze();
     for page in pages.iter_mut() {
         page.view.say(PONG_MESSAGE);
     }
     clock.set(millis);
-    web.signal(Signal::SIGCONT);
+    web.thaw();
     let acknowledged = PathBuf::from(format!("{}.ack", clock.file().display()));
     let what = format!("the web monitor to end a turn at {millis} ms");
     give_up::wait_for(&what, || {
@@ -187,6 +197,9 @@ fn records<'a>(log: &'a str, text: &str) -> Vec<&'a str> {
 #[test]
 fn wsign_09_a_pairing_is_announced_in_every_web_view_ahead_of_a_full_queue() {
     if archive() {
+        return;
+    }
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -266,7 +279,7 @@ fn wsign_09_a_pairing_is_announced_in_every_web_view_ahead_of_a_full_queue() {
     );
     assert_eq!(paired.len(), 3, "one record for each pairing: {log}");
     assert!(paired[2].ends_with(&record), "{log}");
-    let printed = lines(&web.stop(Signal::SIGTERM).stdout);
+    let printed = lines(&web.stopped().stdout);
     assert_eq!(
         said(&printed, &text.replacen('P', "p", 1)).len(),
         1,
@@ -286,6 +299,9 @@ fn wsign_09_a_pairing_is_announced_in_every_web_view_ahead_of_a_full_queue() {
 #[test]
 fn wtoast_03_a_revocation_a_passkey_and_an_expiry_interrupt_and_the_toast_returns_in_full() {
     if archive() {
+        return;
+    }
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -413,7 +429,7 @@ fn wtoast_03_a_revocation_a_passkey_and_an_expiry_interrupt_and_the_toast_return
     ] {
         assert_eq!(records(&log, record).len(), 1, "{record}: {log}");
     }
-    let printed = lines(&web.stop(Signal::SIGTERM).stdout);
+    let printed = lines(&web.stopped().stdout);
     for text in [&revoked, &added, &removed, &expired] {
         let (capital, rest) = text.split_at(1);
         let line = capital.to_lowercase() + rest;
@@ -432,6 +448,9 @@ fn wtoast_03_a_revocation_a_passkey_and_an_expiry_interrupt_and_the_toast_return
 #[test]
 fn wtoast_03_what_the_serving_machine_revokes_is_announced_as_done_there() {
     if archive() {
+        return;
+    }
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -487,7 +506,7 @@ fn wtoast_03_what_the_serving_machine_revokes_is_announced_as_done_there() {
         everybody[0].ends_with("all revoked browsers=2 passkeys=0 by=\"this machine\""),
         "{log}"
     );
-    let printed = lines(&web.stop(Signal::SIGTERM).stdout);
+    let printed = lines(&web.stopped().stdout);
     for line in [
         format!(
             "revoked {} at {here}, on this machine",
@@ -516,6 +535,9 @@ fn wtoast_03_what_the_serving_machine_revokes_is_announced_as_done_there() {
 #[test]
 fn wtoast_03_a_web_view_that_says_nothing_delays_no_announcement_for_another() {
     if archive() {
+        return;
+    }
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -585,6 +607,6 @@ fn wtoast_03_a_web_view_that_says_nothing_delays_no_announcement_for_another() {
     assert_eq!(silent.toast, Value::Null);
     settled(&mut first, &mut ids);
     assert_eq!(first.toast, Value::Null, "the other is shown none again");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }

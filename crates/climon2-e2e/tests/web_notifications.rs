@@ -7,9 +7,13 @@
 //! for THR-16, THR-17 and THR-18 of the threat model. Every expectation is written
 //! here from those rows, resolutions #927, #1130 and #1132, the pages of
 //! the web view protocol's messages, RFC 8030, RFC 8291 and RFC 8292.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -21,23 +25,24 @@ use climon2_test_term::{
     web::{WebClock, WebMonitor},
 };
 use climon2_transport_stand_in::{Headers, Transport};
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
-use std::{
-    fs::{self, OpenOptions},
-    io::Write as _,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 use support::{
     Package,
     library::archive,
-    push::{LISTED, steer, steered, told_again, told_of, turn_on},
-    remote::linked,
+    push::{
+        LISTED, assert_private, ended, linked, private_file, steer, steered, told_again, told_of,
+        turn_on,
+    },
     scripted,
     view::{Page, settled},
     web::{c2, config, listing, next, pair, pair_at, paired, stopped_clock},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
 
 /// The bytes of every notification's body.
 const SIZE: usize = 2048;
@@ -69,13 +74,8 @@ fn subscribe(package: &Package, subscribed: &[(&Value, &Subscription, bool)]) {
         })
         .collect();
     let file = json!({ "version": 1, "subscriptions": entries });
-    let mut written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(web_folder(package).join("subscriptions.json"))
-        .unwrap();
-    written.write_all(file.to_string().as_bytes()).unwrap();
+    let path = web_folder(package).join("subscriptions.json");
+    private_file(&path, &file.to_string());
 }
 
 /// `c2 web` in the package's home again, at the port its `config.toml`
@@ -151,11 +151,6 @@ fn token(request: &Received) -> (Value, String) {
     (serde_json::from_str(&claims).expect("JSON"), key)
 }
 
-/// The mode of the file at `path`.
-fn mode(path: &Path) -> u32 {
-    fs::metadata(path).unwrap().permissions().mode() & 0o777
-}
-
 /// WPUSH-02 (N3, N8-11, N31, K2, C20; THR-17): a named, an unnamed and a
 /// remote session need attention and end, one in success and two in
 /// failure or success, with a long title and a character that changes
@@ -176,6 +171,11 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
     if archive() {
         return;
     }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let (hub, relay) = linked(&["laptop"]);
     let long = format!("Zebra-crossing-71-{}", "z".repeat(120));
     for text in [
@@ -193,7 +193,7 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
         &["--name", "api-server-52"],
     );
     // U+202E, which turns the direction of text, after the first word.
-    let turned = long.replacen("Zebra-", "Zebra-\\342\\200\\256", 1);
+    let turned = long.replacen("Zebra-", "Zebra-\u{202e}", 1);
     steered(&hub, "unnamed", &turned, &[]);
     steered(&relay.package, "remote", "Deploy-walrus-33", &[]);
 
@@ -203,7 +203,7 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
     pair(&hub, &web, "phone");
     pair(&hub, &web, "tablet");
     let address = format!("http://localhost:{}", web.port());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     let browsers = paired(&hub);
     assert_eq!(browsers.len(), 2);
     assert!(!web_folder(&hub).join("notification.key").exists());
@@ -237,7 +237,7 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
     let received = service.received();
     assert_eq!(received.len(), 12, "two browsers are told of six events");
     web.check_contacts();
-    assert_eq!(mode(&web_folder(&hub).join("notification.key")), 0o600);
+    assert_private(&web_folder(&hub).join("notification.key"));
 
     // N8, N9: the label and the status, cleaned and cut.
     let cut: String = long.chars().take(99).collect();
@@ -352,7 +352,7 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
     let log = fs::read_to_string(web.log_file()).unwrap();
     assert!(log.contains("notifications offered"), "{log}");
     assert!(!log.contains("notification not sent"), "{log}");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     drop(relay);
 }
 
@@ -474,6 +474,11 @@ fn wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_it
     if archive() {
         return;
     }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let hub = Package::new();
     for text in ["Build-quokka-41", "Deploy-walrus-33"] {
         blanket::web::session_text(text);
@@ -523,10 +528,10 @@ fn wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_it
         key,
         json!({ "type": "result", "id": 1, "error": null, "key": given })
     );
-    assert_eq!(mode(&key_file), 0o600);
+    assert_private(&key_file);
     assert!(service.received().is_empty(), "a key is no notification");
     assert_eq!(answered(&mut phone_view, &turn_on(2, &at_phone)), done(2));
-    assert_eq!(mode(&web_folder(&hub).join("subscriptions.json")), 0o600);
+    assert_private(&web_folder(&hub).join("subscriptions.json"));
     let kept = json!([entry(&web, &phone, &at_phone, false)]);
     assert_eq!(subscriptions(&hub), Some(kept.clone()));
     let received = service.awaited(1);
@@ -551,7 +556,7 @@ fn wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_it
     assert_eq!(said(&received[1], &at_phone), outcome);
     assert!(at_tablet.open(&received[1].body).is_err());
     web.check_contacts();
-    web.stop(Signal::SIGTERM);
+    web.stopped();
 
     // The serving machine's setting is off.
     let web = told_of(&hub, &service, "web.notifications.enabled = false").0;
@@ -575,8 +580,8 @@ fn wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_it
     assert_eq!(subscriptions(&hub), Some(kept), "kept, and not used");
     assert_eq!(service.received().len(), 2, "nothing is sent");
     web.check_contacts();
-    web.stop(Signal::SIGTERM);
-    fs::write(hub.isolation.home().join("finish"), "").unwrap();
+    web.stopped();
+    ended(&hub);
 }
 
 /// The records of sends in `web`'s log, once there are `count`: each a
@@ -610,6 +615,11 @@ fn sends(web: &WebMonitor, count: usize) -> Vec<String> {
 #[test]
 fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let hub = Package::new();
@@ -678,15 +688,8 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     assert_eq!(kept.len(), 1);
     let file = web_folder(&hub).join("browsers.json");
     let staged = web_folder(&hub).join("browsers.json.staged");
-    let mut written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&staged)
-        .unwrap();
     let only = json!({ "version": 1, "browsers": kept });
-    written.write_all(only.to_string().as_bytes()).unwrap();
-    drop(written);
+    private_file(&staged, &only.to_string());
     fs::rename(&staged, &file).unwrap();
     steer(&hub, "two", "blocked");
     let received = service.awaited(7);
@@ -711,7 +714,7 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     assert_eq!(sends(&web, 7).len(), 7, "it is no send");
     web.check_contacts();
     let log = web.log();
-    web.stop(Signal::SIGTERM);
+    web.stopped();
 
     // Nothing answers at the stand-in's address any more.
     let variables = service.variables();
@@ -732,7 +735,7 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
         "{records:?}"
     );
     let log = format!("{log}{}", web.log());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
 
     // No record holds the rest of a subscription's address, its keys or
     // the home's key.
@@ -745,7 +748,7 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
             assert!(!log.contains(&secret), "{secret}");
         }
     }
-    fs::write(hub.isolation.home().join("finish"), "").unwrap();
+    ended(&hub);
 }
 
 /// WPUSH-02 (K2) with WSIGN-12 (P12), at a public address: a tap on a
@@ -764,6 +767,11 @@ fn a_notification_opens_the_address_its_browser_was_paired_at() {
     if archive() {
         return;
     }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     blanket::web::session_text("Build-quokka-41");
     steered(&package, "job", "Build-quokka-41", &[]);
@@ -777,7 +785,7 @@ fn a_notification_opens_the_address_its_browser_was_paired_at() {
     let here = there.carried_to_local(web.addresses()[0]);
     let local = here.origin();
     pair_at(&package, &here, "phone at localhost", &local);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     let browsers = paired(&package);
     assert_eq!(browsers.len(), 2);
     assert_eq!(browsers[0]["key"], browsers[1]["key"]);
@@ -808,7 +816,7 @@ fn a_notification_opens_the_address_its_browser_was_paired_at() {
     assert_eq!(to_public, format!("{public}/#notification={tag}"));
     let (to_local, tag) = navigate(of_local, &local_one);
     assert_eq!(to_local, format!("{local}/#notification={tag}"));
-    web.stop(Signal::SIGTERM);
+    web.stopped();
 }
 
 /// The request `id` that turns notifications on at `endpoint`, with the
@@ -823,7 +831,7 @@ fn turn_on_at(id: u64, endpoint: &str, subscription: &Subscription) -> Value {
 
 /// The lines `web` printed until it was stopped, without their dates.
 fn printed(web: WebMonitor) -> Vec<String> {
-    let output = web.stop(Signal::SIGTERM);
+    let output = web.stopped();
     climon2_test_term::web::lines(&output.stdout)
 }
 
@@ -880,6 +888,11 @@ const ALLOWING: &str = "  To allow a push host, add it to web.notifications.extr
 #[test]
 fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let hub = Package::new();
@@ -1134,7 +1147,7 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
         lines.iter().all(|line| !line.contains("not working")),
         "{lines:?}"
     );
-    fs::write(hub.isolation.home().join("finish"), "").unwrap();
+    ended(&hub);
 }
 
 /// A page of `browser` with the identifier `id` that a tap on a
@@ -1195,6 +1208,11 @@ fn taps(page: &mut Page, number: u64) {
 #[test]
 fn wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let hub = Package::new();
@@ -1369,6 +1387,6 @@ fn wpush_09_a_tap_goes_to_its_notifications_session_and_a_made_up_one_nowhere() 
     let mut socket = phone.sign_in();
     assert_eq!(socket.closed().close_code(), Some(4003));
     assert_eq!(service.received().len(), 3, "and nothing more was sent");
-    web.stop(Signal::SIGTERM);
-    fs::write(hub.isolation.home().join("finish"), "").unwrap();
+    web.stopped();
+    ended(&hub);
 }

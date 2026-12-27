@@ -217,10 +217,7 @@ impl Outside {
         });
         let Some(status) = status else {
             terminate(relay);
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "the program outside the test's job did not finish",
-            ));
+            return Err(unfinished(&request));
         };
         Ok(Finished {
             status: status?,
@@ -265,6 +262,16 @@ fn shape(code: char) -> JobShape {
         'A' => JobShape::AllowsBreakaway,
         _ => JobShape::RefusesBreakaway,
     }
+}
+
+/// What a run of `request` that did not end fails with: all that it wrote,
+/// which may say what it waited for.
+fn unfinished(request: &Path) -> io::Error {
+    let written = |to: &str| fs::read(request.with_extension(to)).unwrap_or_default();
+    let written = [written("out"), written("err")].concat();
+    let written = String::from_utf8_lossy(&written);
+    let said = format!("the program outside the test's job did not finish; it wrote:\n{written}");
+    io::Error::new(io::ErrorKind::TimedOut, said)
 }
 
 /// Starts this test executable as the relay for `request` through WMI,
@@ -544,7 +551,20 @@ impl Drop for Attributes {
 
 #[cfg(test)]
 mod tests {
-    use super::panics;
+    use super::{panics, unfinished};
+
+    #[test]
+    fn a_run_that_did_not_end_fails_with_what_it_wrote() {
+        let folder = tempfile::tempdir().unwrap();
+        let request = folder.path().join("request");
+        std::fs::write(folder.path().join("request.out"), "running 1 test\n").unwrap();
+        std::fs::write(folder.path().join("request.err"), "waits for a lock").unwrap();
+        assert_eq!(
+            unfinished(&request).to_string(),
+            "the program outside the test's job did not finish; it wrote:\n\
+             running 1 test\nwaits for a lock"
+        );
+    }
 
     #[test]
     fn a_failed_run_says_where_and_why_it_panicked_without_its_logs() {

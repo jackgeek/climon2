@@ -2,11 +2,13 @@
 // each was made on the page's clock, and what came and went on its socket.
 // A test makes the browser say that the page was hidden and is seen, and
 // that a connection ended, as a page test cannot have a real one do.
-import { type Page, expect } from "@playwright/test";
+import { type BrowserContext, type Page, expect, test } from "@playwright/test";
 
 declare global {
   /** Each socket that the page opened, from the first of this document. */
   var attempts: { at: number; socket: WebSocket; pings: number; pongs: number; answers: number; heard: number | undefined }[];
+  /** Whether each attempt fails, as one made offline does. */
+  var unreachable: boolean;
 }
 
 /** How long the browser waits before an attempt, in ms, when the page's random number is in its middle. */
@@ -31,7 +33,7 @@ export async function watched(page: Page): Promise<void> {
         super(address);
         this.kept = { at: Date.now(), socket: this, pings: 0, pongs: 0, answers: 0, heard: undefined };
         attempts.push(this.kept);
-        if (!navigator.onLine) {
+        if (!navigator.onLine || globalThis.unreachable) {
           // Playwright's WebKit opens sockets while its context is offline.
           this.close();
         }
@@ -93,6 +95,37 @@ export function lastHeard(page: Page): Promise<number> {
 /** The connection of `page` ends, while its web monitor goes on. */
 export function cut(page: Page): Promise<void> {
   return page.evaluate(() => attempts[attempts.length - 1].socket.close());
+}
+
+/**
+ * The connection of `page` ends, and its browser is offline from then on. The
+ * connection ends first, and every attempt fails until the browser is offline.
+ * The other way round, Chromium holds back the end of a connection on which
+ * the web monitor says something meanwhile, for a minute, and may never tell
+ * of the end of one on which the page does.
+ */
+export async function goesOffline(page: Page, context: BrowserContext): Promise<void> {
+  await page.evaluate(async () => {
+    globalThis.unreachable = true;
+    const { socket } = attempts[attempts.length - 1];
+    await new Promise((ended) => {
+      socket.addEventListener("close", ended);
+      socket.close();
+    });
+  });
+  await context.setOffline(true);
+  await page.evaluate(() => {
+    globalThis.unreachable = false;
+  });
+}
+
+/**
+ * The browser of `context` is offline from now on, and its connections stay as
+ * they are. Only for a test that `goesOffline` does not fit: `why` says so,
+ * and is shown in the test's trace.
+ */
+export function onlyOffline(context: BrowserContext, why: string): Promise<void> {
+  return test.step(`offline without goesOffline: ${why}`, () => context.setOffline(true));
 }
 
 /** `page` was hidden, and is seen again. */

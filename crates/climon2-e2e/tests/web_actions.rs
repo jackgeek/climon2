@@ -12,12 +12,15 @@
 //! and have their own files. That every action has a request, and that every
 //! request has each of its errors, is held in the crate
 //! (`crates/climon2-web/src/views.rs`).
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
+mod support;
 
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
@@ -25,6 +28,13 @@ use support::{
     view::Page,
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// Sends the request `kind` with `fields` and the number `id`, and gives the
 /// code of the error of its one `result`: empty when it was done.
@@ -51,6 +61,9 @@ fn asks(page: &mut Page, id: &mut u64, kind: &str, fields: Value) -> String {
 /// nothing. A report gets no `result`.
 #[test]
 fn wmsg_03_each_action_that_is_asked_for_has_one_result() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = copying(&package, "Beta");
@@ -110,6 +123,8 @@ fn wmsg_03_each_action_that_is_asked_for_has_one_result() {
     // Reports, which are answered by nothing.
     page.reports(120, 40);
     page.view.say("{\"type\":\"acted\"}");
+    let shown = page.show["restoration"].as_u64().unwrap();
+    page.breaks(u32::try_from(shown).unwrap());
     page.caught_up();
     for id in 1..=id {
         page.whole_result(id);
@@ -124,7 +139,7 @@ fn wmsg_03_each_action_that_is_asked_for_has_one_result() {
     let delete = json!({ "session": alpha, "offer": offer });
     assert_eq!(asks(&mut page, &mut id, "session_delete", delete), "");
     page.unlists(&alpha);
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }

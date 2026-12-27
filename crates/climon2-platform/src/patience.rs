@@ -17,7 +17,7 @@ pub struct Patience {
 }
 
 impl Patience {
-    /// Runs `attempt`, which reads or replaces the file at `path`, again
+    /// Runs `attempt`, which reads, replaces or removes the file at `path`, again
     /// while a holder refuses it and this patience lasts. Then the last
     /// attempt's own error stands. With none left it is still tried once.
     pub fn attempt<T>(

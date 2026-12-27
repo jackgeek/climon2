@@ -176,7 +176,10 @@ fn spawn_hub(
         command.env(name, value);
     }
     let mut terminal = Terminal::spawn(command, HUB_ROWS, cols).unwrap();
+    #[cfg(unix)]
     let checked = hub.isolation.climon2_home();
+    // No hub monitor in a terminal runs here on Windows.
+    #[cfg(unix)]
     terminal
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
     terminal.send("\x07").unwrap();
@@ -449,6 +452,7 @@ impl RelayHome {
 
     /// Kills the relay outright, as a crash or a power loss ends it: it
     /// leaves nothing and closes nothing deliberately.
+    #[cfg(unix)]
     pub fn kill(&mut self) {
         let relay = self.package.pid_of("climon2-relay");
         nix::sys::signal::kill(
@@ -457,6 +461,15 @@ impl RelayHome {
         )
         .unwrap();
         assert_eq!(self.terminal.wait_exit().unwrap(), 137);
+    }
+
+    /// As on macOS and Linux. The launcher and the CLI, which wait for it on
+    /// Windows, end with the status that Windows gives a process so ended.
+    #[cfg(windows)]
+    pub fn kill(&mut self) {
+        let relay = climon2_test_term::held::below(self.terminal.pid(), "climon2-relay.exe");
+        climon2_test_term::web::kill(relay);
+        assert_eq!(self.terminal.wait_exit().unwrap(), 1);
     }
 
     /// Starts the relay again on the address it listened on, after it was
@@ -474,12 +487,14 @@ impl RelayHome {
     }
 
     /// The relay's process, by its ID.
+    #[cfg(unix)]
     pub fn pid(&self) -> i32 {
         self.package.pid_of("climon2-relay")
     }
 
     /// The command line the relay's process runs: its program, as it was
     /// started, and its arguments.
+    #[cfg(unix)]
     pub fn command_line(&self) -> String {
         command_line(self.pid())
     }
@@ -495,6 +510,8 @@ impl RelayHome {
     /// what is left on its screen.
     pub fn exited(&mut self) -> (i32, String) {
         let status = self.terminal.wait_exit().unwrap();
+        #[cfg(windows)]
+        let status = i32::try_from(status).unwrap();
         (status, self.terminal.screen())
     }
 
@@ -776,12 +793,22 @@ fn hook<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a s
 /// The command line process `pid` runs: its program, as it was started,
 /// and its arguments. A relay restarting for an upgrade keeps its pid
 /// while the launcher and the CLI run in it on the way to the new relay.
+#[cfg(unix)]
 pub fn command_line(pid: i32) -> String {
     let output = Command::new("/bin/ps")
         .args(["-p", &pid.to_string(), "-o", "args="])
         .output()
         .unwrap();
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// As on macOS and Linux, and written as there: without the quotation marks
+/// and the `.exe` of a program on Windows, and with `/` in paths.
+#[cfg(windows)]
+pub fn command_line(pid: i32) -> String {
+    let line = climon2_test_term::held::command_line(pid.cast_unsigned());
+    let line = line.unwrap_or_default().replace('"', "");
+    line.replace('\\', "/").replace(".exe", "")
 }
 
 /// Whether process `pid` runs a command line that ends with `end`. Once
@@ -841,8 +868,13 @@ fn listening_or_linked(terminal: &mut Terminal) -> Option<SocketAddr> {
 /// A kept session that runs until the test ends it
 /// ([`RelayHome::end_session`]): a real session daemon in `package`'s home.
 fn kept_session(package: &Package) -> String {
-    let script = format!(r#"until [ -e "$HOME/{SESSION_DONE}" ]; do sleep 0.1; done"#);
-    kept(package, &["/bin/bash", "-c", &script])
+    #[cfg(windows)]
+    return super::remote::kept(package, &super::programs::named("until", SESSION_DONE));
+    #[cfg(unix)]
+    {
+        let script = format!(r#"until [ -e "$HOME/{SESSION_DONE}" ]; do sleep 0.1; done"#);
+        kept(package, &["/bin/bash", "-c", &script])
+    }
 }
 
 /// The file in a relay home's `HOME` that ends its kept session.

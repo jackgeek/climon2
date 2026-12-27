@@ -78,11 +78,21 @@ pub use terminal::InputTerminal;
 pub use terminal::harness_shell;
 pub use terminal::{Modes, Options, Terminal, Timer, drawn_rows};
 pub use test_name::current_test_name;
+
+/// Whether the calling test was run once more where it can start a session,
+/// and passed there, so that it returns. On Windows cargo's job lets no
+/// session daemon out of it, so the test runs again outside every job. No
+/// other system holds a daemon back, and there the test goes on.
+#[cfg(unix)]
+pub fn rerun_outside() -> bool {
+    false
+}
 #[cfg(windows)]
 pub use windows::{
-    App, ConPty, Finished, HostModel, HostSettings, Isolation, JobShape, Key, LocalAppData,
-    Modifiers, Outside, PWSH_PROMPT, Package, SESSION_VARIABLES, SHORT_ROOT, WINDOWS_TIMEOUT,
-    as_account, controlled_pwsh, end_process, local_app_data, outside_any_session, process_command,
-    process_outside_any_session, pwsh, relay_outside, rerun_outside, second_account,
+    App, ConPty, Console, Finished, HostModel, HostSettings, Isolation, JobShape, Key,
+    LocalAppData, Modifiers, Outside, PWSH_PROMPT, Package, SESSION_PROGRAM, SESSION_VARIABLES,
+    SHORT_ROOT, WINDOWS_TIMEOUT, as_account, controlled_pwsh, end_process, held, local_app_data,
+    outside_any_session, process_command, process_outside_any_session, pwsh, relay_outside,
+    rerun_outside, second_account, session_command, session_home, session_program,
     sweep_local_app_data,
 };

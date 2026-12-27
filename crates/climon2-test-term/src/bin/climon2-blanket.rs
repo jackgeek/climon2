@@ -12,12 +12,12 @@
 //!   contacted nothing outside the machine.
 //! - `climon2-blanket pose <printed> <address>` poses as a web monitor of
 //!   `$CLIMON2_HOME` that prints `<printed>` and listens at `<address>`,
-//!   until it is signalled.
+//!   until it is signalled. The tests that need it run on Linux alone, and
+//!   Windows has no such stand-in.
 //!
 //! A check that fails says why on stderr and ends with status 1. A mistake
 //! in the arguments ends with status 2.
 
-#[cfg(unix)]
 fn main() -> std::process::ExitCode {
     use std::{panic, process::ExitCode};
     // A failed check panics with what it found: that alone is printed.
@@ -33,10 +33,11 @@ fn main() -> std::process::ExitCode {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let checked = panic::catch_unwind(|| match arguments.as_slice() {
         ["search", home, used, rest @ ..] if rest.len().is_multiple_of(2) => {
-            unix::search(home, used, rest)
+            checks::search(home, used, rest)
         }
-        ["contacts", pid] => unix::contacts(pid),
-        ["pose", printed, address] => unix::pose(printed, address),
+        ["contacts", pid] => checks::contacts(pid),
+        #[cfg(unix)]
+        ["pose", printed, address] => pose::pose(printed, address),
         _ => false,
     });
     match checked {
@@ -49,18 +50,9 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(unix)]
-mod unix {
+mod checks {
     use climon2_test_term::{blanket, web};
-    use nix::{sys::signal, unistd::Pid};
-    use std::{
-        fs,
-        io::Write as _,
-        net::TcpListener,
-        os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
-        path::Path,
-        thread,
-    };
+    use std::{fs, path::Path};
 
     /// Each function here gives whether its arguments could be read, and
     /// panics with what a check found.
@@ -111,15 +103,37 @@ mod unix {
         let Ok(pid) = pid.parse::<u32>() else {
             return false;
         };
-        let Ok(process) = i32::try_from(pid) else {
-            return false;
-        };
-        let ended = || signal::kill(Pid::from_raw(process), None).is_err();
-        if let Some(beyond) = web::reaches_beyond(pid, ended) {
+        if let Some(beyond) = web::reaches_beyond(pid, || ended(pid)) {
             panic!("the web monitor {beyond}");
         }
         true
     }
+
+    #[cfg(unix)]
+    fn ended(pid: u32) -> bool {
+        use nix::{sys::signal, unistd::Pid};
+        i32::try_from(pid).is_ok_and(|pid| signal::kill(Pid::from_raw(pid), None).is_err())
+    }
+
+    /// The system's tables name each socket's process, so nothing is asked
+    /// again of a process that ended: it holds none.
+    #[cfg(windows)]
+    fn ended(_: u32) -> bool {
+        false
+    }
+}
+
+#[cfg(unix)]
+mod pose {
+    use climon2_test_term::web;
+    use std::{
+        fs,
+        io::Write as _,
+        net::TcpListener,
+        os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
+        path::Path,
+        thread,
+    };
 
     pub fn pose(printed: &str, address: &str) -> bool {
         let Ok(listener) = TcpListener::bind(address) else {
@@ -155,6 +169,3 @@ mod unix {
         }
     }
 }
-
-#[cfg(not(unix))]
-fn main() {}

@@ -11,13 +11,16 @@
 //!
 //! What the page shows of it, and that the browser holds nothing of it, is
 //! the Page layer's (`browser/tests/reopen.spec.ts`).
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{Terminal, browser_pairing::Browser, give_up, web::WebMonitor};
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package, detach, kill_session,
@@ -26,6 +29,13 @@ use support::{
     view::{Page, gets, got},
     web::{pair, paired, unhurried, unhurried_command},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// What the take control screen says of a session that nobody took while
 /// the web view had it.
@@ -69,6 +79,9 @@ fn attach(package: &Package, id: &str) -> Terminal {
 /// last it chose, and outlives the web monitor.
 #[test]
 fn wsel_03_a_page_opened_by_hand_goes_to_the_session_its_browser_showed_last() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -132,7 +145,7 @@ fn wsel_03_a_page_opened_by_hand_goes_to_the_session_its_browser_showed_last() {
     );
     let log = web.log();
     assert!(!log.contains("not saved"), "{log}");
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     let web = WebMonitor::start(&package.isolation, &unhurried_command(&package, &["web"]))
         .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
     let mut first = opened(&phone);
@@ -140,7 +153,7 @@ fn wsel_03_a_page_opened_by_hand_goes_to_the_session_its_browser_showed_last() {
     assert_eq!(first.takes(1, &alpha), Value::Null);
     first.controls();
 
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     finish(&package);
     sessions_until(&package, <[String]>::is_empty);
     package.assert_clean();
@@ -151,6 +164,9 @@ fn wsel_03_a_page_opened_by_hand_goes_to_the_session_its_browser_showed_last() {
 /// shows the take control screen until its user presses Take control.
 #[test]
 fn wsel_03_a_page_opened_by_hand_takes_its_session_from_no_other_client() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, "");
@@ -177,7 +193,7 @@ fn wsel_03_a_page_opened_by_hand_takes_its_session_from_no_other_client() {
     shows(&mut terminal, VIEWED_ELSEWHERE);
     assert_eq!(got(&package, "Alpha"), "t");
 
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     terminal.send("t").unwrap();
     give_up::wait_for("the terminal to control its session", || {
         (!terminal.screen().contains(VIEWED_ELSEWHERE)).then_some(())
@@ -193,6 +209,9 @@ fn wsel_03_a_page_opened_by_hand_takes_its_session_from_no_other_client() {
 /// again showed none.
 #[test]
 fn wsel_03_with_no_session_to_go_to_a_page_opens_on_the_sessions_list() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -214,7 +233,7 @@ fn wsel_03_with_no_session_to_go_to_a_page_opens_on_the_sessions_list() {
     let phone = pair(&package, &web, "Phone");
     on_the_list(&mut opened(&phone), &alpha);
 
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     finish(&package);
     sessions_until(&package, <[String]>::is_empty);
     package.assert_clean();
@@ -227,6 +246,9 @@ fn wsel_03_with_no_session_to_go_to_a_page_opens_on_the_sessions_list() {
 /// history is there for a user who chooses it.
 #[test]
 fn wsel_03_a_session_that_ended_and_is_still_listed_is_not_gone_to() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, "");
@@ -249,7 +271,7 @@ fn wsel_03_a_session_that_ended_and_is_still_listed_is_not_gone_to() {
 
     // Reading it is not showing a session that a page can go back to.
     on_the_list(&mut opened(&phone), &alpha);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     sessions_until(&package, <[String]>::is_empty);
     package.assert_clean();
 }

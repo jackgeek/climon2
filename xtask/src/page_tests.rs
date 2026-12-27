@@ -7,7 +7,7 @@
 //! test hooks as the end-to-end tests do, installs them into a folder of
 //! their own, and runs Playwright on the pinned Node. The tests start
 //! `c2 web` from that folder themselves.
-use crate::page_tools::{self, System, playwright, results, succeed, target};
+use crate::page_tools::{self, BLANKET, System, TERMINAL, playwright, results, succeed, target};
 use std::{
     env,
     ffi::OsString,
@@ -22,21 +22,15 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// has none of another's.
 const BUILD: &[&str] = &["test", "--workspace", "--locked", "--no-run"];
 
-/// The program of the blanket checks that end every scenario, which the
-/// build leaves beside the others. It is a test tool and is not installed.
-const BLANKET: &str = "climon2-blanket";
-/// The terminal in which a scenario runs a command such as `c2 web pair`:
-/// a test tool as the last is.
-const TERMINAL: &str = "climon2-page-terminal";
 /// The impostor stand-in, which a scenario has answer at a web monitor's
 /// address while that one is stopped, or as a hostile site: a test tool
-/// as the last two are.
+/// as those of `page_tools.rs` are.
 const IMPOSTOR: &str = "climon2-page-impostor";
 /// The transport stand-in, which gives a scenario's web monitor a public
-/// address over HTTPS: a test tool as the last three are.
+/// address over HTTPS: a test tool as the last is.
 const TRANSPORT: &str = "climon2-page-transport";
 /// The monitor library's terminal model, with which a scenario compares
-/// what the page draws: a test tool as the last four are.
+/// what the page draws: a test tool as the last two are.
 const MODEL: &str = "climon2-page-model";
 
 /// Runs the page tests, passing `args` on to `playwright test`.

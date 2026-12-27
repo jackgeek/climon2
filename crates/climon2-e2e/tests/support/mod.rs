@@ -55,6 +55,9 @@ pub mod recorder;
 /// Only the Pair-layer suites that drive remote sessions use it.
 #[allow(dead_code)]
 pub mod remote;
+/// Only the web monitor's suites of its upgrade restart use it (#1438).
+#[allow(dead_code)]
+pub mod restart;
 /// Only the annotations editor's suites use it (#1496).
 #[allow(dead_code)]
 pub mod saves;
@@ -861,6 +864,14 @@ pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
         }
         terminal.screen().contains(output).then_some(())
     });
+}
+
+/// The command of a session that runs `script`, which is bash's here, and
+/// the variables it needs. On Windows it names one of
+/// `tests/windows/programs.rs`.
+#[allow(dead_code)]
+pub fn program(script: &str) -> (Vec<String>, Option<(&'static str, &Path)>) {
+    (["/bin/bash", "-c", script].map(str::to_owned).into(), None)
 }
 
 /// Explicit detach: [`DETACH`] sent exactly once, then status 0 and the

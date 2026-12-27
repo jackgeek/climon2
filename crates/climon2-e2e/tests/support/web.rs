@@ -16,6 +16,13 @@ use std::{fs, path::Path, process::Output};
 /// The installed launcher.
 const LAUNCHER: &str = if cfg!(windows) { "c2.exe" } else { "c2" };
 
+/// What a web monitor prints last, once `WebMonitor::stopped` stopped it.
+pub const STOPPED: &str = if cfg!(windows) {
+    "c2 web: stopped: Ctrl+C"
+} else {
+    "c2 web: stopped: a termination signal"
+};
+
 /// `c2 <args>` of the package's executable home, for its test home.
 pub fn c2(package: &Package, args: &[&str]) -> CommandBuilder {
     let mut command = package.command(package.executable_home().join(LAUNCHER));

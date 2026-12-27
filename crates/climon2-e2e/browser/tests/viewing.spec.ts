@@ -293,10 +293,9 @@ test("WSEL-02 and WSEL-07: on the take control screen nothing but its button tak
   await page.locator("#toast-dismiss").click();
   await expect(page.locator("#toast")).toBeHidden();
   const [requests, pictures, typed] = [frames.requests.length, theirs.shows.length, frames.typed.length];
-  for (const not of ["visible", "focused"] as const) {
-    await finds(page, not);
-    await finds(page, undefined);
-  }
+  // The window gets the focus again. A page that was hidden is another thing (WSEL-03, resume.spec.ts).
+  await finds(page, "focused");
+  await finds(page, undefined);
   // It browses the rows of the list and of the sidebar, and goes back from each.
   for (const key of ["Control+g", "Control+s"]) {
     for (const pressed of [key, "ArrowDown", "ArrowUp", "Escape"]) {

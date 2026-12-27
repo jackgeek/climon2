@@ -4,17 +4,20 @@
 //! and WLOSS-01 of the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`). Every expectation is written
 //! here from those rows and the web view protocol.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     Terminal,
     browser_signin::{Answering, HELLO, Heard, PONG_MESSAGE, Socket, VIOLATION, opening},
-    give_up,
+    give_up, rerun_outside,
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{cmp::Reverse, collections::BTreeMap, fs};
 use support::{
@@ -23,6 +26,13 @@ use support::{
     remote::{VIEWED_ELSEWHERE, finish, report_state, watched},
     web::{next, pair, quiet, stopped_clock, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The state messages a web view gets for its `hello`, in order, before
 /// its `pairing`.
@@ -84,6 +94,9 @@ fn told(view: &mut Socket, attention: u64, rows: &[(&str, &str)]) {
 /// clock.
 #[test]
 fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -149,11 +162,12 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
         row(running[1].0, running[1].1, "running", "Running"),
     ];
     assert_eq!(told, expected.each_ref().map(|row| row.each_ref()));
+    let (command, _) = support::program("");
     assert!(
         rows[0]["command"]
             .as_str()
             .unwrap()
-            .starts_with("/bin/bash -c ")
+            .starts_with(&command[..2].join(" "))
     );
     assert_eq!(rows[0]["annotate"], Value::Null);
     assert_eq!(selection["session"], Value::Null);
@@ -195,7 +209,7 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
     for text in ["Alpha", "Beta", "Gamma", "7501;state"] {
         assert!(!log.contains(text), "{text}: {log}");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     detach(&mut terminal, &beta);
     finish(&package);
     package.assert_clean();
@@ -209,6 +223,9 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
 /// on the system's clock.
 #[test]
 fn starting_the_web_monitor_takes_control_from_no_terminal() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let id = watched(&package, "Alpha");
     let mut attach = package.command("c2");
@@ -234,7 +251,7 @@ fn starting_the_web_monitor_takes_control_from_no_terminal() {
         assert!(!taken, "the web monitor took control");
         got.filter(|got| got.contains('k'))
     });
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     detach(&mut terminal, &id);
     finish(&package);
     package.assert_clean();
@@ -247,6 +264,9 @@ fn starting_the_web_monitor_takes_control_from_no_terminal() {
 #[test]
 fn wmsg_01_a_silence_before_hello_ends_at_10_seconds_and_a_message_out_of_turn_closes() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -274,7 +294,7 @@ fn wmsg_01_a_silence_before_hello_ends_at_10_seconds_and_a_message_out_of_turn_c
         Some(VIOLATION),
         "a second hello"
     );
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.assert_clean();
 }
 
@@ -284,6 +304,9 @@ fn wmsg_01_a_silence_before_hello_ends_at_10_seconds_and_a_message_out_of_turn_c
 /// marked as compressed. A release archive runs it on the system's clock.
 #[test]
 fn wmsg_06_no_compression_is_negotiated() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");
@@ -295,7 +318,7 @@ fn wmsg_06_no_compression_is_negotiated() {
     socket.say(&browser.answer(&socket, &nonce, Answering::Rightly));
     socket.say(HELLO);
     state(&mut socket);
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.assert_clean();
 }
 
@@ -307,6 +330,9 @@ fn wmsg_06_no_compression_is_negotiated() {
 #[test]
 fn wloss_01_a_silent_web_view_is_given_up_at_15_seconds_and_not_before() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -343,6 +369,6 @@ fn wloss_01_a_silent_web_view_is_given_up_at_15_seconds_and_not_before() {
     assert!(later.is_open_and_quiet(), "14.999 seconds of silence");
     assert_eq!(next(&mut answers), ping);
     assert!(answers.is_open_and_quiet());
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.assert_clean();
 }

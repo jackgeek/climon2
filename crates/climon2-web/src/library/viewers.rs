@@ -32,6 +32,10 @@
 //!   its session is not viewed, and takes no mouse report and no paste.
 //!   Keys go to the session at once, so that a user can end a program that
 //!   writes faster than their browser draws (owner's decision, 2026-12-24).
+//! - Ctrl+Break is taken for the same pictures as keys, so that it stands
+//!   among them where its user pressed it, and ends a program that writes
+//!   too fast as Ctrl+C does. Unlike keys it is not kept: the library drops
+//!   it while the session is restored (#2373).
 //! - A paste is taken as a mouse report is, but for that size: it names no
 //!   cell. One that is not taken is refused, since it is a request.
 //! - Attention is acknowledged by the library once the session is viewed,
@@ -242,6 +246,10 @@ pub(super) trait Sessions {
         bytes: Vec<u8>,
         views: &Viewers<Self::Holder>,
     );
+
+    /// The user of `holder` pressed Ctrl+Break. It is dropped when the
+    /// session takes no input now.
+    fn breaks(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
 
     /// The user of `holder` pasted `bytes`. It is not available when the
     /// session takes no input now.
@@ -1012,6 +1020,8 @@ impl<H: Copy + Eq> Viewers<H> {
     ) {
         if let Ask::Typed(typed) = ask {
             self.typed(view, holder, typed, sessions);
+        } else if let Ask::Break(restoration) = ask {
+            self.broken(view, holder, restoration, sessions);
         } else if let Ask::Drew(drew) = ask {
             self.drew(view, drew, sessions);
         } else if let Ask::Taps(session) = ask {
@@ -1117,6 +1127,21 @@ impl<H: Copy + Eq> Viewers<H> {
         } = typed;
         if self.change(view, |viewer| viewer.takes(restoration, kind)) {
             sessions.typed(holder, kind, bytes, self);
+        }
+    }
+
+    /// The user of the web view `view`, the library's `holder`, pressed
+    /// Ctrl+Break on the `show` with the number `restoration`: it goes to
+    /// the session where a key typed there would.
+    fn broken<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        restoration: u32,
+        sessions: &mut S,
+    ) {
+        if self.change(view, |viewer| viewer.takes(restoration, Kind::Keys)) {
+            sessions.breaks(holder, self);
         }
     }
 
@@ -1491,6 +1516,11 @@ pub(super) mod tests {
             let answered = answered(views, holder);
             self.log
                 .push(format!("{kind:?} {holder} {bytes}: {answered}"));
+        }
+
+        fn breaks(&mut self, holder: u32, views: &Viewers<u32>) {
+            let answered = answered(views, holder);
+            self.log.push(format!("Break {holder}: {answered}"));
         }
 
         fn paste(&mut self, holder: u32, bytes: Vec<u8>, views: &Viewers<u32>) -> Answer {
@@ -2251,6 +2281,48 @@ pub(super) mod tests {
             assert_eq!(shown.presence(), Presence::Viewed);
             assert_eq!(shown.asks([keys(2, "c")]).len(), 1);
         }
+    }
+
+    /// WTERM-04 (#2373): Ctrl+Break goes where a key pressed at the same
+    /// place goes, and stands between the keys around it: on the picture as
+    /// it is, over a new `show` of the same control period, and while the
+    /// web view is behind. On a picture that was never drawn, of another
+    /// session or of no `show` at all, it is dropped, and does not come
+    /// once the new picture is drawn.
+    #[test]
+    fn wterm_04_ctrl_break_goes_where_the_keys_around_it_go() {
+        let around = |restoration| {
+            let stop = Ask::Break(restoration);
+            [keys(restoration, "a"), stop, keys(restoration, "b")]
+        };
+        let went = |shown: &mut Shown, restoration, why: &str| {
+            let asked = shown.asks(around(restoration));
+            let begin = asked.iter().map(|asked| asked.split(':').next().unwrap());
+            let begin: Vec<_> = begin.collect();
+            assert_eq!(begin, ["Keys 1 a", "Break 1", "Keys 1 b"], "{why}");
+        };
+        let mut shown = Shown::painted();
+        went(&mut shown, 1, "as it is shown");
+        assert_eq!(shown.asks(around(0)), [""; 0], "no such show");
+        shown.falls_behind();
+        went(&mut shown, 1, "behind");
+        shown.draws_again();
+        went(&mut shown, 1, "over a new show");
+        went(&mut shown, 2, "on a new show");
+        assert_eq!(shown.asks([Ask::Drew(Drew::Whole(2))]), [""; 0]);
+        assert_eq!(shown.asks(around(1)), [""; 0], "an older show");
+        went(&mut shown, 2, "drawn again");
+
+        let mut shown = Shown::selected();
+        assert_eq!(shown.asks(around(1)), [""; 0], "never drawn");
+        assert_eq!(shown.asks([Ask::Drew(Drew::Whole(1))]), [""; 0]);
+
+        let mut shown = Shown::painted();
+        shown.stands(SESSION, (1, 2), SIZE, "taken again");
+        shown.turn();
+        shown.played.asked();
+        assert_eq!(shown.asks(around(1)), [""; 0], "another period");
+        assert_eq!(shown.asks(around(2)), [""; 0], "not drawn yet");
     }
 
     /// What begins anew: a `show` of another session, or of the same session

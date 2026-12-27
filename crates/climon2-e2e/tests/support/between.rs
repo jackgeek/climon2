@@ -8,15 +8,12 @@
 //! again is accepted and told nothing: its daemon is silent. Once it is
 //! mended ([`Between::mends`]) that client is handed to the daemon.
 use super::Package;
+use climon2_platform::runtime::{self, SocketStream};
 use climon2_test_term::give_up;
 use serde_json::{Value, json};
 use std::{
     fs, io,
     net::Shutdown,
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
@@ -33,9 +30,9 @@ struct Shared {
 struct Now {
     lost: bool,
     /// Both ends of each connection that is handed on.
-    through: Vec<UnixStream>,
+    through: Vec<Arc<SocketStream>>,
     /// The clients that came while the connection was lost.
-    waiting: Vec<UnixStream>,
+    waiting: Vec<SocketStream>,
 }
 
 /// The connection to the daemon of one session.
@@ -53,9 +50,8 @@ impl Between {
         let mut record: Value = serde_json::from_slice(&fs::read(&metadata).unwrap()).unwrap();
         let daemon = PathBuf::from(record["socket_path"].as_str().unwrap());
         let socket = daemon.with_extension("between");
-        let listener = UnixListener::bind(&socket).unwrap();
         // Its user's alone, as a session daemon's socket is.
-        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+        let listener = runtime::bind(&socket).unwrap();
         record["socket_path"] = json!(socket);
         write(&metadata, &record);
         let shared = Arc::new(Shared {
@@ -105,7 +101,7 @@ impl Drop for Between {
 }
 
 impl Shared {
-    fn accepts(&self, client: UnixStream) {
+    fn accepts(&self, client: SocketStream) {
         let mut now = self.now.lock().unwrap();
         if now.lost {
             now.waiting.push(client);
@@ -116,14 +112,15 @@ impl Shared {
 
     /// What either of `client` and the daemon writes goes to the other. The
     /// end of one is the end of both.
-    fn hands_on(&self, client: UnixStream, now: &mut Now) {
-        let Ok(daemon) = UnixStream::connect(&self.daemon) else {
+    fn hands_on(&self, client: SocketStream, now: &mut Now) {
+        let Ok(daemon) = SocketStream::connect(&self.daemon) else {
             return;
         };
+        let (client, daemon) = (Arc::new(client), Arc::new(daemon));
         for (from, to) in [(&client, &daemon), (&daemon, &client)] {
-            let (mut from, mut to) = (from.try_clone().unwrap(), to.try_clone().unwrap());
+            let (from, to) = (Arc::clone(from), Arc::clone(to));
             thread::spawn(move || {
-                let _ = io::copy(&mut from, &mut to);
+                let _ = io::copy(&mut &*from, &mut &*to);
                 let _ = to.shutdown(Shutdown::Write);
             });
         }

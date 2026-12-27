@@ -16,7 +16,7 @@
 // What the web monitor accepts and refuses of a passkey is held at the Web
 // layer (`tests/web_passkeys.rs`, `tests/web_passkey_pairing.rs`).
 import type { Page } from "@playwright/test";
-import { cut, watched } from "../attempts";
+import { goesOffline, watched } from "../attempts";
 import { expect, test } from "../harness";
 import { settings } from "../paired";
 import { SUGGESTED, keptRecords, pair, signedIn } from "../pairing";
@@ -383,8 +383,7 @@ test("WSIGN-10 nothing of a passkey is asked while the connection is lost @all",
   await adds(page, "Phone");
   await expect(lines(page)).toHaveCount(1);
   await page.getByRole("textbox", { name: "Name" }).fill("Tablet");
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await expect(page.locator("#lost")).toBeVisible();
   // The list is the last that was told.
   await expect(lines(page)).toHaveCount(1);

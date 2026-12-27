@@ -11,29 +11,37 @@
 //! A connection is lost and mended by the test (`support/between.rs`), with
 //! the session's real daemon behind it. Nothing here waits for time to
 //! pass.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
-    blanket::web::session_text, browser_pairing::Browser, give_up, web::WebMonitor,
-};
-use nix::{
-    sys::signal::{Signal, kill},
-    unistd::Pid,
+    blanket::web::session_text, browser_pairing::Browser, give_up, rerun_outside, web::WebMonitor,
 };
 use serde_json::{Value, json};
 use std::fs;
 use support::{
     Package,
     between::Between,
+    frozen::Frozen,
     library::archive,
     remote::{VIEWED_ELSEWHERE, kept},
     scripted,
     view::{Page, gets, got},
     web::{pair, stopped_clock, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 const NOT_CONTROLLED: &str = "This session is not controlled here.";
 /// The most bytes that a web view was sent and has not acknowledged.
@@ -48,6 +56,9 @@ const SMALLEST: u64 = 1_048_576;
 /// status that [`ends`] writes.
 fn printing(package: &Package, title: &str) -> String {
     [title, "SIZE "].into_iter().for_each(session_text);
+    #[cfg(windows)]
+    let script = support::programs::named("printing", title);
+    #[cfg(unix)]
     let script = format!(
         r#"printf '\033]7501;state=working\033\\\033]2;{title}\007\033[?1002h\033[?1006h'
         stty raw -echo
@@ -172,7 +183,7 @@ fn leaves(package: &Package, web: WebMonitor) {
     for text in ["Alpha", "SIZE ", "LOST-", "FILLING", "FLOOD", "Written"] {
         assert!(!log.contains(text), "{text}: {log}");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     ends(package, 0);
     package.assert_clean();
 }
@@ -184,6 +195,9 @@ fn leaves(package: &Package, web: WebMonitor) {
 /// or reaches the session's program, which is given no other size.
 #[test]
 fn wsel_08_three_web_views_read_a_finished_session_at_once() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = printing(&package, "Alpha");
     let web = unhurried(&package, "");
@@ -227,6 +241,9 @@ fn wsel_08_three_web_views_read_a_finished_session_at_once() {
 /// has no claim. One whose user then asks for control has it.
 #[test]
 fn wsel_08_a_session_that_comes_back_goes_to_the_web_view_that_had_it_alone() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = printing(&package, "Alpha");
     let between = Between::on(&package, &alpha);
@@ -299,6 +316,9 @@ fn wsel_08_a_session_that_comes_back_goes_to_the_web_view_that_had_it_alone() {
 /// and for one that chooses the session later.
 #[test]
 fn wsel_08_the_history_of_a_session_that_is_gone_stays() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = printing(&package, "Alpha");
     let web = unhurried(
@@ -311,8 +331,7 @@ fn wsel_08_the_history_of_a_session_that_is_gone_stays() {
     let sessions = package.isolation.climon2_home().join("sessions");
     let record = fs::read(sessions.join(format!("{alpha}.pty"))).unwrap();
     let record: Value = serde_json::from_slice(&record).unwrap();
-    let daemon = i32::try_from(record["daemon_pid"].as_i64().unwrap()).unwrap();
-    kill(Pid::from_raw(daemon), Signal::SIGKILL).unwrap();
+    Frozen::daemon(&package, &alpha).ends();
 
     let banner = "Session no longer exists";
     for page in [&mut first, &mut third] {
@@ -337,6 +356,9 @@ fn wsel_08_the_history_of_a_session_that_is_gone_stays() {
 #[test]
 fn wsel_08_a_session_that_ends_while_its_web_view_is_away_is_read_in_the_other() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -371,6 +393,9 @@ fn wsel_08_a_session_that_ends_while_its_web_view_is_away_is_read_in_the_other()
 /// is more than may wait for a web view that does not draw, and has the
 /// title `Written`. It ends when it is told to, so that all of it has been
 /// read by then.
+#[cfg(windows)]
+const FLOOD: &str = "large-history";
+#[cfg(unix)]
 const FLOOD: &str = "printf '\\033]2;Alpha\\007'; stty raw opost onlcr -echo; \
      w() { yes 'FILLING-THE-WINDOW-ééééééééééééééééééééééééééééééééééééééééééééééééééééééé' \
      | head -n 14000; printf \"$1\"; }; \
@@ -384,6 +409,9 @@ const FLOOD: &str = "printf '\\033]2;Alpha\\007'; stty raw opost onlcr -echo; \
 /// at once, and has the history once it draws again.
 #[test]
 fn wsel_08_a_large_history_is_held_to_the_limits_in_every_web_view() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     for text in [
         "Alpha",
@@ -447,9 +475,15 @@ fn wsel_08_a_large_history_is_held_to_the_limits_in_every_web_view() {
 /// with the control state of history, and is sent nothing of it.
 #[test]
 fn wsel_08_a_finished_session_whose_screen_is_too_large_says_so_everywhere() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     ["Alpha", "\u{e0100}"].into_iter().for_each(session_text);
     // 700 cells of 1,601 bytes each: 1.1 MB, on one screen.
+    #[cfg(windows)]
+    let program = "large-screen";
+    #[cfg(unix)]
     let program = "m=$(printf '\\U000e0100%.0s' $(seq 400)); r=2; while [ $r -lt 12 ]; do \
          printf '\\033[%s;1H' $r; c=0; while [ $c -lt 70 ]; do printf \"x$m\"; c=$((c+1)); done; \
          r=$((r+1)); done; printf '\\033]2;Alpha\\007'; \

@@ -5,6 +5,28 @@
 /** How far across a finger goes at least, in CSS pixels. */
 export const LEAST = 48;
 
+/** How far from where it touched a finger may slip in a tap, in CSS pixels. */
+export const SLIP = 15;
+
+/** Fingers, each at its place on the page. */
+type Fingers = ArrayLike<{ clientX: number; clientY: number }>;
+
+/** A place on the page, by its edges. */
+type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
+
+/** Whether the last finger was lifted, alone, within `box`: `touches` are those still down. */
+export function liftedOn(box: Box, { touches, changedTouches }: { touches: Fingers; changedTouches: Fingers }): boolean {
+  const finger = changedTouches[0];
+  if (!finger || touches.length + changedTouches.length > 1) {
+    return false;
+  }
+  return within(box, finger);
+}
+
+function within(box: Box, { clientX: x, clientY: y }: Fingers[number]): boolean {
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+}
+
 export class Swipe {
   /** The one finger on the strip, and where it touched. */
   private from: { id: number; x: number; y: number } | undefined;
@@ -15,6 +37,12 @@ export class Swipe {
   /** Finger `id` touched the strip. One that is not the `first` on the page makes it no swipe. */
   touches(id: number, x: number, y: number, first: boolean): void {
     this.from = first ? { id, x, y } : undefined;
+  }
+
+  /** Whether the finger, which is at this place now, may still be tapping. */
+  slips(x: number, y: number): boolean {
+    const { from } = this;
+    return from !== undefined && Math.hypot(x - from.x, y - from.y) <= SLIP;
   }
 
   /** Finger `id` left the page at a place of its own. Whether that was a swipe. */

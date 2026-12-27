@@ -537,6 +537,12 @@ impl Page {
         self.sends(restoration, 0, keys);
     }
 
+    /// Presses Ctrl+Break on the `show` with the number `restoration`.
+    pub fn breaks(&mut self, restoration: u32) {
+        let pressed = json!({ "type": "break", "restoration": restoration });
+        self.view.say(&pressed.to_string());
+    }
+
     /// Types `keys` on its latest `show`, which has the number
     /// `restoration`, and waits as [`gets`] does until the session `title`
     /// was sent exactly `all`. It reads on meanwhile, as a page does, so
@@ -591,6 +597,14 @@ pub fn gets(package: &Package, title: &str, all: &str) {
         assert!(got == all || comes, "{title} got {got:?}, not {all:?}");
         (got == all).then_some(())
     });
+}
+
+/// What the [`watched`](super::remote::watched) session `title` says of the
+/// Ctrl+Breaks it got: `break ` for each. Only a console of Windows has one,
+/// so elsewhere this is always empty.
+pub fn broken(package: &Package, title: &str) -> String {
+    let breaks = package.isolation.home().join(format!("{title}.breaks"));
+    fs::read_to_string(breaks).unwrap_or_default()
 }
 
 /// Has the [`watched`](super::remote::watched) session `title` show `text` on its third row.

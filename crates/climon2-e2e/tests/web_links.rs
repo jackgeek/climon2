@@ -12,12 +12,15 @@
 //! The web monitor's clock stands still, so a toast that is shown stays.
 //! What a page draws of all this is the Page layer's
 //! (`browser/tests/links.spec.ts`).
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
+mod support;
 
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     pair::RelayHome,
@@ -25,6 +28,13 @@ use support::{
     view::Page,
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The size of the pages.
 const SIZE: (u16, u16) = (120, 40);
@@ -67,6 +77,9 @@ fn links(relay: &RelayHome) -> usize {
 /// connected, none as one that a full relay refused.
 #[test]
 fn wlink_05_a_web_monitor_takes_one_of_a_relays_places_however_many_web_views_it_has() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let (hub, relay) = linked(&["laptop"]);
     let paired = links(&relay);
     let web = unhurried(&hub, "");
@@ -91,7 +104,7 @@ fn wlink_05_a_web_monitor_takes_one_of_a_relays_places_however_many_web_views_it
     }
     assert_eq!(links(&relay), paired + 1);
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     drop(relay);
     finish(&hub);
     hub.assert_clean();
@@ -108,6 +121,9 @@ fn wlink_05_a_web_monitor_takes_one_of_a_relays_places_however_many_web_views_it
 /// so, and no second toast is raised.
 #[test]
 fn wlink_02_a_link_that_goes_down_is_told_to_every_web_view_with_one_toast() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let (hub, mut relay) = linked(&["laptop"]);
     let paired = links(&relay);
     let web = unhurried(&hub, "");
@@ -171,7 +187,7 @@ fn wlink_02_a_link_that_goes_down_is_told_to_every_web_view_with_one_toast() {
     }
     assert_eq!(links(&relay), paired + 2);
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     drop(relay);
     finish(&hub);
     hub.assert_clean();

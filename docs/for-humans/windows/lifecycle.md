@@ -22,9 +22,13 @@ closing the host, the leave policy and the statuses clients exit with after a
 ([#323](https://github.com/jackgeek/climon2/issues/323)); focus reports and the
 dropped start-up sequences ([#325](https://github.com/jackgeek/climon2/issues/325));
 the hand-off to the monitor
-([#327](https://github.com/jackgeek/climon2/issues/327)); and
+([#327](https://github.com/jackgeek/climon2/issues/327));
 [Ctrl+C and Ctrl+Break](#ctrlc-and-ctrlbreak)
-([#326](https://github.com/jackgeek/climon2/issues/326)). It was
+([#326](https://github.com/jackgeek/climon2/issues/326)); and the
+[web monitor's console](#web-monitor-console), its statuses and its restart
+([#1433](https://github.com/jackgeek/climon2/issues/1433),
+[#1436](https://github.com/jackgeek/climon2/issues/1436),
+[#1438](https://github.com/jackgeek/climon2/issues/1438)). It was
 agreed in
 [Define Windows platform support and lifecycle contract](https://github.com/jackgeek/climon2/issues/212),
 using the VM measurements from
@@ -223,8 +227,9 @@ spawn and wait:
 | `climon2-cli.exe` for `relay` | `climon2-relay.exe` |
 | `climon2-cli.exe` for `web` | `climon2-web.exe` |
 | `climon2-relay.exe` restarting for an upgrade | `c2.exe relay` with its original arguments, which runs the new version's relay |
+| `climon2-web.exe` restarting for an upgrade | `c2.exe web` with its original arguments, which runs the new version's web monitor |
 
-The daemon start above is the fourth, and its parent does not wait.
+The daemon start above is one more, and its parent does not wait.
 
 The relay's upgrade restart ([#551](https://github.com/jackgeek/climon2/issues/551);
 [ADR 0013](../../adr/0013-windows-link-security.md), decision 5) hands the new
@@ -263,6 +268,16 @@ A relay that gave up on a library load or a client before it restarted
 A relay that gave up ends itself with `TerminateProcess`, so that it never
 waits for the loader lock, which a load under way holds
 ([#1275](https://github.com/jackgeek/climon2/issues/1275)).
+
+The web monitor's upgrade restart
+([#1438](https://github.com/jackgeek/climon2/issues/1438);
+[ADR 0025](../../adr/0025-web-monitor-windows-security.md), decision 6) goes
+the same way, through the same code and with the same limits. It hands over
+its two listening sockets and the web monitor's lock of its home. What it
+remembers of control goes too, in a pipe that `CLIMON2_WEB_MEMO` names as
+`CLIMON2_RELAY_HANDOVER` names the sockets. No program can inherit that pipe
+either. Before it waits, the old web monitor ends the thread that sends
+notifications.
 
 Each waiting parent:
 
@@ -351,8 +366,57 @@ There is no 143. After a close, sign-out or shutdown, Windows gives each
 process on the console 5 seconds, then ends it (#545's close budget). The
 relay's handler routine never returns, so the relay itself closes every
 link with its reason, leaves every session and exits within that time; a
-linked hub monitor hears the Close first. The relay does not yet restart
-itself for an upgrade on Windows (#551).
+linked hub monitor hears the Close first. After an
+[upgrade restart](#hand-offs) (#551) the relays that wait end with the one
+that runs.
+
+## Web monitor console
+
+The [web monitor](../../../GLOSSARY.md#web-monitor), the program that `c2 web`
+runs to show the user's sessions in their browsers, reads no keys. Its
+console's events stop it, as they do the relay, and it needs no console to
+print to: its output may go to a file or a pipe. A console takes no output
+while its user selects text in it. The web monitor goes on serving meanwhile,
+and does not wait for that console when it stops.
+
+It ends with these statuses, which the CLI and the launcher pass on:
+
+| Status | What ended it |
+| --- | --- |
+| 130 | A Ctrl+C or Ctrl+Break event |
+| 129 | Its console closed, or the user signed out or shut Windows down |
+| 125 | It could not start, or could not restart into a new version. Or a session did not answer as it stopped, which it names |
+| 2 | Wrong arguments |
+| 1 | `c2 web revoke --all` ended it, because it did not answer |
+
+There is no 143, because Windows has no termination signal
+([ADR 0025](../../adr/0025-web-monitor-windows-security.md), decision 7).
+
+**Stopping.** On each of these events it closes every **web view**, a page
+that shows its sessions, with the code that says it stopped (4002). It leaves
+every session as the monitor does when it exits: ordinary and kept sessions
+run on. It waits at most 2 seconds for web views that do not answer. After a
+close, a sign-out or a shutdown, Windows ends each process 5 seconds after
+telling it, so the web monitor does all this within that time and then ends
+itself with 129. When a session's daemon does not answer, those 5 seconds can
+run out first. Windows then ends the web monitor, whose status is
+`0xC000013A`.
+
+**After an [upgrade restart](#hand-offs)** the old web monitor waits, and so
+do the launcher and the CLI that started it. Each upgrade adds one more
+version's processes to those that wait. The new web monitor is the one that
+serves:
+
+- `c2 web status` and `c2 web revoke --all` act on it alone.
+- A console event stops it, and every process that waits ends with its status:
+  130 or 129. If another program ends it, they end with it too, and with its
+  status.
+- If the new version cannot start, nothing falls back: the web monitor has
+  stopped, and the user starts it again.
+
+The scenarios WLIFE-02-W and WLIFE-03-W of the
+[web monitor's acceptance documents](../behaviour/web-monitor/acceptance.md#windows)
+show this. No test signs out or shuts Windows down.
 
 ## Ctrl+C and Ctrl+Break
 
@@ -396,6 +460,12 @@ ignoring key-up records keeps it from arriving as Ctrl+C.
 
 Injecting a win32-input-mode Ctrl+Break record into ConPTY input was set
 aside, because it may hold back a later lone Esc.
+
+The [web monitor](../behaviour/web-monitor/README.md) passes Ctrl+Break on to
+the session that has the keyboard in its page
+([#2373](https://github.com/jackgeek/climon2/issues/2373)). The browser tells
+the page of the key, so it works from a browser on another system too, on a
+keyboard that has the key.
 
 The VS Code terminal delivers nothing for Ctrl+Break, neither an event nor a
 record, so Ctrl+Break does not work there.
@@ -503,6 +573,8 @@ the identity check.
 | 8 | Windows 11 build 26100 or newer, documented and not checked at run time. | CI runs `windows-2025` |
 | 9 | The relay has no 143: its console events stop it with 129 (close, sign-out, shutdown) or 130 (Ctrl+C, Ctrl+Break), and a closing console gives it 5 seconds to send each link's Close. | Automated: `relay_windows`, both host models |
 | 10 | The relay's upgrade restart starts the new version's relay and waits for it, so each upgrade leaves one more waiting relay in the console, with no limit (owner, 2026-11-28); a console event or a close after the restart is the new relay's, and both end. | Automated: `upgrade_windows` (REV-08-W) and `handover_windows` |
+| 11 | The web monitor has no 143: its console events stop it with 129 (close, sign-out, shutdown) or 130 (Ctrl+C, Ctrl+Break), and a closing console gives it 5 seconds to close its web views and leave its sessions. | Automated: `web_windows` and `web_stop` (WLIFE-02-W), but for a sign-out and a shutdown |
+| 12 | The web monitor's upgrade restart starts the new version's web monitor and waits for it, so each upgrade leaves one more version's processes waiting in the console, with no limit. | Automated: `web_restart` (WLIFE-03-W) and `handover_windows` |
 
 Self-attach refusal, nested sessions, 127 for a missing command, the
 five-second grace and the leave policy keep their Unix behaviour.
@@ -521,3 +593,9 @@ publish:
   and keys plain VT input cannot express, such as Shift+Enter, which arrives
   as Enter. The guide also notes the focus-reporting pair that the host's
   own pseudoconsole, not the bundled one, sends.
+
+For the web monitor, the guide's
+[command page](../guide/commands.md#the-web-monitor) says what stops it on Windows.
+Exception 12, the processes that wait after each upgrade, is not in the guide
+yet. It comes with the web monitor's own guide
+([#1443](https://github.com/jackgeek/climon2/issues/1443)).

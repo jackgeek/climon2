@@ -340,6 +340,7 @@ pub(crate) mod tests {
         },
         supplied::Supplied,
     };
+    use climon2_platform::patience::Patience;
     use serde_json::json;
 
     pub(crate) const HERE: &str = "http://localhost:7280";
@@ -624,7 +625,7 @@ pub(crate) mod tests {
         let (_, kept) = changed(&store, &mut || false, |kept| kept.held.push(gone)).unwrap();
         assert_eq!(kept.held.len(), 1);
         // With nobody paired nothing is kept.
-        browsers::clear(&folder, &mut || false).unwrap();
+        browsers::clear(&folder, &mut || false, &mut Patience::default()).unwrap();
         let (_, kept) = changed(&store, &mut || false, |_| ()).unwrap();
         assert!(kept.held.is_empty());
         assert!(super::read(&store).unwrap().held.is_empty());
@@ -655,7 +656,7 @@ pub(crate) mod tests {
         assert_eq!(started(&store, &mut || false).unwrap().held.len(), 1);
         assert!(!lock.exists(), "a home whose browsers are all paired");
 
-        browsers::clear(&folder, &mut || false).unwrap();
+        browsers::clear(&folder, &mut || false, &mut Patience::default()).unwrap();
         assert!(started(&store, &mut || false).unwrap().held.is_empty());
         assert!(read(&store).unwrap().held.is_empty());
         // What cannot be deleted now is a failure, and stays.

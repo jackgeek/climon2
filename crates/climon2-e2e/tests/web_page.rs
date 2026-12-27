@@ -16,6 +16,7 @@ mod support;
 #[path = "windows/mod.rs"]
 mod support;
 
+use climon2_platform::private;
 use climon2_test_term::{
     give_up,
     web::{self, Answer},
@@ -23,12 +24,10 @@ use climon2_test_term::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    env::consts::EXE_SUFFIX,
+    fs,
     io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
-};
-#[cfg(unix)]
-use std::{
-    fs,
     path::{Path, PathBuf},
 };
 use support::{Package, web::started};
@@ -114,22 +113,6 @@ fn page(address: SocketAddr) -> BTreeMap<String, Vec<u8>> {
         files.insert(path, body);
     }
     files
-}
-
-/// Makes the folder `folder` and all that is in it the user's alone: mode
-/// 700 for a folder and 600 for a file.
-#[cfg(unix)]
-fn private(folder: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            private(&path);
-        } else {
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        }
-    }
 }
 
 /// An asset's name without its hash, and the hash:
@@ -391,7 +374,6 @@ fn wreq_18_no_source_map_is_served_and_no_file_names_one() {
 }
 
 /// Every file below `folder`.
-#[cfg(unix)]
 fn files_below(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut folders = vec![folder.to_owned()];
@@ -408,7 +390,19 @@ fn files_below(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
-#[cfg(unix)]
+/// Puts `text` in a file at `path` that is the user's alone, as is each
+/// folder made for it: the harness checks that of all that is in the web
+/// monitor's own folder.
+fn plant(path: &Path, text: &str) {
+    let folder = path.parent().unwrap();
+    let missing: Vec<_> = folder.ancestors().take_while(|at| !at.exists()).collect();
+    for folder in missing.into_iter().rev() {
+        private::private_directory(folder).unwrap();
+    }
+    let mut file = private::create_private_file(path).unwrap();
+    file.write_all(text.as_bytes()).unwrap();
+}
+
 fn holds(all: &[u8], part: &[u8]) -> bool {
     let first = &part[..part.len().min(32)];
     all.windows(first.len())
@@ -422,7 +416,6 @@ fn holds(all: &[u8], part: &[u8]) -> bool {
 /// a program might look for them, change no answer, and a file put beside
 /// them is not served. The document states its build, which a second web
 /// monitor of the same package states too.
-#[cfg(unix)]
 #[test]
 fn wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it() {
     let package = Package::private();
@@ -433,7 +426,7 @@ fn wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it() {
     let installed = files_below(&package.executable_home());
     let programs: Vec<_> = installed
         .iter()
-        .filter(|path| path.file_name().is_some_and(|name| name == "climon2-web"))
+        .filter(|path| path.ends_with(format!("climon2-web{EXE_SUFFIX}")))
         .collect();
     let [program] = programs[..] else {
         panic!("one climon2-web in the package: {programs:?}");
@@ -493,23 +486,18 @@ fn wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it() {
         beside.join("web"),
         package.executable_home(),
     ] {
-        fs::create_dir_all(folder.join("assets")).unwrap();
-        fs::write(folder.join("index.html"), "<!doctype html><p>planted").unwrap();
-        fs::write(
-            folder.join("manifest.webmanifest"),
+        plant(&folder.join("index.html"), "<!doctype html><p>planted");
+        plant(
+            &folder.join("manifest.webmanifest"),
             "{\"name\":\"planted\"}",
-        )
-        .unwrap();
-        fs::write(folder.join("planted.html"), "planted").unwrap();
-        fs::write(folder.join("assets/planted.js"), "planted()").unwrap();
+        );
+        plant(&folder.join("planted.html"), "planted");
+        plant(&folder.join("assets/planted.js"), "planted()");
         for path in files.keys().filter(|path| path.starts_with("/assets/")) {
-            fs::write(folder.join(&path[1..]), "planted").unwrap();
-            fs::write(folder.join("assets").join(unhashed(path).0), "planted").unwrap();
+            plant(&folder.join(&path[1..]), "planted");
+            plant(&folder.join("assets").join(unhashed(path).0), "planted");
         }
     }
-    // What is planted in the web monitor's own folder is as private as
-    // what it keeps there, which the harness checks of all that is in it.
-    private(&climon2.join("web"));
     let web = started(&package, "");
     let address = web.addresses()[0];
     assert_eq!(page(address), files);

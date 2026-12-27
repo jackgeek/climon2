@@ -9,10 +9,13 @@
 // either yet.
 import type { Page } from "@playwright/test";
 import { composes, field, press } from "../composing";
+import { shows } from "../drawn";
 import { PREFERENCES, feed, row, sessions, tell } from "../fed";
 import { expect, test } from "../harness";
 import { remembered, written } from "../memory";
 import { ASK_EVERY, approve, checkNumber, enterCode, keptRecords, pair, shownCode, signedIn } from "../pairing";
+import { shown } from "../shown";
+import type { WebMonitor } from "../web-monitor";
 
 /** What a page says whose browser is paired no longer. */
 const NO_LONGER_PAIRED =
@@ -57,8 +60,16 @@ async function writes(page: Page): Promise<void> {
   await field(page).fill(DRAFT);
 }
 
-/** Waits until `page` shows the pairing page with the agreed sentence, and nothing else. */
-async function noLongerPaired(page: Page): Promise<void> {
+/** Has `c2 web revoke` on the serving machine revoke the one browser that is paired with `web`, which asks nothing. */
+async function revokes(web: WebMonitor): Promise<void> {
+  const [{ name }] = await web.paired();
+  const revoke = web.terminal(["web", "revoke", name as string]);
+  await revoke.shows(`Revoked "${name}" (browser ID `);
+  expect(await revoke.exit()).toBe(0);
+}
+
+/** Waits until `page` shows the pairing page with the agreed sentence, and nothing else: none of `texts` is left in it. */
+async function noLongerPaired(page: Page, texts = [TITLE, INSERTED, DRAFT]): Promise<void> {
   await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
   await expect(page.locator("#pairing-said")).toHaveText(NO_LONGER_PAIRED);
   await expect(page.locator("#pairing .box").first()).toBeFocused();
@@ -70,10 +81,10 @@ async function noLongerPaired(page: Page): Promise<void> {
   await expect(page.locator("#terminal > *")).toHaveCount(0);
   await expect(page.locator("#list-rows > *")).toHaveCount(0);
   await expect(page.locator("#search")).toHaveValue("");
-  expect(await written(page, [TITLE, INSERTED, DRAFT])).toEqual([]);
+  expect(await written(page, texts)).toEqual([]);
 }
 
-test("WREV-01 a revoked browser's page holds only the pairing page and can pair again @all", async ({
+test("WREV-01 a revoked browser's page holds only the pairing page and can pair again @all @windows", async ({
   page,
   web,
   clocks,
@@ -91,12 +102,9 @@ test("WREV-01 a revoked browser's page holds only the pairing page and can pair 
   await listsASession(page);
   await writes(page);
   expect(sockets).toBe(1);
-  const [{ name }] = await web.paired();
 
-  // Revoked on the serving machine while it is connected: nothing is asked.
-  const revoke = web.terminal(["web", "revoke", name as string]);
-  await revoke.shows(`Revoked "${name}" (browser ID `);
-  expect(await revoke.exit()).toBe(0);
+  // Revoked while it is connected.
+  await revokes(web);
   await noLongerPaired(page);
   if (browserName === "chromium") {
     expect(await remembered(page, [INSERTED, DRAFT])).toEqual([]);
@@ -124,4 +132,32 @@ test("WREV-01 a revoked browser's page holds only the pairing page and can pair 
   await expect(page.locator("#pairing-said")).toBeHidden();
   await expect(page.locator("#sessions > *")).toHaveCount(0);
   expect(await keptRecords(page)).toBe(1);
+});
+
+// The test above feeds the page its session. This one is a user's whole way:
+// a real session, shown and typed into, until the browser is revoked.
+test("WREV-01 a browser that is revoked while it shows a session holds nothing of it @windows", async ({
+  page,
+  web,
+  clocks,
+  used,
+  browserName,
+}) => {
+  const [title, output] = ["Fixture", "output of a revoked browser"];
+  used.sessionText(output);
+  used.sessionText(DRAFT);
+  const program = await shown(page, web, clocks, used);
+  await program.writes(`\r\n${output}`);
+  await shows(page, clocks, output);
+  await page.keyboard.type("z");
+  await program.gets("z");
+  await composes(page);
+  await field(page).fill(DRAFT);
+
+  await revokes(web);
+  await noLongerPaired(page, [title, output, DRAFT]);
+  if (browserName === "chromium") {
+    expect(await remembered(page, [output, DRAFT])).toEqual([]);
+  }
+  expect(await web.paired()).toEqual([]);
 });

@@ -1,8 +1,9 @@
 // The key row and the status strip while an on-screen keyboard leaves less
 // than the two need, as Safari's does on an iPhone on its side (#2559, a part
-// of WUI-04). The rooms are those that the iOS Simulator reported. The
-// browsers are told by a stand-in that their device is a touch device, and
-// the test has the visual viewport say what the keyboard leaves (`phone.ts`).
+// of WUI-04), and that of an iPhone that was turned (#2545). The rooms are
+// those that the iOS Simulator reported. The browsers are told by a stand-in
+// that their device is a touch device, and the test has the visual viewport
+// say what the keyboard leaves (`phone.ts`).
 import { type Page, expect } from "@playwright/test";
 import { drawing } from "../drawn";
 import { PREFERENCES, fed, row, sessions, tell } from "../fed";
@@ -147,6 +148,75 @@ test("WUI-04: the strip does not give way while it has the keyboard focus, and d
   await alone(page, SAFARI[1]);
   await expect(page.locator("#key-row")).toBeFocused();
 });
+
+/** An iPhone 17 as a web app of the Home Screen has it in the iOS 27.3 Simulator, and what is covered of its page: by the keyboard with its bar, and by the bar alone. */
+const APP = { width: 402, height: 812 };
+const KEYBOARD = 369;
+const BAR = 68;
+
+/** The phone is turned, whose page has then this size: iOS says so once it is laid out. */
+async function turns(page: Page, width: number, height: number): Promise<void> {
+  await resizeWindow(page, width, height);
+  await onScreenKeyboard(page, 0);
+  await page.evaluate(() => dispatchEvent(new Event("orientationchange")));
+  await noticed(page);
+}
+
+for (const standalone of [true, false]) {
+  const what = standalone ? "the bars of a web app stay above the keyboard of an iPhone that was turned" : "in Safari the bars go where it says that the keyboard is, turned or not";
+  test(`WUI-04: ${what} @all`, async ({ page, web }) => {
+    await page.addInitScript((standalone) => {
+      Object.defineProperty(navigator, "standalone", { get: () => standalone });
+      Object.defineProperties(screen, { width: { get: () => 402 }, height: { get: () => 874 } });
+    }, standalone);
+    await opened(page, web);
+    await tell(page, [{ ...PREFERENCES, key_row: ["Esc", "Up", "web.settings"] }]);
+    await resizeWindow(page, APP.width, APP.height);
+    const field = page.locator("#terminal textarea");
+    const covers = async (taken: number) => {
+      await field.focus();
+      await onScreenKeyboard(page, taken);
+    };
+    const goes = async () => {
+      await field.blur();
+      await onScreenKeyboard(page, 0);
+      await both(page, APP.height);
+    };
+    // A page that was loaded after a turn is told of the bar alone from the start.
+    await covers(BAR);
+    await both(page, APP.height - (standalone ? 385 : BAR));
+    await goes();
+    await covers(KEYBOARD);
+    await both(page, APP.height - KEYBOARD);
+    await goes();
+    // On its side, where the keyboard was never counted.
+    await turns(page, APP.height, APP.width);
+    await covers(BAR);
+    await both(page, APP.width - (standalone ? 255 : BAR));
+    await field.blur();
+    await turns(page, APP.width, APP.height);
+    for (const _ of [1, 2]) {
+      await covers(BAR);
+      await both(page, APP.height - (standalone ? KEYBOARD : BAR));
+      await goes();
+    }
+    // The key row has keys that no on-screen keyboard has. They say nothing of the keyboard.
+    await covers(BAR);
+    for (const name of ["Esc", "Up"]) {
+      await page.locator("#key-row").getByRole("button", { name, exact: true }).click();
+    }
+    await expect(field).toBeFocused();
+    await onScreenKeyboard(page, BAR);
+    await both(page, APP.height - (standalone ? KEYBOARD : BAR));
+    // Such a key of a keyboard: this one is attached, and has the bar alone.
+    await page.keyboard.press("ArrowUp");
+    await both(page, APP.height - BAR);
+    await goes();
+    // Once iOS counts the keyboard again, the page goes by that.
+    await covers(KEYBOARD - 20);
+    await both(page, APP.height - KEYBOARD + 20);
+  });
+}
 
 /** Lets the room of the session settle, and returns how many sizes the page reported by then. */
 async function sizes(page: Page, clocks: Clocks, frames: Frames): Promise<number> {

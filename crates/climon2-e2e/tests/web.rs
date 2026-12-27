@@ -28,7 +28,7 @@ use support::{
     Package,
     library::archive,
     scripted,
-    web::{c2, config, refusal, refused, started},
+    web::{STOPPED, c2, config, refusal, refused, started},
 };
 
 #[cfg(windows)]
@@ -592,7 +592,6 @@ fn wlog_01_a_still_running_record_comes_at_24_hours_and_not_before() {
 /// Moves the web monitor's clock on by three days, a "still running" record
 /// at a time, and has a request answered after each. A release archive has
 /// no clock hook, so no `clock` to move: only the requests are made.
-#[cfg(unix)]
 fn serves_on(web: &mut WebMonitor, clock: Option<&WebClock>) {
     for day in 1..=3 {
         if let Some(clock) = clock {
@@ -607,7 +606,6 @@ fn serves_on(web: &mut WebMonitor, clock: Option<&WebClock>) {
 /// about the log, on stderr either. The requests that show it still serves
 /// are refused ones, so a minute's summary of the visitors may be printed
 /// too (#1364): those lines are set aside.
-#[cfg(unix)]
 fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
     let mut lines = web::lines(&stopped.stdout);
     lines.retain(|line| !line.starts_with("c2 web: visitors refused: "));
@@ -621,7 +619,7 @@ fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
     let [told, stop] = &lines[started.len()..] else {
         panic!("not two lines after the start: {lines:?}");
     };
-    assert_eq!(stop, "c2 web: stopped: a termination signal");
+    assert_eq!(stop, STOPPED);
     let stderr = String::from_utf8_lossy(&stopped.stderr);
     assert!(!stderr.contains("event"), "{stderr}");
     told.clone()
@@ -631,7 +629,6 @@ fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
 /// is told of once on the terminal, and the web monitor keeps serving. The
 /// start record holds the settings, so a list of push hosts longer than the
 /// log's 8 MiB fills it.
-#[cfg(unix)]
 #[test]
 fn wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving() {
     let package = Package::new();
@@ -665,23 +662,48 @@ fn wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving() {
     package.isolation.assert_clean();
 }
 
-/// WLOG-06 (D13): a log whose file can no longer be written is told of once
-/// on the terminal, however many records are lost, and the web monitor keeps
-/// serving. The operating system lets the process write no file past its
-/// first 512 bytes, which the log's first line and the state file fit in.
+/// `c2 web` on `clock`, whose log takes nothing after its first line. The
+/// operating system lets the process write no file past its first 512 bytes,
+/// which that line and the state file fit in.
 #[cfg(unix)]
-#[test]
-fn wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving() {
-    let package = Package::new();
-    let folder = tempfile::tempdir().unwrap();
-    let clock = WebClock::stopped(folder.path().join("web-clock"));
+fn with_an_unwritable_log(package: &Package, clock: &WebClock) -> (WebMonitor, Option<fs::File>) {
     let mut command = package.command("/bin/sh");
     command.args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" web"]);
     command.arg(package.executable_home().join("c2"));
     command.env("CLIMON2_WEB_CLOCK", clock.file());
-    let mut web =
-        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, ""))
-            .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
+    let web = WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, ""))
+        .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
+    (web, None)
+}
+
+/// As on macOS and Linux, once the web monitor has started. Windows limits no
+/// file's size: it lets nobody write a file while a program holds a shared
+/// lock on it, as this test does until it lets go of the file it is given.
+#[cfg(windows)]
+fn with_an_unwritable_log(package: &Package, clock: &WebClock) -> (WebMonitor, Option<fs::File>) {
+    let mut command = c2(package, &["web"]);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let web = WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, ""))
+        .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
+    let log = fs::File::open(web.log_file()).unwrap();
+    log.lock_shared().unwrap();
+    (web, Some(log))
+}
+
+/// WLOG-06 (D13): a log whose file can no longer be written is told of once
+/// on the terminal, however many records are lost, and the web monitor keeps
+/// serving. On Windows the log fails after the start, so it takes the clock
+/// to have a record lost, and a release archive has no clock hook: there the
+/// test runs on a test build alone.
+#[test]
+fn wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving() {
+    if cfg!(windows) && archive() {
+        return;
+    }
+    let package = Package::new();
+    let folder = tempfile::tempdir().unwrap();
+    let clock = WebClock::stopped(folder.path().join("web-clock"));
+    let (mut web, held) = with_an_unwritable_log(&package, &clock);
     serves_on(&mut web, (!archive()).then_some(&clock));
     let (port, log) = (web.port(), web.log());
     assert!(log.contains(" role=web "), "{log}");
@@ -692,5 +714,6 @@ fn wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving() {
             && told.ends_with("), so records may be missing. The web monitor keeps serving."),
         "{told}"
     );
+    drop(held);
     package.isolation.assert_clean();
 }

@@ -4,6 +4,7 @@
 // keyboard. What each does to the layout is layout.ts's, and where the
 // keyboard goes then is the view's (view.ts).
 import type { Place } from "./layout";
+import { liftedOn } from "./swipe";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -47,11 +48,31 @@ export function hearsAreas(areas: Areas, signal: AbortSignal): void {
   pressed("show-drawers", () => areas.drawers());
   const raises = () => {
     // The session may have the keyboard focus while the on-screen
-    // keyboard is put away. Only a new focus brings it up then.
-    (document.activeElement as HTMLElement | null)?.blur();
+    // keyboard is put away. Only a new focus brings it up then, and an
+    // iPhone takes a field that gets it straight back for one that never
+    // lost it (#2582). So another field has it in between, which is in the
+    // session's place, as nothing else on the page is to notice.
+    const between = document.createElement("input");
+    between.className = "between";
+    element("terminal").append(between);
+    between.focus({ preventScroll: true });
     areas.moved("session");
+    between.remove();
   };
   for (const button of ["strip-keyboard", "touch-keyboard"]) {
     element(button).addEventListener("click", raises, { signal });
+    // An iPhone makes no click of two quick taps, nor of a finger that
+    // slipped too far (#2582). So the finger is heard itself. The page takes
+    // it, and no click comes as well.
+    element(button).addEventListener(
+      "touchend",
+      (event) => {
+        if (liftedOn(element(button).getBoundingClientRect(), event)) {
+          event.preventDefault();
+          raises();
+        }
+      },
+      { signal },
+    );
   }
 }

@@ -161,7 +161,7 @@ check must find it, and pass only when the scenario's ending fails.
 |---|---|
 | Every pull request that needs the checks, x86-64 GNU/Linux | Contract, Web, and Page in all three browsers |
 | A push to `main`, in the macOS full test job; never a pull request | Contract and Web |
-| A push to `main`, in the Windows full test job; never a pull request | Contract and Web, with each [Windows form](#windows) in its scenario's place |
+| A push to `main`, in the Windows full test job; never a pull request | Web, with each [Windows form](#windows) in its scenario's place |
 | The Windows Page job | A small set of the Page layer, in Chromium, which [Windows](#windows) names |
 | Release qualification | Everything, on Linux and on both macOS architectures at Web, with the `Page, all` rows against the release's own files. On Windows, what the two Windows jobs run |
 
@@ -271,18 +271,111 @@ serves its page there
 after Linux and macOS, and the web monitor is released only once it passes on
 Windows too.
 
-Every Contract and Web scenario also runs on Windows, in the Windows full
-test job. Five have a [Windows form](README.md#shared-terms), each in the same
-table as its scenario: `WREQ-01-W`, `WREV-07-W`, `WCMD-07-W`, `WLIFE-02-W`
-and `WLIFE-03-W`. A scenario later found unable to hold on Windows gets a
-form with its reason, agreed with the developer, and is never skipped
+Every Web scenario also runs on Windows, in the Windows full test job. The
+Contract tests of the web monitor's own code do not: that code is the same on
+every system, and the Windows code beneath it has tests of its own there
+([ADR 0026](../../../adr/0026-platform-files-are-tested-on-their-own-operating-system.md)).
+Five scenarios have a [Windows form](README.md#shared-terms), each in the same
+table as its scenario. A scenario later found unable to hold on Windows gets
+a form with its reason, agreed with the developer, and is never skipped
 silently.
 
+| Windows form | Why Windows needs it |
+|---|---|
+| WREQ-01-W | Windows has its own rules for two programs that ask for one address, so the form also asks for the web monitor's addresses from another program. |
+| WREV-07-W | Windows has no file modes. The form checks the private descriptor, and tries each file as a second account. |
+| WCMD-07-W | Windows has no file modes, and does not say which user is at the other end of a socket. The form checks the private descriptor of the socket's folder. |
+| WLIFE-02-W | Windows has no termination signal. Ctrl+C, Ctrl+Break and a closed console take its place, with statuses of their own. |
+| WLIFE-03-W | Windows cannot replace the program of a running process. The web monitor starts the new version and hands on its listeners. |
+
+This is where each Web scenario runs on Windows
+([#1440](https://github.com/jackgeek/climon2/issues/1440)): the test files of
+`crates/climon2-e2e/tests/` and the scenarios that each shows there. A test
+(`cargo test -p xtask qualify`) fails when a Web scenario has no place here
+and no Windows form that has one, when a Windows form has no reason above, or
+when the Windows test job does not run a file listed here.
+
+| Test file | Scenarios |
+|---|---|
+| `web.rs` | WREQ-01, WLOG-01, WLOG-06, WCMD-08, WLIFE-01 |
+| `web_actions.rs` | WMSG-03 |
+| `web_addresses.rs` | WREQ-02, WREQ-05, WSIGN-04, WSIGN-12 |
+| `web_annotations.rs` | WANN-05, WANN-06, WANN-11 |
+| `web_announced.rs` | WSIGN-09, WTOAST-03 |
+| `web_behind.rs` | WSEL-05 |
+| `web_clipboard.rs` | WMSG-05, WCLIP-01, WCLIP-02, WCLIP-03, WCLIP-04, WCLIP-05, WCLIP-06, WCLIP-08 |
+| `web_close_codes.rs` | WMSG-07, WLOSS-13 |
+| `web_delete.rs` | WSEL-08, WSEL-11 |
+| `web_expiry.rs` | WREV-03, WREV-04 |
+| `web_following.rs` | WREV-04, WCMD-04, WPUSH-06, WPUSH-07, WPUSH-08, WPUSH-11 |
+| `web_grace.rs` | WSEL-04, WSEL-05, WSEL-06 |
+| `web_history.rs` | WLIM-06, WLIM-07, WSEL-04, WSEL-08 |
+| `web_impostor.rs` | WREQ-04, WREQ-16, WSIGN-02 |
+| `web_jump.rs` | WSEL-07 |
+| `web_keys.rs` | WSEL-09, WKEY-03, WKEY-04 |
+| `web_large.rs` | WLIM-06 |
+| `web_links.rs` | WLINK-05 |
+| `web_links_dialog.rs` | WLINK-03, WLINK-04 |
+| `web_list.rs` | WREV-05, WREV-06, WCMD-04 |
+| `web_looking.rs` | WPUSH-04 |
+| `web_loss.rs` | WLOSS-03 |
+| `web_memory.rs` | WLIM-02 |
+| `web_messages.rs` | WMSG-02, WMSG-04 |
+| `web_notifications.rs` | WSIGN-12, WLOG-07, WCMD-02, WPUSH-01, WPUSH-02, WPUSH-03, WPUSH-09 |
+| `web_page.rs` | WREQ-15, WREQ-18 |
+| `web_pair_address.rs` | WCMD-03 |
+| `web_pair_from_view.rs` | WSIGN-04, WSIGN-08 |
+| `web_pairing.rs` | WSIGN-04, WCMD-03 |
+| `web_pairing_code.rs` | WSIGN-06, WSIGN-07 |
+| `web_passkey_pairing.rs` | WSIGN-11, WLIM-03 |
+| `web_passkeys.rs` | WLIM-03 |
+| `web_pasting.rs` | WMSG-05, WTERM-06 |
+| `web_policy.rs` | WREQ-17 |
+| `web_preferences.rs` | WPREF-01, WPREF-02, WPREF-03 |
+| `web_records.rs` | WLOG-01, WLOG-02, WLOG-04, WLOG-05 |
+| `web_reopen.rs` | WSEL-03, WSEL-08 |
+| `web_requests.rs` | WREQ-02, WREQ-03, WREQ-08, WREQ-09, WLIM-05 |
+| `web_restart.rs` | WLIFE-03, WLIFE-03-W, WLIFE-04, WLIFE-05 |
+| `web_resume.rs` | WSEL-05, WSEL-06, WSEL-08, WSEL-11, WLOSS-10 |
+| `web_revoke.rs` | WREV-01, WCMD-05 |
+| `web_revoke_all.rs` | WREV-02, WCMD-05, WCMD-06, WLIFE-03 |
+| `web_sending.rs` | WPUSH-05, WPUSH-06 |
+| `web_settings.rs` | WCMD-10 |
+| `web_share.rs` | WSEL-01, WSEL-09 |
+| `web_show.rs` | WTERM-02, WTERM-04 |
+| `web_signin.rs` | WSIGN-01 |
+| `web_sixteen.rs` | WLIM-01 |
+| `web_slow.rs` | WLIM-07, WTERM-04 |
+| `web_snapshot.rs` | WMSG-05, WTERM-08 |
+| `web_start.rs` | WREQ-06, WCMD-09 |
+| `web_status.rs` | WCMD-01, WCMD-02 |
+| `web_stop.rs` | WSEL-08, WLIFE-02, WLIFE-02-W |
+| `web_toasts.rs` | WTOAST-01, WTOAST-02 |
+| `web_viewing.rs` | WSEL-02, WSEL-07 |
+| `web_views.rs` | WMSG-01, WMSG-06, WLOSS-01 |
+| `web_visitors.rs` | WLIM-04, WLIM-08, WLOG-03 |
+| `web_windows.rs` | WREQ-01-W, WREV-07-W, WCMD-07-W, WLIFE-02-W |
+| `web_windows_notifications.rs` | WREV-02, WREV-07-W |
+
 Pairing, signing in and the commands of `c2 web`
-([#1435](https://github.com/jackgeek/climon2/issues/1435)) run there against
+([#1435](https://github.com/jackgeek/climon2/issues/1435)), real sessions
+in web views ([#1436](https://github.com/jackgeek/climon2/issues/1436)), and
+the upgrade restart
+([#1438](https://github.com/jackgeek/climon2/issues/1438)), run there against
 the release zip. The scenarios that move a clock or change the version a `c2`
 states need a build with test hooks, which the zip is not, so the same job
 runs those on such a build.
+
+Public addresses, `WREQ-02`, `WREQ-05`, `WREQ-06`, `WSIGN-12`, `WCMD-09`,
+`WLOSS-13` and `WMSG-07`, run there at Web with the same tests as on macOS
+and Linux ([#1437](https://github.com/jackgeek/climon2/issues/1437)), against
+the release zip. No transport plugin can be installed yet, so an address that
+a transport reports or withdraws is shown on a test build, on every platform.
+
+The notification scenarios `WPUSH-01` to `WPUSH-09` and `WPUSH-11` run there
+at Web with the same tests as on macOS and Linux
+([#1439](https://github.com/jackgeek/climon2/issues/1439)). They run on a
+test build, as they do elsewhere: a release sends to real push services only.
 
 Where a row says that only the user can read or open a file, on Windows that
 means the [private descriptor](README.md#shared-terms).
@@ -298,9 +391,21 @@ Linux stands for the page a Windows web monitor serves.
 
 The Windows Page job and that test
 [are built](../../windows/quality.md#the-web-monitors-page)
-([#1432](https://github.com/jackgeek/climon2/issues/1432)). The Windows set
-is not ([#1441](https://github.com/jackgeek/climon2/issues/1441)): so far the
-job holds only that the packaged web monitor serves its page to Chromium.
+([#1432](https://github.com/jackgeek/climon2/issues/1432)), and so is the
+Windows set ([#1441](https://github.com/jackgeek/climon2/issues/1441)). It is
+the page tests with `@windows` in their title, which Linux runs too, against
+the programs of the release zip and with real sessions:
+
+| Scenario | What of it runs on Windows |
+|---|---|
+| WSIGN-04 | The pairing that `c2 web pair` starts: the code typed with a space, with a hyphen, in lower case and pasted, and the approval by a click and by the keyboard. Not the pairing that a web view starts, nor one left unanswered. |
+| WTERM-01 | All of it. |
+| WTERM-05 | All of it, but for the test that shows a Mac's own way to select text. |
+| WLOSS-10 | The session comes back by itself, at the bottom and with no selection, in both layouts, and under the open question of a Delete. One that another tab took shows the take control screen. Not a page that was gone for longer than the web monitor waits, nor a hidden tab, for which the test moves the web monitor's clock, nor a session that ended meanwhile, whose test needs a shell. |
+| WREV-01 | A browser revoked by `c2 web revoke`, while it shows a real session with a draft in the composer, holds nothing of either, shows only the pairing page and can pair again. |
+
+The zip's programs have no test hooks, so nothing that needs the web monitor's
+clock moved is in the set.
 
 `WMEAS-01` to `WMEAS-03` are recorded as not run on Windows.
 
