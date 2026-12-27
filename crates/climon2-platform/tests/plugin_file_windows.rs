@@ -257,7 +257,8 @@ fn wplg_02_deny_and_inherit_only_entries_are_ignored() {
     for part in PARTS {
         let installed = Installed::new();
         let path = installed.path(part);
-        icacls(&path, &["/deny", &format!("*{USERS}:(W)")]);
+        // Of writing alone: `(W)` would keep this test itself from asking.
+        icacls(&path, &["/deny", &format!("*{USERS}:(WD,AD)")]);
         installed.assert_passes("deny");
     }
     let installed = Installed::new();
