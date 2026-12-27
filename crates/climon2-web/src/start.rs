@@ -239,7 +239,7 @@ pub(crate) fn start(
         pid: std::process::id(),
         port: config.web().port,
         since: now.as_secs(),
-        started: state::own_start()?,
+        started: ready.started,
         socket: ready.socket,
     };
     let settings = settings::effective(&config)?;
@@ -255,6 +255,8 @@ struct Ready {
     transport: Option<Chosen>,
     /// Where the command socket goes.
     socket: String,
+    /// When this process started.
+    started: u64,
 }
 
 impl Given<'_> {
@@ -263,10 +265,12 @@ impl Given<'_> {
         let config = self.replaced.applied(configuration(home)?);
         let transport = transport::chosen(&config.web().transport, self.plugins)?;
         let socket = socket(home, &config)?;
+        let started = state::own_start()?;
         Ok(Ready {
             config,
             transport,
             socket,
+            started,
         })
     }
 

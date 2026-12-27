@@ -151,16 +151,22 @@ impl Console {
         dialog.map(Bridged::watch_input).or(line)
     }
 
+    /// Whether the user typed or clicked within a tick, while the terminal
+    /// is read, and how much of the tick is left after that.
+    fn typed(&self) -> io::Result<(bool, Duration)> {
+        let Some(typing) = self.typing() else {
+            return Ok((false, TICK));
+        };
+        Ok((found(waiting::wait(&mut [typing], TICK))?, Duration::ZERO))
+    }
+
     /// Waits a tick for the web monitor to send something or, while the
     /// terminal is read, for the user to type or click, and queues what
     /// came. One wait cannot watch both a socket and a console on Windows
     /// ([`climon2_platform::waiting`]), so while the terminal is read the
     /// tick is spent on it, and then the web monitor is looked at.
     fn wait(&mut self) -> io::Result<()> {
-        let (typed, left) = match self.typing() {
-            Some(typing) => (found(waiting::wait(&mut [typing], TICK))?, Duration::ZERO),
-            None => (false, TICK),
-        };
+        let (typed, left) = self.typed()?;
         let told = Watch::new(&self.stream, Interest::Read);
         let told = found(waiting::wait(&mut [told], left))?;
         if told {
@@ -220,8 +226,7 @@ impl Console {
     }
 
     /// Makes the terminal raw, shows its other screen, reports clicks when
-    /// `clickable`, and drops what was typed or clicked until then. From
-    /// here on what the user types is the dialog's.
+    /// `clickable`, and from then on reads it.
     fn open_dialog(&mut self, clickable: bool) -> io::Result<()> {
         let input = terminal::input()?;
         self.dialog = Some(Dialog {
@@ -231,10 +236,16 @@ impl Console {
         });
         self.show(OPEN)?;
         self.report_clicks(clickable)?;
+        self.read_dialog(input)
+    }
+
+    /// Drops what was typed or clicked until now on `input`, the terminal.
+    /// From here on what the user types is the dialog's.
+    fn read_dialog(&mut self, input: File) -> io::Result<()> {
         terminal::discard_input(&input)?;
-        let bridged = Bridged::new(input)?;
+        let input = Bridged::new(input)?;
         if let Some(dialog) = &mut self.dialog {
-            dialog.input = Some(bridged);
+            dialog.input = Some(input);
         }
         Ok(())
     }

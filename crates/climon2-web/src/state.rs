@@ -155,10 +155,10 @@ fn read(text: &str) -> Option<Found> {
 
 /// What the state file `state` names.
 fn named(state: &Value) -> Option<Found> {
-    let (pid, started) = named_process(state)?;
+    let (pid, since, started) = named_process(state)?;
     Some(Found {
         pid,
-        since: json::number(state, "since")?,
+        since,
         started,
         port: port(state)?,
         socket: socket(state)?,
@@ -174,11 +174,12 @@ fn socket(state: &Value) -> Option<PathBuf> {
     socket.is_absolute().then_some(socket)
 }
 
-/// The process ID that the state file `state` names, and when that process
-/// started.
-fn named_process(state: &Value) -> Option<(u32, u64)> {
+/// The process ID that the state file `state` names, since when that process
+/// serves, and when it started.
+fn named_process(state: &Value) -> Option<(u32, u64, u64)> {
     let pid = u32::try_from(json::number(state, "pid")?).ok()?;
-    Some((pid, json::number(state, "started")?))
+    let since = json::number(state, "since")?;
+    Some((pid, since, json::number(state, "started")?))
 }
 
 /// The port that the state file `state` names. None when it is no port.

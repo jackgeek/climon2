@@ -72,19 +72,21 @@ pub(crate) fn known(folder: &Path, note: &str) -> Option<Known> {
 fn identified(folder: &Path, note: &str) -> Option<Known> {
     let noted = state::noted_pid(note)?;
     let found = state::found(folder).ok().flatten()?;
-    let held = reached(&found)?;
-    let (pid, started) = listening(peer::process(&held).ok()?, &found)?;
+    let (held, reported) = reached(&found)?;
+    let (pid, started) = listening(reported, &found)?;
     (pid == noted).then_some(Known { pid, started, held })
 }
 
 /// A connection to the command socket that the state file `found` names,
-/// whose other end is this user's. Nothing is sent on it, and a read of
-/// it does not wait.
-fn reached(found: &Found) -> Option<SocketStream> {
+/// whose other end is this user's, and the process that the system reports
+/// there, when it reports any. Nothing is sent on it, and a read of it does
+/// not wait.
+fn reached(found: &Found) -> Option<(SocketStream, Option<u32>)> {
     let held = found.connect().ok()?;
     peer::authenticate(&held).ok()?;
     held.set_nonblocking(true).ok()?;
-    Some(held)
+    let reported = peer::process(&held).ok()?;
+    Some((held, reported))
 }
 
 /// The process that listens on the command socket that the state file
