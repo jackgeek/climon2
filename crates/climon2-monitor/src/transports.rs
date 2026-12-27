@@ -24,8 +24,8 @@
 use crate::remote::LinkClock;
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use climon2_plugin_host::{
-    Event, HostPort, Launch, Places, Plugin, Programs, RelayNumber, Serving, Snapshot, Standing,
-    State,
+    Candidates, Event, HostPort, Launch, Places, Plugin, Programs, RelayNumber, Serving, Snapshot,
+    Standing, State, Unresolved,
 };
 use std::{
     collections::BTreeMap,
@@ -563,21 +563,30 @@ fn heard(
     open: &mut Vec<Question>,
 ) {
     match event {
-        Event::Resolved { relay, answer } => {
-            let waited = |question: &Question| (&question.plugin, question.relay) == (name, relay);
-            let Some(index) = open.iter().position(waited) else {
-                return;
-            };
-            if let Err(why) = &answer {
-                tracing::debug!(plugin = %name, ?why, "transport plugin gave no candidates");
-            }
-            let candidates = answer.map(|found| found.addresses).unwrap_or_default();
-            let _ = open.remove(index).answer.send(candidates);
-        }
+        Event::Resolved { relay, answer } => resolved(name, relay, answer, open),
         Event::Ready => users.values().for_each(|user| user.ready.say()),
         Event::Diagnostic(line) => tracing::debug!(plugin = %name, line, "transport plugin"),
         _ => {}
     }
+}
+
+/// The `answer` of the plugin `name` about `relay` goes to the question in
+/// `open` that waited for it, if one still does.
+fn resolved(
+    name: &PluginName,
+    relay: RelayNumber,
+    answer: Result<Candidates, Unresolved>,
+    open: &mut Vec<Question>,
+) {
+    let waited = |question: &Question| (&question.plugin, question.relay) == (name, relay);
+    let Some(index) = open.iter().position(waited) else {
+        return;
+    };
+    if let Err(why) = &answer {
+        tracing::debug!(plugin = %name, ?why, "transport plugin gave no candidates");
+    }
+    let candidates = answer.map(|found| found.addresses).unwrap_or_default();
+    let _ = open.remove(index).answer.send(candidates);
 }
 
 /// Says in the log that the plugin `name`, which `stood` otherwise, now

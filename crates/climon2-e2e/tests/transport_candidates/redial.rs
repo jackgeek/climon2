@@ -306,54 +306,61 @@ impl Drop for Flood {
     }
 }
 
-/// HOST-04 at the Fault layer (T19, R6, R15): the plugin's candidate never
+/// HOST-04 at the Fault layer (T19, R6): the plugin's candidate never
 /// answers, and the plugin says `ready` without end and keeps changing the
 /// address it reports. The candidate keeps its 10 seconds, and nothing else
-/// is asked or dialled meanwhile. After it the relay has nothing to dial,
-/// so passes fail at once; each delay of the backoff then brings the one
-/// pass it is for and at most one more: passes begin as the last one ends
-/// and 1, 2, 5 and 10 seconds after it, and no others do.
+/// is asked or dialled meanwhile.
+#[test]
+fn host_04_a_flood_of_ready_cuts_no_dial_short() {
+    let paired = Paired::new();
+    paired.through_foo_at(TRANSPORT_ADDRESS);
+    let (silent, unanswered) = stranger(&[]);
+    paired.offers(&[silent]);
+    let monitor = paired.monitor_without_jitter();
+    let run = paired.stand_in.wait_for_run(1);
+    dialled(&unanswered);
+    let flood = Flood::of(paired.stand_in.wait_for_run(1));
+    flood.goes_on();
+    if let Some(clock) = paired.still.monitor_clock() {
+        clock.set(SILENT - 1);
+        flood.goes_on();
+        assert_eq!(resolves(&run).len(), 1);
+        assert!(unanswered.try_recv().is_err(), "dialled twice at once");
+        clock.set(SILENT);
+        asked(&run, 2);
+    }
+    drop(flood);
+    paired.finish(monitor);
+}
+
+/// HOST-04 at the Fault layer (T19, R15): the same flood while every pass
+/// fails as it begins. In 15 seconds the backoff alone makes 5 passes: at
+/// 0, 1, 3, 7 and 15 seconds. The flood brings no more than one beside each.
+/// When exactly each comes is the Host layer's to hold: how soon the
+/// monitor reads the flood decides here which of them come.
 #[test]
 fn host_04_a_flood_of_ready_starts_no_dial_storm() {
     let paired = Paired::new();
     paired.through_foo_at(TRANSPORT_ADDRESS);
-    let (silent, unanswered) = stranger(&[]);
-    let asks = Behaviour::exact().resolving(Resolve::Silent);
-    paired.stand_in.next(asks);
+    let refusing = Refusing::bind();
+    paired.offers(&[refusing.address().to_string()]);
     let monitor = paired.monitor_without_jitter();
     let run = paired.stand_in.wait_for_run(1);
     asked(&run, 1);
-    run.offer(&candidates(&[silent]));
-    dialled(&unanswered);
     let flood = Flood::of(paired.stand_in.wait_for_run(1));
-    flood.goes_on();
-    assert_eq!(resolves(&run).len(), 1);
-    assert!(unanswered.try_recv().is_err(), "dialled twice at once");
-
+    // The first wait, of a second, is skipped.
+    asked(&run, 2);
     if let Some(clock) = paired.still.monitor_clock() {
-        let nothing = || run.offer(&json!([]));
-        clock.set(SILENT - 1);
-        flood.goes_on();
-        assert_eq!(resolves(&run).len(), 1);
-        let over = SILENT;
-        clock.set(over);
-        // The first wait, of a second, is skipped at once.
-        asked(&run, 2);
-        nothing();
-        paired.waits_at(over);
-        for (pass, after) in [(3, 1_000), (4, 2_000), (5, 5_000), (6, 10_000)] {
-            clock.set(over + after - 1);
-            paired.waits_at(over + after - 1);
+        for second in 1..=15 {
+            clock.set(second * 1_000);
+            // The first skipped wait is over now, so the next is skipped.
+            if second == 1 {
+                asked(&run, 3);
+            }
             flood.goes_on();
-            assert_eq!(resolves(&run).len(), pass - 1, "before {after} ms");
-            clock.set(over + after);
-            asked(&run, pass);
-            nothing();
-            paired.waits_at(over + after);
         }
-        flood.goes_on();
-        assert_eq!(resolves(&run).len(), 6);
-        assert!(unanswered.try_recv().is_err(), "dialled again");
+        let passes = resolves(&run).len();
+        assert!(passes <= 10, "{passes} passes in 15 seconds");
     }
     drop(flood);
     paired.finish(monitor);
