@@ -458,9 +458,7 @@ fn ctl_08_a_session_left_with_no_attachment_runs_on_and_outlives_the_monitor() {
 
     support::remote::report_state(&package, "Plain", "blocked:kind=question");
     monitor.send("\x07").unwrap();
-    monitor.send("Plain").unwrap();
-    lists(&mut monitor, &[&["Needs attention", "Plain"]]);
-    monitor.send("\x1b[B").unwrap();
+    support::remote::highlights(&mut monitor, "Needs attention", "Plain");
     monitor.send("\r").unwrap();
     ready(&package, &mut monitor, "Plain", "three");
     state_is(&package, &plain, &controlled());
@@ -490,9 +488,7 @@ fn ending(package: &Package, title: &str, name: &str) -> String {
 /// Finds the ended session `title` in the session finder and chooses it.
 fn chooses_ended(monitor: &mut Terminal, title: &str) {
     monitor.send("\x07").unwrap();
-    monitor.send(title).unwrap();
-    lists(monitor, &[&["Succeeded", title]]);
-    monitor.send("\x1b[B").unwrap();
+    support::remote::highlights(monitor, "Succeeded", title);
     monitor.send("\r").unwrap();
     // The centred drawer leaves some of the session's text in sight.
     support::drawer::wait_closed(monitor);

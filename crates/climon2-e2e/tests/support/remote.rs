@@ -276,29 +276,47 @@ pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
 }
 
 /// Opens the large sessions drawer, searches for `text` and selects its
-/// one row once
-/// it is Running: Enter acquires only a row whose client is connected,
-/// and a row shows its status only then. A title can come before.
-///
-/// A row with no title yet is labelled by its command, which can match the
-/// search by its letters: the highlight can then stay on a row whose title
-/// stops it matching, and is cleared until the user moves it (#663, #1018).
-/// So once the row is the one match, Down highlights it, or keeps it
-/// there, and Enter waits until the screen shows it highlighted: an Enter
-/// with no row highlighted would do nothing, and nothing would show it.
+/// one row once it is Running: Enter acquires only a row whose client is
+/// connected, and a row shows its status only then. A title can come before.
 pub fn enter(monitor: &mut Terminal, text: &str) {
     monitor.send("\x07").unwrap();
     let open = |screen: &str| super::drawer::large(screen).is_some();
     monitor.wait_for_screen(open).unwrap();
-    monitor.send(text).unwrap();
-    lists(monitor, &[&["Running", text]]);
-    monitor.send("\x1b[B").unwrap();
-    let what = format!("{text} highlighted");
-    climon2_test_term::give_up::wait_for(&what, || highlighted(monitor, text).then_some(()));
+    highlights(monitor, "Running", text);
     monitor.send("\r").unwrap();
     // The centred drawer leaves the session's text in sight, so only its
     // going says the Enter was taken.
     super::drawer::wait_closed(monitor);
+}
+
+/// Searches the open large sessions drawer for `text`, and waits until its
+/// one row has the status `status` and is highlighted: a key that acts on
+/// the highlighted row then acts on that session, whatever rows come.
+///
+/// A row with no title yet is labelled by its command, which can match the
+/// search by its letters: the highlight can then stay on a row whose title
+/// stops it matching, and is cleared until the user moves it or changes the
+/// search (#663, #1018). So while the row is not highlighted, the search's
+/// last letter is typed again: that highlights the first match, and leaves
+/// the highlight on a row that has it. Down would not: with a row that came
+/// to match since the screen was read, it moves on to that one (#2495).
+pub fn highlights(monitor: &mut Terminal, status: &str, text: &str) {
+    monitor.send(text).unwrap();
+    lists(monitor, &[&[status, text]]);
+    let last = text.chars().next_back().expect("a search");
+    let mut read = None;
+    climon2_test_term::give_up::until(|gave_up| {
+        // Counted before the screen is read, so what comes since is news.
+        let received = monitor.received_total();
+        if highlighted(monitor, text) {
+            return Some(());
+        }
+        assert!(!gave_up, "{text} not highlighted:\n{}", monitor.screen());
+        if read.replace(received) != Some(received) {
+            monitor.send(format!("\x7f{last}")).unwrap();
+        }
+        None
+    });
 }
 
 /// Whether the open large drawer's row naming `text` is highlighted: it
