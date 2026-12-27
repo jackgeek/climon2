@@ -91,9 +91,9 @@ Three other boundaries have their own records and are not repeated here:
   input closing can outlive a program that was killed, and on Linux before
   5.9 the same holds
   ([starting a plugin](../../crates/climon2-platform/README.md#starting-a-plugin)).
-- **climon2's own `tailscale` plugin**, beside a hub monitor, asks the
+- **climon2's own `tailscale` plugin** asks the
   user's `tailscale` program for its version and its status, and never turns
-  Tailscale on or off, signs out, or opens a port. On a machine that is
+  Tailscale on or off or signs out. Beside a hub monitor it opens no port. On a machine that is
   signed out it runs `tailscale login` and passes on the sign-in address.
   The login stays in Tailscale's own store: the plugin never sees it, keeps
   nothing and logs nothing of it. What `tailscale login` prints is checked
@@ -104,7 +104,14 @@ Three other boundaries have their own records and are not repeated here:
   option, `PATH` or Tailscale's usual place, never from the working directory,
   and does not check who else could have replaced it: like any command the user
   types, it is only as safe as the folders on `PATH`. The addresses it gives are
-  only places to dial. The relay at the other end still has to prove itself to
+  only places to dial. Beside a relay on loopback it has Tailscale forward the
+  relay's one port to machines of the user's Tailscale network, as that
+  network's access rules allow, for as long as the plugin runs. The relay stays
+  on loopback, so the local network cannot reach it, and no option of the
+  plugin opens the forward to the internet. A relay the user has listen on its
+  Tailscale address or on every address is forwarded nowhere and is as open as
+  the user made it. The plugin takes any listener on that address and port for
+  the relay, so the address it reports is, like every other, a hint. The relay at the other end still has to prove itself to
   the hub monitor as on any other
   [monitor link](../../GLOSSARY.md#monitor-links)
   ([`climon2-transport-tailscale`](../../crates/climon2-transport-tailscale/README.md)).

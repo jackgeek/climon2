@@ -1,7 +1,8 @@
 //! climon2's own plugins, packaged: the Plugin layer of FP-01, FP-02,
-//! FP-07, OUT-01, TS-04 and PLG-01's version folder. The host's real start code runs the
-//! executable a release ships from a version folder, and only the
-//! provider's program is a stand-in. The plugin runs on the system's
+//! FP-06, FP-07, OUT-01, TS-02, TS-04, TS-05's relay end and PLG-01's
+//! version folder. The host's real start code runs the executable a release
+//! ships from a version folder, and only the provider's program is a
+//! stand-in. The plugin runs on the system's
 //! clock, so a test here waits for what it says and never for a time;
 //! the times are held to in the plugin's own tests.
 use crate::{
@@ -9,11 +10,15 @@ use crate::{
     support::{Kept, PORT, Scenario, sentence},
 };
 use climon2_core::plugin::PluginName;
-use climon2_plugin_host::{Event, PromptKind, Report, Serving, Snapshot, Standing};
+use climon2_plugin_host::{
+    Address, Event, HostPort, PromptKind, Report, Serving, Snapshot, Standing,
+};
 use climon2_plugin_stand_in::{EVERYTHING, wait_for};
 use climon2_provider_stand_in::{Program, ProviderStandIn, Script};
+use serde_json::json;
 use std::{
     env, fs,
+    net::TcpListener,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -25,8 +30,8 @@ const ROLES: [Serving; 3] = [
     Serving::Hub,
 ];
 
-/// What `tailscale` says of itself in the roles that are not built yet
-/// (#2419 and #2420).
+/// What `tailscale` says of itself in the role that is not built yet
+/// (#2420).
 const CANNOT_YET: &str = "it does not support this; \
                           the plugin says \"this climon2 cannot set up a Tailscale path yet\"";
 
@@ -113,6 +118,33 @@ impl Tailscale {
         assert!(matches!(standing, Standing::Running(Report::Up(_))));
     }
 
+    /// Takes turns until the plugin is up at the relay end, and gives where
+    /// it says a hub can dial the relay.
+    fn reached(&self, plugin: &mut Kept) -> Vec<Address> {
+        let mut reached = None;
+        self.scenario
+            .until(plugin, "the relay to be reached", |plugin, _| {
+                if let Standing::Running(Report::Up(up)) = plugin.standing() {
+                    assert!(!up.unusable);
+                    reached = Some(up.addresses);
+                }
+                reached.is_some()
+            });
+        reached.unwrap()
+    }
+
+    /// Every run of the provider's program that was asked to serve.
+    fn serves(&self) -> Vec<Vec<String>> {
+        let calls = self.provider.calls().into_iter();
+        let arguments = calls.map(|call| call.arguments().to_vec());
+        let serves = |arguments: &Vec<String>| {
+            ["version", "status"]
+                .iter()
+                .all(|read| arguments[0] != *read)
+        };
+        arguments.filter(serves).collect()
+    }
+
     /// Takes turns until a prompt of the plugin's waits, and gives its
     /// words and its address. The state beside it is `Sign-in needed`.
     fn prompted(&self, plugin: &mut Kept) -> (String, Option<String>) {
@@ -181,9 +213,13 @@ const SIGN_IN: &str =
 
 /// A script the plugin's own tests play too.
 fn script(name: &str) -> Script {
+    Script::read(&script_file(name))
+}
+
+fn script_file(name: &str) -> PathBuf {
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let scripts = packages.join("climon2-transport-tailscale/tests/scripts");
-    Script::read(&scripts.join(format!("{name}.json")))
+    scripts.join(format!("{name}.json"))
 }
 
 /// The plugin serves every role and end its metadata file states: the host
@@ -194,21 +230,22 @@ fn fp_01_the_packaged_plugin_is_loaded_in_every_role_and_end() {
     for serving in ROLES {
         let packaged = Tailscale::new("");
         packaged.plays("status-running");
+        packaged.provider.answer(&["serve"], script("serve"));
         let mut plugin = packaged.start(serving);
-        let hub = serving == Serving::Hub;
-        if hub {
-            packaged.ready(&mut plugin);
-        } else {
-            assert_eq!(packaged.reported(&mut plugin), CANNOT_YET);
+        match serving {
+            Serving::Hub => packaged.ready(&mut plugin),
+            Serving::Relay { .. } => drop(packaged.reached(&mut plugin)),
+            Serving::Web { .. } => assert_eq!(packaged.reported(&mut plugin), CANNOT_YET),
         }
         let program = format!("{} serve", packaged.executable.display());
-        // Beside a hub it may be asking `tailscale` for its status just now.
+        // It may be running `tailscale` just now.
         let mut processes = packaged.scenario.processes();
         processes.retain(|process| process.starts_with(packaged.executable.to_str().unwrap()));
         assert_eq!(processes, [program]);
         plugin.stop(packaged.scenario.now);
         packaged.scenario.finish(&mut plugin);
-        assert_eq!(packaged.provider.calls().is_empty(), !hub);
+        let web = matches!(serving, Serving::Web { .. });
+        assert_eq!(packaged.provider.calls().is_empty(), web);
     }
 }
 
@@ -269,6 +306,83 @@ fn ts_03_the_hub_end_resolves_a_machine_of_the_tailnet_once_tailscale_runs() {
         let reads = [&["version"][..], &["status", "--json"]];
         assert!(reads.iter().any(|read| arguments == *read), "{arguments:?}");
     }
+}
+
+/// A relay on `port` as its hub dials it through the tailnet: this
+/// machine's name in the scripted status, and the port.
+fn in_the_tailnet(port: u16) -> Vec<Address> {
+    let place = json!({"host": "my-laptop.tail0a1b2.ts.net", "port": port});
+    vec![Address::Dial(HostPort::read(&place).unwrap())]
+}
+
+/// TS-02, TS-05 and FP-06: a relay on loopback is forwarded on the same port
+/// of the tailnet by one `tailscale serve` in the foreground, which nothing
+/// opens wider, and which ends with the plugin. With `funnel = true` it is
+/// the same. The scripted tailnet has no HTTPS certificates, and the user is
+/// prompted for nothing.
+#[test]
+fn ts_02_a_relay_on_loopback_is_forwarded_on_the_tailnet_alone() {
+    for options in ["", "funnel = true\nhttps_port = 8443\n"] {
+        let relay = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = relay.local_addr().unwrap().port();
+        let packaged = Tailscale::new(options);
+        packaged.plays("status-running");
+        packaged.provider.answer(&["serve"], script("serve"));
+        let mut plugin = packaged.start(Serving::Relay { port });
+        assert_eq!(packaged.reached(&mut plugin), in_the_tailnet(port));
+        assert!(plugin.host().unwrap().prompt().is_none());
+        let serve = packaged.provider.wait_for_call(&["serve"], 1);
+        assert_eq!(serve.end(), None);
+        plugin.stop(packaged.scenario.now);
+        packaged.scenario.finish(&mut plugin);
+        serve.wait_for_end();
+        let forward = [
+            "serve",
+            &format!("--tcp={port}"),
+            &format!("tcp://127.0.0.1:{port}"),
+        ];
+        assert_eq!(packaged.serves(), [forward]);
+    }
+}
+
+/// TS-02: a relay that listens at the machine's tailnet address, or at every
+/// address, is reported and nothing is started for it. The scripted machine
+/// has this one's own address in the tailnet, so that a relay can listen
+/// there.
+#[test]
+fn ts_02_a_relay_in_the_tailnet_itself_is_reported_and_not_forwarded() {
+    let running = fs::read_to_string(script_file("status-running")).unwrap();
+    let here = running.replace("100.64.0.5", "127.0.0.1");
+    assert_ne!(here, running);
+    for listens in ["127.0.0.1:0", "0.0.0.0:0"] {
+        let relay = TcpListener::bind(listens).unwrap();
+        let port = relay.local_addr().unwrap().port();
+        let packaged = Tailscale::new("funnel = true\n");
+        packaged.plays("status-running");
+        let status = Script::parse(&here).unwrap();
+        packaged.provider.answer(&["status", "--json"], status);
+        let mut plugin = packaged.start(Serving::Relay { port });
+        assert_eq!(packaged.reached(&mut plugin), in_the_tailnet(port));
+        assert!(plugin.host().unwrap().prompt().is_none());
+        plugin.stop(packaged.scenario.now);
+        packaged.scenario.finish(&mut plugin);
+        assert_eq!(packaged.serves(), [[""; 0]; 0]);
+    }
+}
+
+/// TS-06's first refusal, at the relay end: the sentence its user reads.
+#[test]
+fn a_refused_forward_names_the_operator_setting() {
+    let packaged = Tailscale::new("");
+    packaged.plays("status-running");
+    packaged.provider.answer(&["serve"], script("serve-denied"));
+    let mut plugin = packaged.start(Serving::Relay { port: PORT });
+    let refused = "its provider reported a fault; \
+                   the plugin says \"Tailscale does not let this user serve a port. \
+                   Run once: sudo tailscale set --operator=$USER\"";
+    assert_eq!(packaged.says(&mut plugin, refused), refused);
+    plugin.stop(packaged.scenario.now);
+    packaged.scenario.finish(&mut plugin);
 }
 
 /// TS-04: the states follow the scripted status, the sign-in address

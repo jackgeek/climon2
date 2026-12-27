@@ -123,6 +123,35 @@ closed for it, though a link that came through its service can lose its
 connection. On Windows climon2 starts no plugin yet, so one is always `not
 loaded` there.
 
+#### Through Tailscale
+
+Tailscale joins your machines in a private network, a **tailnet**. With
+Tailscale 1.104.2 or later installed on the relay's machine, name climon2's own
+plugin:
+
+```sh
+c2 config set relay.transport tailscale
+```
+
+The relay stays on `127.0.0.1`, where your local network cannot reach it, and
+Tailscale forwards the same port of the machine's tailnet name to it. Only
+machines your tailnet's access rules let through can reach the port. The hub
+monitor pairs with the address the relay shows, such as
+`my-pc.tail1234.ts.net:7222`. Its machine must be in the tailnet too, and needs
+no plugin while Tailscale's name service, MagicDNS, is on. The forward ends with
+the relay.
+
+- **A relay already in the tailnet.** If you gave `--listen` the machine's own
+  tailnet address, or every address, nothing is forwarded, and the relay shows
+  the same name and port.
+- **A relay anywhere else.** Tailscale forwards to `127.0.0.1` only. A relay
+  that listens on neither that address nor a tailnet one is shown an address
+  that does not reach it.
+- **On Linux,** Tailscale lets only root forward a port until you name yourself
+  its operator, once: `sudo tailscale set --operator=$USER`. Until then the
+  relay's events pane says so.
+- **Signed out,** the relay shows `sign-in needed`: run `tailscale login`.
+
 ### Other things to know
 
 The relay checks the climon2 home as the other commands do, so it takes

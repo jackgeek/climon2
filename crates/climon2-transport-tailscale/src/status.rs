@@ -70,6 +70,17 @@ impl Status {
         }
     }
 
+    /// This machine's full name in its tailnet, as a hub dials it.
+    pub fn name(&self) -> Option<String> {
+        let name = self.this.as_ref().map(|machine| plain(&machine.name));
+        name.filter(|name| !name.is_empty())
+    }
+
+    /// This machine's addresses in its tailnet.
+    pub fn own_addresses(&self) -> &[IpAddr] {
+        self.this.as_ref().map_or(&[], Machine::addresses)
+    }
+
     /// The addresses of the tailnet's machine that `host` is, IPv4 first:
     /// its full name, its name in this machine's own tailnet, or one of its
     /// addresses. None when no machine is.
