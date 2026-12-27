@@ -99,6 +99,9 @@ fn ts_02_the_port_is_forwarded_once_and_reported_when_tailscale_serves() {
     assert_eq!(bare.said(), [up_at(NAME, PORT)]);
     assert_eq!(bare.poll(&running()), NOTHING);
     bare.rests();
+    // What it said before it served is not why it ends.
+    bare.ends(serve, EXITED);
+    assert_eq!(bare.said(), [unserved("")]);
 }
 
 /// TS-02: `funnel` and `https_port` are the web role's: with both the

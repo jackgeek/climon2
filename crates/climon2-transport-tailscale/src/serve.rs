@@ -33,30 +33,26 @@ const LONGEST_LINE: usize = 300;
 
 pub struct Serve {
     arguments: Vec<String>,
-    /// The program that is to serve, while one is.
-    program: Option<PathBuf>,
-    phase: Phase,
+    /// The program that is to serve, once one is.
+    program: PathBuf,
+    /// The command that runs, if one does.
+    command: Option<Command>,
+    /// When the next is run, after one that failed.
+    again: Option<Duration>,
     /// How long the next wait is.
     wait: Duration,
-    /// Why the last command failed, until one serves.
+    /// Why the last command failed.
     trouble: Option<Trouble>,
 }
 
-enum Phase {
-    /// No command runs and none is to.
-    Off,
-    Asked {
-        run: Run,
-        until: Duration,
-        said: Said,
-    },
-    Serving {
-        run: Run,
-        since: Duration,
-        said: Said,
-    },
-    /// The last command failed, and the next is run then.
-    Waiting { until: Duration },
+/// One run of `tailscale serve`.
+struct Command {
+    run: Run,
+    /// When it must have said that it serves.
+    until: Duration,
+    /// When it said so.
+    serves: Option<Duration>,
+    said: Said,
 }
 
 /// What the command printed as its errors.
@@ -74,8 +70,9 @@ impl Serve {
     pub fn new(arguments: Vec<String>) -> Self {
         Self {
             arguments,
-            program: None,
-            phase: Phase::Off,
+            program: PathBuf::new(),
+            command: None,
+            again: None,
             wait: FIRST_WAIT,
             trouble: None,
         }
@@ -83,45 +80,41 @@ impl Serve {
 
     /// Has `program` serve from now on. One that serves already goes on.
     pub fn on(&mut self, now: Duration, program: &Path, host: &mut Host) {
-        self.program = Some(program.to_owned());
-        if let Phase::Off = self.phase {
+        self.program = program.to_owned();
+        if self.command.is_none() && self.again.is_none() {
             self.run(now, host);
         }
     }
 
     /// Serves no more, with nothing left of what went wrong.
     pub fn off(&mut self, host: &mut Host) {
-        if let Some(run) = self.phase.run() {
-            host.end(run);
+        if let Some(command) = &self.command {
+            host.end(command.run);
         }
         *self = Self::new(std::mem::take(&mut self.arguments));
     }
 
     /// Takes in what `event` says of the command, and what is due at `now`.
     pub fn turn(&mut self, now: Duration, event: &Event, host: &mut Host) {
-        match event {
-            Event::Printed { run, stream, line } if self.phase.run() == Some(*run) => {
-                self.printed(now, *stream, line.trim());
-            }
-            Event::Ended { run, .. } if self.phase.run() == Some(*run) => self.failed(now),
-            _ => {}
+        let over = |command: &mut Command| command.is_over(now, event, host);
+        if let Some(command) = self.command.take_if(over) {
+            self.failed(now, &command);
         }
-        if self.wakes().is_some_and(|due| due <= now) {
-            self.due(now, host);
+        if self.again.is_some_and(|due| due <= now) {
+            self.run(now, host);
         }
     }
 
     pub fn wakes(&self) -> Option<Duration> {
-        match self.phase {
-            Phase::Asked { until, .. } | Phase::Waiting { until } => Some(until),
-            Phase::Off | Phase::Serving { .. } => None,
-        }
+        let command = self.command.as_ref();
+        command.map_or(self.again, Command::wakes)
     }
 
     /// The state of the transport while Tailscale does not serve. None
     /// while it does.
     pub fn state(&self) -> Option<State> {
-        if let Phase::Serving { .. } = self.phase {
+        let serves = self.command.as_ref().and_then(|command| command.serves);
+        if serves.is_some() {
             return None;
         }
         let trouble = self.trouble.clone();
@@ -129,69 +122,58 @@ impl Serve {
     }
 
     fn run(&mut self, now: Duration, host: &mut Host) {
-        let Some(program) = &self.program else {
-            return;
-        };
-        let mut command = TAILSCALE.command(program);
+        let mut command = TAILSCALE.command(&self.program);
         command.arg("serve").args(&self.arguments);
-        self.phase = Phase::Asked {
+        self.again = None;
+        self.command = Some(Command {
             run: host.run(command, Stopping::Terminate),
             until: now + PATIENCE,
+            serves: None,
             said: Said::default(),
-        };
+        });
     }
 
-    fn printed(&mut self, now: Duration, stream: Stream, line: &str) {
-        if let Phase::Asked { run, .. } = self.phase
-            && line.starts_with(SERVES)
-        {
-            self.trouble = None;
-            self.phase = Phase::Serving {
-                run,
-                since: now,
-                said: Said::default(),
-            };
-        } else if stream == Stream::Errors
-            && let Phase::Asked { said, .. } | Phase::Serving { said, .. } = &mut self.phase
-        {
-            said.hear(line);
+    /// `command` came to nothing, or serves no more.
+    fn failed(&mut self, now: Duration, command: &Command) {
+        let lasted = |since| now >= since + LONGEST_WAIT;
+        if command.serves.is_some_and(lasted) {
+            self.wait = FIRST_WAIT;
         }
-    }
-
-    /// The command came to nothing, or serves no more.
-    fn failed(&mut self, now: Duration) {
-        let said = match std::mem::replace(&mut self.phase, Phase::Off) {
-            Phase::Serving { since, said, .. } => {
-                if now >= since + LONGEST_WAIT {
-                    self.wait = FIRST_WAIT;
-                }
-                said
-            }
-            Phase::Asked { said, .. } => said,
-            Phase::Off | Phase::Waiting { .. } => Said::default(),
-        };
-        self.trouble = Some(Trouble::new(Code::ProviderError, said.told(OS)));
-        let until = now + self.wait;
-        self.phase = Phase::Waiting { until };
+        self.trouble = Some(Trouble::new(Code::ProviderError, command.said.told(OS)));
+        self.again = Some(now + self.wait);
         self.wait = LONGEST_WAIT.min(self.wait * 2);
-    }
-
-    fn due(&mut self, now: Duration, host: &mut Host) {
-        match self.phase.run() {
-            Some(run) => {
-                host.end(run);
-                self.failed(now);
-            }
-            None => self.run(now, host),
-        }
     }
 }
 
-impl Phase {
-    fn run(&self) -> Option<Run> {
-        match self {
-            Self::Asked { run, .. } | Self::Serving { run, .. } => Some(*run),
-            Self::Off | Self::Waiting { .. } => None,
+impl Command {
+    /// Takes in `event`, and says whether nothing more comes of the command:
+    /// it ended, or it is ended here because it does not serve.
+    fn is_over(&mut self, now: Duration, event: &Event, host: &mut Host) -> bool {
+        match event {
+            Event::Printed { run, stream, line } if *run == self.run => {
+                self.printed(now, *stream, line.trim());
+            }
+            Event::Ended { run, .. } if *run == self.run => return true,
+            _ => {}
+        }
+        let late = self.wakes().is_some_and(|due| due <= now);
+        if late {
+            host.end(self.run);
+        }
+        late
+    }
+
+    fn wakes(&self) -> Option<Duration> {
+        self.serves.is_none().then_some(self.until)
+    }
+
+    fn printed(&mut self, now: Duration, stream: Stream, line: &str) {
+        if line.starts_with(SERVES) {
+            self.serves = self.serves.or(Some(now));
+            // What was said before did not end it.
+            self.said = Said::default();
+        } else if stream == Stream::Errors {
+            self.said.hear(line);
         }
     }
 }
