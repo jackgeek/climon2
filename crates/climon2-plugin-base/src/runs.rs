@@ -4,7 +4,7 @@
 use crate::{Event, process::Process, serve::Happens};
 use std::{
     collections::BTreeMap,
-    io::{self, BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader, PipeReader, Read},
     iter,
     path::Path,
     process::Command,
@@ -115,20 +115,7 @@ impl Runs {
     }
 
     fn start(&mut self, run: Run, command: Command, stopping: Stopping) -> io::Result<()> {
-        if !Path::new(command.get_program()).is_absolute() {
-            // A bare name would be looked for where the system pleases.
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let (output, its_output) = io::pipe()?;
-        let (errors, its_errors) = io::pipe()?;
-        let kept = Kept {
-            process: Process::start(command, its_output, its_errors)?,
-            stopping,
-            open: 2,
-            end: None,
-            dismissed: false,
-            kill_at: None,
-        };
+        let (kept, output, errors) = Kept::start(command, stopping)?;
         // A failure drops the run, which kills it.
         let watch = kept.process.watch()?;
         self.read(run, Stream::Output, output);
@@ -222,6 +209,26 @@ impl Runs {
 }
 
 impl Kept {
+    /// Starts the program, and gives the ends its output and its errors are
+    /// read from.
+    fn start(command: Command, stopping: Stopping) -> io::Result<(Self, PipeReader, PipeReader)> {
+        if !Path::new(command.get_program()).is_absolute() {
+            // A bare name would be looked for where the system pleases.
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let (output, its_output) = io::pipe()?;
+        let (errors, its_errors) = io::pipe()?;
+        let kept = Self {
+            process: Process::start(command, its_output, its_errors)?,
+            stopping,
+            open: 2,
+            end: None,
+            dismissed: false,
+            kill_at: None,
+        };
+        Ok((kept, output, errors))
+    }
+
     /// How it ended, once its program is gone and either all it printed is
     /// told or nobody wants it.
     fn over(&self) -> Option<RunEnd> {
