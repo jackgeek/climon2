@@ -15,9 +15,10 @@ impl Process {
     /// the variables it has. It has no input, and prints to `output` and
     /// `errors`, which nothing here holds open afterwards.
     ///
-    /// On Windows it runs in a console process group of its own and in a job of its own inside the plugin's, with
-    /// everything it starts, and inherits those three streams and no other
-    /// handle. Only an `.exe` file is started there.
+    /// On Windows it runs in a console process group of its own and, with
+    /// everything it starts, in a job of its own inside the plugin's. It
+    /// inherits those three streams and no other handle. Only an `.exe` file
+    /// is started there.
     pub(crate) fn start(
         command: Command,
         output: PipeWriter,
