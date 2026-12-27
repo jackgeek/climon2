@@ -42,12 +42,12 @@ impl AccessSource for Real {
         let _shown = Placeholders::shown();
         let file = open_itself(path)?;
         let metadata = file.metadata()?;
-        let security = security_of(&file)?;
+        let (owner, grants) = who(&security_of(&file)?)?;
         Ok(AccessFacts {
             kind: kind(&metadata),
             link: metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0,
-            owner: owner(&security)?,
-            grants: access_list(&security)?,
+            owner,
+            grants,
         })
     }
 
@@ -87,6 +87,11 @@ impl Drop for Placeholders {
         // As above, with the mode the thread had.
         unsafe { RtlSetThreadPlaceholderCompatibilityMode(self.before) };
     }
+}
+
+/// Who owns the file `security` is of, and what its access list grants.
+fn who(security: &Local) -> io::Result<(Sid, Option<Vec<Grant>>)> {
+    Ok((owner(security)?, access_list(security)?))
 }
 
 fn owner(security: &Local) -> io::Result<Sid> {
