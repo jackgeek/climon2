@@ -139,6 +139,7 @@ mod unix {
             "port": listener.local_addr().expect("its address").port(),
             "since": 0,
             "socket": "",
+            "started": 0,
             "version": "",
         });
         println!("{printed}");
