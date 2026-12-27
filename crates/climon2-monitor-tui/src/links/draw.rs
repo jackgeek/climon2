@@ -101,7 +101,8 @@ pub(super) enum Part<'a> {
         chooser: &'a Chooser,
         focused: bool,
     },
-    /// What a form says, on as many rows as it takes.
+    /// What a form says that may give a transport's reason, on as many rows
+    /// as it takes.
     Message(String),
     /// The line that says a pairing waits on what its plugin asks.
     Asked(String, &'a Asked),
@@ -649,7 +650,7 @@ impl Naming {
             text("compare it with the relay's screen."),
             field(("Name", None), &self.name, self.foot.field().is_some()),
         ];
-        parts.extend(self.error.clone().map(Part::Message));
+        parts.extend(self.error.clone().map(text));
         parts
     }
 }
