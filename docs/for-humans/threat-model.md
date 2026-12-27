@@ -103,7 +103,10 @@ Three other boundaries have their own records and are not repeated here:
   5.9 the same holds
   ([starting a plugin](../../crates/climon2-platform/README.md#starting-a-plugin)).
   `c2 plugin check` starts a plugin in the same way, once more with no
-  argument, and gives it none of the user's options. It shows that the plugin
+  argument, and gives it none of the user's options. With `--live` it then
+  starts it once with those options and the real provider, as a relay or a
+  monitor would. The port that plugin makes reachable is one the command holds
+  itself, and it closes every connection there. Either shows that the plugin
   keeps some rules of the contract, never that it can be trusted.
 - **A program that climon2's own plugins run for their provider** gets, on
   Windows, only its own three streams of the plugin's handles. It runs in a

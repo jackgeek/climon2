@@ -111,12 +111,42 @@ The report also has lines for what no rule covers: the
 command made. Apart from `hello`, which is tested for every role and end, each
 is tested for one of them only.
 
-**What it does not mean.** The command never starts the transport: the only
+**What it does not mean.** Without `--live` the command never starts the
+transport: the only
 `start` it sends must be refused. A pass says nothing about `state`,
 `resolve`, prompts, the provider, or who can reach the user's machine. The
 report ends with the numbers of the rules it did not test. Those are yours to
 keep, the rules on [trust](#trust) above all. A process that the plugin moved
 out of its process group is not seen either.
+
+### A live run
+
+`c2 plugin check transport <name> --live` makes the checks above and then runs
+your plugin once, in one role or at one end, with the user's options and the
+real provider, until the user presses Ctrl+C. The
+[commands guide](../../guide/commands.md#trying-a-plugin-with-its-provider)
+shows it. It prints every state, address and prompt, and then one line for each
+of these:
+
+| Line | What the plugin must do to pass |
+|---|---|
+| `start` with your options | Answer [`start`](start.md) without an error. |
+| order, messages | Keep rules [2](#rule-2) and [1](#rule-1) for the whole run. |
+| states | Name one of the five states in each [`state`](state.md), and give one of the [codes](errors.md) with `failed`. |
+| addresses | Give at most 4 addresses, each in the form of its role or end. |
+| prompts | Send each [`show`](show.md) and [`ask`](ask.md) in its form. |
+| `resolve` | Answer [`resolve`](resolve.md) within 30 seconds, with only addresses climon2 can dial. Only with `--address`. |
+| keeps running | Not exit before it is told to `stop`. |
+| `stop`, processes | Keep rule [21](#rule-21). |
+
+What did not happen in the run is `skipped`. The host puts up with some of these
+faults in silence, so this is where you see them: a state it does not know, a
+fifth address, a code that is not in the list. An error the contract lets a
+plugin give, such as `provider-missing` or an address it cannot find, fails
+nothing.
+
+A pass still shows only what happened while you watched. Try the plugin with its
+provider missing, stopped and signed out too.
 
 ## How to state a weakness
 

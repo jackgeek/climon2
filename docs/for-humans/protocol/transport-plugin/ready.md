@@ -1,6 +1,6 @@
 # ready
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2395). `c2 monitor pair` asks a plugin again once it is ready (#2402), and a hub monitor acts on it for the relays whose records name the plugin (#2400).**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2395). `c2 monitor pair` asks a plugin again once it is ready (#2402), and a hub monitor acts on it for the relays whose records name the plugin (#2400). `c2 plugin check --live` prints it and asks again (#2436).**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) at
 the hub end says that candidates are ready, so that asking again is worth it.

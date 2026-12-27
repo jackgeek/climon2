@@ -1,6 +1,6 @@
 # resolve
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and reads the answer (#2395). A hub monitor asks the plugin a relay's record names at every redial pass and dials its candidates (#2399). `c2 monitor pair --transport` asks the plugin the user names, for the one pairing, and writes its name into the relay's record (#2402).**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and reads the answer (#2395). A hub monitor asks the plugin a relay's record names at every redial pass and dials its candidates (#2399). `c2 monitor pair --transport` asks the plugin the user names, for the one pairing, and writes its name into the relay's record (#2402). `c2 plugin check --live --address` asks about one address and prints the answer (#2436).**
 
 The host's question to a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) at
