@@ -39,8 +39,14 @@ pub(crate) fn run(
         let planned = links::plan(&startup.home, address, name, transport);
         planned.and_then(|planned| paired(&startup, &planned, &pin))
     })?;
+    ended(paired, name.is_some())
+}
+
+/// How the command ends once the pairing `paired`; `named` says whether a
+/// name was given.
+fn ended(paired: Result<Paired, Unpaired>, named: bool) -> Result<u32, Error> {
     match paired {
-        Ok(paired) => println!("{}", reported(&paired, name.is_some())),
+        Ok(paired) => println!("{}", reported(&paired, named)),
         Err(Unpaired::Stopped(status)) => return Ok(status),
         Err(unpaired) => return Err(Error::new(CLIMON2_ERROR, unpaired)),
     }

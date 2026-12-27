@@ -181,7 +181,7 @@ fn tlk_11_pairing_through_a_plugin_prompts_in_its_own_terminal() {
     assert_eq!(terminal.wait_exit().unwrap(), 0, "{}", terminal.screen());
     let screen = terminal.screen();
     assert!(screen.contains("paired with "), "{screen}");
-    assert!(run.gone(), "the plugin outlived the command");
+    assert_eq!(scene.stand_in.left_running(), [""; 0]);
     let [record] = <[Value; 1]>::try_from(scene.remembered()).unwrap();
     assert_eq!(record["transport"], "foo");
     assert_eq!(record["address"], TRANSPORT_ADDRESS);
@@ -217,7 +217,7 @@ fn prm_04_escape_cancels_a_prompt_and_an_interrupt_stops_the_command() {
     terminal.wait_for_text("Answer: ").unwrap();
     terminal.send("\x03").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 130, "{}", terminal.screen());
-    assert!(run.gone(), "the plugin outlived the command");
+    assert_eq!(scene.stand_in.left_running(), [""; 0]);
     assert_eq!(scene.remembered(), Vec::<Value>::new());
     scene.finish(&[cancelled, terminal.screen()]);
 }

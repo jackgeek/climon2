@@ -18,7 +18,7 @@ use crate::{
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use climon2_plugin_host::{
     Candidates, Code, Event, HostPort, Launch, Places, Plugin, Programs, RESOLVE_WITHIN,
-    RelayNumber, Reply, Report, Serving, Snapshot, Standing, State, TURN_EVERY, UNUSABLE_ADDRESS,
+    RelayNumber, Reply, Report, Serving, Snapshot, Standing, TURN_EVERY, UNUSABLE_ADDRESS,
     Unresolved,
 };
 use std::{
@@ -214,17 +214,23 @@ impl<'a, L: Launch> Errand<'a, L> {
         let contributed = match self.candidates() {
             Ok(candidates) => candidates,
             Err(Halt::Stopped(status)) => return Err(Unpaired::Stopped(status)),
-            Err(Halt::Nothing(why)) => {
-                self.end();
-                tracing::warn!("{why}");
-                self.console.warn(&why);
-                Vec::new()
-            }
+            Err(Halt::Nothing(why)) => self.useless(&why),
         };
         let (dial, pin) = (self.planned.dial(&contributed), pin.clone());
         let dialling = thread::spawn(move || dial.met(&pin, greeting));
-        let met = self.during(dialling).map_err(Unpaired::Stopped)??;
-        self.planned.remember(met, self.clock)
+        let met = self
+            .during(dialling)
+            .unwrap_or_else(|status| Err(Unpaired::Stopped(status)));
+        self.planned.remember(met?, self.clock)
+    }
+
+    /// The plugin has no candidates, which `why` warns of: it is stopped,
+    /// and the pairing goes on without it.
+    fn useless(&mut self, why: &str) -> Vec<HostPort> {
+        self.end();
+        tracing::warn!("{why}");
+        self.console.warn(why);
+        Vec::new()
     }
 
     /// Takes turns until `work` is done, and gives what it came to, or the
@@ -260,7 +266,7 @@ impl<'a, L: Launch> Errand<'a, L> {
             return Some(format!("transport {name} not loaded: {why}"));
         }
         if let Some(crash) = &self.crashed {
-            return Some(self.useless(crash));
+            return Some(self.offers_none(Some(crash)));
         }
         match &self.question {
             Question::Empty(why) if !self.hopes() => Some(self.unhelpful(why.as_deref())),
@@ -268,27 +274,27 @@ impl<'a, L: Launch> Errand<'a, L> {
         }
     }
 
-    fn useless(&self, why: &str) -> String {
-        format!("transport {}: {why}; it offers no address", self.name)
+    /// The warning for a plugin that has no candidates, with why if that is
+    /// known.
+    fn offers_none(&self, why: Option<&str>) -> String {
+        let why = why.map(|why| format!("{why}; ")).unwrap_or_default();
+        format!("transport {}: {why}it offers no address", self.name)
     }
 
     /// The warning for a loaded plugin that answered with no candidate,
     /// `why` being the reason it gave. What it last said of its transport
     /// says more.
     fn unhelpful(&self, why: Option<&str>) -> String {
-        let Standing::Running(report) = self.plugin.standing() else {
-            return self.useless("it has stopped");
-        };
         let name = self.name;
-        match (&report, self.console.prompts()) {
-            (Report::SignInNeeded, false) => {
-                format!("transport {name}: sign-in needed: run c2 monitor pair in a terminal once")
-            }
-            (Report::SignInNeeded, true) => self.useless("sign-in needed"),
-            _ => match report.why(name).as_deref().or(why) {
-                Some(why) => self.useless(why),
-                None => format!("transport {name}: it offers no address"),
-            },
+        if self.mute() {
+            return format!(
+                "transport {name}: sign-in needed: run c2 monitor pair in a terminal once"
+            );
+        }
+        match self.plugin.standing() {
+            Standing::Running(Report::SignInNeeded) => self.offers_none(Some("sign-in needed")),
+            Standing::Running(report) => self.offers_none(report.why(name).as_deref().or(why)),
+            _ => self.offers_none(why),
         }
     }
 
@@ -308,27 +314,31 @@ impl<'a, L: Launch> Errand<'a, L> {
     /// Asks the plugin, if it can be asked and it is time to.
     fn ask(&mut self) {
         let first = matches!(self.question, Question::Unasked);
-        let again = self.hope.again && matches!(self.question, Question::Empty(_));
-        if !(first || again) {
+        if !self.due() || !self.asked() {
             return;
         }
-        let Some(mut talking) = self.plugin.host() else {
-            return;
-        };
-        if !matches!(talking.state(), State::Loaded(_)) {
-            return;
-        }
-        let (address, label) = (self.planned.address(), self.planned.label());
-        let asked = talking.resolve(self.now, RELAY, address, label);
-        self.question = if asked {
-            Question::Open
-        } else {
-            Question::Empty(None)
-        };
+        self.question = Question::Open;
         self.hope.again = false;
         if first {
             self.hope.until = self.now + RESOLVE_WITHIN;
         }
+    }
+
+    /// Whether it is time to ask.
+    fn due(&self) -> bool {
+        match self.question {
+            Question::Unasked => true,
+            Question::Empty(_) => self.hope.again,
+            _ => false,
+        }
+    }
+
+    /// Asks the plugin, and says whether it answers: not before it is
+    /// loaded.
+    fn asked(&mut self) -> bool {
+        let (address, label) = (self.planned.address(), self.planned.label());
+        let talking = self.plugin.host();
+        talking.is_some_and(|mut talking| talking.resolve(self.now, RELAY, address, label))
     }
 
     /// One turn: what was typed goes to the prompt, then the plugin takes
@@ -391,14 +401,19 @@ impl<'a, L: Launch> Errand<'a, L> {
 
     fn heard(&mut self, event: Event) -> Result<(), u32> {
         match event {
-            Event::Prompted(_) => self.prompted()?,
+            Event::Prompted(_) => return self.prompted(),
             Event::Unprompted(_) => self.unprompted(),
             Event::Resolved { answer, .. } => self.resolved(answer),
-            Event::Ready => self.hope.again = true,
-            Event::Reported => self.hope.again |= self.up(),
             Event::Diagnostic(line) => logged(self.name, &line),
+            Event::Ready | Event::Reported => self.changed(&event),
         }
         Ok(())
+    }
+
+    /// The plugin says it is ready, or how its transport does: once that is
+    /// up, it is as good as ready.
+    fn changed(&mut self, event: &Event) {
+        self.hope.again |= matches!(event, Event::Ready) || self.up();
     }
 
     fn up(&self) -> bool {

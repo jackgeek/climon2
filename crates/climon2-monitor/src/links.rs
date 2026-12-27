@@ -83,12 +83,22 @@ impl fmt::Display for Unpaired {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Store(error) | Self::Terminal(error) => write!(formatter, "{error}"),
-            Self::Named(unnamed) => write!(formatter, "{unnamed}"),
             Self::Unreachable(address, error) => {
                 write!(formatter, "cannot reach the relay at {address}: {error}")
             }
             Self::Refused(address, refusal) => formatter.write_str(&refusal.text(address)),
-            Self::Stopped(_) => formatter.write_str("it was stopped"),
+            Self::Named(_) | Self::Stopped(_) => formatter.write_str(&self.undialled()),
+        }
+    }
+}
+
+impl Unpaired {
+    /// What the user is told of a pairing the user's own words or a stop
+    /// ended.
+    fn undialled(&self) -> String {
+        match self {
+            Self::Named(unnamed) => unnamed.to_string(),
+            _ => "it was stopped".to_owned(),
         }
     }
 }

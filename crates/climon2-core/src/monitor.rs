@@ -336,11 +336,19 @@ impl Words {
         word: &str,
         rest: &mut impl Iterator<Item = &'a OsString>,
     ) -> Result<(), UsageError> {
+        let valued = match word {
+            NAME => &mut self.name,
+            ADDRESS => &mut self.address,
+            TRANSPORT => &mut self.transport,
+            alone => return self.alone(alone),
+        };
+        value(valued, rest.next())
+    }
+
+    /// Adds `word`, which takes no value.
+    fn alone(&mut self, word: &str) -> Result<(), UsageError> {
         match word {
             JSON => once(&mut self.json),
-            NAME => value(&mut self.name, rest.next()),
-            ADDRESS => value(&mut self.address, rest.next()),
-            TRANSPORT => value(&mut self.transport, rest.next()),
             relay => self.relay(relay),
         }
     }
