@@ -234,9 +234,27 @@ pub fn received_by(package: &Package, title: &str, expected: &[u8]) {
         if got == expected {
             return Some(());
         }
-        assert!(!gave_up, "received {got:?}");
+        assert!(!gave_up, "{title} {}", differs(&got, expected));
         None
     })
+}
+
+/// How what a session `got` differs from what it was `expected` to: how much
+/// came, and from which byte on it is something else or missing.
+fn differs(got: &[u8], expected: &[u8]) -> String {
+    let same = got.iter().zip(expected).take_while(|(got, all)| got == all);
+    let at = same.count();
+    let from = |bytes: &[u8]| {
+        let rest = &bytes[at..];
+        String::from_utf8_lossy(&rest[..rest.len().min(32)]).into_owned()
+    };
+    format!(
+        "received {} of {} bytes, the first {at} as typed; then came {:?}, not {:?}",
+        got.len(),
+        expected.len(),
+        from(got),
+        from(expected),
+    )
 }
 
 /// Waits until the daemon of the [`watched`] session `title` has served

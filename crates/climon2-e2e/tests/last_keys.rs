@@ -44,9 +44,20 @@ fn reads(package: &Package) {
     fs::write(package.isolation.home().join("reads"), b"").unwrap();
 }
 
+/// Room for everything typed here while the session's daemon answers none of
+/// it. A monitor submits what it reads as it comes, about 1 KiB at a time on
+/// macOS and 4 KiB on Linux, and at the default limits a client has 16
+/// requests unanswered at most: past those the monitor says on its top row
+/// that input was not sent, and drops it (#1266, #2550). These tests are not
+/// about that.
+const ROOM: &str = "[monitor.limits.queues]\n\
+     operations = 1024\n\
+     request_records = 1024\n\
+     event_records = 4096\n\
+     event_bytes = 33554432\n";
+
 /// Numbered words, so that one lost or out of its place shows, 64 KiB in
-/// all: several times what a terminal holds, and far less than a monitor
-/// hands to a session that has answered none of it yet.
+/// all: several times what a terminal holds, and less than [`ROOM`] holds.
 fn words() -> Vec<String> {
     (0..8 * 1024).map(|word| format!("{word:07} ")).collect()
 }
@@ -59,7 +70,7 @@ fn keys_typed_in_a_web_view_before_it_goes_to_another_session_all_arrive() {
     let package = Package::new();
     let late = reads_late(&package);
     let other = watched(&package, "Other");
-    let web = unhurried(&package, "");
+    let web = unhurried(&package, ROOM);
     let mut page = Page::open(&pair(&package, &web, "Phone"), SIZE.0, SIZE.1);
     assert_eq!(page.selects(1, &late), Value::Null);
     page.shown(1, &late, SIZE, "LATE WAITS");
@@ -83,6 +94,8 @@ fn keys_typed_in_a_web_view_before_it_goes_to_another_session_all_arrive() {
 #[test]
 fn keys_typed_in_the_monitor_before_it_goes_to_another_session_all_arrive() {
     let package = Package::new();
+    let config = package.isolation.climon2_home().join("config.toml");
+    fs::write(config, ROOM).unwrap();
     reads_late(&package);
     watched(&package, "Other");
     let mut command = package.command("c2");
