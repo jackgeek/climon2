@@ -8,8 +8,10 @@
 //! then lets the user name a new relay. Editing changes the name and the
 //! address in one form. Forgetting asks first, Cancel focused. The monitor
 //! library makes each change and says what it came to; a form it refused
-//! stays open with why, to try again. Nothing it receives reaches a
-//! session.
+//! stays open with why, to try again. What a relay's transport plugin asks
+//! opens in a box over the dialog, only by its command. Nothing the dialog
+//! receives reaches a session.
+mod answering;
 mod bar;
 mod draw;
 mod field;
@@ -17,12 +19,14 @@ mod forms;
 mod table;
 mod toasts;
 
+pub(crate) use answering::Did;
 pub(crate) use draw::Look;
 pub(crate) use toasts::Watch;
 
 use crate::mouse::{Gesture, Mouse};
 use crate::press::{Press, press};
 use crate::router::Routed;
+use answering::Answering;
 use bar::{Act, Bar};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::command::{Command, ConsumerCommand, HighlightedRelay, KeyMode, Keymap};
@@ -34,13 +38,24 @@ use std::cell::{Cell, RefCell};
 
 /// The relay commands and their buttons' names, in the buttons' order
 /// (links-dialog.md, "Relay commands").
-const RELAY_COMMANDS: [(ConsumerCommand, &str); 5] = [
+const RELAY_COMMANDS: [(ConsumerCommand, &str); 6] = [
     (ConsumerCommand::Pair, "Pair"),
     (ConsumerCommand::Edit, "Edit"),
     (ConsumerCommand::Disconnect, "Disconnect"),
     (ConsumerCommand::Reconnect, "Reconnect"),
+    (ConsumerCommand::Answer, "Answer"),
     (ConsumerCommand::Forget, "Forget"),
 ];
+
+/// What input asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Asks {
+    /// To do this with a link.
+    Link(Linking),
+    /// To open what this relay's transport plugin asks
+    /// ([`LinksDialog::answer`]).
+    Prompt(PublicKey),
+}
 
 /// The links dialog: open or closed, the highlighted relay, the open form
 /// and what the last change it asked for without a form came to.
@@ -50,6 +65,8 @@ pub(crate) struct LinksDialog {
     /// The highlighted relay, by key, however the rows change.
     highlighted: Option<PublicKey>,
     form: Option<Form>,
+    /// The box of a transport plugin's prompt, open over the table.
+    answering: Option<Answering>,
     /// Why the last change asked for from the table was refused, or what
     /// the last pairing again came to.
     said: Option<String>,
@@ -76,6 +93,7 @@ impl LinksDialog {
             open: false,
             highlighted: None,
             form: None,
+            answering: None,
             said: None,
             notice: None,
             keys: Vec::new(),
@@ -135,6 +153,7 @@ impl LinksDialog {
     pub(crate) fn close(&mut self) {
         self.open = false;
         self.form = None;
+        self.answering = None;
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -147,14 +166,15 @@ impl LinksDialog {
     }
 
     /// Whether it asks something the user types: a form, but not the forget
-    /// confirmation. A click outside leaves it open.
+    /// confirmation, or a transport plugin's prompt. A click outside leaves
+    /// it open.
     pub(crate) fn typing(&self) -> bool {
-        !matches!(self.form, None | Some(Form::Forget(_)))
+        self.answering() || !matches!(self.form, None | Some(Form::Forget(_)))
     }
 
     /// Whether it shows its table, where the relay commands' keys act.
     pub(crate) fn on_table(&self) -> bool {
-        self.open && self.form.is_none()
+        self.open && self.form.is_none() && !self.answering()
     }
 
     /// The relay it highlights among `relays` while it is open and no
@@ -172,14 +192,14 @@ impl LinksDialog {
     }
 
     /// Input while the dialog is open, with `relays` listed: the open
-    /// form takes it, or the table. Returns what to ask the monitor for.
-    pub(crate) fn input(&mut self, input: &Routed, relays: &[RelayView]) -> Option<Linking> {
+    /// form takes it, or the table. Returns what it asks for.
+    pub(crate) fn input(&mut self, input: &Routed, relays: &[RelayView]) -> Option<Asks> {
         let Some(form) = self.form.take() else {
             return self.table_input(input, relays);
         };
         let (form, asked) = form.input(input);
         self.form = form;
-        asked
+        asked.map(Asks::Link)
     }
 
     /// What a link action the dialog asked for came to: a pairing names
@@ -210,17 +230,17 @@ impl LinksDialog {
         Some(Form::Naming(Naming::new(paired)))
     }
 
-    /// Pair relay: pairs again with `relay` when it forgot this home,
-    /// asking only for the PIN, or else with a new relay.
     /// The relay command `command` run on `relay`, the highlighted one if
     /// any (LNK-03): Pair relay opens its form whether or not there is
-    /// one; Edit and Forget open theirs, and Disconnect and Reconnect are
-    /// what to ask the monitor for, on a relay alone.
+    /// one; Edit and Forget open theirs, on a relay alone, and the others
+    /// are what to ask the monitor for. An open prompt's box closes: its
+    /// prompt waits on, without what was typed.
     pub(crate) fn run(
         &mut self,
         command: ConsumerCommand,
         relay: Option<&RelayView>,
-    ) -> Option<Linking> {
+    ) -> Option<Asks> {
+        self.answering = None;
         if command == ConsumerCommand::Pair {
             self.pair(relay);
             return None;
@@ -229,14 +249,14 @@ impl LinksDialog {
     }
 
     /// A relay command but Pair relay run on `relay`.
-    fn on_relay(&mut self, command: ConsumerCommand, relay: &RelayView) -> Option<Linking> {
+    fn on_relay(&mut self, command: ConsumerCommand, relay: &RelayView) -> Option<Asks> {
         let change = match command {
             ConsumerCommand::Edit => return self.edit(relay),
             ConsumerCommand::Forget => return self.forget(relay),
-            ConsumerCommand::Disconnect => climon2_monitor::Change::Disconnect,
-            _ => climon2_monitor::Change::Reconnect,
+            ConsumerCommand::Answer => return Some(Asks::Prompt(relay.relay)),
+            command => change(command),
         };
-        Some(Linking::Relay(relay.relay, change))
+        Some(Asks::Link(Linking::Relay(relay.relay, change)))
     }
 
     /// Pair relay: pairs again with `relay` if it asks for that, otherwise
@@ -247,13 +267,13 @@ impl LinksDialog {
     }
 
     /// Edit relay: edits `relay`'s name and address.
-    pub(crate) fn edit(&mut self, relay: &RelayView) -> Option<Linking> {
+    pub(crate) fn edit(&mut self, relay: &RelayView) -> Option<Asks> {
         self.form = Some(Form::Edit(Editing::new(relay)));
         None
     }
 
     /// Forget relay: asks first.
-    pub(crate) fn forget(&mut self, relay: &RelayView) -> Option<Linking> {
+    pub(crate) fn forget(&mut self, relay: &RelayView) -> Option<Asks> {
         self.form = Some(Form::Forget(Forgetting::new(relay)));
         None
     }
@@ -272,6 +292,14 @@ impl LinksDialog {
             .position(|relay| Some(relay.relay) == self.highlighted);
         at.unwrap_or_default()
     }
+}
+
+/// What Disconnect relay or else Reconnect relay changes.
+fn change(command: ConsumerCommand) -> climon2_monitor::Change {
+    if command == ConsumerCommand::Disconnect {
+        return climon2_monitor::Change::Disconnect;
+    }
+    climon2_monitor::Change::Reconnect
 }
 
 /// What the table says of `news` heard with no form open.
@@ -355,6 +383,7 @@ mod tests {
             fingerprint: relay.fingerprint(),
             paired: "2026-11-27".to_owned(),
             down: None,
+            transport: None,
             offers,
         }
     }
@@ -363,6 +392,7 @@ mod tests {
         disconnect: true,
         reconnect: false,
         pair_again: false,
+        answer: false,
     };
 
     pub(super) fn relays() -> Vec<RelayView> {
@@ -393,6 +423,10 @@ mod tests {
         input
             .iter()
             .filter_map(|input| dialog.input(input, relays))
+            .map(|asked| match asked {
+                Asks::Link(linking) => linking,
+                Asks::Prompt(relay) => panic!("a prompt of {relay:?}"),
+            })
             .collect()
     }
 
@@ -794,7 +828,7 @@ mod tests {
 
         let mut dialog = opened();
         let yak = Some(&listed[1]);
-        let on = |change| Some(Linking::Relay(listed[1].relay, change));
+        let on = |change| Some(Asks::Link(Linking::Relay(listed[1].relay, change)));
         assert_eq!(
             dialog.run(ConsumerCommand::Disconnect, yak),
             on(Change::Disconnect)
@@ -822,6 +856,7 @@ mod tests {
             fingerprint: relay.fingerprint(),
             relay,
             suggested: "buildbox".to_owned(),
+            taken: Some("buildbox".to_owned()),
             known,
         }
     }

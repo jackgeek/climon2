@@ -12,8 +12,11 @@
 
 use climon2_core::{
     layout::HomeLayout,
-    monitor_status::{self, Cause, FOLDER, Header, RelayReport, Report, Retry, Status},
+    monitor_status::{
+        self, Cause, FOLDER, Header, RelayReport, Report, Retry, Status, Through, TransportReport,
+    },
     pairing::{self, Pairings, PrivateKey, PublicKey as StoredKey, Relay},
+    plugin::{Condition, PluginName},
 };
 use climon2_link::PublicKey;
 use climon2_monitor::listing::{self, ANSWERS_WITHIN, Listed, Monitored, NOT_RESPONDING};
@@ -45,6 +48,7 @@ fn relay(name: &str, key: u8) -> Relay {
         disconnected: false,
         forgotten_by_relay: false,
         reconnects: 0,
+        transport: None,
     }
 }
 
@@ -72,6 +76,7 @@ fn listed(relay: &Relay, state: Option<&str>, why: Option<&str>) -> Listed {
         name: relay.name.clone(),
         state: state.map(str::to_owned),
         address: relay.address.clone(),
+        transport: None,
         last_linked_at: relay.last_linked_at,
         fingerprint: print(key),
         paired_at: relay.paired_at,
@@ -128,6 +133,16 @@ impl Played {
 
     /// Writes its status file in `home`, with `reports` for relays by key.
     fn report(&self, home: &HomeLayout, reports: &[(u8, Report)]) {
+        self.report_with(home, reports, Vec::new());
+    }
+
+    /// The same, with its transport plugins as `transports` says.
+    fn report_with(
+        &self,
+        home: &HomeLayout,
+        reports: &[(u8, Report)],
+        transports: Vec<TransportReport>,
+    ) {
         let relays = reports
             .iter()
             .map(|(key, report)| RelayReport {
@@ -141,6 +156,7 @@ impl Played {
                 instance: instance(self.process),
             },
             relays,
+            transports,
         };
         self.write(home, &monitor_status::encode(&status));
     }
@@ -164,12 +180,14 @@ fn shows(process: u32, state: &str, version: Option<&str>, why: Option<&str>) ->
         state: Some(state.to_owned()),
         version: version.map(str::to_owned),
         why: why.map(str::to_owned),
+        ..Monitored::default()
     }
 }
 
 fn linked(release: &str) -> Report {
     Report::Linked {
         release: release.to_owned(),
+        through: None,
     }
 }
 
@@ -501,4 +519,80 @@ fn cmd_04_a_status_folder_that_cannot_be_read_still_lists() {
         panic!("{logged}");
     };
     assert!(warning.contains(FOLDER), "{warning}");
+}
+
+/// TLK-14 (D44-45, the library's side): a relay's record names its
+/// transport whether or not a monitor runs. Each running monitor's view
+/// gives the state and why of its own process of that plugin and what the
+/// link goes through; a plugin the record does not name is not its
+/// relay's. A monitor that does not answer gives none of it, and a state
+/// this release does not know reads as none.
+#[test]
+fn tlk_14_each_monitor_gives_its_view_of_the_relays_transport() {
+    let (_directory, home) = home();
+    let through = |name: &str, key, transport| Relay {
+        transport: PluginName::parse(transport),
+        ..relay(name, key)
+    };
+    let relays = [
+        through("buildbox", 1, "foo"),
+        through("yak", 2, "bar"),
+        relay("laptop", 3),
+    ];
+    remember(&home, &relays);
+    let named = |listed: Vec<Listed>| listed.into_iter().map(|each| each.transport);
+    let names = [Some("foo"), Some("bar"), None].map(|name| name.map(str::to_owned));
+    let alone = listing::list(&home).unwrap();
+    assert!(alone.iter().all(|each| each.monitors.is_empty()));
+    assert!(named(alone).eq(names.clone()));
+
+    let transport = |name, state, why: Option<&str>| TransportReport {
+        name: PluginName::parse(name).unwrap(),
+        state,
+        why: why.map(str::to_owned),
+    };
+    let linked = Report::Linked {
+        release: "1.2.3".to_owned(),
+        through: Some(Through::Candidate("127.0.0.1:49152".to_owned())),
+    };
+    let first = Played::start(&home, 812);
+    first.report_with(
+        &home,
+        &[(1, linked), (3, full())],
+        vec![transport("foo", Some(Condition::Up), None)],
+    );
+    let second = Played::start(&home, 4031);
+    second.report_with(
+        &home,
+        &[(1, full())],
+        vec![
+            transport("bar", None, None),
+            transport("foo", Some(Condition::NotLoaded), Some("not installed")),
+        ],
+    );
+    let views = |at| {
+        let listed = listing::list_at(&home, at).unwrap();
+        assert!(named(listed.clone()).eq(names.clone()));
+        let of = |view: Monitored| {
+            (
+                view.transport_state,
+                view.transport_why,
+                view.linked_through,
+            )
+        };
+        listed
+            .into_iter()
+            .map(move |each| each.monitors.into_iter().map(of).collect::<Vec<_>>())
+    };
+    let text = |text: &str| Some(text.to_owned());
+    let none = || (None, None, None);
+    let written = second.written(&home);
+    let now: Vec<_> = views(written).collect();
+    let buildbox = vec![
+        (text("Up"), None, text("127.0.0.1:49152")),
+        (text("Not loaded"), text("not installed"), None),
+    ];
+    assert_eq!(now, [buildbox, vec![none(), none()], vec![none(), none()]]);
+    let silent: Vec<_> = views(written + Duration::from_secs(16)).collect();
+    assert_eq!(silent, vec![vec![none(), none()]; 3]);
 }

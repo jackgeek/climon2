@@ -1,0 +1,29 @@
+{
+  "program": "tailscale",
+  "source": {
+    "recorded": {
+      "version": "1.104.2",
+      "platform": "linux-x86_64",
+      "arguments": [
+        "version"
+      ]
+    }
+  },
+  "run": [
+    {
+      "stdout": "1.104.2\n"
+    },
+    {
+      "stdout": "  tailscale commit: c3430f0d2b8a1d646ad3ae867e3470bac07f1fe0-dirty\n"
+    },
+    {
+      "stdout": "  long version: 1.104.2\n"
+    },
+    {
+      "stdout": "  go version: go1.27.3-X:nodwarf5\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

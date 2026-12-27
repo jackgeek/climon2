@@ -78,7 +78,7 @@ fn a_list_ends_with_the_files_that_never_run() {
     for stray in [
         "README".to_owned(),
         executable("none"),
-        executable("Foo"),
+        executable("a.b"),
         executable("ssh"),
         "climon2-transport-ngrok.toml".to_owned(),
     ] {
@@ -93,7 +93,7 @@ fn a_list_ends_with_the_files_that_never_run() {
         never("reserved ngrok", "climon2-transport-ngrok.toml".to_owned()),
         never("reserved ssh", executable("ssh")),
         never("misnamed", "README".to_owned()),
-        never("misnamed", executable("Foo")),
+        never("misnamed", executable("a.b")),
         never("misnamed", executable("none")),
     ]);
     assert_eq!(rows(&installed), expected);

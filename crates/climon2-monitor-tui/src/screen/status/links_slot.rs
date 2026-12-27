@@ -113,6 +113,7 @@ pub(in crate::screen) mod tests {
             fingerprint: String::new(),
             paired: String::new(),
             down: (!quiet).then(|| "why; what next".to_owned()),
+            transport: None,
             offers: Offers::default(),
         }
     }

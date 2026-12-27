@@ -1,6 +1,6 @@
 # Errors
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads and sends every code and has every sentence below (#2391 to #2394). No climon2 program shows one for a running plugin yet; `c2 plugin list` shows those of a plugin's files.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads and sends every code and has every sentence below (#2391 to #2394). The relay shows them for its plugin (#2408), and `c2 plugin list` shows those of a plugin's files.**
 
 How the host and a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) report
@@ -99,7 +99,10 @@ sentences. A plugin that sent an error has its message in quotes after it.
 | `in a directory owned by another user` | The folder of one of the two files belongs to neither the user nor root. |
 | `in a directory writable by group or others` | Someone else may change that folder. |
 | `its files cannot be checked` | The operating system gave no answer about one of them. |
-| `its files cannot be checked on Windows yet` | The [check on Windows](files.md) is not built. |
+| `<path> is owned by <account>: its owner must be you or Administrators` | On Windows, the program, the metadata file or their folder belongs to someone else. SYSTEM and TrustedInstaller may own it too. |
+| `<path> can be changed by <account>: only you and Administrators may change it` | On Windows, its access list gives that account more than read and execute. SYSTEM and TrustedInstaller may have more too. |
+| `<path> has no access list, so any account can change it` | On Windows, it says nothing of who may use it, as on a drive that keeps no access lists, such as one formatted as FAT32 or exFAT. |
+| `<path> is a link or an online-only file: put the file or folder itself there` | On Windows, it is a symbolic link, a junction, or a file that a cloud storage program keeps in step. |
 | `it has no web role` | It is wanted for the web role, and its metadata file does not state it. Or its reply to `hello` lacks it where the file states it. |
 | `it has no link role for a hub` | The same, for the hub end. |
 | `it has no link role for a relay` | The same, for the relay end. |

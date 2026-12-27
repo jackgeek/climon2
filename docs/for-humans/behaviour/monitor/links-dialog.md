@@ -12,7 +12,9 @@ links slot
 ([#855](https://github.com/jackgeek/climon2/issues/855)).
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455)
 amended the look, the buttons, the empty dialog, the mouse and the wheel, and
-let the palette's relay commands open the dialog. The
+let the palette's relay commands open the dialog.
+[Answer transport prompt](https://github.com/jackgeek/climon2/issues/2406)
+added what a relay's transport plugin asks. The
 [selector page](selector.md#links-dialog) describes how the monitor before
 the redesign draws it. [Chrome](chrome.md)
 defines chrome on and off, the [dialogs](chrome.md#dialogs) this one is
@@ -34,7 +36,7 @@ and links with it without a PIN. A session reached through a link is a
 
 The **links dialog** lists every relay the home remembers and is where the
 user pairs, edits, disconnects, reconnects and forgets them. Its **forms** ask
-for what an action needs. The **relay commands** are the five commands that
+for what an action needs. The **relay commands** are the six commands that
 act on the dialog's highlighted relay. A **button** is a bracketed command at
 the foot of the dialog, a form or a confirmation, such as `[ Esc Close ]`,
 that the keys can focus and press.
@@ -83,8 +85,9 @@ From the top:
    monitor dials, and the day in UTC a monitor of the home last linked with
    it. The headings are bold, in the default foreground.
 2. **The detail strip**, after a rule: the highlighted relay's key
-   fingerprint and pairing date and, while its link is down, the reason and
-   what happens next, worded as the
+   fingerprint and pairing date; its transport line when its record names a
+   transport plugin ([below](#the-transport-line)); and, while its link is
+   down, the reason and what happens next, worded as the
    [selector's status strip](selector.md#selector) words them.
 3. **The message line**, only while there is a message: a change the monitor
    refused, or the store notice ([below](#the-store-notice)).
@@ -117,6 +120,39 @@ PIN, with the Pair button below it:
 > to this monitor. Run `c2 relay` on the other machine and press `p` there to
 > get a PIN.
 
+### The transport line
+
+A relay whose record names a
+[transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) has
+one more line in the detail strip, in the default foreground with no state
+colour. Its form is
+`Transport <name> · <state>: <reason> · <ending>`:
+
+```text
+Transport tailscale · Up · linked through 100.101.102.103:7222
+Transport tailscale · Retrying: the program it drives is missing or too old
+Transport mytunnel · Not loaded: its metadata file is missing · dialling the stored address
+```
+
+- **The state** is `Starting`, `Sign-in needed`, `Up`, `Retrying`, `Failed`,
+  `Not loaded` or `Restarting`, as this monitor's own process of the plugin
+  stands. A plugin that nothing in this monitor needs shows no state.
+- **The reason** is climon2's own sentence, then the plugin's words, if it
+  sent any, as `; the plugin says "<its message>"`: always in quotes,
+  without control characters, and at most 500 characters.
+- **The ending**, while the relay is linked, is `linked through <host>:<port>`
+  for an address the plugin gave, or `linked through the stored address` when
+  it gave none. It goes when the link ends, and the pairing store never holds
+  it. While a relay is dialled at its stored address because the plugin is
+  not loaded, the ending is `dialling the stored address`.
+- **While the plugin asks its user something**, the line ends with
+  ` · S answers its question`, with the key the user has for
+  [Answer transport prompt](#what-a-transport-plugin-asks). With key hints
+  off, or no key for the command, it ends with ` · it asks a question`. The
+  rest of the line is cut to leave this whole.
+- **Too long for its row**, the line is cut in the reason and keeps its
+  ending. `c2 monitor list --json` gives the whole reason.
+
 ### Buttons
 
 The buttons are always shown, whether key hints are on or off. There is one
@@ -128,7 +164,9 @@ showing `Pair again` has `[ P Pair again ]` in place of `[ P Pair ]`. With no
 relays the buttons are `[ P Pair ] [ Esc Close ]`.
 
 The Delete key is shown as `Del`, on macOS too, so that every button of a relay
-waiting to be redialled keeps its key letter.
+waiting to be redialled keeps its key letter. When that relay's plugin asks
+something too, the six buttons do not fit with their keys, and are shown
+without.
 
 Tab and Shift+Tab walk the table, then each button. Left and Right move
 between buttons, and Space or Enter presses the focused one. The focused
@@ -164,12 +202,16 @@ session.
 | `links.edit` | Edit relay | `E` | is any relay |
 | `links.disconnect` | Disconnect relay | `D` | is dialled: neither `Disconnected` nor `Pair again` |
 | `links.reconnect` | Reconnect relay | `R` | is `Disconnected` by its user, or waiting to be dialled again |
+| `links.answer` | Answer transport prompt | `S` | is reached through a transport plugin that asks its user something |
 | `links.forget` | Forget relay | `Delete` | is any relay |
 
 While the dialog is open, a relay command that does not apply is unavailable
 with its reason, it has no button, and its key does nothing. The command
 palette opens over the dialog, so they can run from there too; run from it, a
 relay command acts on the relay highlighted when the palette opened.
+
+The button of Answer transport prompt is `[ S Answer ]`. Unavailable, the
+command says `No transport prompt is waiting`.
 
 Disconnect and reconnect act at once, with no confirmation, and the
 top of the screen does not change: the
@@ -184,7 +226,7 @@ opens the dialog:
 
 - **Pair** opens it on the Pair form for a new relay, which asks for an
   address, whatever relay the dialog would highlight.
-- **Edit, Disconnect, Reconnect and Forget** open it with the focus on that
+- **Edit, Disconnect, Reconnect, Answer and Forget** open it with the focus on that
   command's button. Up and Down choose the relay, and the focus stays on the
   command as the buttons change with the highlighted relay's state. When the
   button disappears, the focus moves to `[ Esc Close ]`. Space or Enter then
@@ -284,6 +326,60 @@ words, and `pair` then dials nothing.
 climon2 takes `relay` as the suggested name instead, with the usual suffix
 (`relay-2`) when another relay has that.
 
+## What a transport plugin asks
+
+A relay's transport plugin may need its user, most often to sign in to the
+service it works with. It then sends a **prompt**: a message to read, with a
+web address and a code if it has them, or a question to answer in one line. A
+prompt waits as long as it takes. It never opens by itself and never takes a
+key typed elsewhere: only Answer transport prompt opens it. One plugin may
+serve several relays; its prompt is then offered for each of them and is
+answered once.
+
+The prompt opens in a box over the dialog, titled with the plugin's name:
+
+```text
+╭─ transport tailscale ──────────────────────────────────────────────────────╮
+│ From the transport plugin tailscale, not from climon2:                     │
+│ Sign in to Tailscale at this address to connect this machine to your       │
+│ tailnet.                                                                   │
+│ Open  https://login.tailscale.com/a/1a2b3c4d5e6f                           │
+│                                                                            │
+│ Enter Done  C Copy address  Esc Cancel                                     │
+╰────────────────────────────────────────────────────────────────────────────╯
+```
+
+- **The first line** is climon2's and always there. Below it are the plugin's
+  words, as plain text. When they do not fit, Up and Down scroll them under
+  that line. A host with no room for the line and one row of the words shows
+  none of the prompt, only `Enlarge the terminal`, and takes only Escape.
+- **A message** has its address after `Open` and its code after `Code`. Enter
+  dismisses it. `C` copies the address, as
+  [every copy](text-selection.md) goes to the clipboard, and leaves the box
+  open. climon2 opens no browser and draws no QR code.
+- **A question** has the answer after `Answer`. If the plugin wants it hidden,
+  each character shows as `•`. Enter sends it and Backspace takes back a
+  character. Pasted text is only ever text: a line break in it is left out and
+  sends nothing. An answer has at most 4,096 characters.
+- **Escape** answers that the user cancelled, and closes the box.
+- **Mouse.** A click or the wheel does nothing while the box is open, so a
+  click outside does not cancel the prompt.
+
+Nothing typed counts until the screen has shown the box, and after it closes
+no relay command runs until the screen has shown the dialog again.
+
+**A prompt that goes.** The plugin can take its prompt back, as it does once
+its user has signed in, and it ends with its plugin. A message then closes,
+and the dialog's message line says `transport <name> no longer needs an
+answer`. A question is emptied and says `The plugin no longer asks this. What
+you typed is gone.` until Enter or Escape closes it. What was typed never
+goes to another prompt.
+
+**The answer** goes to the plugin that asked, and climon2 puts it in no log
+and no file. Closing the dialog in another way, such as the attention jump,
+or running another relay command, drops what was typed and leaves the prompt
+waiting.
+
 ## Mouse
 
 - A click on a relay's row highlights it.
@@ -297,7 +393,7 @@ climon2 takes `relay` as the suggested name instead, with the usual suffix
 row, as Up and Down do, and the buttons follow the highlighted relay. It stops
 at the ends, never wraps, and scrolls the table only to keep the highlight in
 sight. It never presses or focuses a button. The wheel does nothing while a
-form is open, over the Forget confirmation, or over the darkened backdrop,
+form or a plugin's prompt is open, over the Forget confirmation, or over the darkened backdrop,
 where it does not close the dialog either.
 
 ## The store notice

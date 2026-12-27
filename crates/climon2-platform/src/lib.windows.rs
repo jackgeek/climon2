@@ -3,7 +3,8 @@
 //! UTF-16 string, a failed call's error, and the handles of a started
 //! process. `pty`, `daemon`, `command` and `handover` reach them as
 //! `crate::windows::…` (#1659). They are no seam's interface, so they stay
-//! crate-private.
+//! crate-private. `lib.security.windows.rs` holds what they share of asking
+//! who may use a file.
 use std::{
     ffi::OsStr,
     io,
@@ -23,6 +24,9 @@ use windows_sys::{
     },
     core::BOOL,
 };
+
+#[path = "lib.security.windows.rs"]
+pub(crate) mod security;
 
 /// A process thread attribute list of a fixed number of attributes.
 pub(crate) struct Attributes {

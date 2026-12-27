@@ -37,9 +37,12 @@ fn around(command: &str, flag: &flags::Flag) -> (&'static [&'static str], &'stat
         ("exec", _) => (&[], &["cmd"]),
         ("attach" | "kill", _) => (&[], &["01234567"]),
         ("monitor" | "plugin", "--json") => (&["list"], &[]),
+        ("plugin", "--no-deadlines") => (&["check"], &["transport", "ssh"]),
         ("monitor", "--name") => (&["pair"], &["box", "relay"]),
+        ("monitor", "--transport") => (&["pair"], &["foo", "relay"]),
         ("monitor", "--address") => (&["edit"], &["box:1", "relay"]),
         ("relay", "--listen") => (&[], &["127.0.0.1:7222"]),
+        ("relay", "--transport") => (&[], &["foo"]),
         _ => (&[], &[]),
     }
 }
@@ -413,6 +416,42 @@ fn plg_09_plugin_options_takes_a_kind_and_a_name() {
         &["plugin", "options", "transport", "--json"],
         &["plugin", "options", "-j", "ssh"],
         &["plugin", "option", "transport", "ssh"],
+    ] {
+        let usage = parse(args).unwrap_err();
+        assert_eq!(usage.problem, Problem::Wrong, "{args:?}");
+        assert_eq!(usage.command(), Some("plugin"));
+    }
+}
+
+/// #2435: `plugin check` and `p c` take a kind and a name, and
+/// `--no-deadlines` once, before, between or after them.
+#[test]
+fn plugin_check_takes_a_kind_a_name_and_no_deadlines() {
+    let asked = |kind: &str, deadlines| {
+        Ok(CliArgs::Plugin(PluginArgs::Check {
+            kind: kind.to_owned(),
+            name: "ssh".to_owned(),
+            deadlines,
+        }))
+    };
+    let long = parse(&["plugin", "check", "transport", "ssh"]);
+    assert_eq!(long, asked("transport", true));
+    assert_eq!(parse(&["p", "c", "t", "ssh"]), asked("t", true));
+    for args in [
+        &["p", "c", "-n", "t", "ssh"][..],
+        &["p", "c", "t", "--no-deadlines", "ssh"],
+        &["p", "c", "t", "ssh", "-n"],
+    ] {
+        assert_eq!(parse(args), asked("t", false), "{args:?}");
+    }
+    for args in [
+        &["plugin", "check"][..],
+        &["plugin", "check", "transport"],
+        &["plugin", "check", "transport", "ssh", "ngrok"],
+        &["plugin", "check", "-n", "-n", "transport", "ssh"],
+        &["plugin", "check", "-n", "transport"],
+        &["plugin", "check", "transport", "ssh", "-j"],
+        &["plugin", "options", "-n", "transport", "ssh"],
     ] {
         let usage = parse(args).unwrap_err();
         assert_eq!(usage.problem, Problem::Wrong, "{args:?}");

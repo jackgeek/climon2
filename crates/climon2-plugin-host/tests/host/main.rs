@@ -1,8 +1,10 @@
 //! The Host layer of transport plugins (spec #2370): the host's plugin code
 //! driven through its interface, with no process started.
+mod access;
 mod addresses;
 mod answers;
 mod declared;
+mod entry;
 mod errors;
 mod file_check;
 mod framing;

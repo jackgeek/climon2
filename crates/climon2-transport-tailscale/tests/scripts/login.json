@@ -1,0 +1,20 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "Invented values in the shape Tailscale documents for `tailscale login` on a machine that is signed out: the address on a line of its own on standard error, and `Success.` once the user has signed in. No real `tailscale login` was run for it"
+  },
+  "run": [
+    {
+      "stderr": "\nTo authenticate, visit:\n\n\thttps://login.tailscale.com/a/1a2b3c4d5e6f\n\n"
+    },
+    {
+      "wait": "signed-in"
+    },
+    {
+      "stderr": "Success.\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

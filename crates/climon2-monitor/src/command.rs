@@ -99,6 +99,8 @@ pub enum ConsumerCommand {
     Edit,
     Disconnect,
     Reconnect,
+    /// Opens what the relay's transport plugin asks (#2406).
+    Answer,
     Forget,
     Exit,
 }
@@ -153,7 +155,7 @@ use Scope::{AnnotationsEditor, Everywhere, LinksDialog, TakeControlScreen};
 /// macOS terminal may not send Alt with an arrow. A plain key is a prefix
 /// command; the take-control key is `client.take_control_key`'s, not a
 /// default. The focus commands' keys are [fixed](Command::fixed).
-const TABLE: [Entry; 34] = [
+const TABLE: [Entry; 35] = [
     entry(
         C(K::Palette),
         "palette",
@@ -411,6 +413,14 @@ const TABLE: [Entry; 34] = [
         &["R"],
     ),
     entry(
+        C(K::Answer),
+        "links.answer",
+        "Answer transport prompt",
+        Group::LinksDialog,
+        LinksDialog,
+        &["S"],
+    ),
+    entry(
         C(K::Forget),
         "links.forget",
         "Forget relay",
@@ -647,6 +657,9 @@ pub enum Unavailable {
     /// Reconnect relay, on a relay that is neither disconnected by its
     /// user nor waiting to be dialled again.
     NothingToReconnect,
+    /// Answer transport prompt, on a relay whose transport plugin asks
+    /// nothing.
+    NoPrompt,
     /// A command that opens the annotations editor, on a host under 5
     /// rows.
     HostTooSmall,
@@ -655,7 +668,7 @@ pub enum Unavailable {
 }
 
 /// Each reason's text, in [`Unavailable`]'s order.
-const REASONS: [&str; 9] = [
+const REASONS: [&str; 10] = [
     "No session selected",
     "Not while this is open",
     "Only in the annotations editor",
@@ -663,6 +676,7 @@ const REASONS: [&str; 9] = [
     "No relay highlighted",
     "The relay is not dialled",
     "The relay is already dialled",
+    "No transport prompt is waiting",
     "Host too small",
     "No text selected",
 ];
@@ -737,21 +751,29 @@ fn sized(command: Command, context: &Context) -> Result<(), Unavailable> {
 
 /// Whether a relay command applies to the relay `context`'s open links
 /// dialog highlights: pair always, edit and forget to any relay, disconnect
-/// to one that is dialled and reconnect to one disconnected or waiting to
-/// be dialled again. While the dialog is closed each can run, because it
-/// opens the dialog, where its user chooses the relay (links-dialog.md,
-/// "From the palette").
+/// to one that is dialled, reconnect to one disconnected or waiting to
+/// be dialled again, and answer to one whose transport plugin asks
+/// something. While the dialog is closed each can run, because it opens the
+/// dialog, where its user chooses the relay (links-dialog.md, "From the
+/// palette").
 fn relayed(command: Command, context: &Context) -> Result<(), Unavailable> {
-    let C(relayed @ (K::Edit | K::Forget | K::Disconnect | K::Reconnect)) = command else {
+    let C(relayed @ (K::Edit | K::Forget | K::Disconnect | K::Reconnect | K::Answer)) = command
+    else {
         return Ok(());
     };
     let Some(Modal::LinksDialog) = context.modal else {
         return Ok(());
     };
-    let offers = context.relay.ok_or(Unavailable::NoRelay)?.offers;
-    match relayed {
+    let relay = context.relay.ok_or(Unavailable::NoRelay)?;
+    offers(relay.offers, relayed)
+}
+
+/// Whether a relay that has these `offers` offers what `command` does.
+fn offers(offers: crate::Offers, command: ConsumerCommand) -> Result<(), Unavailable> {
+    match command {
         K::Disconnect => failed(!offers.disconnect, Unavailable::NotDialled),
         K::Reconnect => failed(!offers.reconnect, Unavailable::NothingToReconnect),
+        K::Answer => failed(!offers.answer, Unavailable::NoPrompt),
         _ => Ok(()),
     }
 }
@@ -909,6 +931,7 @@ mod tests {
                     disconnect: true,
                     reconnect: true,
                     pair_again: false,
+                    answer: true,
                 };
                 let context = Context {
                     relay: Some(HighlightedRelay {
@@ -984,6 +1007,7 @@ mod tests {
             C(K::Edit),
             C(K::Disconnect),
             C(K::Reconnect),
+            C(K::Answer),
             C(K::Forget),
         ] {
             assert_eq!(check(command, &outside, Some(&selected)), Ok(()));
@@ -1034,7 +1058,8 @@ mod tests {
     /// LNK-03 (pure supplement): in the links dialog Pair relay applies
     /// with or without a relay; Edit and Forget need one highlighted;
     /// Disconnect needs it dialled and Reconnect needs it disconnected or
-    /// waiting, each otherwise unavailable with why.
+    /// waiting, and Answer needs its plugin to ask something (#2406), each
+    /// otherwise unavailable with why.
     #[test]
     fn lnk_03_a_relay_command_that_does_not_apply_says_why() {
         use crate::Offers;
@@ -1053,30 +1078,43 @@ mod tests {
             reconnect: true,
             ..Offers::default()
         };
+        let asking = Offers {
+            answer: true,
+            ..Offers::default()
+        };
         let reasons = |context: &Context| {
-            [K::Pair, K::Edit, K::Forget, K::Disconnect, K::Reconnect]
-                .map(|command| check(C(command), context, None).err())
+            [
+                K::Pair,
+                K::Edit,
+                K::Forget,
+                K::Disconnect,
+                K::Reconnect,
+                K::Answer,
+            ]
+            .map(|command| check(C(command), context, None).err())
         };
         let none = Some(Unavailable::NoRelay);
-        assert_eq!(reasons(&dialog(None)), [None, none, none, none, none]);
+        assert_eq!(reasons(&dialog(None)), [None, none, none, none, none, none]);
         let not_dialled = Some(Unavailable::NotDialled);
         let dialled_already = Some(Unavailable::NothingToReconnect);
+        let unasked = Some(Unavailable::NoPrompt);
         assert_eq!(
             reasons(&dialog(Some(dialled))),
-            [None, None, None, None, dialled_already]
+            [None, None, None, None, dialled_already, unasked]
         );
         assert_eq!(
             reasons(&dialog(Some(waiting))),
-            [None, None, None, not_dialled, None]
+            [None, None, None, not_dialled, None, unasked]
         );
         assert_eq!(
-            reasons(&dialog(Some(Offers::default()))),
-            [None, None, None, not_dialled, dialled_already]
+            reasons(&dialog(Some(asking))),
+            [None, None, None, not_dialled, dialled_already, None]
         );
         let texts = [
             Unavailable::NoRelay,
             Unavailable::NotDialled,
             Unavailable::NothingToReconnect,
+            Unavailable::NoPrompt,
         ]
         .map(|reason| reason.to_string());
         assert_eq!(
@@ -1084,7 +1122,8 @@ mod tests {
             [
                 "No relay highlighted",
                 "The relay is not dialled",
-                "The relay is already dialled"
+                "The relay is already dialled",
+                "No transport prompt is waiting"
             ]
         );
     }

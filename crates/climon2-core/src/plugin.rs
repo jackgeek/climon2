@@ -1,7 +1,12 @@
 //! A plugin's kind (#977, item 25) and its name (#902, item 2): the word the user's settings, a flag or a
 //! relay's record names a plugin by. The host's plugin code
 //! (`climon2-plugin-host`) alone turns one into a file name.
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
+
+mod condition;
+
+pub use condition::Condition;
 
 /// What a plugin extends. Its word in commands and output is a compiled-in
 /// list's, in lowercase letters.
@@ -59,6 +64,53 @@ impl PluginName {
 impl fmt::Display for PluginName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
+    }
+}
+
+/// In a saved file a name is its text.
+impl Serialize for PluginName {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+/// Text in a saved file that is no plugin's name is refused, `none` too.
+impl<'de> Deserialize<'de> for PluginName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| serde::de::Error::custom("not a plugin name"))
+    }
+}
+
+/// What a user's setting or flag chooses as the transport (#2408): no
+/// plugin, one plugin by its name, or a word that can name none. The last is
+/// kept rather than refused, because a transport that cannot be used is a
+/// warning of the program that wanted it and never stops it (#938, item 4).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum TransportChoice {
+    #[default]
+    None,
+    Plugin(PluginName),
+    /// The word as it was written, which no surface shows as it is.
+    Misnamed(String),
+}
+
+impl TransportChoice {
+    pub fn parse(text: &str) -> Self {
+        match PluginName::parse(text) {
+            Some(name) => Self::Plugin(name),
+            None if text == NONE => Self::None,
+            None => Self::Misnamed(text.to_owned()),
+        }
+    }
+
+    /// The word it was parsed from.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::None => NONE,
+            Self::Plugin(name) => name.as_str(),
+            Self::Misnamed(text) => text,
+        }
     }
 }
 

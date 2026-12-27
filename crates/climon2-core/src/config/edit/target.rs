@@ -93,6 +93,7 @@ fn reading(kind: Kind) -> Reading {
         | Kind::ControlKey
         | Kind::TakeControlKey
         | Kind::Directory
+        | Kind::Plugin
         | Kind::Color
         | Kind::Background => Reading::Text,
     }

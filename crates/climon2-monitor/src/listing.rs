@@ -15,6 +15,11 @@
 //!   state; a damaged or unreadable one shows neither state nor process ID,
 //!   and the log is told.
 //!
+//! The relay's record names its transport plugin, and each running monitor's
+//! file says how that monitor's own process of the plugin stands and what the
+//! link goes through (#2404). `list` starts no plugin: with no monitor
+//! running it knows the name alone.
+//!
 //! `list` deletes nothing, never takes a monitor's lock and merges no
 //! monitors' states. `links/links-status.json` and `links/monitor.lock`,
 //! left by an earlier build, are not read.
@@ -22,7 +27,7 @@
 use crate::remote;
 use climon2_core::{
     layout::HomeLayout,
-    monitor_status::{Read, RelayReport, Report, Status},
+    monitor_status::{Read, RelayReport, Report, Status, TransportReport},
     pairing::{self, Relay},
 };
 use climon2_link::PublicKey;
@@ -51,6 +56,8 @@ pub struct Listed {
     /// none when the store says nothing of it.
     pub state: Option<String>,
     pub address: String,
+    /// The transport plugin its record names.
+    pub transport: Option<String>,
     /// When it last linked, in seconds since the Unix epoch.
     pub last_linked_at: Option<u64>,
     pub fingerprint: String,
@@ -78,6 +85,15 @@ pub struct Monitored {
     pub version: Option<String>,
     /// Why its link is down, while it is.
     pub why: Option<String>,
+    /// The state word of its transport plugin at this monitor: none while
+    /// the monitor does not need the plugin, or gives no state it knows.
+    pub transport_state: Option<String>,
+    /// The sentence for that state's reason, with the plugin's own words in
+    /// quotes, if there is one.
+    pub transport_why: Option<String>,
+    /// What the link goes through, while it is linked through a plugin's
+    /// candidate or, in its place, the stored address.
+    pub linked_through: Option<String>,
 }
 
 /// Every relay `home` remembers, oldest pairing first, each with what
@@ -116,6 +132,7 @@ fn listed(relay: &Relay, running: &[Running], now: SystemTime) -> Listed {
         name: relay.name.clone(),
         state: marked.state.map(str::to_owned),
         address: relay.address.clone(),
+        transport: relay.transport.as_ref().map(ToString::to_string),
         last_linked_at: relay.last_linked_at,
         fingerprint: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()).fingerprint(),
         paired_at: relay.paired_at,
@@ -132,33 +149,53 @@ fn monitored(relay: &Relay, running: &Running, now: SystemTime) -> Monitored {
     };
     let (header, shown) = match read {
         Read::Current(status) => (&status.header, current(relay, status, *written, now)),
-        Read::Other(header) => (header, remote::Derived::default()),
+        Read::Other(header) => (header, Monitored::default()),
     };
     Monitored {
         process: Some(header.process),
         instance: Some(header.instance.clone()),
-        state: shown.state.map(str::to_owned),
-        version: shown.release,
-        why: shown.why.map(str::to_owned),
+        ..shown
     }
 }
 
 /// `relay` as a monitor whose current-version file `status` was last
 /// written at `written` shows it at `now`: [`NOT_RESPONDING`] once the
 /// file is too old.
-fn current(
-    relay: &Relay,
-    status: &Status,
-    written: SystemTime,
-    now: SystemTime,
-) -> remote::Derived {
+fn current(relay: &Relay, status: &Status, written: SystemTime, now: SystemTime) -> Monitored {
     if !answers(written, now) {
-        return remote::Derived {
-            state: Some(NOT_RESPONDING),
-            ..remote::Derived::default()
+        return Monitored {
+            state: Some(NOT_RESPONDING.to_owned()),
+            ..Monitored::default()
         };
     }
-    remote::derived(relay, reported(status, relay))
+    let report = reported(status, relay);
+    let shown = remote::derived(relay, report);
+    let transport = transport(status, relay);
+    let state = transport.and_then(|transport| transport.state);
+    Monitored {
+        state: shown.state.map(str::to_owned),
+        version: shown.release,
+        why: shown.why.map(str::to_owned),
+        transport_state: state.map(|state| state.to_string()),
+        transport_why: transport.and_then(|transport| transport.why.clone()),
+        linked_through: report.and_then(linked_through),
+        ..Monitored::default()
+    }
+}
+
+/// How `status` says the transport plugin that `relay`'s record names
+/// stands, if it does.
+fn transport<'a>(status: &'a Status, relay: &Relay) -> Option<&'a TransportReport> {
+    let named = relay.transport.as_ref()?;
+    status.transports.iter().find(|each| &each.name == named)
+}
+
+/// What `report` says a link goes through, if it is linked and says so.
+fn linked_through(report: &Report) -> Option<String> {
+    match report {
+        Report::Linked { through, .. } => through.as_ref().map(ToString::to_string),
+        _ => None,
+    }
 }
 
 /// What `status` gives for `relay`, if anything.

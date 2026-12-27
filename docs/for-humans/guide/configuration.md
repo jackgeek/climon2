@@ -187,6 +187,10 @@ Linux and macOS print; Windows prints one of its own.
 # Longest search in the session list, in UTF-8 bytes. 1 to 9223372036854775807.
 # search_bytes = 4096
 
+[relay]
+# The transport plugin that makes the relay reachable from elsewhere. "none", or a transport plugin's name.
+# transport = "none"
+
 [relay.limits.memory]
 # Most memory the relay tracks in all, in bytes. 1 to 9223372036854775807.
 # total_bytes = 268435456

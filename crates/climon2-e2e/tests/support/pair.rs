@@ -366,6 +366,13 @@ impl RelayHome {
         Self::launched(Package::private(), &args, env)
     }
 
+    /// As [`RelayHome::start_private_after`], with `env` set for the relay.
+    pub fn start_private_after_with(prepare: impl FnOnce(&Package), env: &[(&str, &str)]) -> Self {
+        let package = Package::private();
+        prepare(&package);
+        Self::launched(package, &["relay", "--listen", "127.0.0.1:0"], env)
+    }
+
     fn started(args: &[&str]) -> Self {
         Self::started_in(Package::new(), args)
     }
@@ -799,15 +806,16 @@ pub fn runs(pid: i32, end: &str) -> bool {
 
 /// The address a relay's Listening screen shows, once `screen` shows it
 /// whole: the key bar, drawn last, is on the last row, and the detail row
-/// ends with the count of hub monitors remembered. A detail row that has
-/// not all arrived can end in the middle of the port, and what is there
-/// is still an address (#2185; #1010).
+/// has the count of hub monitors remembered, which only the state of a
+/// transport plugin follows (#2408). A detail row that has not all arrived
+/// can end in the middle of the port, and what is there is still an address
+/// (#2185; #1010).
 pub fn listening_at(screen: &str) -> Option<SocketAddr> {
     let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
     let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
     let detail = rows
         .get(1)
-        .filter(|row| whole && row.ends_with(" remembered"))?;
+        .filter(|row| whole && row.contains(" remembered"))?;
     detail.trim().split(" · ").next()?.parse().ok()
 }
 

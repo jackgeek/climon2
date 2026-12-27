@@ -71,6 +71,29 @@ fn wire_01_a_reply_that_offers_more_than_the_file_is_accepted() {
     assert!(!harness.killed());
 }
 
+/// TLK-12 (Host): what a plugin offers is what its accepted reply says, not
+/// its metadata file: a relay suggests its plugin to a hub only when the
+/// reply has a hub end. A refused plugin offers nothing.
+#[test]
+fn tlk_12_a_plugin_offers_the_roles_its_reply_names() {
+    let relay_only = "link = [\"relay\"]";
+    for (link, hub) in [(&["relay"][..], false), (&["hub", "relay"][..], true)] {
+        let plugin = StandIn::exact().supporting(false, link);
+        let mut harness = Harness::start(plugin, Role::Relay, relay_only);
+        assert!(!harness.host.offers(Role::Relay), "nothing is accepted yet");
+        harness.turn();
+        assert_eq!(harness.host.state(), &State::Unacknowledged);
+        assert!(harness.host.offers(Role::Relay));
+        assert!(!harness.host.offers(Role::Web));
+        assert_eq!(harness.host.offers(Role::Hub), hub, "{link:?}");
+    }
+    let plugin = StandIn::exact().supporting(true, &["hub"]);
+    let mut harness = Harness::start(plugin, Role::Relay, relay_only);
+    harness.turn();
+    assert_eq!(harness.not_loaded(), NO_RELAY);
+    assert!(!harness.host.offers(Role::Hub));
+}
+
 /// What the host says of a plugin started for `role` with the metadata
 /// file `file`, once it has been stopped at the first exchange. It checks
 /// that the plugin was stopped and is never spoken to again.
