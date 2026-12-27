@@ -56,7 +56,7 @@ mod tests {
     fn started_in_a_web_view() -> Pairing {
         let mut pairing = Pairing::new();
         let by = Supplied::name("Laptop");
-        pairing.start(laptop(), by, code(CODE), HERE, START);
+        pairing.start(laptop(), by, code(CODE), here(), START);
         let told = pairing.events();
         assert_eq!(told, [event(laptop(), started_here(Some("Laptop")))]);
         pairing
@@ -124,7 +124,7 @@ mod tests {
 
         // The next pairing is another, though all of it is the same.
         let by = Supplied::name("Laptop");
-        pairing.start(laptop(), by, code(CODE), HERE, START);
+        pairing.start(laptop(), by, code(CODE), here(), START);
         let (third, _) = pairing.shown(&laptop(), START).unwrap();
         assert!(third != first && third != second);
 
@@ -249,8 +249,8 @@ mod tests {
         }
 
         // A command's pairing took its place, and ended too.
-        pairing.start(laptop(), by(), code(CODE), HERE, START);
-        pairing.start(COMMAND, None, code(CODE), HERE, START);
+        pairing.start(laptop(), by(), code(CODE), here(), START);
+        pairing.start(COMMAND, None, code(CODE), here(), START);
         let replaced = Ending::Unpaired(Why::REPLACED);
         assert_eq!(pairing.ended(&laptop()), Some(&replaced));
         assert!(pairing.cancel(&COMMAND));
@@ -258,12 +258,12 @@ mod tests {
         assert_eq!(pairing.ended(&COMMAND), None);
 
         // Approved, and then not saved.
-        pairing.start(laptop(), by(), code(CODE), HERE, START);
+        pairing.start(laptop(), by(), code(CODE), here(), START);
         pairing.enter(CODE, phone(), START);
         let approved = pairing.approve(&laptop(), None).unwrap();
         pairing.saved(approved.clone(), Ok(()));
         assert_eq!(pairing.ended(&laptop()), Some(&Ending::Paired(approved)));
-        pairing.start(laptop(), by(), code(CODE), HERE, START);
+        pairing.start(laptop(), by(), code(CODE), here(), START);
         pairing.enter(CODE, phone(), START);
         let approved = pairing.approve(&laptop(), None).unwrap();
         pairing.saved(approved, Err("disk full".to_owned()));
@@ -276,7 +276,7 @@ mod tests {
             other.clone(),
             Supplied::name("Phone"),
             code(CODE),
-            HERE,
+            here(),
             START,
         );
         assert!(pairing.cancel(&other));

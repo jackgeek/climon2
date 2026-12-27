@@ -17,12 +17,16 @@
 //!   at most. Then the pairing ends by itself, with nobody paired.
 //! - A pairing that a paired browser started is cancelled once that
 //!   browser has been away for five minutes on end.
+//! - A code is good only at the address its pairing was started for
+//!   ([`PairingAddress`]). At any other, the right code is a wrong one.
 //! - Every refusal of a code is the one same answer.
 use crate::{code::Code, key::PublicKey, supplied::Supplied};
 use std::time::Duration;
 
+mod address;
 mod starter;
 
+pub(crate) use address::PairingAddress;
 pub(crate) use starter::Starter;
 
 /// How long a code is good for.
@@ -244,8 +248,8 @@ struct Under {
     /// The name of the paired browser that started it. None for one
     /// that a command started.
     by: Option<Supplied>,
-    /// The address it is for.
-    address: String,
+    /// The address it is for: its code is good nowhere else.
+    address: PairingAddress,
     /// Its number among the pairings of this run.
     number: u64,
     code: Code,
@@ -256,6 +260,15 @@ struct Under {
 }
 
 impl Under {
+    /// Whether `typed` is the code, entered at the address the pairing is
+    /// for, when it came to the address `came`. The one judgement of both,
+    /// and it says no more than whether both are right. Both are always
+    /// compared, so that a right code takes no longer to refuse than a
+    /// wrong one.
+    fn is_entered_with(&self, typed: &str, came: &str) -> bool {
+        self.code.is(typed) & self.address.is(came)
+    }
+
     /// A browser entered the outstanding code, `right` or wrong, at the
     /// monotonic reading `now`. With the right code `browser` is the one
     /// that waits for approval from then on. A wrong code is counted.
@@ -343,17 +356,18 @@ impl Pairing {
         starter: Starter,
         by: Option<Supplied>,
         code: Code,
-        address: &str,
+        address: PairingAddress,
         now: Duration,
     ) -> Begun {
         let replaced = self.under.is_some();
         self.end(Ending::Unpaired(Why::REPLACED));
         self.unanswered = None;
         self.started += 1;
+        let named = address.text().to_owned();
         self.under = Some(Under {
             starter: starter.clone(),
             by: by.clone(),
-            address: address.to_owned(),
+            address,
             number: self.started,
             code,
             seen: now,
@@ -362,8 +376,8 @@ impl Pairing {
                 wrong: 0,
             },
         });
-        let address = address.to_owned();
-        self.happened(starter, Happened::Started { address, by });
+        let started = Happened::Started { address: named, by };
+        self.happened(starter, started);
         Begun {
             lasts: CODE_LASTS,
             replaced,
@@ -409,8 +423,8 @@ impl Pairing {
     /// A browser with the key `browser.key` enters `typed` as the code,
     /// at the monotonic reading `now`.
     ///
-    /// The outstanding code makes it the browser that waits for approval.
-    /// The same code from the same key while it waits gives the same
+    /// The outstanding code, entered at the address its pairing is for,
+    /// makes it the browser that waits for approval. The same code from the same key while it waits gives the same
     /// answer again, so a lost answer costs nothing. Anything else is
     /// refused: a wrong code counts against the outstanding one, and the
     /// fifth cancels the pairing.
@@ -419,7 +433,7 @@ impl Pairing {
         let Some(under) = &mut self.under else {
             return Entry::Refused;
         };
-        let right = under.code.is(typed);
+        let right = under.is_entered_with(typed, &browser.address);
         if let Stage::Check { browser: waits, .. } = &under.stage {
             return again(right, waits, &browser);
         }
@@ -454,7 +468,7 @@ impl Pairing {
         let (entered, shown) = match &under.stage {
             Stage::Code { expires, .. } => {
                 let shown = Shown::Code {
-                    address: &under.address,
+                    address: under.address.text(),
                     code: under.code,
                     left: expires.saturating_sub(now),
                 };
@@ -557,7 +571,7 @@ impl Pairing {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
+    use super::{address::tests::at, *};
     use crate::{
         code::tests::code,
         key::tests::{BASE_POINT, DOUBLED, key},
@@ -586,6 +600,11 @@ pub(crate) mod tests {
         browser(DOUBLED, "Someone else")
     }
 
+    /// [`HERE`], as the address of a pairing.
+    pub(super) fn here() -> PairingAddress {
+        at(HERE)
+    }
+
     /// A pairing was started for [`HERE`], by the paired browser `by` or
     /// on the serving machine.
     pub(super) fn started_here(by: Option<&str>) -> Happened {
@@ -606,7 +625,7 @@ pub(crate) mod tests {
     /// A pairing with the code outstanding, its start already told.
     pub(super) fn started() -> Pairing {
         let mut pairing = Pairing::new();
-        let begun = pairing.start(COMMAND, None, code(CODE), HERE, START);
+        let begun = pairing.start(COMMAND, None, code(CODE), here(), START);
         let fresh = Begun {
             lasts: Duration::from_secs(120),
             replaced: false,
@@ -739,6 +758,64 @@ pub(crate) mod tests {
         assert_eq!(pairing.events(), []);
     }
 
+    /// WCON-01 (stories 104 to 106): the right code at an address its
+    /// pairing was not started for is a wrong code: it is refused, it is
+    /// told with the address it came to, the browser learns nothing of the
+    /// pairing afterwards, and it spends a guess. Four such leave the code
+    /// good at its own address, and the fifth cancels the pairing.
+    #[test]
+    fn wcon_01_a_right_code_at_another_address_is_a_wrong_code() {
+        const PUBLIC: &str = "https://web.example.com";
+        const SECOND: &str = "https://web.example.com:8443";
+        let from = |address: &str| Browser {
+            address: address.to_owned(),
+            ..phone()
+        };
+        for (own, other) in [(HERE, PUBLIC), (PUBLIC, HERE), (PUBLIC, SECOND)] {
+            let wrong = || event(COMMAND, Happened::WrongCode(other.to_owned()));
+            let mut pairing = Pairing::new();
+            pairing.start(COMMAND, None, code(CODE), at(own), START);
+            pairing.events();
+            for _ in 0..4 {
+                assert_eq!(pairing.enter(CODE, from(other), START), Entry::Refused);
+                assert_eq!(pairing.events(), [wrong()], "{own} {other}");
+                assert_eq!(pairing.status(&phone().key), Status::Ended);
+                assert!(pairing.awaits_code());
+            }
+            assert_eq!(pairing.enter(CODE, from(own), START), Entry::Waiting);
+            // Nor is it the answer again for the browser that waits.
+            pairing.events();
+            assert_eq!(pairing.enter(CODE, from(other), START), Entry::Refused);
+            assert_eq!(pairing.events(), []);
+
+            pairing.start(COMMAND, None, code(CODE), at(own), START);
+            for _ in 0..4 {
+                pairing.enter(CODE, from(other), START);
+            }
+            pairing.events();
+            assert_eq!(pairing.enter(CODE, from(other), START), Entry::Refused);
+            let spent = ended(COMMAND, Ending::Unpaired(Why::WRONG_CODES));
+            assert_eq!(pairing.events(), [wrong(), spent]);
+            assert_eq!(pairing.enter(CODE, from(own), START), Entry::Refused);
+        }
+    }
+
+    /// WCON-01: the code of a pairing at `localhost` is good at `localhost`
+    /// on any port, and the browser is known by the address it used.
+    #[test]
+    fn wcon_01_a_localhost_code_is_good_through_another_local_port() {
+        let forwarded = Browser {
+            address: "http://localhost:9000".to_owned(),
+            ..phone()
+        };
+        let mut pairing = started();
+        assert_eq!(
+            pairing.enter(CODE, forwarded.clone(), START),
+            Entry::Waiting
+        );
+        assert_eq!(pairing.approve(&COMMAND, None), Some(forwarded));
+    }
+
     /// P5: a code is good until two minutes after it was made and not a
     /// millisecond longer, whether the turn or a browser's request finds
     /// it out.
@@ -816,7 +893,7 @@ pub(crate) mod tests {
         assert_eq!(late.enter(CODE, phone(), end), Entry::Refused);
         assert_eq!(late.status(&phone().key), Status::Unanswered);
         // The next pairing leaves nothing of it.
-        pairing.start(COMMAND, None, code(CODE), HERE, end);
+        pairing.start(COMMAND, None, code(CODE), here(), end);
         assert_eq!(pairing.status(&phone().key), Status::Ended);
         // A browser that was approved in time is never told its time ran
         // out.
@@ -835,7 +912,7 @@ pub(crate) mod tests {
     #[test]
     fn a_newer_pairing_replaces_the_one_under_way() {
         for mut pairing in [started(), entered()] {
-            let begun = pairing.start(OTHER, None, code("22223333"), HERE, START);
+            let begun = pairing.start(OTHER, None, code("22223333"), here(), START);
             assert!(begun.replaced);
             assert_eq!(begun.lasts, CODE_LASTS);
             assert_eq!(
@@ -854,7 +931,7 @@ pub(crate) mod tests {
         }
         let mut pairing = started();
         assert!(pairing.cancel(&COMMAND));
-        let begun = pairing.start(OTHER, None, code("22223333"), HERE, START);
+        let begun = pairing.start(OTHER, None, code("22223333"), here(), START);
         assert!(!begun.replaced, "the one before had ended");
     }
 
@@ -899,7 +976,7 @@ pub(crate) mod tests {
             pairing.enter("", stranger(), START);
         }
         let later = START + CODE_LASTS - MILLI;
-        pairing.start(COMMAND, None, code("22223333"), HERE, later);
+        pairing.start(COMMAND, None, code("22223333"), here(), later);
         for _ in 0..4 {
             pairing.enter("", stranger(), later);
         }
@@ -961,7 +1038,7 @@ pub(crate) mod tests {
         let approved = pairing.approve(&COMMAND, None).unwrap();
         pairing.saved(approved, Ok(()));
         // A new pairing under way does not change what the first is told.
-        pairing.start(COMMAND, None, code("22223333"), HERE, START);
+        pairing.start(COMMAND, None, code("22223333"), here(), START);
         assert_eq!(pairing.status(&phone().key), Status::Paired);
         assert_eq!(pairing.enter("22223333", stranger(), START), Entry::Waiting);
         assert_eq!(pairing.status(&phone().key), Status::Paired);
@@ -979,7 +1056,7 @@ pub(crate) mod tests {
         let mut pairing = entered();
         let approved = pairing.approve(&COMMAND, None).unwrap();
         pairing.saved(approved, Ok(()));
-        pairing.start(COMMAND, None, code("22223333"), HERE, START);
+        pairing.start(COMMAND, None, code("22223333"), here(), START);
         assert_eq!(pairing.enter("22223333", phone(), START), Entry::Waiting);
         assert_eq!(pairing.status(&phone().key), Status::Waiting);
     }

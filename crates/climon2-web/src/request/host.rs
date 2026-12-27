@@ -2,7 +2,7 @@
 //! names: the `Host` header, which must be one of them, and the hosts a
 //! `Forwarded` header names, which can only refuse a request.
 use crate::answers;
-use climon2_core::config::web::Origin;
+use climon2_core::config::web::{Origin, port};
 
 /// The addresses a web monitor is served at: `localhost`, and each
 /// public address its settings list or its transport reported. They are
@@ -118,17 +118,9 @@ fn loopback(named: &str) -> Option<Kind> {
     ];
     names.into_iter().find_map(|(name, kind)| {
         let rest = named.strip_prefix(name)?;
-        let ported = rest.strip_prefix(':').is_some_and(is_port);
+        let ported = rest.strip_prefix(':').and_then(port).is_some();
         (rest.is_empty() || ported).then_some(kind)
     })
-}
-
-/// Whether `text` is a port as a browser writes one: 1 to 65535 in
-/// decimal digits, with no sign and no leading zero.
-fn is_port(text: &str) -> bool {
-    !text.starts_with('0')
-        && text.bytes().all(|byte| byte.is_ascii_digit())
-        && text.parse::<u16>().is_ok()
 }
 
 /// The value of each `host` parameter in a `Forwarded` header's `value`.

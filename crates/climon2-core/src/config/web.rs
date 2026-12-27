@@ -11,7 +11,7 @@
 //! monitor reads them, the two settings of `tui` that both use, and `web`.
 mod names;
 
-pub use names::{HostName, Origin, PluginName, Transport, port};
+pub use names::{HostName, Origin, PluginName, Transport, is_localhost, port};
 
 use super::{
     ConfigError, ExecConfig, MonitorConfig, Range, RelayConfig,
