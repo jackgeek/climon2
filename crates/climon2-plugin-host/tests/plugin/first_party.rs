@@ -76,23 +76,6 @@ impl Tailscale {
         self.scenario.start_named("tailscale", &snapshot, serving)
     }
 
-    /// Takes turns until the plugin has said that it gave up or tries
-    /// again, and gives the sentence its user reads.
-    fn reported(&self, plugin: &mut Kept) -> String {
-        let name = PluginName::parse("tailscale").unwrap();
-        let mut why = None;
-        self.scenario
-            .until(plugin, "the plugin to report", |plugin, _| {
-                let standing = plugin.standing();
-                if let Standing::Running(report) = &standing {
-                    why = report.why(&name);
-                }
-                assert!(matches!(standing, Standing::Running(_)), "{standing:?}");
-                why.is_some()
-            });
-        why.unwrap()
-    }
-
     /// Takes turns until the sentence its user reads begins with `begins`,
     /// and gives it whole.
     fn says(&self, plugin: &mut Kept, begins: &str) -> String {
