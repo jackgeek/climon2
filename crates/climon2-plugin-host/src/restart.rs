@@ -6,7 +6,7 @@
 //! calls [`Plugin::turn`] with the time it read.
 use crate::{
     AtHello, Event, Files, Host, MOST_DIAGNOSTICS, NotLoaded, Options, Pipes, Places, Prompt,
-    PromptNumber, RelayNumber, Reply, Report, Serving, Snapshot, Started, State, Unloaded,
+    PromptNumber, RelayNumber, Reply, Report, Role, Serving, Snapshot, Started, State, Unloaded,
     Violation, sentence,
 };
 use climon2_core::plugin::PluginName;
@@ -21,6 +21,11 @@ pub const LONGEST_DELAY: Duration = Duration::from_secs(60);
 /// How long after its good start a plugin must stay up for the delay to
 /// begin again at [`FIRST_DELAY`].
 pub const STEADY_AFTER: Duration = Duration::from_secs(60);
+
+/// How often a plugin with a process takes its turn. Nothing wakes its
+/// host when the process writes or exits, so its host looks, and notices
+/// each of its deadlines within this.
+pub const TURN_EVERY: Duration = Duration::from_millis(10);
 
 /// Starts a plugin's process. The host's plugin code starts none itself,
 /// so a test hands it pipes in memory.
@@ -127,6 +132,11 @@ impl<P: Pipes> Talking<'_, P> {
     /// As [`Host::state`].
     pub fn state(&self) -> &State {
         self.0.state()
+    }
+
+    /// As [`Host::offers`].
+    pub fn offers(&self, role: Role) -> bool {
+        self.0.offers(role)
     }
 
     /// As [`Host::prompt`].
@@ -269,6 +279,20 @@ impl<L: Launch> Plugin<L> {
     pub fn finished(&self) -> bool {
         let over = matches!(self.course, Course::NotLoaded(_) | Course::Stopped);
         over && self.host.as_ref().is_none_or(Host::finished)
+    }
+
+    /// When the plugin next needs a turn, on the clock `now` was read
+    /// from: [`TURN_EVERY`] from now while it has a process, stopping ones
+    /// included, the moment of its restart while one waits, and never once
+    /// it is [`Plugin::finished`]. An owner's loop waits until the soonest
+    /// of its plugins' and may turn sooner; a time already past is due now.
+    /// What the owner itself does to the plugin meanwhile can change it.
+    pub fn next_turn(&self, now: Duration) -> Option<Duration> {
+        match self.course {
+            Course::Waiting(until) => Some(until),
+            _ if self.finished() => None,
+            _ => Some(now + TURN_EVERY),
+        }
     }
 
     /// Makes the check before a start and starts the plugin's process.

@@ -1,5 +1,7 @@
-//! Which of the user's uses name each plugin (#902, item 7).
-use climon2_core::plugin::PluginName;
+//! Which of the user's uses name each plugin (#902, item 7): the two
+//! settings of `config.toml`, and each relay's record in the link store
+//! (#2399).
+use climon2_core::{pairing::Relay, plugin::PluginName};
 use toml::Table;
 
 /// The tables of `config.toml` whose `transport` names a plugin. Each is
@@ -20,6 +22,19 @@ impl Uses {
             Some((PluginName::parse(value)?, table.to_owned()))
         };
         Self(TABLES.into_iter().filter_map(named).collect())
+    }
+
+    /// These uses, and after them those of `relays`, a hub monitor's
+    /// records: each that names a transport is the use `link <name>`, by
+    /// the name its user gave the relay.
+    #[must_use]
+    pub fn and_relays(mut self, relays: &[Relay]) -> Self {
+        let named = |relay: &Relay| {
+            let transport = relay.transport.clone()?;
+            Some((transport, format!("link {}", relay.name)))
+        };
+        self.0.extend(relays.iter().filter_map(named));
+        self
     }
 
     /// The uses that name `plugin`.

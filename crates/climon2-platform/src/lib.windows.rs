@@ -1,28 +1,42 @@
 //! The process-start helpers every Windows seam shares: a thread attribute
 //! list, a command line quoted as the C runtime parses it, a NUL-terminated
-//! UTF-16 string, a failed call's error, and the handles of a started
-//! process. `pty`, `daemon`, `command` and `handover` reach them as
-//! `crate::windows::…` (#1659). They are no seam's interface, so they stay
-//! crate-private.
+//! UTF-16 string, a failed call's error, a job that ends with its last
+//! handle, the handles of a started process, and a process by its PID. `pty`,
+//! `daemon`, `command`, `handover`, `process` and `plugin_process` reach them
+//! as `crate::windows::…` (#1659). They are no seam's interface, so they stay
+//! crate-private. `lib.security.windows.rs` holds what they share of asking
+//! who may use a file.
 use std::{
     ffi::OsStr,
     io,
     os::windows::{
         ffi::OsStrExt,
-        io::{FromRawHandle, OwnedHandle},
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     ptr,
 };
 use windows_sys::{
     Win32::{
-        Foundation::FALSE,
-        System::Threading::{
-            DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
-            LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, UpdateProcThreadAttribute,
+        Foundation::{ERROR_INVALID_PARAMETER, FALSE, WAIT_OBJECT_0},
+        System::{
+            JobObjects::{
+                CreateJobObjectW, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject,
+            },
+            Threading::{
+                DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
+                LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROCESS_INFORMATION,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, UpdateProcThreadAttribute,
+                WaitForSingleObject,
+            },
         },
     },
     core::BOOL,
 };
+
+#[path = "lib.security.windows.rs"]
+pub(crate) mod security;
 
 /// A process thread attribute list of a fixed number of attributes.
 pub(crate) struct Attributes {
@@ -145,6 +159,60 @@ pub(crate) fn check(result: BOOL) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// The process `pid`, open to be asked about and waited for.
+/// Only "no such process" (`ERROR_INVALID_PARAMETER`) means there is none.
+pub(crate) fn open(pid: u32) -> io::Result<Option<OwnedHandle>> {
+    // Opening a process by PID has no memory-safety preconditions.
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            FALSE,
+            pid,
+        )
+    };
+    if handle.is_null() {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            return Ok(None);
+        }
+        return Err(error);
+    }
+    // OpenProcess returned a new handle this call owns.
+    Ok(Some(unsafe { OwnedHandle::from_raw_handle(handle) }))
+}
+
+/// A process object outlives its process while anyone holds a handle to it.
+pub(crate) fn exited(process: &OwnedHandle) -> bool {
+    // The handle is open with SYNCHRONIZE; a zero timeout only looks. Spelled
+    // `0u32`: a 1 ms timeout gives the same answer, an equivalent mutant.
+    unsafe { WaitForSingleObject(process.as_raw_handle(), 0u32) == WAIT_OBJECT_0 }
+}
+
+/// A new job that ends whatever is left in it when its last handle closes,
+/// with `limits` beside that. No program inherits the handle. Nothing in the
+/// job may break away from it unless `limits` allow it.
+pub(crate) fn kill_on_close_job(limits: JOB_OBJECT_LIMIT) -> io::Result<OwnedHandle> {
+    // An anonymous job with default security.
+    let raw = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // `raw` is a new job handle that nothing else owns.
+    let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut information = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    information.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | limits;
+    // The call reads one JOBOBJECT_EXTENDED_LIMIT_INFORMATION of the size given.
+    check(unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw const information).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    })?;
+    Ok(job)
 }
 
 /// The new process's handle, its first thread's and its PID.

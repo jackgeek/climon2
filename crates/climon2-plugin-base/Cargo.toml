@@ -1,0 +1,43 @@
+[package]
+name = "climon2-plugin-base"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# What climon2's own transport plugins share (#2416). Like them it may use
+# nothing of climon2 but the public contract (FP-09, ADR 0028), so it
+# depends on no workspace crate, and its tests only on the stand-ins.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+# Starting and ending a provider's program, and seeing its end (#2417, #2443).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+climon2-provider-stand-in = { path = "../climon2-provider-stand-in" }
+tempfile = "3.27.0"
+
+# The checks of a plugin's program give it a terminal.
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31", features = ["term"] }
+
+# It runs itself as a plugin's program.
+[[test]]
+name = "program"
+path = "tests/program.rs"
+harness = false

@@ -344,7 +344,7 @@ jobs:
       # all its test programs, so one run shows every failure; a failed step
       # still fails the job (#1103).
       - name: Test the neutral crates
-        run: cargo test --locked -p climon2-core -p climon2-vt -p climon2-config -p climon2-plugin-host --no-fail-fast
+        run: cargo test --locked -p climon2-core -p climon2-vt -p climon2-config --no-fail-fast
       # The harness fetches the pinned ConPTY package itself and verifies it
       # against pins/conpty.txt; the cache only saves the download.
       - uses: actions/cache@v4
@@ -395,6 +395,17 @@ jobs:
       - name: Test the provider stand-in
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-provider-stand-in --no-fail-fast
+      # climon2's own transport plugins over pipes, with the stand-in the step
+      # above builds (#2416).
+      - name: Test the first-party transport plugins
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-plugin-base -p climon2-transport-tailscale -p climon2-transport-devtunnel --no-fail-fast
+      # The host that starts plugins as real programs (#2441): the plugin
+      # stand-in, and the plugins and the provider stand-in the two steps
+      # above build. The CLI's tests start the plugin stand-in too.
+      - name: Test the plugin host
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-plugin-stand-in -p climon2-plugin-host --no-fail-fast
       # The PERF-01 harness's own tests, its Windows process sampling among
       # them (#1213); the measurements themselves are the Measure workflow's.
       - name: Test the measurement harness
@@ -731,9 +742,9 @@ jobs:
       RUNNER_LABEL: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
       TESTS: scenarios_macos
     steps: *macos-on-archive
-  # The climon2-platform package with no list of test files, and the
-  # launcher's and the installer's tests, when the change affects macOS
-  # (#1612, #1662). A mutant of a `.macos.rs` file is judged by the same
+  # The climon2-platform package with no list of test files, the launcher's and
+  # the installer's tests, and the transport plugins' and their host's, when
+  # the change affects macOS (#1612, #1662, #2539). A mutant of a `.macos.rs` file is judged by the same
   # package's tests alone. Clippy lints the macOS-only code no Linux run
   # compiles.
   macos-platform:
@@ -752,13 +763,19 @@ jobs:
           key: platform-${{ env.RUNNER_LABEL }}
       - name: Require the advertised architecture
         run: bash tools/runner-machine.sh
-      - name: Lint the platform package, the launcher and the installer on macOS
-        run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install --all-targets -- -D warnings
-      - name: Test the platform package, the launcher and the installer
+      - name: Lint the platform package, the launcher, the installer and the plugin base on macOS
+        run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --all-targets -- -D warnings
+      - name: Test the platform package, the launcher, the installer and the plugin base
         if: ${{ !cancelled() }}
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install --no-fail-fast
+        run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --no-fail-fast
+      # climon2's own transport plugins, and the host that starts them as real
+      # programs (#2539). Cargo builds the plugins and both stand-ins before the
+      # first test. The pattern takes in a plugin package added later.
+      - name: Test the first-party transport plugins and the plugin host
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-plugin-host -p climon2-plugin-stand-in -p climon2-provider-stand-in -p 'climon2-transport-*' --no-fail-fast
       - name: Upload failed tests' evidence
         if: failure()
         uses: actions/upload-artifact@v4
@@ -957,11 +974,12 @@ jobs:
           cargo test --locked -p climon2-daemon --test windows --no-run
           cargo test --locked -p climon2-client --test library_windows --no-run
           cargo test --locked -p climon2-launcher -p climon2-monitor-tui -p climon2-relay --no-run
+          cargo test --locked -p climon2-plugin-stand-in --no-run
       - *second-release
       - name: Test the suites with a branch only a test build takes
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: cargo test --locked -p climon2-cli --test authority_windows --test content_windows --test detaching_windows --test dialog_windows --test gaps_windows --test hostile_windows --test idle_windows --test limits_windows --test look_windows --test loss_windows --test monitor_links_windows --test packaged_windows --test records_windows --test relay_windows --test remote_windows --test revisions_windows --test sessions_windows --test shared_home_windows --test streams_windows --test upgrade_windows --no-fail-fast
+        run: cargo test --locked -p climon2-cli --test authority_windows --test content_windows --test detaching_windows --test dialog_windows --test gaps_windows --test hostile_windows --test idle_windows --test limits_windows --test look_windows --test loss_windows --test monitor_links_windows --test packaged_windows --test plugin_windows --test records_windows --test relay_windows --test remote_windows --test revisions_windows --test sessions_windows --test shared_home_windows --test streams_windows --test upgrade_windows --no-fail-fast
       - *test-evidence
       - *collect-crash-evidence
       - *crash-evidence
@@ -1005,15 +1023,15 @@ jobs:
           New-LocalUser -Name c2second -Password $secure -AccountNeverExpires -PasswordNeverExpires | Out-Null
           Add-LocalGroupMember -Group Users -Member c2second
           [IO.File]::AppendAllText($env:GITHUB_ENV, "CLIMON2_SECOND_ACCOUNT=c2second`nCLIMON2_SECOND_ACCOUNT_PASSWORD=$password`n")
-      - name: Lint the platform package, the launcher and the installer on Windows
-        run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install --all-targets -- -D warnings
+      - name: Lint the platform package, the launcher, the installer and the plugin base on Windows
+        run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --all-targets -- -D warnings
       # Without CLIMON2_E2E_ARCHIVE the installer's archive tests pass without
       # running; the Windows archive job runs them.
-      - name: Test the platform package, the launcher and the installer
+      - name: Test the platform package, the launcher, the installer and the plugin base
         if: ${{ !cancelled() }}
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install --no-fail-fast
+        run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --no-fail-fast
       - name: Upload failed tests' evidence
         if: failure()
         uses: actions/upload-artifact@v4

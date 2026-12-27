@@ -22,9 +22,10 @@ impl Remote {
     pub(crate) fn listed(&self) -> Vec<RelayView> {
         let now = self.clock.now();
         let standing = |known: &Known| self.standing(&known.key).unwrap_or(Standing::Dialling);
+        let stands = self.standings.latest();
         let listed = self.relays.iter();
         listed
-            .map(|known| relays::view(known, standing(known), now))
+            .map(|known| relays::view(known, standing(known), (now, &stands)))
             .collect()
     }
 
@@ -84,12 +85,13 @@ impl Remote {
     }
 
     /// Knows the relay `record` names as it says, keeping the release it
-    /// last named; a relay not yet known is listed last.
+    /// last named and how its link was made; a relay not yet known is listed last.
     pub(super) fn know(&mut self, record: &Relay) {
         let mut known = Known::of(record);
         match self.known_mut(&known.key) {
             Some(before) => {
                 known.release = before.release.take();
+                known.reached = before.reached.take();
                 *before = known;
             }
             None => self.relays.push(known),
@@ -190,6 +192,7 @@ mod tests {
             disconnected: false,
             forgotten_by_relay: false,
             reconnects: 0,
+            transport: None,
         }
     }
 
@@ -224,6 +227,7 @@ mod tests {
         let linked = |release: &str| Heard::Linked {
             relay: key,
             release: release.to_owned(),
+            reached: None,
         };
         report.send((old, linked("0.1.0"))).unwrap();
         report.send((new, linked("0.2.0"))).unwrap();

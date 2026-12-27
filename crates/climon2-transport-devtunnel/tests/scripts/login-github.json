@@ -1,0 +1,20 @@
+{
+  "program": "devtunnel",
+  "source": {
+    "by-hand": "An invented code in the sentence that the texts of the `devtunnel` 1.0.2214 program for Linux hold for a GitHub device code. No real `devtunnel user login -d -g` was run: the stream it is on, the line after the login and the exit codes were not measured"
+  },
+  "run": [
+    {
+      "stdout": "Browse to https://github.com/login/device and enter the code: ABCD-1234\n"
+    },
+    {
+      "wait": "signed-in"
+    },
+    {
+      "stdout": "Logged in as user using GitHub.\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

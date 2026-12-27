@@ -10,10 +10,12 @@ mod native;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod native;
+mod plugins;
 #[cfg(any(windows, test))]
 mod swap;
 
 pub use native::*;
+pub use plugins::{PLUGINS, metadata_files, metadata_source};
 // The Unix modules name each other from the crate root.
 #[cfg(unix)]
 use native::{payload, platform, transaction};

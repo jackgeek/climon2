@@ -72,15 +72,22 @@ README.md
 <version>\climon2-client.exe
 <version>\climon2-monitor.exe
 <version>\climon2-relay.exe
+<version>\climon2-transport-tailscale.exe
+<version>\climon2-transport-devtunnel.exe
 <version>\climon2_client.dll
 <version>\conpty.dll
 <version>\OpenConsole.exe
 <version>\THIRD-PARTY-NOTICES.txt
+<version>\climon2-transport-tailscale.toml
+<version>\climon2-transport-devtunnel.toml
 ```
 
 - `climon2_client.dll` is the client library: the code that the
   [client](../../../GLOSSARY.md#sessions) program and the monitor load to talk to a
   session daemon.
+- `climon2-transport-tailscale.exe` and `climon2-transport-devtunnel.exe` are
+  [transport plugins](../../../GLOSSARY.md#protocol-and-plugin-concepts), and the
+  `.toml` file of the same name says what each supports.
 - `install.ps1`, the download script, is stamped with the version and
   published beside the zip. The release's one `SHA256SUMS` lists both.
 - `THIRD-PARTY-LICENSES.txt` holds the licences of the

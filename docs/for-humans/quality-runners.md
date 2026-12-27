@@ -154,8 +154,10 @@ file ([#1623](https://github.com/jackgeek/climon2/issues/1623)):
 
 - A mutant of a [platform file](../../GLOSSARY.md), one named with a
   `.unix.rs`, `.linux.rs`, `.macos.rs` or `.windows.rs` suffix, runs the
-  `climon2-platform` package's tests and nothing else, on every system: no
-  earlier stage and no other run of the suite.
+  tests of the package the file is in and nothing else, on every system: no
+  earlier stage and no other run of the suite. That is `climon2-platform`, or
+  `climon2-plugin-base`, whose tests need a build of the provider stand-in
+  first.
 - A mutant of a launcher or installer file listed in
   `xtask/src/native-sources.txt`, on macOS or Windows, runs that package's own
   tests and that system's [smoke test](../../GLOSSARY.md). An installer
@@ -166,8 +168,9 @@ file ([#1623](https://github.com/jackgeek/climon2/issues/1623)):
   client, the launcher, the monitor and the relay, which the smoke test lays
   out as an installed product.
 - A mutant of any other file runs the suite: the whole workspace on Linux; on
-  macOS and Windows the `climon2-platform` package's tests and the launcher's
-  and the installer's, as their Platform jobs run them (`PLATFORM_SUITE`). The
+  macOS and Windows the tests of the `climon2-platform` package, the launcher,
+  the installer, the provider stand-in and `climon2-plugin-base`, as their
+  Platform jobs run them (`PLATFORM_SUITE`). The
   launcher's run comes before the installer's, for the same reason.
 
 The gate passes the chosen runs to `tools/test-mutation.py` in
@@ -195,13 +198,13 @@ neutral, launcher or installer, an uncovered mutant is skipped as before. The
 [rolling full mutation pass](#the-rolling-full-mutation-pass) lists them all.
 
 **Coverage on each system.** Linux measures coverage over the whole
-workspace. macOS and Windows measure it over their suite alone: the `climon2-platform` package's tests cover their platform
-files, and the launcher's and the installer's own tests cover theirs. The
+workspace. macOS and Windows measure it over their suite alone: the tests of `climon2-platform` and `climon2-plugin-base` cover the platform
+files in them, and the launcher's and the installer's own tests cover theirs. The
 smoke test and the platform scenarios count for no coverage.
 
 **The worklist.** `cargo xtask uncovered-platform-mutants` measures coverage
-of `cargo test -p climon2-platform` alone. It then prints every mutant of this
-system's own platform files that no test of that package reaches. On macOS and
+of the tests of `climon2-platform` and `climon2-plugin-base` alone. It then
+prints every mutant of this system's own platform files that none of them reaches. On macOS and
 Windows the gate fails on each of them. The launcher's and the installer's
 files are left out, because they keep their own package's tests. The command
 fails on nothing it finds; it is a list of unit tests to write. Its coverage
@@ -227,7 +230,7 @@ and more:
 | Tier | Runs | Which runs get it |
 | --- | --- | --- |
 | `smoke` | Release artifact (on Windows the Dist job: the archive, and on macOS the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive) | A pull request into `main` whose change does not affect the system |
-| `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher and the installer) and Scenarios (the system's platform scenarios against that archive: on macOS Apple's vim and `less` in a session, on Windows the console, shell, relay and hub monitor scenarios only Windows has); on Windows also the installer's archive tests when packaging changed | A pull request whose change affects the system, as `tools/affected.py` decides |
+| `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher, the installer and `climon2-plugin-base`; on macOS also the tests of the first-party transport plugins and `climon2-plugin-host`, [described below](#the-transport-plugins-on-macos)) and Scenarios (the system's platform scenarios against that archive: on macOS Apple's vim and `less` in a session, on Windows the console, shell, relay and hub monitor scenarios only Windows has); on Windows also the installer's archive tests when packaging changed | A pull request whose change affects the system, as `tools/affected.py` decides |
 | `full` | Also the full test suite on the system, on Windows with the [Test hooks job](windows/quality.md#pull-request-jobs) beside it, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release; and a pull request into `main` that changes a test file only this system compiles, when no `platform` job runs it ([One system's test files](#one-systems-test-files)) |
 | `off` | Nothing on the system | On macOS, every pull request into a feature branch, and a push to a feature branch that does not affect macOS; on Windows, a pull request into a feature branch whose change does not affect Windows, and every push to a feature branch |
 
@@ -247,6 +250,24 @@ decisions on [#1662](https://github.com/jackgeek/climon2/issues/1662) and
 [#1663](https://github.com/jackgeek/climon2/issues/1663), 2026-12-21). The
 repository variables `CLIMON2_MACOS_TESTS` and `CLIMON2_WINDOWS_TESTS`, which
 once turned each system's tests on and off, are retired.
+
+### The transport plugins on macOS
+
+A [transport plugin](../../GLOSSARY.md#protocol-and-plugin-concepts) is a
+separate program that climon2 starts. macOS's Platform job tests the plugins
+climon2 ships and `climon2-plugin-host`, the code that starts them
+([#2539](https://github.com/jackgeek/climon2/issues/2539)). It names the
+plugin packages by the pattern `climon2-transport-*`, so a new one is tested
+with no edit. Cargo builds the plugins, and the stand-in programs their tests
+use, before the first test.
+
+macOS needs this evidence of its own because it does not end a plugin whose
+host was killed: the plugin must end itself when its standard input closes
+([ADR 0028](../adr/0028-transport-plugins-are-separate-programs.md)).
+
+The macOS mutation gate does not use these tests. A change to a plugin or to
+the plugin host alone does not count as affecting macOS, so its pull request
+does not run this job; the full run on `main` tests it there.
 
 ### One system's test files
 

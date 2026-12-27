@@ -1,0 +1,15 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "Invented values in the shape measured of `tailscale serve --tcp=<port> tcp://127.0.0.1:<port>` of 1.104.2 on Linux for #944: the tailnet name and addresses, then `Press Ctrl+C to exit.`, and the command stays. The words of the lines before that last one are written from Tailscale's documentation, and so is that they are printed to standard output. The plugin reads none of them"
+  },
+  "run": [
+    {
+      "stdout": "Available within your tailnet:\n\n|-- tcp://my-laptop.tail0a1b2.ts.net:49152\n|-- tcp://100.64.0.5:49152\n|-- tcp://[fd7a:115c:a1e0::5]:49152\n|--> tcp://127.0.0.1:49152\n\n"
+    },
+    {
+      "stdout": "Press Ctrl+C to exit.\n"
+    }
+  ],
+  "then": "stays"
+}

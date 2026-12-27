@@ -1,5 +1,6 @@
 //! The boxes that open over the dashboard's panes (RT10, RT12-13). The pair
-//! box shows the PIN, the listen address as a hint, the time left, the
+//! box shows the PIN, the listen address as a hint, the addresses of the
+//! relay's transport plugin (#2408), the time left, the
 //! attempts left, the latest failed attempt and an upgrade restart it holds
 //! back (#509). The forget box lists the
 //! remembered hub monitors with their fingerprints, pairing days and last
@@ -16,6 +17,7 @@ use crate::{
     moments,
     panes::{fingerprint, last_linked},
     screen::View,
+    transport,
 };
 use ratatui::{
     buffer::Buffer,
@@ -53,9 +55,17 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     }
 }
 
-/// The title and lines of the box open in `view`, if one is: the box the
-/// user opened, otherwise the pair box while an invitation is live.
+/// The title and lines of the box open in `view`, if one is: the transport
+/// plugin's prompt (`prompt.rs`), the box the user opened, otherwise the pair
+/// box while an invitation is live.
 fn opened(view: &View) -> Option<(String, Vec<String>)> {
+    let prompt = view.prompt.as_ref();
+    let prompt = prompt.map(|open| (open.title.clone(), open.lines.clone()));
+    prompt.or_else(|| relays_own(view))
+}
+
+/// The box open in `view` that asks or shows something of the relay's own.
+fn relays_own(view: &View) -> Option<(String, Vec<String>)> {
     match &view.over {
         Over::Nothing => view
             .invitation
@@ -73,12 +83,13 @@ fn pair(live: &Live, view: &View) -> Vec<String> {
     let attempts = ["attempts", "attempt"][usize::from(left == 1)];
     let mut lines = vec![
         format!("PIN {}", live.pin),
-        format!("Address {} (a hint)", crate::start::listed(&view.addresses)),
-        format!(
-            "Expires in {} · {left} {attempts} left",
-            moments::left(live.left.as_secs())
-        ),
+        hint(&crate::start::listed(&view.addresses)),
     ];
+    lines.extend(view.transport.iter().flat_map(reached));
+    lines.push(format!(
+        "Expires in {} · {left} {attempts} left",
+        moments::left(live.left.as_secs())
+    ));
     let failed = view.links.failed.iter();
     lines.extend(failed.map(|from| format!("Attempt failed from {from} (unauthenticated)")));
     let held = view.upgrade.iter().filter(|upgrade| upgrade.waiting);
@@ -89,6 +100,23 @@ fn pair(live: &Live, view: &View) -> Vec<String> {
         )
     }));
     lines.extend(["".into(), "p Mint a new PIN  Esc Cancel".into()]);
+    lines
+}
+
+/// Where a hub monitor may dial. An address never says who answers there:
+/// the PIN does.
+fn hint(address: &str) -> String {
+    format!("Address {address} (a hint)")
+}
+
+/// The addresses the transport gives a hub, and then the name its user picks
+/// there when the plugin has a hub end (#938, items 33 and 43). Nothing but
+/// the user reads either.
+fn reached(transport: &transport::Shown) -> Vec<String> {
+    let mut lines: Vec<_> = transport.addresses.iter().map(|at| hint(at)).collect();
+    if transport.hub_end && !lines.is_empty() {
+        lines.push(format!("Transport {}", transport.name));
+    }
     lines
 }
 
@@ -194,6 +222,8 @@ mod tests {
                     last_linked_at: None,
                 },
             ],
+            transport: None,
+            prompt: None,
             over: Over::Nothing,
             wall: NOON,
             upgrade: None,
@@ -247,6 +277,41 @@ mod tests {
                 "  └───────────────────────────────────┘",
             ]
         );
+    }
+
+    /// TLK-12 (D33, D43): under the listen address the pair box gives each
+    /// address the transport reported, as a hint, and its name only when it
+    /// has a hub end. While it has no address there is neither.
+    #[test]
+    fn tlk_12_the_pair_box_gives_the_transports_address_and_its_name_for_a_hub_end() {
+        let shown = |addresses: &[&str], hub_end| {
+            let view = View {
+                invitation: live(3),
+                transport: Some(transport::Shown::of("foo", "up", addresses, hub_end)),
+                ..view()
+            };
+            let rows = rows(&view, 45, 12);
+            let text = |row: &String| Some(row.split('│').nth(1)?.trim().to_owned());
+            rows.iter().filter_map(text).skip(1).collect::<Vec<_>>()
+        };
+        let listen = "Address 127.0.0.1:7222 (a hint)";
+        let rest = [
+            "Expires in 4:59 · 3 attempts left",
+            "",
+            "p Mint a new PIN  Esc Cancel",
+        ];
+        let lines = |ours: &[&'static str]| [&[listen], ours, &rest].concat();
+        let two = ["relay.example:7222", "abc123"];
+        let hints = [
+            "Address relay.example:7222 (a hint)",
+            "Address abc123 (a hint)",
+        ];
+        assert_eq!(shown(&two, false), lines(&hints));
+        assert_eq!(
+            shown(&two, true),
+            lines(&[hints[0], hints[1], "Transport foo"])
+        );
+        assert_eq!(shown(&[], true), lines(&[]));
     }
 
     /// PAIR-03 (RT10): the latest failed attempt is reported in the box
