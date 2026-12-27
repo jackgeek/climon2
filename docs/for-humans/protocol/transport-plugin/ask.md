@@ -1,6 +1,6 @@
 # ask
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code holds the prompt and hands its answer to the plugin (#2394). No climon2 program draws a prompt yet: a hub monitor (#2399) and a relay (#2408) answer every prompt with `unsupported`.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code holds the prompt and hands its answer to the plugin (#2394). A relay shows a prompt on its screen once its user asks for it (#2409). A hub monitor draws none yet and answers every prompt with `unsupported` (#2399).**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)
 asks its host to get one line of text from the user, such as a token for the

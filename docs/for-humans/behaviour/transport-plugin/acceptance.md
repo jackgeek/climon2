@@ -459,6 +459,11 @@ run. Struck through are those that exist:
   ~~supplied file facts~~ (#2389) ~~and a launcher that hands the host
   stand-ins in place of processes, with a standard error and a closable
   standard input~~ (#2393), all in the tests of `climon2-plugin-host`;
+- a relay that runs without a terminal, for that half of PRM-03. A relay
+  refuses to start without one (RLY-01 of the
+  [monitor link acceptance criteria](../monitor-link/acceptance.md)), so
+  nothing can reach that half and it is open. The half on the dashboard is
+  built (#2409);
 - the plugin stand-in: ~~its exact form in memory, with the defects of
   WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
   harness), ~~those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), ~~its

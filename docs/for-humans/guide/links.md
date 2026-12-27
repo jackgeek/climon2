@@ -37,6 +37,7 @@ how many hub monitors it remembers. The keys are single letters:
 | `c` | Cut the link and hold, while a hub monitor is linked |
 | `a` | Accept links again, while on hold |
 | `f` | Forget a hub monitor |
+| `i` | Sign in: show what the relay's [transport plugin](#sign-in-to-the-plugins-service) asks you, while it asks something |
 | `s` | Stop the relay |
 
 Stopping a relay closes its links and lets go of the sessions it was showing,
@@ -111,7 +112,7 @@ with the plugin's state:
 | State | Meaning |
 | --- | --- |
 | `starting` | It has started, and its transport is not up yet. |
-| `sign-in needed` | Its service wants you to sign in. The relay cannot show its question yet, so sign in with the service's own tool. |
+| `sign-in needed` | Its service wants you to sign in. See [Sign in to the plugin's service](#sign-in-to-the-plugins-service). |
 | `retrying` | It hit a problem and tries again by itself. |
 | `failed` | It cannot go on until you change something. |
 | `restarting` | It ended unexpectedly, and the relay starts it again after a short wait. |
@@ -122,6 +123,43 @@ installed`. Whatever happens to the plugin, the relay runs on, and no link is
 closed for it, though a link that came through its service can lose its
 connection. On Windows climon2 starts no plugin yet, so one is always `not
 loaded` there.
+
+#### Sign in to the plugin's service
+
+A plugin can ask you something, such as to sign in to its service. The relay
+never opens the question by itself: the events pane says `transport mytunnel:
+it asks for you: press i to sign in`, and the key bar gains `i Sign in`. The
+question waits as long as you like. Press `i` when you are ready. If the box
+with a PIN is open, close it first.
+
+```text
+┌ transport mytunnel ───────────────────────────────────┐
+│ From the transport plugin mytunnel, not from climon2: │
+│ Paste the token from your account page.               │
+│                                                       │
+│ > ••••••••▏                                           │
+│                                                       │
+│ Enter Send  Esc Cancel                                │
+└───────────────────────────────────────────────────────┘
+```
+
+The first line is climon2's and is always there. The words under it are the
+plugin's: climon2 shows them as plain text and does not vouch for them. An
+address is for you to open yourself, since climon2 opens nothing. A long
+address goes on over several rows; widen the terminal to see it on one.
+
+- **Enter** sends your answer, or dismisses a message that needs none.
+- **Esc** tells the plugin that you backed out. What it does next is up to it.
+- **The up and down arrows** scroll a question that is longer than the box.
+
+You can type or paste an answer. When the plugin asks for it to be hidden, the
+box shows one dot for each character. climon2 passes your answer to the plugin
+that asked, and does not keep it or write it to a file or a log. What the
+plugin does with it is up to the plugin.
+
+The relay goes on working while the box is open, but its other keys do not
+act until you close it. If the plugin stops asking while you answer, the box
+says so and what you typed is gone.
 
 ### Other things to know
 

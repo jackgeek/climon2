@@ -13,7 +13,7 @@ use crate::{
     dashboard::Over,
     desk::Live,
     fit::fitted,
-    keys, moments, panes, transport, upgrade,
+    keys, moments, panes, prompt, transport, upgrade,
 };
 use climon2_core::{pairing::HubMonitor, protocol::TerminalSize};
 use climon2_link::Revisions;
@@ -42,6 +42,8 @@ pub(crate) struct View {
     pub(crate) remembered: Vec<HubMonitor>,
     /// The transport plugin, if one is named (#2408).
     pub(crate) transport: Option<transport::Shown>,
+    /// The box of the plugin's prompt, while its user has it open (#2409).
+    pub(crate) prompt: Option<prompt::Shown>,
     /// The box open over the panes, besides the pair box.
     pub(crate) over: Over,
     /// The time now, in seconds since the Unix epoch.
@@ -202,8 +204,9 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     panes::render(view, panes, buffer);
     boxes::render(view, panes, buffer);
     if area.height > 1 {
-        let keys = fit(keys::bar(&view.links.state));
-        Line::raw(keys).render(row(area.height - 1, 1), buffer);
+        let asks = view.transport.as_ref().is_some_and(|shown| shown.asks);
+        let keys = keys::bar(&view.links.state, asks);
+        Line::raw(fit(&keys)).render(row(area.height - 1, 1), buffer);
     }
 }
 
@@ -302,6 +305,7 @@ mod tests {
             },
             remembered: Vec::new(),
             transport: None,
+            prompt: None,
             over: Over::Nothing,
             wall: NOON,
             upgrade: None,
