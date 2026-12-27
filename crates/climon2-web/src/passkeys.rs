@@ -31,7 +31,7 @@
 use crate::{json, key::PublicKey, lock, supplied::Supplied};
 use attested::CHALLENGE_BYTES;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use climon2_platform::{home_lock::Held, key_storage::KeyStore};
+use climon2_platform::{home_lock::Held, key_storage::KeyStore, patience::Patience};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -340,13 +340,19 @@ impl Passkeys {
     /// passkey is kept from then on, and the bytes a device knew this
     /// home's user by are gone with them. It goes under the file's lock,
     /// and without it, as a failure, once `waits` says so
-    /// ([`crate::state::remove`]). True when there was a file. A home that has no `web` folder has
-    /// none, and no folder is made for the asking.
-    pub(crate) fn clear(&self, waits: &mut dyn FnMut() -> bool) -> io::Result<bool> {
+    /// ([`crate::state::remove`]). Another program that holds the file is
+    /// waited for with `patience`. True when there was a file. A home that
+    /// has no `web` folder has none, and no folder is made for the asking.
+    pub(crate) fn clear(
+        &self,
+        waits: &mut dyn FnMut() -> bool,
+        patience: &mut Patience,
+    ) -> io::Result<bool> {
         if !self.folder.exists() {
             return Ok(false);
         }
-        crate::state::remove(&self.folder.join(FILE), &self.folder.join(LOCK), waits)
+        let (file, lock) = (self.folder.join(FILE), self.folder.join(LOCK));
+        crate::state::remove(&file, &lock, waits, patience)
     }
 }
 
@@ -791,24 +797,38 @@ pub(crate) mod tests {
     #[test]
     fn clearing_removes_the_file_whole_under_its_lock() {
         let fresh = home();
-        assert!(!fresh.passkeys.clear(&mut || false).unwrap());
+        assert!(
+            !fresh
+                .passkeys
+                .clear(&mut || false, &mut Patience::default())
+                .unwrap()
+        );
         assert!(!fresh.folder.path().join("web").exists(), "no folder made");
 
         let home = home();
         home.passkeys.begin().unwrap();
         home.passkeys.add(passkey(&[1], "One")).unwrap();
-        assert!(home.passkeys.clear(&mut || false).unwrap());
+        assert!(
+            home.passkeys
+                .clear(&mut || false, &mut Patience::default())
+                .unwrap()
+        );
         assert!(!home.file().exists());
         assert_eq!(home.passkeys.all().unwrap(), []);
         assert!(
-            !home.passkeys.clear(&mut || false).unwrap(),
+            !home
+                .passkeys
+                .clear(&mut || false, &mut Patience::default())
+                .unwrap(),
             "nothing was there"
         );
 
         home.write("{");
         assert!(home.passkeys.all().is_err(), "it is damaged");
         assert!(
-            home.passkeys.clear(&mut || false).unwrap(),
+            home.passkeys
+                .clear(&mut || false, &mut Patience::default())
+                .unwrap(),
             "a damaged file goes too"
         );
         assert!(!home.file().exists());
@@ -818,7 +838,11 @@ pub(crate) mod tests {
         let lock = home.folder.path().join("web").join(LOCK);
         std::fs::remove_file(&lock).unwrap();
         std::fs::create_dir(&lock).unwrap();
-        assert!(home.passkeys.clear(&mut || false).is_err());
+        assert!(
+            home.passkeys
+                .clear(&mut || false, &mut Patience::default())
+                .is_err()
+        );
         assert!(!home.file().exists());
     }
 

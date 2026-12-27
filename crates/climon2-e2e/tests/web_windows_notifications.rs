@@ -1,8 +1,8 @@
 //! #1439 (spec #1300, ADR 0025): what the packaged web monitor promises on
 //! Windows alone of the two files it sends notifications with, the file of
-//! subscriptions and the notification key: WREV-07-W for both (THR-15), and
-//! that either is replaced or removed while another program has it open. The
-//! notifications themselves are held for every platform, in
+//! subscriptions and the notification key: WREV-07-W for both (THR-15). And
+//! that these and the web monitor's other files are replaced and removed
+//! while another program has them open (#2565). The notifications themselves are held for every platform, in
 //! `web_notifications.rs`, `web_sending.rs`, `web_looking.rs` and
 //! `web_following.rs`.
 //!
@@ -14,6 +14,7 @@
 #[path = "windows/mod.rs"]
 mod support;
 
+use climon2_platform::home_lock::{self, Taken};
 use climon2_test_term::{
     as_account,
     browser_pairing::Browser,
@@ -29,15 +30,15 @@ use std::{
     io,
     os::windows::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output, Stdio},
     thread,
 };
 use support::{
     Package,
     library::archive,
-    push::{LISTED, assert_private, pair, told_again, told_of, turn_on},
-    scripted,
-    web::next,
+    push::{LISTED, assert_private, private_file, told_again, told_of, turn_on},
+    scripted, scripted_with,
+    web::{next, pair, paired},
 };
 
 climon2_test_term::console_interrupter!();
@@ -49,6 +50,11 @@ const SHARES_NO_DELETE: u32 = 0x1 | 0x2;
 /// The two files, by their names in the `web` folder.
 const SUBSCRIPTIONS: &str = "subscriptions.json";
 const KEY: &str = "notification.key";
+/// The file of paired browsers and the file of passkeys, beside them, and the
+/// lock of the first.
+const BROWSERS: &str = "browsers.json";
+const PASSKEYS: &str = "passkeys.json";
+const LOCK: &str = "browsers.lock";
 
 /// The `result` of `request`, which `view` sends.
 fn answered(view: &mut Socket, request: &Value) -> Value {
@@ -255,21 +261,61 @@ fn held(path: &Path) -> File {
     options.open(path).expect("the user opens it")
 }
 
+/// Holds that `does` is not over while `holders` have their files open, though
+/// another command starts and ends meanwhile, and gives what it came to once
+/// they let go. It has begun once there is something at `begun`, and `held` is
+/// held of it then.
+fn waited_for<T: Send>(
+    package: &Package,
+    holders: Vec<File>,
+    begun: &Path,
+    held: impl FnOnce(),
+    does: impl FnOnce() -> T + Send,
+) -> T {
+    thread::scope(|scope| {
+        let doing = scope.spawn(does);
+        give_up::wait_for("it to begin", || begun.exists().then_some(()));
+        held();
+        let other = scripted(package, "c2", &["--version"]);
+        assert_eq!(other.status.code(), Some(0), "{other:?}");
+        assert!(!doing.is_finished(), "it waits for the holder");
+        drop(holders);
+        doing.join().expect("it ends")
+    })
+}
+
+/// `c2 web <args>` with no web monitor running, while another program has
+/// `files` of the `web` folder open: it waits, and lets go of the lock of the
+/// paired browsers meanwhile, which this test then has.
+fn commanded(package: &Package, files: &[&str], args: &[&str]) -> Output {
+    let folder = package.isolation.climon2_home().join("web");
+    let lock = folder.join(LOCK);
+    fs::remove_file(&lock).expect("nobody has the lock");
+    let files: Vec<_> = files.iter().map(|name| folder.join(name)).collect();
+    let free = || {
+        give_up::wait_for("the lock while the command waits", || {
+            matches!(home_lock::take(&lock), Ok(Taken::Held(_))).then_some(())
+        });
+        assert!(files.iter().all(|file| file.exists()), "they are held");
+    };
+    let holders = files.iter().map(|file| held(file)).collect();
+    waited_for(package, holders, &lock, free, || {
+        scripted(package, "c2", &[&["web"], args].concat())
+    })
+}
+
 /// ADR 0025, decision 2 (WREV-02): another program of the user has the file
 /// of subscriptions open, and lets nobody replace it. The web monitor's
-/// change waits for it, and is made whole once it lets go. So does `c2 web
-/// revoke --all`, with that file and the notification key held and no web
-/// monitor running: it is not over while they are held, though another
-/// command starts and ends meanwhile, and both are gone when it returns.
+/// change waits for it, and is made whole once it lets go.
 #[test]
-fn wrev_02_the_files_are_replaced_and_removed_though_another_program_has_them_open() {
+fn wrev_02_a_file_is_replaced_though_another_program_has_it_open() {
     if archive() {
         return;
     }
     let on = On::new();
-    let files = [SUBSCRIPTIONS, KEY].map(|name| on.folder.join(name));
+    let file = on.folder.join(SUBSCRIPTIONS);
     let mut view = on.phone.view();
-    let holder = held(&files[0]);
+    let holder = held(&file);
     let hide = json!({ "type": "notifications_hide_names", "id": 1, "hide": true });
     view.say(&hide.to_string());
     // The new file is beside the old one while its replace is refused.
@@ -283,29 +329,89 @@ fn wrev_02_the_files_are_replaced_and_removed_though_another_program_has_them_op
     });
     drop(holder);
     assert_eq!(result(&mut view), done(1));
-    let text = fs::read(&files[0]).unwrap();
+    let text = fs::read(&file).unwrap();
     let kept: Value = serde_json::from_slice(&text).expect("JSON");
     assert_eq!(kept["subscriptions"][0]["hide_names"], true, "{kept}");
-    assert_private(&files[0]);
+    assert_private(&file);
     drop(view);
     on.web.stopped();
+    on.package.isolation.assert_clean();
+}
 
-    let holders = files.each_ref().map(|file| held(file));
-    let revoked = thread::scope(|scope| {
-        let command = scope.spawn(|| scripted(&on.package, "c2", &["web", "revoke", "--all"]));
-        give_up::wait_for("the paired browsers to be removed", || {
-            (!on.folder.join("browsers.json").exists()).then_some(())
-        });
-        let other = scripted(&on.package, "c2", &["--version"]);
-        assert_eq!(other.status.code(), Some(0), "{other:?}");
-        assert!(!command.is_finished(), "it waits for the holder");
-        assert!(files.iter().all(|file| file.exists()), "they are held");
-        drop(holders);
-        command.join().expect("the command")
-    });
-    assert_eq!(revoked.status.code(), Some(0), "{revoked:?}");
-    for file in &files {
-        assert!(!file.exists(), "{file:?}");
+/// ADR 0025, decision 2 (#2565): so do a change of the file of paired browsers
+/// by a command, and a web monitor that starts where a killed one left its
+/// state file.
+#[test]
+fn wrev_02_paired_browsers_and_the_state_file_are_replaced_though_they_are_open() {
+    if archive() {
+        return;
     }
+    let on = On::new();
+    let state = on.folder.join("state.json");
+    let left = fs::read_to_string(&state).expect("a web monitor runs");
+    on.web.stopped();
+
+    let edit = ["edit", "Phone", "--name", "Tablet"];
+    let edited = commanded(&on.package, &[BROWSERS], &edit);
+    assert_eq!(edited.status.code(), Some(0), "{edited:?}");
+    let now = paired(&on.package);
+    assert_eq!((now.len(), &now[0]["name"]), (1, &json!("Tablet")));
+    assert_private(&on.folder.join(BROWSERS));
+
+    private_file(&state, &left);
+    let holders = vec![held(&state)];
+    let fresh = on.folder.join("state.json.new");
+    let still = || assert_eq!(fs::read_to_string(&state).unwrap(), left);
+    let variables = on.service.variables();
+    let web = waited_for(&on.package, holders, &fresh, still, || {
+        told_again(&on.package, variables).0
+    });
+    assert_ne!(fs::read_to_string(&state).unwrap(), left);
+    assert_private(&state);
+    web.stopped();
+    on.package.isolation.assert_clean();
+}
+
+/// ADR 0025, decision 2 (WREV-02, #2565): `c2 web revoke --all` waits for a
+/// program that has any of the four files open, with no web monitor running,
+/// and all are gone when it returns. One that is held for as long as the
+/// command waits makes it fail and say so, and the others are gone.
+#[test]
+fn wrev_02_everything_is_revoked_though_another_program_has_the_files_open() {
+    if archive() {
+        return;
+    }
+    let on = On::new();
+    on.web.stopped();
+    let all = [BROWSERS, PASSKEYS, SUBSCRIPTIONS, KEY];
+    let there = |name: &&str| on.folder.join(name).exists();
+    // What a file holds does not keep it from going.
+    let filled = || {
+        for name in all.iter().filter(|name| !there(name)) {
+            private_file(&on.folder.join(name), "{}");
+        }
+    };
+    let each = all.iter().map(std::slice::from_ref);
+    for files in [&all[..]].into_iter().chain(each) {
+        filled();
+        let revoked = commanded(&on.package, files, &["revoke", "--all"]);
+        assert_eq!(revoked.status.code(), Some(0), "{files:?}: {revoked:?}");
+        assert!(!all.iter().any(&there), "{files:?}");
+    }
+
+    filled();
+    let browsers = on.folder.join(BROWSERS);
+    let holder = held(&browsers);
+    // The test refuses it, so a test build waits as long as the user's does.
+    let refused = [("CLIMON2_KEY_FILE_REFUSED", browsers.as_path())];
+    let args = ["web", "revoke", "--all"];
+    let failed = scripted_with(&on.package, "c2", &args, Stdio::piped(), &refused);
+    assert_eq!(failed.status.code(), Some(125), "{failed:?}");
+    let said = String::from_utf8_lossy(&failed.stderr);
+    assert!(said.contains("not everything could be removed"), "{said}");
+    let left: Vec<_> = all.iter().filter(|name| there(name)).collect();
+    assert_eq!(left, [&BROWSERS]);
+    drop(holder);
+    fs::remove_file(&browsers).unwrap();
     on.package.isolation.assert_clean();
 }

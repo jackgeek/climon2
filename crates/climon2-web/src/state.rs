@@ -8,9 +8,9 @@
 //! this run, those a transport reported among them, so that `c2 web pair`
 //! can offer them. It goes when the web monitor stops, and nothing reads
 //! it as a setting.
-use crate::json;
+use crate::{json, lock};
 use climon2_core::config::web::Origin;
-use climon2_platform::{home_lock, private, process, runtime::SocketStream};
+use climon2_platform::{home_lock, patience::Patience, private, process, runtime::SocketStream};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -217,25 +217,28 @@ impl StateFile {
     /// Writes `running`, which serves the public addresses `addresses`,
     /// as the state file of the `web` folder `folder`, owner-only, in
     /// place of any a killed web monitor left. The caller holds the
-    /// folder's lock, so nothing else writes there.
+    /// folder's lock, so nothing else writes there. A program that holds
+    /// one of the two names is waited for ([`Patience`]).
     pub(crate) fn write(
         folder: &Path,
         running: &Running,
         addresses: &[Origin],
     ) -> io::Result<Self> {
         let fresh = folder.join(FRESH);
-        cleared(fs::remove_file(&fresh))?;
-        let mut file = private::create_private_file(&fresh)?;
-        file.write_all(running.text(addresses).as_bytes())?;
         let state = folder.join(STATE);
-        fs::rename(&fresh, &state)?;
+        Patience::default().attempt(&state, || {
+            gone(fs::remove_file(&fresh))?;
+            let mut file = private::create_private_file(&fresh)?;
+            file.write_all(running.text(addresses).as_bytes())?;
+            fs::rename(&fresh, &state)
+        })?;
         Ok(Self(state))
     }
 }
 
 impl Drop for StateFile {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = removed(&self.0, &mut Patience::default());
     }
 }
 
@@ -249,20 +252,33 @@ pub(crate) fn gone(removed: io::Result<()>) -> io::Result<bool> {
     }
 }
 
+/// Removes `file`, waiting with `patience` for another program that holds
+/// it. True when it was there.
+pub(crate) fn removed(file: &Path, patience: &mut Patience) -> io::Result<bool> {
+    gone(patience.attempt(file, || fs::remove_file(file)))
+}
+
 /// Removes `file`, whatever becomes of the lock `lock` under which others
 /// change it: a change that somebody has begun must not keep it. True
 /// when it was there. The lock is tried until it is had or `waits` says
 /// that it is over ([`crate::lock::had`]). The file is removed then too,
 /// and it is a failure that names the lock: whoever holds it may still
-/// write what it read before.
+/// write what it read before. Another program that holds the file itself is
+/// waited for with `patience`, and the lock is let go of meanwhile.
 pub(crate) fn remove(
     file: &Path,
     lock: &Path,
     waits: &mut dyn FnMut() -> bool,
+    patience: &mut Patience,
 ) -> io::Result<bool> {
-    let alone = crate::lock::had(lock, waits);
-    let gone = gone(fs::remove_file(file))?;
-    alone.map(|_held| gone)
+    let mut locked = Ok(());
+    let removed = lock::patiently(file, lock, waits, patience, |alone| {
+        let removed = fs::remove_file(file);
+        locked = alone.map(drop);
+        removed
+    });
+    let gone = gone(removed)?;
+    locked.map(|()| gone)
 }
 
 /// The most bytes of a lock's note that are read: far more than one holds.
@@ -299,14 +315,6 @@ fn noted(lock: &Path) -> io::Result<String> {
 pub(crate) fn noted_pid(note: &str) -> Option<u32> {
     let (pid, _port) = note.strip_prefix(NOTED)?.split_once(", port ")?;
     pid.parse().ok()
-}
-
-/// A removal that found nothing to remove is done all the same.
-pub(crate) fn cleared(removed: io::Result<()>) -> io::Result<()> {
-    match removed {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
 }
 
 #[cfg(test)]
@@ -470,10 +478,6 @@ mod tests {
         // A folder where the new file goes cannot be removed as a file.
         fs::create_dir(folder.path().join("state.json.new")).unwrap();
         assert!(StateFile::write(folder.path(), &running(), &[]).is_err());
-        assert!(cleared(Ok(())).is_ok());
-        assert!(cleared(Err(io::Error::from(io::ErrorKind::NotFound))).is_ok());
-        let denied = cleared(Err(io::Error::from(io::ErrorKind::PermissionDenied)));
-        assert_eq!(denied.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     }
 
     /// A removal says whether something went: nothing to remove is no

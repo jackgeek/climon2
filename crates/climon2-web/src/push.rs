@@ -90,7 +90,7 @@ use climon2_platform::{clock, key_storage::KeyStore, patience::Patience, randomn
 use composer::Composer;
 use outbox::{Carriers, Links, Outbox, Pairings, Sends};
 use std::{
-    fs, io,
+    io,
     path::Path,
     sync::{Arc, atomic::AtomicBool, mpsc},
     thread,
@@ -256,17 +256,11 @@ fn started(
 /// notification key. Each removal stands for itself: one that fails does
 /// not keep the other from being done. True when either was there. A web
 /// monitor that runs holds both until it is told to read its files again
-/// ([`Subscribers::read_again`]). On Windows a file that another program
-/// holds is waited for, up to a second for the two together, as a replace of
-/// it is (ADR 0025, decision 2).
-pub(crate) fn forget(folder: &Path) -> io::Result<bool> {
-    let mut patience = Patience::default();
-    let mut remove = |name| {
-        let file = folder.join(name);
-        state::gone(patience.attempt(&file, || fs::remove_file(&file)))
-    };
-    let subscriptions = remove(subscriptions::FILE);
-    let key = remove(token::FILE);
+/// ([`Subscribers::read_again`]). Another program that holds one of them is
+/// waited for with `patience`.
+pub(crate) fn forget(folder: &Path, patience: &mut Patience) -> io::Result<bool> {
+    let subscriptions = state::removed(&folder.join(subscriptions::FILE), patience);
+    let key = state::removed(&folder.join(token::FILE), patience);
     Ok(subscriptions? | key?)
 }
 
@@ -421,26 +415,35 @@ pub(crate) mod tests {
         let (subscriptions, key) = (web.join(subscriptions::FILE), web.join(token::FILE));
         let keyed = || std::fs::write(&key, [7; 32]).unwrap();
         keyed();
-        assert!(forget(&web).unwrap());
+        assert!(forget(&web, &mut Patience::default()).unwrap());
         assert!(!subscriptions.exists() && !key.exists());
-        assert!(!forget(&web).unwrap(), "nothing was there");
+        assert!(
+            !forget(&web, &mut Patience::default()).unwrap(),
+            "nothing was there"
+        );
         keyed();
-        assert!(forget(&web).unwrap(), "the key alone");
+        assert!(
+            forget(&web, &mut Patience::default()).unwrap(),
+            "the key alone"
+        );
         assert!(!key.exists());
         std::fs::write(&subscriptions, "{").unwrap();
-        assert!(forget(&web).unwrap(), "a damaged file alone");
+        assert!(
+            forget(&web, &mut Patience::default()).unwrap(),
+            "a damaged file alone"
+        );
         assert!(!subscriptions.exists());
-        assert!(!forget(&web.join("no such folder")).unwrap());
+        assert!(!forget(&web.join("no such folder"), &mut Patience::default()).unwrap());
 
         // A folder is no file: it stays, and the other goes all the same.
         std::fs::create_dir(&subscriptions).unwrap();
         keyed();
-        assert!(forget(&web).is_err());
+        assert!(forget(&web, &mut Patience::default()).is_err());
         assert!(!key.exists());
         std::fs::remove_dir(&subscriptions).unwrap();
         std::fs::create_dir(&key).unwrap();
         std::fs::write(&subscriptions, "{").unwrap();
-        assert!(forget(&web).is_err());
+        assert!(forget(&web, &mut Patience::default()).is_err());
         assert!(!subscriptions.exists());
     }
 

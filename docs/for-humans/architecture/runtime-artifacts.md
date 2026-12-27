@@ -569,6 +569,11 @@ running web monitor a tenth of a second. A process that does not have the
 lock by then changes nothing in that file and reports a failure.
 `c2 web revoke --all` alone removes the files whoever holds a lock.
 
+**Current (#2565):** on Windows another program that has a file open can
+refuse its replacement or removal. The web monitor and the `c2 web` commands
+wait up to a second for such a program. The lock of the paired browsers is let
+go of meanwhile when it is their own file that is waited for.
+
 **Current (#1337):** the web monitor runs a whole monitor of its own, beside
 any monitor in a terminal: it finds the sessions of its climon2 home, loads
 the client library of each session's release from the executable home it was

@@ -24,13 +24,13 @@ use crate::{
     visitors::{self, Step},
 };
 use climon2_platform::{
+    patience::Patience,
     peer,
     runtime::{self, SocketListener, SocketStream},
     waiting::{Interest, Watch},
 };
 use serde_json::{Value, json};
 use std::{
-    fs,
     io::{self, Read, Write},
     net::Shutdown,
     path::{Path, PathBuf},
@@ -356,7 +356,7 @@ impl Control {
     /// web monitor lock, so no running web monitor owns that socket.
     pub(crate) fn listen(path: &Path) -> io::Result<Self> {
         runtime::validate_stale_socket(path)?;
-        state::cleared(fs::remove_file(path))?;
+        state::removed(path, &mut Patience::default())?;
         let listener = runtime::bind(path)?;
         listener.set_nonblocking(true)?;
         Ok(Self {
@@ -511,7 +511,7 @@ impl Control {
 
 impl Drop for Control {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        let _ = state::removed(&self.path, &mut Patience::default());
     }
 }
 
