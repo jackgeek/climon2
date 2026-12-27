@@ -1,0 +1,122 @@
+diff --git i/crates/climon2-monitor/tests/common/give_up.rs w/crates/climon2-monitor/tests/common/give_up.rs
+index dde52d430..603ad68a9 100644
+--- i/crates/climon2-monitor/tests/common/give_up.rs
++++ w/crates/climon2-monitor/tests/common/give_up.rs
+@@ -9,7 +9,7 @@ use std::{
+ };
+ 
+ /// How long a wait lasts before its test is given up as hung.
+-const LIMIT: Duration = Duration::from_secs(300);
++const LIMIT: Duration = Duration::from_secs(20);
+ 
+ /// The pause between two polls.
+ const PAUSE: Duration = Duration::from_millis(10);
+diff --git i/crates/climon2-monitor/tests/transport.rs w/crates/climon2-monitor/tests/transport.rs
+index dcc88f66b..e7d521f87 100644
+--- i/crates/climon2-monitor/tests/transport.rs
++++ w/crates/climon2-monitor/tests/transport.rs
+@@ -65,6 +65,17 @@ struct Hub {
+     monitor: Monitor,
+     clock: Manual,
+     plugins: Plugins,
++    debug_held: DebugHeld,
++}
++
++type DebugHeld = Arc<std::sync::atomic::AtomicBool>;
++/// [DEBUG-2652] real time, but standing at the start while held.
++struct DebugLate(std::time::Instant, DebugHeld);
++impl climon2_monitor::Clock for DebugLate {
++    fn now(&self) -> std::time::Instant {
++        if self.1.load(std::sync::atomic::Ordering::SeqCst) { self.0 } else { climon2_monitor::Clock::now(&Clock) }
++    }
++    fn wall(&self) -> std::time::SystemTime { climon2_monitor::Clock::wall(&Clock) }
+ }
+ 
+ impl Hub {
+@@ -99,11 +110,12 @@ impl Hub {
+ 
+     /// The same, `transports` being what the monitor is given of `plugins`.
+     fn reaching(root: PathBuf, plugins: Plugins, transports: Transports) -> Self {
++        let debug_held = DebugHeld::default();
+         let clock = Manual::new();
+         let system = || -> SharedClock { Arc::new(Clock) };
+         let clocks = Clocks {
+             link: Arc::new(clock.clone()),
+-            look: system(),
++            look: Arc::new(DebugLate(climon2_monitor::Clock::now(&Clock), debug_held.clone())),
+             schedule: system(),
+             shutdown: Arc::new(Standing),
+         };
+@@ -114,6 +126,7 @@ impl Hub {
+             monitor,
+             clock,
+             plugins,
++            debug_held,
+         }
+     }
+ 
+diff --git i/crates/climon2-monitor/tests/transport/owner.rs w/crates/climon2-monitor/tests/transport/owner.rs
+index d5c302143..c85ef72ed 100644
+--- i/crates/climon2-monitor/tests/transport/owner.rs
++++ w/crates/climon2-monitor/tests/transport/owner.rs
+@@ -113,8 +113,23 @@ fn tlk_09_each_monitor_owns_one_process_for_each_plugin_its_relays_use() {
+ 
+     // Moved to another transport: the link stays, and its path with it,
+     // until the relay is next dialled.
++    let debug = std::env::var("DEBUG_2652").unwrap_or_default();
++    let hold = |hub: &Hub, on: bool| hub.debug_held.store(on, std::sync::atomic::Ordering::SeqCst);
++    if debug.starts_with("hub") { hold(&hub, true); }
++    if debug == "other" { hold(&other, true); }
++    if debug == "hub-late" {
++        let held = hub.debug_held.clone();
++        std::thread::spawn(move || { std::thread::sleep(3 * SECOND); held.store(false, std::sync::atomic::Ordering::SeqCst); });
++    }
+     hub.edit(&birch, |record| record.transport = PluginName::parse("bar"));
++    if debug == "other" {
++        for _ in 0..200 { hub.stepped("a step", |_| Some(())); std::thread::sleep(MILLISECOND * 10); }
++        eprintln!("[DEBUG-2652] other held 2s, foo running there: {}", other.plugins.running("foo"));
++        hold(&other, false);
++    }
+     other.ended("foo");
++    eprintln!("[DEBUG-2652] other.ended(foo) returned");
++    if debug == "hub-until-drop" { hold(&hub, false); }
+     assert!(hub.plugins.running("foo"));
+     assert_eq!(released(&hub.plugins, "foo").len(), 1);
+     moving.drop_link();
+@@ -122,6 +137,8 @@ fn tlk_09_each_monitor_owns_one_process_for_each_plugin_its_relays_use() {
+     let moved = birch.serve(b_own);
+     hub.clock.advance(SECOND);
+     hub.until(&birch, LinkState::Linked);
++    if debug == "hub" { hold(&hub, false); }
++    eprintln!("[DEBUG-2652] hub relinked; foo asked about {:?}, stops {}", hub.plugins.sent("foo", "resolve").iter().map(|p| p["label"].clone()).collect::<Vec<_>>(), hub.plugins.sent("foo", "stop").len());
+     hub.ended("foo");
+     for monitor in [&mut hub, &mut other] {
+         let birches = handle(&monitor.plugins, "foo", "birch");
+diff --git i/crates/climon2-plugin-stand-in/src/stand_in.rs w/crates/climon2-plugin-stand-in/src/stand_in.rs
+index 43f7bca35..18fc3d3ed 100644
+--- i/crates/climon2-plugin-stand-in/src/stand_in.rs
++++ w/crates/climon2-plugin-stand-in/src/stand_in.rs
+@@ -597,6 +597,9 @@ fn serve(shared: &Shared, index: usize, mut reading: BufReader<TcpStream>) {
+         note(&mut shared.lock().processes[index], message);
+         shared.changed.notify_all();
+     }
++    if std::env::var_os("DEBUG_2655").is_some() {
++        thread::sleep(std::time::Duration::from_secs(2));
++    }
+     shared.lock().processes[index].gone = true;
+     shared.changed.notify_all();
+ }
+diff --git i/crates/climon2-relay/tests/transport.rs w/crates/climon2-relay/tests/transport.rs
+index 46ab7a37b..293539d77 100644
+--- i/crates/climon2-relay/tests/transport.rs
++++ w/crates/climon2-relay/tests/transport.rs
+@@ -258,6 +258,9 @@ fn tlk_12_a_transport_that_will_not_stop_is_killed_as_the_relay_ends() {
+     assert!(!run.gone() && !child.gone(), "its time is not up");
+     scenario.clock.set(60_000);
+     assert_eq!(relay.0.wait_exit().unwrap(), 0);
++    let is = |pid: u32| Path::new(&format!("/proc/{pid}")).exists();
++    eprintln!("[DEBUG-2655] recorded gone: run {}, child {}; the system still has: run {}, child {}",
++        run.gone(), child.gone(), is(run.started().pid), is(child.pid()));
+     assert!(run.gone() && child.gone());
+     scenario.finish(&[], &[]);
+ }

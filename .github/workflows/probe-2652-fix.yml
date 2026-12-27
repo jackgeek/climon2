@@ -1,0 +1,99 @@
+name: Probe 2652 fix
+on:
+  push:
+    branches: [probe/tp-2652-fix]
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git checkout HEAD^ -- .github
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: probe-tp-2652-load
+      - name: Build the tests after and before the fix
+        run: |
+          pk="-p climon2-plugin-stand-in -p climon2-monitor -p climon2-relay -p climon2-fixtures"
+          cargo test --locked --no-run $pk
+          git checkout 712c8698e -- crates && find crates -name '*.rs' -newer Cargo.toml -exec touch {} +
+          CARGO_TARGET_DIR=target/before cargo test --locked --no-run $pk
+          git checkout HEAD -- crates
+      - name: Repeat the tests under load
+        shell: bash
+        run: |
+          set -u +e +o pipefail
+          for i in $(seq 24); do (while :; do :; done) & done
+          echo "$(nproc) cores, 24 busy loops, 8 tests at a time"
+          root=$PWD; mkdir -p out
+          one() { ( cd "$3" && "$4" --exact "$5" ) > out/$2-$1.log 2>&1 && echo passed || echo failed; }
+          export -f one
+          find_test() { for f in $root/$1/debug/deps/transport-*; do [ -x "$f" ] && "$f" --list 2>/dev/null | grep -q "$2" && echo "$f"; done | head -1; }
+          run() { echo "== $2"; seq $1 | xargs -P 8 -I{} bash -c "one {} $2 $3 $4 $5" | sort | uniq -c; }
+          for when in after before; do
+            dir=target; [ $when = before ] && dir=target/before
+            m=$(find_test $dir owner::tlk_09_each); r=$(find_test $dir tlk_12_a_transport_that)
+            echo "$when: $m $r"
+            run 200 $when-tlk_09 crates/climon2-monitor "$m" owner::tlk_09_each_monitor_owns_one_process_for_each_plugin_its_relays_use
+            run 200 $when-tlk_12 crates/climon2-relay "$r" tlk_12_a_transport_that_will_not_stop_is_killed_as_the_relay_ends
+            run 100 $when-tlk_12_port crates/climon2-relay "$r" tlk_12_the_relays_transport_gets_its_port_and_shows_where_it_is_reached
+          done
+          uptime
+          grep "gave up\|assertion\|never shown\|missing" out/*.log | sed 's/-[0-9]*\.log//' | sort | uniq -c
+          ! grep -q "test result: FAILED" out/after-*.log && [ $(grep -l "ok. 1 passed" out/after-*.log | wc -l) = 500 ]
+      - name: Each delay, before and after the fix
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set +e +o pipefail
+          t=owner::tlk_09_each_monitor_owns_one_process_for_each_plugin_its_relays_use
+          for when in before after; do
+            git checkout HEAD -- crates
+            if [ $when = before ]; then git checkout 712c8698e -- crates; git apply .probe/delays.patch; else git apply .probe/delays-after.patch; fi || exit 1
+            find crates -name '*.rs' -exec touch {} +
+            cargo test -q --locked --no-run -p climon2-plugin-stand-in -p climon2-monitor -p climon2-relay -p climon2-fixtures || exit 1
+            for i in 1 2 3; do
+              for m in none hub-late; do
+                echo "=== $when, 2652 delay: $m, run $i"
+                DEBUG_2652=$m cargo test -q --locked -p climon2-monitor --test transport -- --exact $t --nocapture 2>&1 | grep 'DEBUG-\|gave up\|test result'
+              done
+              for m in none late; do
+                echo "=== $when, 2655 delay: $m, run $i"
+                if [ $m = late ]; then export DEBUG_2655=1; else unset DEBUG_2655; fi
+                for t2 in tlk_12_a_transport tlk_12_the_relays_transport; do
+                  cargo test -q --locked -p climon2-relay --test transport -- $t2 --nocapture 2>&1 | grep 'DEBUG-\|assertion\|missing\|the plugin goes\|test result'
+                done
+              done
+              unset DEBUG_2655
+            done
+          done
+          git checkout HEAD -- crates; find crates -name '*.rs' -exec touch {} +
+      - name: The new unit test on the old code
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python3 - <<'P'
+          p='crates/climon2-plugin-stand-in/src/stand_in.rs'
+          s=open(p).read(); o="        self.catch_up();\n        self.read(|process| process.gone)"
+          assert s.count(o)==1
+          open(p,'w').write(s.replace(o,"        self.read(|process| process.gone)"))
+          P
+          for i in 1 2 3; do cargo test -q --locked -p climon2-plugin-stand-in --lib a_process_that_ended && exit 1; done
+          git checkout HEAD -- crates; touch crates/climon2-plugin-stand-in/src/stand_in.rs
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets -p climon2-plugin-stand-in -p climon2-monitor -p climon2-relay -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: cargo test --workspace --no-run --locked
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p climon2-plugin-stand-in -p climon2-relay -p climon2-plugin-host
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p climon2-monitor --test transport
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p climon2-e2e --test transport_candidates --test relay_transport
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p xtask --test test_timing --test conventions
