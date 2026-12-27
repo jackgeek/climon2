@@ -111,7 +111,7 @@ better contrast on the block's colour.
 | `Q` | Relay full |
 | `G` | Upgrade |
 
-`Pair again` never shows on a row, so it has no letter.
+`Pair again` and `No transport` never show on a row, so they have no letter.
 
 The drawer is five cells wide: the block and a cell either side for the marks
 below. Each block takes one line, with a blank line and no rule between

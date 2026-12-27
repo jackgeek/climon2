@@ -189,8 +189,8 @@ const BRIGHTENED: [bool; 5] = [false, true, false, false, true];
 const ITALIC: [bool; 5] = [false, false, true, false, false];
 const FILL: [bool; 5] = [false, false, false, true, false];
 
-/// `tui.theme`: 36 settings, one for each style.
-pub(super) const THEME: [Setting; 36] = [
+/// `tui.theme`: 37 settings, one for each style.
+pub(super) const THEME: [Setting; 37] = [
     style(
         "tui.theme.machine",
         "default",
@@ -310,6 +310,12 @@ pub(super) const THEME: [Setting; 36] = [
         "white",
         PLAIN,
         "How a session whose link must be paired again is drawn.",
+    ),
+    style(
+        "tui.theme.status.no_transport",
+        "white",
+        PLAIN,
+        "How a relay whose transport plugin is not loaded is drawn.",
     ),
     border(
         "tui.theme.toast.copy",

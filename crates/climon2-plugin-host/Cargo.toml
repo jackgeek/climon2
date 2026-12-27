@@ -11,6 +11,7 @@ climon2-platform = { path = "../climon2-platform" }
 serde.workspace = true
 serde_json.workspace = true
 toml = "1.2.3"
+unicode-width = "0.2.3"
 
 [dev-dependencies]
 # The plugin stand-in the Plugin layer starts as a real program (#2396).

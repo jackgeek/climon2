@@ -1,0 +1,15 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "Invented values for `tailscale serve --https=<port> http://127.0.0.1:<port>`. That it stays in the foreground was measured of 1.104.2 on Linux for #944. The words are from the program's own texts and Tailscale's documentation, and so is that they are printed to standard output. The plugin reads only the last line"
+  },
+  "run": [
+    {
+      "stdout": "Available within your tailnet:\n\nhttps://not-this-one.tail0a1b2.ts.net/\n|-- proxy http://127.0.0.1:49152\n\n"
+    },
+    {
+      "stdout": "Press Ctrl+C to exit.\n"
+    }
+  ],
+  "then": "stays"
+}

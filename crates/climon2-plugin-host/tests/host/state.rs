@@ -6,13 +6,13 @@ use crate::support::{
     stand_in::StandIn,
 };
 use climon2_plugin_host::{
-    Address, Code, Event, Fault, HostPort, MOST_ADDRESSES, Report, Role, State, TransportAddress,
-    Up, WebAddress,
+    Address, Code, Event, Facts, Fault, HostPort, MOST_ADDRESSES, Report, Role, State,
+    TransportAddress, Up, WebAddress,
 };
 use serde_json::{Value, json};
 
 fn web(origin: &str) -> Address {
-    Address::Web(WebAddress::read(origin).unwrap())
+    Address::Web(WebAddress::read(origin).unwrap(), Facts::default())
 }
 
 fn dial(host: &str, port: u16) -> Address {

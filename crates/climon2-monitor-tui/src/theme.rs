@@ -124,6 +124,9 @@ fn direct(colorterm: Option<&OsStr>) -> bool {
     colorterm.is_some_and(|value| value == "truecolor" || value == "24bit")
 }
 
+/// How many states a label can have.
+const STATES: usize = SessionState::ALL.len();
+
 /// How the TUI colours its own cells.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Theme {
@@ -134,7 +137,7 @@ pub(crate) struct Theme {
     /// foreground.
     muted: bool,
     /// Each state's label style as drawn, in the order of their IDs.
-    labels: [Style; 20],
+    labels: [Style; STATES],
     /// The line of a session without a colour, and the selected row's title
     /// (`drawer.selected`).
     line: Color,
@@ -177,7 +180,7 @@ impl Theme {
         let mut theme = Self {
             colour: settings.colour,
             muted: palette.bright_black_unreadable(),
-            labels: [Style::new(); 20],
+            labels: [Style::new(); STATES],
             line: Color::Reset,
             title: Style::new(),
             highlights: Highlights {
@@ -394,7 +397,7 @@ pub(crate) fn padded(text: &str) -> String {
 
 /// Each state's setting, in the order of their IDs: `failed` serves
 /// both ST-05 and ST-06.
-fn ordered(status: StatusStyles) -> [Styled; 20] {
+fn ordered(status: StatusStyles) -> [Styled; STATES] {
     let StatusStyles {
         needs_attention,
         acknowledged,
@@ -415,6 +418,7 @@ fn ordered(status: StatusStyles) -> [Styled; 20] {
         removing,
         relay_full,
         pair_again,
+        no_transport,
     } = status;
     [
         needs_attention,
@@ -437,6 +441,7 @@ fn ordered(status: StatusStyles) -> [Styled; 20] {
         removing,
         relay_full,
         pair_again,
+        no_transport,
     ]
 }
 
@@ -1006,11 +1011,12 @@ pub(crate) mod tests {
         assert_eq!(cell.modifier, Modifier::BOLD);
     }
 
-    /// STA-09 (pure supplement, #1473): each state's label takes the
-    /// colour and style of the state table: only `Needs attention` is
-    /// solid, `Running` green (its fill needs the host), `Idle`, both
-    /// `Disconnected` labels, `Dialling` and `Pair again` white; every
-    /// label is padded with one space on each side; nothing is dim.
+    /// STA-09 (pure supplement, #1473): each state's label takes the colour
+    /// and style of the state table: only `Needs attention` is solid,
+    /// `Running` green (its fill needs the host), `Idle`, both
+    /// `Disconnected` labels, `Dialling`, `Pair again` and `No transport`
+    /// white; every label is padded with one space on each side; nothing is
+    /// dim.
     #[test]
     fn sta_09_each_state_has_its_colour_and_style() {
         let theme = Theme::new(None);
@@ -1037,6 +1043,7 @@ pub(crate) mod tests {
             (Color::Red, plain),
             (Color::DarkGray, plain),
             (Color::DarkGray, plain),
+            (white, plain),
             (white, plain),
         ];
         for (state, (colour, modifier)) in SessionState::ALL.into_iter().zip(wanted) {
@@ -1290,6 +1297,7 @@ pub(crate) mod tests {
             SessionState::Disconnected,
             SessionState::LinkDisconnected,
             SessionState::PairAgain,
+            SessionState::NoTransport,
         ] {
             assert_eq!(theme.status(white).fg, Some(Color::Gray), "{white:?}");
         }

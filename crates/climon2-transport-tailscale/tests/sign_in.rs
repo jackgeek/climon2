@@ -7,7 +7,7 @@ use climon2_plugin_base::{Ask, Run, RunEnd, Stopping};
 use serde_json::{Value, json};
 use support::{
     ADDRESS, BY_HAND, Bare, NOTHING, POLL, SIGN_IN, UNAPPROVED, denied, dismissed, done, needed,
-    ready, refused, retrying, show, up,
+    ready, refused, retrying, show, silent, up,
 };
 
 fn status(backend: &str) -> Value {
@@ -345,10 +345,10 @@ fn ts_04_an_expired_key_needs_a_sign_in_and_runs_none() {
     bare.rests();
 }
 
-/// TS-04: stopped and not answering are `retrying`, and nothing of a
-/// sign-in is left: no prompt, no run, and no wait before the next.
+/// TS-04: stopped is `retrying`, and nothing of a sign-in is left: no
+/// prompt, no run, and no wait before the next.
 #[test]
-fn ts_04_a_sign_in_is_over_when_tailscale_stops_or_does_not_answer() {
+fn ts_04_a_sign_in_is_over_when_tailscale_stops() {
     let off = "Tailscale is turned off on this machine; \
                turn it on in its app or with: tailscale up";
     let (mut bare, login) = Bare::shown();
@@ -366,12 +366,72 @@ fn ts_04_a_sign_in_is_over_when_tailscale_stops_or_does_not_answer() {
     let login = bare.login();
     bare.prints(login, ADDRESS);
     assert_eq!(bare.said(), [show(3, SIGN_IN, Some(ADDRESS))]);
+}
 
-    // Not answering: 15 seconds with no end.
+/// #2536: a status that does not come in its 15 seconds is `retrying`, and
+/// the sign-in goes on through it: its run, its prompt, and what the user
+/// has read. Two in a row are borne, and an answer starts the count again.
+#[test]
+fn ts_04_a_missed_status_neither_ends_a_sign_in_nor_asks_again() {
+    let (mut bare, login) = Bare::shown();
+    for _ in 0..3 {
+        assert_eq!(bare.misses(), [silent()]);
+        bare.rests();
+        assert_eq!(bare.misses(), NOTHING);
+        bare.rests();
+        assert_eq!(bare.poll(&signed_out()), [needed(None)]);
+        bare.rests();
+    }
+    // The user signs in meanwhile, and the run ends before a look says so.
+    assert_eq!(bare.misses(), [silent()]);
+    bare.ends(login, RunEnd::Exited(Some(0)));
+    assert_eq!(bare.poll(&running()), [done(), up(), ready()]);
+    bare.rests();
+
+    // A notice is not shown twice either, and a sign-in that failed is not
+    // tried again any sooner.
+    let (mut bare, login) = Bare::shown();
+    bare.ends(login, RunEnd::Exited(Some(1)));
+    let told = [done(), show(2, BY_HAND, None), needed(Some(BY_HAND))];
+    assert_eq!(bare.said(), told);
+    assert_eq!(bare.misses(), [silent()]);
+    assert_eq!(bare.poll(&signed_out()), [needed(Some(BY_HAND))]);
+    bare.rests();
+}
+
+/// #2536: what ends a sign-in after all is the third status in a row that
+/// does not come. The next begins as soon as Tailscale says that it is
+/// signed out.
+#[test]
+fn ts_04_the_third_missed_status_in_a_row_ends_a_sign_in() {
+    let (mut bare, login) = Bare::shown();
+    assert_eq!(bare.misses(), [silent()]);
+    assert_eq!(bare.misses(), NOTHING);
+    bare.rests();
+    assert_eq!(bare.misses(), [done()]);
+    assert_eq!(bare.ended(), login);
+    bare.rests();
+    assert_eq!(bare.misses(), NOTHING);
+    assert_eq!(bare.poll(&signed_out()), [needed(None)]);
+    let again = bare.login();
+    bare.prints(again, ADDRESS);
+    assert_eq!(bare.said(), [show(2, SIGN_IN, Some(ADDRESS))]);
+}
+
+/// #2536: a `tailscale` that is gone ends a sign-in at once: there is
+/// nothing left to sign in to.
+#[test]
+fn ts_04_a_sign_in_ends_at_once_when_tailscale_is_gone() {
+    let (mut bare, login) = Bare::shown();
     bare.acts(POLL);
     let asked = bare.asked(support::STATUS);
-    bare.acts(support::PATIENCE);
-    let silent = retrying("provider-error", "Tailscale did not answer");
-    assert_eq!(bare.said(), [done(), silent]);
-    assert_eq!([bare.ended(), bare.ended()], [asked, login]);
+    bare.ends(asked, RunEnd::NotStarted);
+    assert_eq!(bare.said(), NOTHING);
+    let version = bare.asked(&["version"]);
+    bare.ends(version, RunEnd::NotStarted);
+    let said = bare.said();
+    assert_eq!((said.len(), &said[0]), (2, &done()));
+    assert_eq!(said[1]["params"]["code"], "provider-missing");
+    assert_eq!(bare.ended(), login);
+    bare.rests();
 }

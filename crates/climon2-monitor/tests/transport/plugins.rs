@@ -4,7 +4,7 @@
 //! is started. It is written from the contract and uses none of the
 //! host's code but the [`Pipes`] and the [`Launch`] it is reached through.
 use climon2_core::layout::HomeLayout;
-use climon2_monitor::Transports;
+use climon2_monitor::{Transports, links::Hosting};
 use climon2_platform::plugin_file::{Facts, Kind, Source};
 use climon2_plugin_host::{Check, Files, Launch, Pipes, Places, Read, Snapshot};
 use serde_json::{Value, json};
@@ -19,9 +19,15 @@ use std::{
 const USER: u32 = 1000;
 
 /// The file facts this layer supplies: whatever exists is its user's own,
-/// and only they may write it.
-#[derive(Debug)]
-struct Owned;
+/// and only they may write it, but for an executable a test left
+/// [`Plugins::exposed`].
+struct Owned(Plugins);
+
+impl std::fmt::Debug for Owned {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Owned")
+    }
+}
 
 impl Source for Owned {
     fn user(&self) -> u32 {
@@ -42,13 +48,20 @@ impl Source for Owned {
         } else {
             Kind::File
         };
+        let file = path.file_stem().unwrap_or_default().to_string_lossy();
+        let name = file.strip_prefix("climon2-transport-");
+        let whole = path.extension().is_none_or(|kind| kind != "toml");
+        let exposed = name.is_some_and(|name| self.0.with(name, |plugin| plugin.exposed));
         Ok(Facts {
             kind,
             owner: USER,
-            mode: 0o755,
+            mode: if whole && exposed { 0o777 } else { 0o755 },
         })
     }
 }
+
+/// The contract's `ready`.
+const READY: &str = r#"{"jsonrpc":"2.0","method":"ready"}"#;
 
 /// What a plugin answers one `resolve` with.
 #[derive(Clone, Debug)]
@@ -97,6 +110,13 @@ struct Plugin {
     /// Whether it ignores `stop` and its standard input closing, so that
     /// only a kill ends it.
     stubborn: bool,
+    /// Whether it breaks the contract in answer to `hello`.
+    garbled: bool,
+    /// Whether others than its user may write its executable.
+    exposed: bool,
+    /// How often its host found it saying `ready` again, while it says so
+    /// without end.
+    flood: Option<u16>,
 }
 
 impl Plugin {
@@ -114,6 +134,7 @@ impl Plugin {
         let message: Value = serde_json::from_str(line).unwrap();
         let id = &message["id"];
         match message["method"].as_str() {
+            Some("hello") if self.garbled => self.output.extend_from_slice(b"no contract\n"),
             Some("hello") => self.result(
                 id,
                 &json!({"version": 1, "name": name, "web": false, "link": ["hub"],
@@ -124,6 +145,20 @@ impl Plugin {
             Some("stop") => self.stopped(),
             _ => {}
         }
+    }
+
+    /// What its host reads of a plugin that says `ready` without end: a
+    /// hundred more each time, and an address it never reported before.
+    fn floods(&mut self) -> Vec<u8> {
+        let Some(turn) = &mut self.flood else {
+            return Vec::new();
+        };
+        *turn = turn.wrapping_add(1);
+        let reports = json!({"jsonrpc": "2.0", "method": "state", "params": {
+            "state": "up", "addresses": [{"host": format!("host-{turn}"), "port": 7222}]}});
+        let mut lines = format!("{READY}\n").repeat(100);
+        lines.push_str(&format!("{reports}\n"));
+        lines.into_bytes()
     }
 
     fn stopped(&mut self) {
@@ -185,9 +220,22 @@ impl Plugins {
     /// What a monitor of the home at `root` is given: these plugins, found
     /// where the home's are, with the home's options as they are now.
     pub fn transports(&self, root: &Path) -> Transports {
+        let (places, options) = self.found(root);
+        Transports::launching(self.clone(), places, options)
+    }
+
+    /// What a command of the home at `root` that dials by itself is given
+    /// (#2402): the same.
+    pub fn hosting(&self, root: &Path) -> Hosting<Self> {
+        let (places, options) = self.found(root);
+        Hosting::launching(self.clone(), places, options)
+    }
+
+    fn found(&self, root: &Path) -> (Places, Snapshot) {
         let home = HomeLayout::at(root).unwrap();
-        let places = Places::new(&root.join("version"), &home).checked_by(Check::unix(Owned));
-        Transports::launching(self.clone(), places, Snapshot::take(&home))
+        let places =
+            Places::new(&root.join("version"), &home).checked_by(Check::unix(Owned(self.clone())));
+        (places, Snapshot::take(&home))
     }
 
     fn with<T>(&self, name: &str, act: impl FnOnce(&mut Plugin) -> T) -> T {
@@ -217,6 +265,17 @@ impl Plugins {
         });
     }
 
+    /// The plugin `name` says `ready`, `times` over.
+    pub fn ready(&self, name: &str, times: usize) {
+        self.say(name, &format!("{READY}\n").repeat(times));
+    }
+
+    /// The plugin `name` says `ready` from now on whenever its host reads,
+    /// and reports another address each time.
+    pub fn floods(&self, name: &str) {
+        self.with(name, |plugin| plugin.flood = Some(0));
+    }
+
     /// The plugin `name` writes `line` to its standard error.
     pub fn complain(&self, name: &str, line: &str) {
         self.with(name, |plugin| {
@@ -232,6 +291,18 @@ impl Plugins {
     /// The plugin `name` stops only when it is killed.
     pub fn ignores_stop(&self, name: &str) {
         self.with(name, |plugin| plugin.stubborn = true);
+    }
+
+    /// The plugin `name` answers `hello` with a line that is not the
+    /// contract's.
+    pub fn garbles(&self, name: &str) {
+        self.with(name, |plugin| plugin.garbled = true);
+    }
+
+    /// Whether others than its user may write the executable of the plugin
+    /// `name`, from now on.
+    pub fn exposed(&self, name: &str, exposed: bool) {
+        self.with(name, |plugin| plugin.exposed = exposed);
     }
 
     /// Whether a process of the plugin `name` runs.
@@ -331,9 +402,13 @@ impl Pipes for Memory {
                 return Read::Bytes(std::mem::take(&mut plugin.output));
             }
             if plugin.exited {
-                Read::Closed
-            } else {
+                return Read::Closed;
+            }
+            let flood = plugin.floods();
+            if flood.is_empty() {
                 Read::Nothing
+            } else {
+                Read::Bytes(flood)
             }
         })
     }

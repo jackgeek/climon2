@@ -103,9 +103,9 @@ are black, but its label and name are bright black, so that they can be read.
   ratio for normal text), the bright black status labels, the text of a black
   or bright black session and the `drawer.separator` lines are drawn in the
   default foreground instead. For the labels and the separators this applies
-  only where their colour is left at its default; `Disconnected` and
-  `Pair again` are no longer bright black by default, so it no longer covers
-  them. The first frame never waits for the reply, so the screen repaints once
+  only where their colour is left at its default; `Disconnected`,
+  `Pair again` and `No transport` are not bright black by default, so it does
+  not cover them. The first frame never waits for the reply, so the screen repaints once
   when it changes them.
 - **Monochrome.** With `tui.color` set to `"never"`, or the `NO_COLOR`
   environment variable set and not empty, nothing has a colour and nothing is

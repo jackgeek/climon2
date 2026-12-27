@@ -235,6 +235,7 @@ mod input;
 mod leaving;
 mod linking;
 mod presenting;
+mod prompting;
 mod reading;
 mod showing;
 mod snapshotting;
