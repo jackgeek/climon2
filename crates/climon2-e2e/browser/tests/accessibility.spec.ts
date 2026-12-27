@@ -30,8 +30,8 @@ const PASSED: { rule: string; part: RegExp; when?: string; on: string[] }[] = [
   { rule: "label-content-name-mismatch", part: /^#binding-/, on: ["wide", "phone"] },
 ];
 
-/** Parts that are never to be seen: the words that describe the session's field to a screen reader, and what takes a part out of sight. */
-const UNSEEN = ["#terminal-ways", "[hidden]", ".elsewhere", ".left-out", ".off"];
+/** Parts that are never to be seen: the words that describe the session's field to a screen reader, the field that the Keyboard button passes the focus through, and what takes a part out of sight. */
+const UNSEEN = ["#terminal-ways", "[hidden]", ".between", ".elsewhere", ".left-out", ".off"];
 
 /** The parts that a layout does not have, each with all that is in it. */
 const ABSENT = {
