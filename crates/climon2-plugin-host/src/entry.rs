@@ -3,6 +3,8 @@
 //! [`Reply`] that ends the prompt. Enter sends the line or dismisses the
 //! message, and Escape backs out. Where and how it is drawn is the
 //! surface's own: [`Entry::shown`] is all a surface may draw of an answer.
+//! A surface that reads its terminal's keys for more than a prompt gives
+//! them one by one instead of the bytes (#2409).
 use crate::{Answer, LONGEST_ANSWER, Prompt, PromptKind, Reply};
 use climon2_core::utf8;
 
@@ -95,16 +97,25 @@ impl Entry {
     fn key(&mut self, character: char) -> Option<Reply> {
         match character {
             '\r' | '\n' => return self.entered(),
-            DELETE | BACKSPACE => {
-                self.answer.pop();
-            }
+            DELETE | BACKSPACE => self.erase(),
             text => self.add(text),
         }
         None
     }
 
+    /// Takes `text`, for a surface that has read its terminal's keys itself
+    /// (#2409): each character as if it were typed, but none of them a key.
+    pub fn text(&mut self, text: &str) {
+        text.chars().for_each(|character| self.add(character));
+    }
+
+    /// Backspace: takes the last character back.
+    pub fn erase(&mut self) {
+        self.answer.pop();
+    }
+
     /// Enter: the line, or the message dismissed.
-    fn entered(&self) -> Option<Reply> {
+    pub fn entered(&self) -> Option<Reply> {
         match self.hidden {
             Some(_) => Answer::line(&self.answer).map(Reply::Line),
             None => Some(Reply::Dismissed),

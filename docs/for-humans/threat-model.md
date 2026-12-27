@@ -188,8 +188,13 @@ Three other boundaries have their own records and are not repeated here:
   `c2 monitor pair` shows prompts so, in its own terminal, which echoes
   nothing by itself while the plugin runs: a hidden answer shows as dots. It
   reads the PIN before it starts the plugin, which is never given it, and what
-  was typed before a prompt appeared answers no prompt. A running hub monitor
-  and a relay show no prompt yet and answer a plugin that asks that they
+  was typed before a prompt appeared answers no prompt.
+  A relay shows a prompt so on its own screen, and only once its user asks to
+  see it: a prompt never opens by itself, and what was typed before it was
+  opened, or after it is gone, is no answer to it. A hidden answer is drawn as
+  dots and is on no screen. climon2 opens no address a prompt holds. It does
+  not defend against someone who can read the relay's terminal or its memory.
+  A running hub monitor shows no prompt yet, and answers a plugin that asks that it
   cannot ([`show`](protocol/transport-plugin/show.md),
   [`ask`](protocol/transport-plugin/ask.md)).
 
