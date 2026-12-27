@@ -161,6 +161,10 @@ fn prm_06_a_hidden_answer_reaches_its_plugin_and_is_seen_nowhere() {
     paired.hub.assert_clean();
 }
 
+fn words(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
 /// A script of climon2's own Tailscale plugin's tests.
 fn script(name: &str) -> String {
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -197,7 +201,7 @@ fn a_user_signs_in_to_tailscale_from_a_running_monitor_and_the_relay_links() {
     });
 
     let mut monitor = framed_monitor_in(&paired.hub, json!({}), &paired.still.monitor());
-    let login = provider.wait_for_call(LOGIN, 1);
+    provider.wait_for_call(LOGIN, 1);
     let early = "relay dialled early: its transport plugin is ready";
     if paired.still.monitor_clock().is_some() {
         let waits = "test hook: redial wait kept at 0 ms on a clock standing still";
@@ -219,6 +223,12 @@ fn a_user_signs_in_to_tailscale_from_a_running_monitor_and_the_relay_links() {
     // this machine's own address.
     let running = script("status-running").replace("100.64.0.7", "127.0.0.1");
     play(&["status", "--json"], &running);
+    // Not the first run: the plugin is on the real clock, and may have
+    // begun its sign-in again.
+    let login = give_up::wait_for("a sign-in that still plays", || {
+        let mut calls = provider.calls().into_iter();
+        calls.find(|call| call.arguments().starts_with(&words(LOGIN)) && call.end().is_none())
+    });
     login.release("signed-in");
     gone(&mut monitor, BOX);
     shows(&mut monitor, LINKS, &["Transport tailscale · Up"]);
