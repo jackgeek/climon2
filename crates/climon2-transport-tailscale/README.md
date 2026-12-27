@@ -97,6 +97,11 @@ stores nothing, and writes nothing about it to its standard error.
   Tailscale runs, however the sign-in was completed, and when the machine
   stops needing one for another reason. Tailscale's state decides, not the
   user dismissing the prompt.
+- **A status that does not come.** One or two in a row change nothing: the
+  state is `retrying` until the next answer, the prompt and
+  `tailscale login` stay, and the user is not asked again. The third in a row
+  ends the sign-in. So does the `tailscale` program being gone, at once. The
+  next sign-in begins when Tailscale says that it is signed out.
 - **Backing out.** If the user backs out of the address, the plugin ends
   `tailscale login` at once and begins again at the first status 60 seconds
   later. A run that fails is tried again in the same way.
