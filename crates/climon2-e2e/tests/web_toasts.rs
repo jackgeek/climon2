@@ -12,12 +12,15 @@
 //! test here waits for time to pass. A release archive has no such clock,
 //! and these tests have nothing to say of one. Where a toast goes on the
 //! page is the Page layer's.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
+mod support;
 
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
@@ -26,6 +29,13 @@ use support::{
     view::{Page, raises, settled},
     web::{pair, stopped_clock},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The toast that follows a full queue.
 const MORE: &str = "More events occurred. Check sessions list";
@@ -42,6 +52,9 @@ const SIZE: (u16, u16) = (120, 40);
 #[test]
 fn wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_both() {
     if archive() {
+        return;
+    }
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -124,7 +137,7 @@ fn wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_
     for title in titles {
         assert!(!log.contains(title), "{title}: {log}");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
 }
 
@@ -140,6 +153,9 @@ fn wtoast_01_two_web_views_are_shown_one_queue_and_a_dismissal_in_one_is_one_in_
 #[test]
 fn wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delays_nobody() {
     if archive() {
+        return;
+    }
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -216,7 +232,7 @@ fn wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delay
     let mut last = 0;
     settled(&mut late, &mut last);
     assert!(late.texts.iter().all(|text| !text.contains("\"toast\"")));
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
 }
 
@@ -230,6 +246,9 @@ fn wtoast_02_a_toast_shows_for_three_seconds_and_one_web_view_without_room_delay
 #[test]
 fn wtoast_04_the_bell_rings_once_in_each_web_view_that_can_show_the_toast() {
     if archive() {
+        return;
+    }
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -299,6 +318,6 @@ fn wtoast_04_the_bell_rings_once_in_each_web_view_that_can_show_the_toast() {
     let others = [second, third].to_vec();
     let seen = [[first].to_vec(), others.clone()].concat();
     assert_eq!(bells(&pages), [held, seen, others.clone(), others]);
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
 }

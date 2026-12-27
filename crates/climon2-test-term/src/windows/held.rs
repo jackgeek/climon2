@@ -350,6 +350,34 @@ impl Observed {
     }
 }
 
+/// The process that runs `program` and that `root`, or a process it started,
+/// started: a launcher waits for the program it stands for.
+///
+/// # Panics
+///
+/// When there is none.
+pub fn below(root: u32, program: &str) -> u32 {
+    let all = processes();
+    let found = first_below(&all, root, program);
+    found.unwrap_or_else(|| panic!("no {program} runs below process {root}: {all:?}"))
+}
+
+/// As [`below`], among `all`. A process may name a parent that ended and
+/// whose number another process has since, so no more parents are asked for
+/// than there are processes.
+fn first_below(all: &[(u32, u32, String)], root: u32, program: &str) -> Option<u32> {
+    let parent = |pid: &u32| {
+        all.iter()
+            .find(|entry| entry.0 == *pid)
+            .map(|entry| entry.1)
+    };
+    let is_below = |entry: &&(u32, u32, String)| {
+        let above = std::iter::successors(Some(entry.1), parent);
+        entry.2 == program && above.take(all.len()).any(|pid| pid == root)
+    };
+    all.iter().find(is_below).map(|entry| entry.0)
+}
+
 /// Every process that runs: its ID, its parent's, and the name of its
 /// program's file.
 fn processes() -> Vec<(u32, u32, String)> {
@@ -379,6 +407,41 @@ mod tests {
     use super::*;
     use std::os::windows::io::IntoRawSocket;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn a_program_is_found_below_the_process_that_led_to_it_alone() {
+        let entry = |pid, parent, name: &str| (pid, parent, name.to_owned());
+        let all = [
+            entry(2, 1, "relay"),
+            entry(3, 9, "c2"),
+            entry(4, 3, "cli"),
+            entry(5, 4, "relay"),
+            // Each names the other, whose number was used again.
+            entry(6, 7, "relay"),
+            entry(7, 6, "c2"),
+        ];
+        assert_eq!(first_below(&all, 3, "relay"), Some(5));
+        assert_eq!(first_below(&all, 4, "relay"), Some(5));
+        assert_eq!(first_below(&all, 5, "relay"), None);
+        assert_eq!(first_below(&all, 3, "c2"), None);
+    }
+
+    #[test]
+    fn a_process_that_this_one_started_is_below_it() {
+        // A name of its own: other tests start cmd.exe beside this one.
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("climon2-below.exe");
+        let shell = std::env::var_os("ComSpec").unwrap();
+        std::fs::copy(shell, &program).unwrap();
+        let mut child = Command::new(&program)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        assert_eq!(below(std::process::id(), "climon2-below.exe"), child.id());
+        drop(child.stdin.take());
+        child.wait().unwrap();
+    }
 
     /// What this process holds is found by what is behind each handle: a
     /// copy is on the same object, and another handle on the same file is

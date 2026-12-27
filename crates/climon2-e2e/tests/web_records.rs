@@ -17,9 +17,13 @@
 //! web monitor's clock, which the test moves: no test here waits for time
 //! to pass. A release archive has no such clock, so the scenario that
 //! moves it does not run against one.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -33,19 +37,26 @@ use climon2_test_term::{
     give_up,
     web::{WebClock, WebMonitor, lines},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 use support::{
     Package,
     forker::Forker,
     library::{archive, install_second_release},
-    pair::{RelayHome, runs},
+    pair::RelayHome,
     remote::{finish, kept, logged, sessions_until, watched},
+    restart::restarted,
     scripted,
     view::{Page, closed, gets},
-    web::{c2, config, pair, pair_at, shown_code, stopped_clock_logging, terminal},
+    web::{STOPPED, c2, config, pair, pair_at, shown_code, stopped_clock_logging, terminal},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 const SIZE: (u16, u16) = (120, 40);
 const HOUR: u64 = 60 * 60 * 1_000;
@@ -62,10 +73,28 @@ const REPORTED: &str = "https://reported.example";
 /// The transport that the web monitor is started with.
 const FLAGS: [&str; 2] = ["--transport", "mytunnel"];
 
-/// A time zone that is 5 hours and 45 minutes ahead of UTC all year, and
-/// that offset in seconds.
+/// A time zone that is 5 hours and 45 minutes ahead of UTC all year.
+#[cfg(unix)]
 const ZONE: &str = "<+0545>-5:45";
-const AHEAD: i64 = 5 * 3_600 + 45 * 60;
+
+/// How many seconds the web monitor's time zone is ahead of UTC.
+#[cfg(unix)]
+fn ahead_of_utc() -> i64 {
+    5 * 3_600 + 45 * 60
+}
+
+/// As on macOS and Linux. Windows has one time zone for every program, so it
+/// is asked which. The Windows Test job sets one that is ahead of UTC.
+#[cfg(windows)]
+fn ahead_of_utc() -> i64 {
+    let asked = "[int][TimeZoneInfo]::Local.GetUtcOffset([DateTime]::UtcNow).TotalSeconds";
+    let said = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", asked])
+        .output()
+        .expect("PowerShell runs");
+    let seconds = String::from_utf8(said.stdout).expect("UTF-8");
+    seconds.trim().parse().expect("a number of seconds")
+}
 
 /// A device that verifies its user.
 const VERIFYING: Device = Device {
@@ -96,7 +125,8 @@ impl Transport {
     }
 }
 
-/// A web monitor of `package` with `transport`, in [`ZONE`], whose
+/// A web monitor of `package` with `transport`, in the time zone
+/// that [`ahead_of_utc`] tells of, whose
 /// pairings end after a day, on a clock that stands still at its start. It
 /// has recorded its start.
 fn started(package: &Package, transport: &Transport) -> (WebMonitor, WebClock) {
@@ -105,6 +135,7 @@ fn started(package: &Package, transport: &Transport) -> (WebMonitor, WebClock) {
     command.args(FLAGS);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
     command.env("CLIMON2_WEB_TRANSPORT", &transport.file);
+    #[cfg(unix)]
     command.env("TZ", ZONE);
     let mut web = WebMonitor::start_on_free_port(&package.isolation, &command, |port| {
         config(port, "web.pairing_days = 1")
@@ -162,12 +193,12 @@ fn asks(page: &mut Page, id: u64, kind: &str, mut fields: Value) -> Value {
 /// `pages` stays connected: the web monitor stands still while the clock
 /// moves, and finds what each web view sent meanwhile when it goes on.
 fn leap(web: &WebMonitor, clock: &WebClock, millis: u64, pages: &mut [&mut Page]) {
-    web.signal(Signal::SIGSTOP);
+    web.freeze();
     for page in pages.iter_mut() {
         page.view.say(PONG_MESSAGE);
     }
     clock.set(millis);
-    web.signal(Signal::SIGCONT);
+    web.thaw();
     let acknowledged = PathBuf::from(format!("{}.ack", clock.file().display()));
     let what = format!("the web monitor to end a turn at {millis} ms");
     give_up::wait_for(&what, || {
@@ -278,6 +309,9 @@ fn wlog_01_every_event_is_one_record_with_its_fields_and_the_listed_ones_one_lin
     if archive() {
         return;
     }
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     // An installation of its own: no other test sees the new version.
     let package = Package::private();
     let transport = Transport::reporting(&package, &[REPORTED]);
@@ -366,17 +400,9 @@ fn wlog_01_every_event_is_one_record_with_its_fields_and_the_listed_ones_one_lin
     let mut forker = Forker::start();
     install_second_release(&package);
     clock.set(DAY + CODE + LOOK);
-    let process = i32::try_from(web.pid()).unwrap();
-    give_up::wait_for("the web monitor to restart into the new version", || {
-        runs(
-            process,
-            &format!("/{SECOND}/climon2-web {}", FLAGS.join(" ")),
-        )
-        .then_some(())
-    });
+    restarted(&mut web, SECOND, &FLAGS);
     forker.stop();
-    let ended = web.stop(Signal::SIGTERM);
-    assert_eq!(ended.status.code(), Some(143), "{ended:?}");
+    let ended = web.stopped();
     assert_eq!(String::from_utf8_lossy(&ended.stderr), "");
 
     // One log for each run, under the `web` role.
@@ -579,16 +605,16 @@ fn wlog_01_every_event_is_one_record_with_its_fields_and_the_listed_ones_one_lin
         format!("restarting into climon2 {SECOND} for an upgrade"),
     ];
     assert_eq!(before_restart, expected, "{printed:?}");
-    assert_eq!(
-        printed.last().map(String::as_str),
-        Some("c2 web: stopped: a termination signal")
-    );
+    assert_eq!(printed.last().map(String::as_str), Some(STOPPED));
     // In local time: the first line is as far ahead of its record as the
     // zone is ahead of UTC, give or take a minute of a slow machine.
     let first_line = String::from_utf8_lossy(&ended.stdout).into_owned();
     let start = records(&log, &["web monitor started"])[0];
     let ahead = seconds(&first_line) - seconds(start);
-    assert!((ahead - AHEAD).abs() <= 60, "{ahead} s ahead: {first_line}");
+    assert!(
+        (ahead - ahead_of_utc()).abs() <= 60,
+        "{ahead} s ahead: {first_line}"
+    );
     package.assert_clean();
 }
 
@@ -618,6 +644,9 @@ fn chooses(page: &mut Page, id: u64, session: &str) {
 /// terminal says nothing of any session.
 #[test]
 fn wlog_02_session_activity_names_the_session_and_the_browser_and_holds_no_text() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let hub = Package::new();
     let mut relay = RelayHome::start();
     let alpha = watched(&hub, "Quartz");
@@ -625,10 +654,11 @@ fn wlog_02_session_activity_names_the_session_and_the_browser_and_holds_no_text(
     for text in ["Topaz", "KEPT-LINE-7731"] {
         session_text(text);
     }
-    let ended = kept(
-        &hub,
-        "printf '\\033]2;Topaz\\007KEPT-LINE-7731'; until [ -e \"$HOME/end\" ]; do sleep 0.05; done",
-    );
+    #[cfg(windows)]
+    let script = "topaz";
+    #[cfg(unix)]
+    let script = "printf '\\033]2;Topaz\\007KEPT-LINE-7731'; until [ -e \"$HOME/end\" ]; do sleep 0.05; done";
+    let ended = kept(&hub, script);
     let (web, _clock) = stopped_clock_logging(&hub, "", Some("trace"));
     let phone = pair(&hub, &web, "Phone");
     let desk = pair(&hub, &web, "Desk");
@@ -705,8 +735,7 @@ fn wlog_02_session_activity_names_the_session_and_the_browser_and_holds_no_text(
     recorded(&web, &format!("web view ended {phone_is}"));
     drop(two);
     recorded(&web, &format!("web view ended {desk_is}"));
-    let stopped = web.stop(Signal::SIGTERM);
-    assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
+    let stopped = web.stopped();
     let log = logged(&hub, "web-");
 
     let of = |session: &str| format!("session=\"{session}\"");
@@ -807,7 +836,7 @@ fn wlog_02_session_activity_names_the_session_and_the_browser_and_holds_no_text(
         ),
         format!("{} left", named("Phone", &phone)),
         format!("{named_cut} left"),
-        "stopped: a termination signal".to_owned(),
+        STOPPED.trim_start_matches("c2 web: ").to_owned(),
     ];
     assert_eq!(said, expected, "{printed:?}");
     for session in [&alpha, &beta, &ended] {

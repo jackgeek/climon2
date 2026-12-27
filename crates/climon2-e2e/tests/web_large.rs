@@ -11,13 +11,16 @@
 //! of bytes: a restoration writes a cell's characters as they are. So the
 //! first `show`, whose size is counted, says how long that cell must be for
 //! one of exactly the limit. Nothing here needs time to pass.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::blanket::web::session_text;
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::fs;
 use support::{
@@ -26,6 +29,13 @@ use support::{
     view::{Page, got},
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 const SMALLEST: usize = 1_048_576;
 const LARGEST: usize = 67_108_864;
@@ -38,6 +48,9 @@ const TOO_LARGE: &str = "This session's screen is too large to show here";
 
 /// The session `Large`: it writes what the test puts in `$HOME/Large.write`,
 /// byte for byte and once, and keeps what it is sent in `$HOME/Large.got`.
+#[cfg(windows)]
+const PROGRAM: &str = "writing Large";
+#[cfg(unix)]
 const PROGRAM: &str = "printf '\\033]7501;state=working\\033\\\\\\033]2;Large\\007'; \
      stty raw -echo; cat </dev/tty >\"$HOME/Large.got\" & \
      until [ -e \"$HOME/finish\" ]; do \
@@ -266,7 +279,7 @@ fn at(limit: usize, rest: &str, also: impl FnOnce(&Package, &str)) {
     for text in ["LARGE STEP", "older-", "UNSEEN", MARK] {
         assert!(!log.contains(text), "{text} is in the log");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
@@ -275,6 +288,9 @@ fn at(limit: usize, rest: &str, also: impl FnOnce(&Package, &str)) {
 /// session is too large for the web view, a monitor in a terminal shows it.
 #[test]
 fn wlim_06_a_session_over_the_smallest_limit_is_cut_or_said_to_be_too_large() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     at(SMALLEST, "", |package, text| {
         let mut monitor = local_monitor(package);
         enter(&mut monitor, text);
@@ -299,5 +315,8 @@ monitor.limits.deadlines.delivery_stall_ms = 600000
 /// WLIM-06 (LK31, M16) at the setting's largest value: 64 MiB.
 #[test]
 fn wlim_06_a_session_over_the_largest_limit_is_cut_or_said_to_be_too_large() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     at(LARGEST, ROOM, |_, _| {});
 }

@@ -496,11 +496,16 @@ impl WebMonitor {
     ///
     /// When a socket reaches beyond the machine, naming its address.
     pub fn check_contacts(&self) {
-        for process in self.processes() {
-            if let Some(beyond) = reaches_beyond(process, || self.has_ended()) {
-                panic!("the web monitor {beyond}");
-            }
+        if let Some(beyond) = self.contacted() {
+            panic!("{beyond}");
         }
+    }
+
+    /// What [`Self::check_contacts`] fails with, when it fails.
+    fn contacted(&self) -> Option<String> {
+        let beyond = |process| reaches_beyond(process, || self.has_ended());
+        let beyond = self.processes().into_iter().find_map(beyond)?;
+        Some(format!("the web monitor {beyond}"))
     }
 
     /// Everything it keeps now, found by listing ([`kept`]): its home's
@@ -607,18 +612,17 @@ impl Drop for WebMonitor {
     /// printed.
     fn drop(&mut self) {
         let failed = thread::panicking();
-        if !failed {
-            self.check_contacts();
-        }
         // Looked at while it runs, and said once it is ended.
-        let exposed = self.exposed().filter(|_| !failed);
+        let wrong = (!failed)
+            .then(|| self.contacted().or_else(|| self.exposed()))
+            .flatten();
         if matches!(self.process_mut().try_wait(), Ok(None)) {
             run::end(self.state.pid);
         }
         let _ = self.process_mut().kill();
         let _ = self.process_mut().wait();
-        if let Some(exposed) = exposed {
-            panic!("{exposed}");
+        if let Some(wrong) = wrong {
+            panic!("{wrong}");
         }
         if !failed {
             let (stdout, stderr) = self.printed();

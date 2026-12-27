@@ -273,10 +273,86 @@ Windows too.
 
 Every Contract and Web scenario also runs on Windows, in the Windows full
 test job. Five have a [Windows form](README.md#shared-terms), each in the same
-table as its scenario: `WREQ-01-W`, `WREV-07-W`, `WCMD-07-W`, `WLIFE-02-W`
-and `WLIFE-03-W`. A scenario later found unable to hold on Windows gets a
-form with its reason, agreed with the developer, and is never skipped
+table as its scenario. A scenario later found unable to hold on Windows gets
+a form with its reason, agreed with the developer, and is never skipped
 silently.
+
+| Windows form | Why Windows needs it |
+|---|---|
+| WREQ-01-W | Windows has its own rules for two programs that ask for one address, so the form also asks for the web monitor's addresses from another program. |
+| WREV-07-W | Windows has no file modes. The form checks the private descriptor, and tries each file as a second account. |
+| WCMD-07-W | Windows has no file modes, and does not say which user is at the other end of a socket. The form checks the private descriptor of the socket's folder. |
+| WLIFE-02-W | Windows has no termination signal. Ctrl+C, Ctrl+Break and a closed console take its place, with statuses of their own. |
+| WLIFE-03-W | Windows cannot replace the program of a running process. The web monitor starts the new version and hands on its listeners. |
+
+This is where each Web scenario runs on Windows
+([#1440](https://github.com/jackgeek/climon2/issues/1440)): the test files of
+`crates/climon2-e2e/tests/` and the scenarios that each shows there. A test
+(`cargo test -p xtask qualify`) fails when a Web scenario has no place here
+and no Windows form that has one, when a Windows form has no reason above, or
+when the Windows test job does not run a file listed here.
+
+| Test file | Scenarios |
+|---|---|
+| `web.rs` | WREQ-01, WLOG-01, WLOG-06, WCMD-08, WLIFE-01 |
+| `web_actions.rs` | WMSG-03 |
+| `web_addresses.rs` | WREQ-02, WREQ-05, WSIGN-04, WSIGN-12 |
+| `web_annotations.rs` | WANN-05, WANN-06, WANN-11 |
+| `web_announced.rs` | WSIGN-09, WTOAST-03 |
+| `web_behind.rs` | WSEL-05 |
+| `web_clipboard.rs` | WMSG-05, WCLIP-01, WCLIP-02, WCLIP-03, WCLIP-04, WCLIP-05, WCLIP-06, WCLIP-08 |
+| `web_close_codes.rs` | WMSG-07, WLOSS-13 |
+| `web_delete.rs` | WSEL-08, WSEL-11 |
+| `web_expiry.rs` | WREV-03, WREV-04 |
+| `web_following.rs` | WREV-04, WCMD-04, WPUSH-06, WPUSH-07, WPUSH-08, WPUSH-11 |
+| `web_grace.rs` | WSEL-04, WSEL-05, WSEL-06 |
+| `web_history.rs` | WLIM-06, WLIM-07, WSEL-04, WSEL-08 |
+| `web_impostor.rs` | WREQ-04, WREQ-16, WSIGN-02 |
+| `web_jump.rs` | WSEL-07 |
+| `web_keys.rs` | WSEL-09, WKEY-03, WKEY-04 |
+| `web_large.rs` | WLIM-06 |
+| `web_links.rs` | WLINK-05 |
+| `web_links_dialog.rs` | WLINK-03, WLINK-04 |
+| `web_list.rs` | WREV-05, WREV-06, WCMD-04 |
+| `web_looking.rs` | WPUSH-04 |
+| `web_loss.rs` | WLOSS-03 |
+| `web_memory.rs` | WLIM-02 |
+| `web_messages.rs` | WMSG-02, WMSG-04 |
+| `web_notifications.rs` | WSIGN-12, WLOG-07, WCMD-02, WPUSH-01, WPUSH-02, WPUSH-03, WPUSH-09 |
+| `web_page.rs` | WREQ-15, WREQ-18 |
+| `web_pair_address.rs` | WCMD-03 |
+| `web_pair_from_view.rs` | WSIGN-04, WSIGN-08 |
+| `web_pairing.rs` | WSIGN-04, WCMD-03 |
+| `web_pairing_code.rs` | WSIGN-06, WSIGN-07 |
+| `web_passkey_pairing.rs` | WSIGN-11, WLIM-03 |
+| `web_passkeys.rs` | WLIM-03 |
+| `web_pasting.rs` | WMSG-05, WTERM-06 |
+| `web_policy.rs` | WREQ-17 |
+| `web_preferences.rs` | WPREF-01, WPREF-02, WPREF-03 |
+| `web_records.rs` | WLOG-01, WLOG-02, WLOG-04, WLOG-05 |
+| `web_reopen.rs` | WSEL-03, WSEL-08 |
+| `web_requests.rs` | WREQ-02, WREQ-03, WREQ-08, WREQ-09, WLIM-05 |
+| `web_restart.rs` | WLIFE-03, WLIFE-03-W, WLIFE-04, WLIFE-05 |
+| `web_resume.rs` | WSEL-05, WSEL-06, WSEL-08, WSEL-11, WLOSS-10 |
+| `web_revoke.rs` | WREV-01, WCMD-05 |
+| `web_revoke_all.rs` | WREV-02, WCMD-05, WCMD-06, WLIFE-03 |
+| `web_sending.rs` | WPUSH-05, WPUSH-06 |
+| `web_settings.rs` | WCMD-10 |
+| `web_share.rs` | WSEL-01, WSEL-09 |
+| `web_show.rs` | WTERM-02, WTERM-04 |
+| `web_signin.rs` | WSIGN-01 |
+| `web_sixteen.rs` | WLIM-01 |
+| `web_slow.rs` | WLIM-07, WTERM-04 |
+| `web_snapshot.rs` | WMSG-05, WTERM-08 |
+| `web_start.rs` | WREQ-06, WCMD-09 |
+| `web_status.rs` | WCMD-01, WCMD-02 |
+| `web_stop.rs` | WSEL-08, WLIFE-02, WLIFE-02-W |
+| `web_toasts.rs` | WTOAST-01, WTOAST-02 |
+| `web_viewing.rs` | WSEL-02, WSEL-07 |
+| `web_views.rs` | WMSG-01, WMSG-06, WLOSS-01 |
+| `web_visitors.rs` | WLIM-04, WLIM-08, WLOG-03 |
+| `web_windows.rs` | WREQ-01-W, WREV-07-W, WCMD-07-W, WLIFE-02-W |
+| `web_windows_notifications.rs` | WREV-02, WREV-07-W |
 
 Pairing, signing in and the commands of `c2 web`
 ([#1435](https://github.com/jackgeek/climon2/issues/1435)), real sessions

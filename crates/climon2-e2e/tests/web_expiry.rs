@@ -10,9 +10,13 @@
 //! runs against a release archive, which has no clock to move. That an
 //! expiry is told to the web views is held in `web_announced.rs`, and
 //! that a notification is no use in `web_following.rs`.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -21,7 +25,6 @@ use climon2_test_term::{
     give_up,
     web::{WebClock, WebMonitor, lines},
 };
-use nix::sys::signal::Signal;
 use serde_json::Value;
 use std::{fs, path::PathBuf};
 use support::{
@@ -29,6 +32,9 @@ use support::{
     library::archive,
     web::{next, pair, paired, stopped_clock, unhurried_command},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// The one frame a browser that is not paired gets: a close with code
 /// 4003 and nothing more.
@@ -94,14 +100,12 @@ fn last_used(package: &Package, browser: &Browser) -> u64 {
 /// one that stood still for that long does. Returns once it has ended a
 /// turn at that time and each web view has been answered at it.
 fn leap(web: &WebMonitor, clock: &WebClock, millis: u64, views: &mut [&mut Socket]) {
-    web.signal(Signal::SIGSTOP);
+    web.freeze();
     for view in views.iter_mut() {
         view.say(PONG_MESSAGE);
     }
-    let written = clock.file().with_extension("new");
-    fs::write(&written, millis.to_string()).expect("write the web clock");
-    fs::rename(&written, clock.file()).expect("replace the web clock");
-    web.signal(Signal::SIGCONT);
+    clock.set(millis);
+    web.thaw();
     let acknowledged = PathBuf::from(format!("{}.ack", clock.file().display()));
     let what = format!("the web monitor to end a turn at {millis} ms");
     give_up::wait_for(&what, || {
@@ -166,7 +170,7 @@ fn wrev_03_an_unused_pairing_ends_at_30_days_and_a_connected_browsers_never() {
     assert!(stays(&mut view), "its web view stays");
     assert_eq!(expiries(&web).len(), 1);
 
-    let printed = lines(&web.stop(Signal::SIGTERM).stdout);
+    let printed = lines(&web.stopped().stdout);
     let line = format!(
         "c2 web: pairing expired: \"Phone\" ({}) at {} was not used",
         phone.browser_id(),
@@ -211,7 +215,7 @@ fn wrev_03_the_days_are_those_of_the_setting_and_count_from_the_last_use() {
     assert_eq!(paired(&package), Vec::<Value>::new());
     assert_signs_in_no_more(&tablet, "ended a day after it left");
     assert_eq!(expiries(&web).len(), 2);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -271,13 +275,13 @@ fn wrev_04_last_used_is_saved_on_connecting_each_hour_and_on_leaving_and_is_kept
     });
 
     // It survives a restart with the pairing.
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     assert_eq!(last_used(&package, &phone), 5 * 3600 + 20 * 60);
     let again = unhurried_command(&package, &["web"]);
     let web = WebMonitor::start(&package.isolation, &again)
         .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
     assert_eq!(last_used(&package, &phone), 5 * 3600 + 20 * 60);
     assert!(phone.sign_in().is_open_and_quiet(), "it is paired still");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }

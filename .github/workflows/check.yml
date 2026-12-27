@@ -549,6 +549,39 @@ jobs:
         run: |
           cargo build --locked -p climon2-second-release
           cargo test --locked -p climon2-e2e --test web_restart --no-fail-fast
+      # The rest of the Web layer (#1440), of the zip: what a web view shows and
+      # does, its messages, limits, preferences and refusals. An xtask test
+      # holds every Web scenario to a place in this job.
+      - name: Test the rest of the package's web layer
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: |
+          CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
+          export CLIMON2_E2E_ARCHIVE
+          cargo test --locked -p climon2-e2e --test web_actions --test web_annotations --test web_checks --test web_clipboard --test web_impostor --test web_jump --test web_keys --test web_large --test web_links --test web_links_dialog --test web_memory --test web_messages --test web_pasting --test web_preferences --test web_records --test web_reopen --test web_settings --test web_snapshot --test web_viewing --no-fail-fast
+      # The scenarios of the rest that move the web monitor's clock, which only
+      # a test build has.
+      - name: Test the rest of the web layer on a test build
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo test --locked -p climon2-e2e --test web --test web_announced --test web_expiry --test web_loss --test web_policy --test web_sixteen --test web_toasts --test web_visitors --no-fail-fast
+      # The terminal and the log tell local time. A hosted runner is on UTC,
+      # where local time could not be told from it.
+      - name: Test the web monitor's records in a time zone ahead of UTC
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: |
+          before="$(tzutil //g)"
+          tzutil //s "Nepal Standard Time"
+          trap 'tzutil //s "$before"' EXIT
+          cargo build --locked -p climon2-second-release
+          cargo test --locked -p climon2-e2e --test web_records --no-fail-fast
       # Without CLIMON2_E2E_ARCHIVE the archive tests pass without running;
       # the Windows Archive job runs them.
       - name: Test the installer

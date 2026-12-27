@@ -204,18 +204,32 @@ zip, by these files of `crates/climon2-e2e/tests`:
   closed ([#1437](https://github.com/jackgeek/climon2/issues/1437)). They run
   on macOS and Linux too.
 
-Some scenarios of the last three groups move a clock, have a `c2` state another
+- The rest ([#1440](https://github.com/jackgeek/climon2/issues/1440)): what a
+  web view shows and sends, its clipboard, toasts, annotations and links, and
+  the web monitor's limits, records, visitors, settings and preferences. They
+  run on macOS and Linux too, all but `web_owner_only.rs`, which is about file
+  modes. The Windows forms of its scenarios are in `web_windows.rs` and
+  `web_windows_notifications.rs`.
+
+Which file shows which scenario is listed in the
+[acceptance documents](../behaviour/web-monitor/acceptance.md#windows). A test
+fails when a scenario has no place in that list, or when this job does not run
+what it lists.
+
+Some scenarios of the last four groups move a clock, have a `c2` state another
 version, or need a transport that reports an address. The zip's programs have
 no test hooks, so these scenarios pass there without running, and the job runs
-their files a second time on a test build.
+their files a second time on a test build. A file with no other scenario runs
+there alone. `web_records.rs` runs there with the machine in a time zone ahead
+of UTC, because the terminal and the log tell local time.
 
 Notifications are tested in the same job on a test build alone, because the
 zip's programs send to real push services only and no test contacts one
 ([#1439](https://github.com/jackgeek/climon2/issues/1439)):
 `web_notifications.rs`, `web_sending.rs`, `web_looking.rs` and
 `web_following.rs`, which run on macOS and Linux too, and
-`web_windows_notifications.rs`, for Windows alone. No other test file of that
-package builds on Windows.
+`web_windows_notifications.rs`, for Windows alone. The package's tests of
+anything but the web monitor do not build on Windows.
 
 ### When a change affects Windows
 

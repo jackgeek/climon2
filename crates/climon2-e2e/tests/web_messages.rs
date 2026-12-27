@@ -4,9 +4,13 @@
 //! monitor acceptance documents (`docs/for-humans/behaviour/web-monitor/`).
 //! Every expectation is written here from those rows and the web view
 //! protocol's Versions, Framing and Requests sections.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -14,12 +18,14 @@ use climon2_test_term::{
     browser_pairing::Browser,
     browser_signin::{Socket, VIOLATION, opening},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
     web::{pair, quiet, shown_code, terminal, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// The most bytes of one message.
 const MESSAGE_MOST: usize = 65_536;
@@ -128,7 +134,7 @@ fn wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect() {
         assert_eq!(next(view, "preferences")["bell"], true);
     }
     assert!(file.exists());
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.assert_clean();
 }
 
@@ -186,7 +192,7 @@ fn wmsg_04_a_page_one_build_behind_is_told_before_any_challenge() {
     posts_behind(&laptop, "/pair/status", &asked);
     assert_eq!(laptop.status(), "waiting");
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     assert_eq!(command.wait_exit().expect("the command ends"), 125);
     package.assert_clean();
 }

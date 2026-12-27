@@ -1,17 +1,20 @@
 //! The web monitor's acceptance documents
 //! (docs/for-humans/behaviour/web-monitor/; #1328, spec #1300), read so
-//! that two checks can hold the repository to them:
+//! that three checks can hold the repository to them:
 //!
 //! - **The security goals table** (`acceptance.md`, "Security goals"): every
 //!   goal of the threat model has a row, every row names scenarios that the
 //!   four scenario documents list, and a goal not marked as shown in a
 //!   browser only has a scenario at the Web layer.
+//! - **The places on Windows** (`acceptance.md`, "Windows"): `on_windows`.
 //! - **The crate READMEs' claims**: a README row that names a web monitor
 //!   scenario names the layers it proves, each one the scenario requires,
 //!   and tests that exist.
 //!
 //! Qualification does not record these scenarios yet: only the checks read
 //! them.
+
+mod on_windows;
 
 use super::sources::{cells, tests};
 use std::collections::{BTreeMap, BTreeSet};
@@ -497,16 +500,16 @@ mod tests {
     use super::*;
     use std::{fs, path::Path};
 
-    fn root() -> &'static Path {
+    pub(super) fn root() -> &'static Path {
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
     }
 
-    fn read(path: &str) -> String {
+    pub(super) fn read(path: &str) -> String {
         fs::read_to_string(root().join(path)).unwrap()
     }
 
     /// The scenarios of the repository's four documents.
-    fn documented() -> Vec<Scenario> {
+    pub(super) fn documented() -> Vec<Scenario> {
         let texts = DOCUMENTS.map(read);
         let documents: Vec<(&str, &str)> = DOCUMENTS
             .iter()
@@ -537,7 +540,7 @@ mod tests {
         defined
     }
 
-    fn scenario(id: &str, layers: &[Layer]) -> Scenario {
+    pub(super) fn scenario(id: &str, layers: &[Layer]) -> Scenario {
         Scenario {
             id: id.into(),
             layers: layers.iter().copied().collect(),

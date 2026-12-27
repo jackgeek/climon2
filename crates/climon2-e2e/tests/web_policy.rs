@@ -5,22 +5,28 @@
 //! Every expectation is written here from that row, the web view
 //! protocol's page of `policy_violation` and resolutions #1014 (item 10)
 //! and #1132 (item 10), never taken from the code under test.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     browser::{Request, Visitor},
     browser_signin::Socket,
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
     library::archive,
     web::{pair, quiet, stopped_clock_logging},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// A report that the browser refused something from `blocked` under the
 /// rule `directive`.
@@ -133,9 +139,8 @@ fn wreq_17_a_reported_violation_is_one_cleaned_record_for_each_case_then_a_count
     }
     assert_eq!(records(&web.log()).len(), 3);
 
-    let output = web.stop(Signal::SIGTERM);
+    let output = web.stopped();
     let printed = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(!printed.contains("violation"), "{printed}");
-    assert_eq!(output.status.code(), Some(143));
     package.assert_clean();
 }

@@ -12,13 +12,16 @@
 //! What a web view covers, scrolls and hides is one message, `report`.
 //! Which report the page sends for each panel, tab and notice is the Page
 //! layer's.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{Terminal, give_up};
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package, detach,
@@ -27,6 +30,13 @@ use support::{
     view::{Page, gets, got, says},
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 const NOT_CONTROLLED: &str = "This session is not controlled here.";
 /// The size of the web view that shows a session here.
@@ -152,6 +162,9 @@ fn told_of_the_focus(package: &Package) -> String {
 /// glanced at has it acknowledged once the session is viewed.
 #[test]
 fn wsel_07_a_session_is_viewed_only_uncovered_and_acknowledged_only_by_an_act() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, "");
@@ -205,7 +218,7 @@ fn wsel_07_a_session_is_viewed_only_uncovered_and_acknowledged_only_by_an_act() 
     alpha.gets("a");
     alpha.page.lists(&session, "state", &json!("running"));
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
@@ -220,6 +233,9 @@ fn wsel_07_a_session_is_viewed_only_uncovered_and_acknowledged_only_by_an_act() 
 /// either.
 #[test]
 fn wsel_07_a_choice_and_take_control_acknowledge_once_the_session_is_viewed() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -303,7 +319,7 @@ fn wsel_07_a_choice_and_take_control_acknowledge_once_the_session_is_viewed() {
     assert_eq!(got(&package, "Beta"), "", "nobody chose {beta}");
     assert!(!got(&package, "Alpha").contains("LOST"));
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     terminal.send(TAKE_CONTROL).unwrap();
     shows(&mut terminal, "SIZE 24 80");
     detach(&mut terminal, &alpha);
@@ -324,6 +340,9 @@ fn wsel_07_a_choice_and_take_control_acknowledge_once_the_session_is_viewed() {
 /// (`web_delete.rs`).
 #[test]
 fn wsel_02_nothing_but_a_deliberate_act_takes_a_session() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let (package, relay) = linked(&["laptop"]);
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -397,7 +416,7 @@ fn wsel_02_nothing_but_a_deliberate_act_takes_a_session() {
     second.types(1, "mine");
     gets(&package, "Alpha", "mine");
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     drop(relay);
     finish(&package);
     package.assert_clean();

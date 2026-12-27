@@ -14,9 +14,13 @@
 //!
 //! A row states what is defended and what must be seen. Nothing here is
 //! more than a browser sends when a page asks it to.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -26,13 +30,15 @@ use climon2_test_term::{
     impostor::{Impostor, NONCE, Site},
     web::WebMonitor,
 };
-use nix::sys::signal::Signal;
 use support::{
     Package,
     web::{
         listing, next, pair, pairings, quiet, shown_code, terminal, unhurried, unhurried_command,
     },
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 const OK: &str = "200 OK";
 const REDIRECT: &str = "307 Temporary Redirect";
@@ -153,7 +159,7 @@ fn wreq_04_another_site_reads_no_answer_opens_no_connection_and_changes_nothing(
     assert_eq!(pairings(&package), before);
 
     drop(command);
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -268,7 +274,7 @@ fn wreq_16_a_request_for_a_foreign_workers_script_gets_a_worker_that_removes_its
         );
     }
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -308,7 +314,7 @@ fn wsign_02_what_an_impostor_received_signs_in_to_nothing_and_pairs_nothing() {
     // stopped.
     let mut command = terminal(&package, &["web", "pair"]);
     let code = shown_code(&mut command);
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     drop(command);
 
     // The impostor answers where the web monitor did, and the paired
@@ -402,6 +408,6 @@ fn wsign_02_what_an_impostor_received_signs_in_to_nothing_and_pairs_nothing() {
 
     // The browser is paired as before, and signs in.
     assert!(browser.sign_in().is_open_and_quiet());
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.isolation.assert_clean();
 }

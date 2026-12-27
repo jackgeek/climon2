@@ -51,7 +51,7 @@ use support::{
     restart::{FLAGS, LOOK, restarted, started, started_with, upgraded, web_of},
     scripted,
     view::{Page, closed, gets},
-    web::{c2, config, listing, pair, pair_at, pairings},
+    web::{STOPPED, c2, config, listing, pair, pair_at, pairings},
 };
 
 #[cfg(windows)]
@@ -351,13 +351,6 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connecte
     drop(terminal);
     ends(&package);
 }
-
-/// What a stopped web monitor prints last.
-const STOPPED: &str = if cfg!(windows) {
-    "c2 web: stopped: Ctrl+C"
-} else {
-    "c2 web: stopped: a termination signal"
-};
 
 /// The one `setup` that `page` was told: what its web monitor's settings
 /// say.

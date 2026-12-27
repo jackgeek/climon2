@@ -4,26 +4,33 @@
 //! documents (`docs/for-humans/behaviour/web-monitor/`). Every expectation
 //! is written here from those rows, the web view preferences page and the
 //! web view protocol.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     browser_signin::{Socket, VIOLATION},
-    web::{WebMonitor, lines},
+    web::{Kept, WebMonitor, lines},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 use support::{
     Package,
     web::{next, pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// The preferences file of the package's home.
 fn file(package: &Package) -> PathBuf {
@@ -60,15 +67,68 @@ fn set(view: &mut Socket, id: u64, name: &str, value: &Value) -> Value {
 /// The lines `web` printed and the records of its log, once it stopped.
 fn left(web: WebMonitor) -> (Vec<String>, String) {
     let log = web.log_file();
-    let printed = web.stop(Signal::SIGTERM);
+    let printed = web.stopped();
     let printed = [printed.stdout, printed.stderr].concat();
     (lines(&printed), fs::read_to_string(log).unwrap())
 }
 
-/// The mode of the file at `path`.
-fn mode(path: &Path) -> u32 {
-    fs::metadata(path).unwrap().permissions().mode() & 0o777
+/// Whether the file at `path` is its user's alone.
+fn is_private(path: &Path) -> bool {
+    let file = Kept::at(path).expect("the file");
+    #[cfg(unix)]
+    return file.mode == 0o600;
+    #[cfg(windows)]
+    file.exposed().is_none()
 }
+
+/// Lets others than its user read the file at `path`, which the user wrote.
+#[cfg(unix)]
+fn let_others_read(path: &Path) {
+    fs::set_permissions(path, PermissionsExt::from_mode(0o644)).unwrap();
+}
+
+/// As on macOS and Linux: everyone may read it.
+#[cfg(windows)]
+fn let_others_read(path: &Path) {
+    icacls(path, &["/grant", "*S-1-1-0:R"]);
+}
+
+/// Does `meanwhile` while nothing can be made in the folder `folder`.
+#[cfg(unix)]
+fn unwritable<T>(folder: &Path, meanwhile: impl FnOnce() -> T) -> T {
+    let was = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, PermissionsExt::from_mode(0o500)).unwrap();
+    let done = meanwhile();
+    fs::set_permissions(folder, was).unwrap();
+    done
+}
+
+/// As on macOS and Linux: everyone is denied making a file or a folder
+/// there, the user too.
+#[cfg(windows)]
+fn unwritable<T>(folder: &Path, meanwhile: impl FnOnce() -> T) -> T {
+    icacls(folder, &["/deny", "*S-1-1-0:(WD,AD)"]);
+    let done = meanwhile();
+    icacls(folder, &["/remove:d", "*S-1-1-0"]);
+    done
+}
+
+/// Has Windows' own tool change the access list of what is at `path`.
+#[cfg(windows)]
+fn icacls(path: &Path, change: &[&str]) {
+    let mut icacls = std::process::Command::new("icacls.exe");
+    let done = icacls.arg(path).args(change).output();
+    let done = done.expect("icacls runs");
+    assert!(done.status.success(), "{done:?}");
+}
+
+/// Why a file cannot be made in a folder that is [`unwritable`], as the
+/// system says it.
+const DENIED: &str = if cfg!(windows) {
+    "Access is denied"
+} else {
+    "Permission denied"
+};
 
 /// WPREF-01 (F1-2, F8, C28-30): each preference changed in one web view is
 /// told at once to a web view of another browser. Both get the same set
@@ -115,7 +175,7 @@ fn wpref_01_one_shared_set_is_applied_at_once_and_kept() {
         assert_eq!(preferences(&mut here), expected, "{name}");
         assert_eq!(preferences(&mut there), expected, "{name}");
     }
-    assert_eq!(mode(&file(&package)), 0o600);
+    assert!(is_private(&file(&package)));
     drop((here, there));
     let tablet = pair(&package, &web, "Tablet");
     for browser in [&laptop, &phone, &tablet] {
@@ -126,7 +186,7 @@ fn wpref_01_one_shared_set_is_applied_at_once_and_kept() {
     let web = unhurried(&package, "");
     let again = pair(&package, &web, "Again");
     assert_eq!(preferences(&mut again.view()), expected);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -154,7 +214,8 @@ fn wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes() {
         (wrong, sidebar, true),
     ] {
         fs::write(file(&package), text).unwrap();
-        fs::set_permissions(file(&package), PermissionsExt::from_mode(0o644)).unwrap();
+        let_others_read(&file(&package));
+        assert!(!is_private(&file(&package)));
         let web = unhurried(&package, "");
         let mut view = pair(&package, &web, "Phone").view();
         let mut expected = defaults.clone();
@@ -162,7 +223,7 @@ fn wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes() {
         assert_eq!(preferences(&mut view), expected);
         assert_eq!(fs::read_to_string(file(&package)).unwrap(), text);
         assert_eq!(set(&mut view, 1, "phone_zoom", &json!(true)), Value::Null);
-        assert_eq!(mode(&file(&package)), 0o600);
+        assert!(is_private(&file(&package)));
         if bell {
             let kept = format!("{text}phone_zoom = true\n");
             assert_eq!(fs::read_to_string(file(&package)).unwrap(), kept);
@@ -195,14 +256,13 @@ fn wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run() {
     preferences(&mut view);
     preferences(&mut other);
     let home = package.isolation.climon2_home();
-    let was = fs::metadata(&home).unwrap().permissions();
-    fs::set_permissions(&home, PermissionsExt::from_mode(0o500)).unwrap();
-    let error = set(&mut view, 1, "bell", &json!(true));
-    let later = preferences(&mut browser.view());
-    fs::set_permissions(&home, was).unwrap();
+    let (error, later) = unwritable(&home, || {
+        let error = set(&mut view, 1, "bell", &json!(true));
+        (error, preferences(&mut browser.view()))
+    });
     assert_eq!(error["code"], "not_saved", "{error}");
     let why = error["text"].as_str().unwrap();
-    assert!(why.contains("Permission denied"), "{why}");
+    assert!(why.contains(DENIED), "{why}");
     for told in [preferences(&mut view), preferences(&mut other), later] {
         assert_eq!(told["bell"], true);
     }

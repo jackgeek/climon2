@@ -75,6 +75,9 @@ fn watching(title: &str) -> String {
 /// check of a web monitor scenario looks for.
 pub fn copying(package: &Package, title: &str) -> String {
     climon2_test_term::blanket::web::session_text(title);
+    #[cfg(windows)]
+    let script = super::programs::named("copying", title);
+    #[cfg(unix)]
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
          until [ -e \"$HOME/finish\" ]; do \

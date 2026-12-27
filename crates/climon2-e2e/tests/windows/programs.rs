@@ -27,12 +27,8 @@ pub fn run(console: &Console, asked: &str) -> i32 {
     let session = Session { console, home };
     match program {
         "watched" => session.watched(more),
-        "until" => {
-            // With no title it is listed by its command, the long path of
-            // the test binary, whose letters match many a search.
-            session.title("Waiting");
-            session.until(more, || ())
-        }
+        "copying" => session.copying(more),
+        "until" => session.until(more, || ()),
         "hostile" => session.hostile(),
         "flood" => session.flood(),
         "printing" => session.printing(more),
@@ -41,6 +37,10 @@ pub fn run(console: &Console, asked: &str) -> i32 {
         "kept-line" => session.kept_line(),
         "sized" => session.sized(),
         "flooding" => session.flooding(),
+        "writing" => session.writing(more),
+        "counting" => session.counting(more),
+        "saying" => session.saying(more),
+        "topaz" => session.topaz(),
         other => panic!("no program is called {other}"),
     }
 }
@@ -135,6 +135,66 @@ impl Session<'_> {
                 self.write(&format!("\x1b[3;1H{said}\x1b[K"));
             }
         })
+    }
+
+    /// `remote::copying`.
+    fn copying(&self, title: &str) -> i32 {
+        self.works();
+        self.title(title);
+        self.until("finish", || self.passes_on(&format!("{title}.copy")))
+    }
+
+    /// Writes what the file `name` holds, if it is there. The file is gone
+    /// once all of it is written.
+    fn passes_on(&self, name: &str) {
+        if let Some(held) = self.held(name) {
+            self.write(&held);
+            fs::remove_file(self.home.join(name)).unwrap();
+        }
+    }
+
+    /// `web_large.rs`: what `<title>.write` holds, whenever it is there.
+    fn writing(&self, title: &str) -> i32 {
+        self.works();
+        self.title(title);
+        self.keeps_input(title);
+        self.until("finish", || {
+            if let Some(written) = self.taken(&format!("{title}.write")) {
+                self.write(&written);
+            }
+        })
+    }
+
+    /// `web_memory.rs`: as many numbered rows as `more` says after the
+    /// title, until `<title>.end` is there.
+    fn counting(&self, more: &str) -> i32 {
+        let (title, rows) = more.split_once(' ').expect("a title and a number");
+        self.works();
+        self.title(title);
+        let rows = 1..=number(rows);
+        let rows: String = rows.map(|row| format!("{title}-{row}\r\n")).collect();
+        self.write(&rows);
+        self.until(&format!("{title}.end"), || ())
+    }
+
+    /// `web_snapshot.rs`: what `<title>.rows` holds, and then a row for each
+    /// `<title>.say`, until `<title>.end` is there.
+    fn saying(&self, title: &str) -> i32 {
+        self.works();
+        self.title(title);
+        self.write(&self.held(&format!("{title}.rows")).unwrap());
+        self.until(&format!("{title}.end"), || {
+            if let Some(said) = self.taken(&format!("{title}.say")) {
+                self.write(&format!("{said}\r\n"));
+            }
+        })
+    }
+
+    /// `web_records.rs`: a title and a line, until `end` is there.
+    fn topaz(&self) -> i32 {
+        self.title("Topaz");
+        self.write("KEPT-LINE-7731");
+        self.until("end", || ())
     }
 
     /// `web_show.rs`: what the files `hostile-1` and, once `again` is there,

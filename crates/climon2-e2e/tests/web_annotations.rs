@@ -11,13 +11,16 @@
 //!
 //! What a page does with a draft while a value changes elsewhere, and what
 //! it lets its user type, is the Page layer's.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{blanket::web::session_text, browser_signin::GREETING, give_up};
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
@@ -26,6 +29,13 @@ use support::{
     view::Page,
     web::{pair, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The sixteen colour names, as the protocol's page of `annotations_set`
 /// lists them.
@@ -93,6 +103,9 @@ fn invalid(text: &str) -> Value {
 /// and controls none. No name and no note is in the web monitor's log.
 #[test]
 fn wann_06_the_web_monitor_holds_what_a_browser_sends_to_the_daemons_limits() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, "");
@@ -200,7 +213,7 @@ fn wann_06_the_web_monitor_holds_what_a_browser_sends_to_the_daemons_limits() {
     );
     assert_eq!(page.selection["view"], "none");
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
@@ -213,6 +226,9 @@ fn wann_06_the_web_monitor_holds_what_a_browser_sends_to_the_daemons_limits() {
 /// both web views and in the session's daemon.
 #[test]
 fn wann_05_saves_from_two_web_views_reach_both_and_the_last_wins() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, "");
@@ -299,7 +315,7 @@ fn wann_05_saves_from_two_web_views_reach_both_and_the_last_wins() {
         }
     }
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
@@ -373,6 +389,9 @@ fn outside() -> Vec<(&'static str, Value, Vec<&'static str>)> {
 /// any message a browser is sent. Values at their limits pass as they are.
 #[test]
 fn wann_11_annotations_outside_a_limit_reach_the_browser_as_not_set() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let most_name = "m".repeat(64);
@@ -441,8 +460,7 @@ fn wann_11_annotations_outside_a_limit_reach_the_browser_as_not_set() {
         }
     }
 
-    let stopped = web.stop(Signal::SIGTERM);
-    assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
+    web.stopped();
     drop((good, bad));
     finish(&package);
     package.assert_clean();
