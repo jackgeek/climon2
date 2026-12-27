@@ -428,11 +428,17 @@ impl Relay<'_> {
         match act {
             Act::Invitation(invite) => self.invite(invite),
             Act::Links(change) => self.change(change),
-            Act::SignIn => self.opened = self.transport.prompt().map(Opened::new),
             Act::Stop => return Some(Ending::Stopped),
-            Act::Nothing => {}
+            act => self.open(&act),
         }
         None
+    }
+
+    /// Opens the prompt that waits, if one does and `act` asks for it.
+    fn open(&mut self, act: &Act) {
+        if *act == Act::SignIn {
+            self.opened = self.transport.prompt().map(Opened::new);
+        }
     }
 
     /// Mints an invitation, which no attempt has failed yet, or cancels it.

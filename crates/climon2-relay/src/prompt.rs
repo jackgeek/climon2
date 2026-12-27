@@ -162,21 +162,11 @@ impl Waiting {
             return Some((self.prompt.number(), Reply::Cancelled));
         }
         let last = self.laid(size)?.last();
-        match stroke {
-            Stroke::Key(Key::Enter) => self.reply().map(|reply| (self.prompt.number(), reply)),
-            Stroke::Key(key) => {
-                self.edit(*key, last);
-                None
-            }
-            Stroke::Typed(character) => {
-                self.typed(&character.to_string());
-                None
-            }
-            Stroke::Pasted(text) => {
-                self.typed(text);
-                None
-            }
+        if *stroke == Stroke::Key(Key::Enter) {
+            return self.reply().map(|reply| (self.prompt.number(), reply));
         }
+        self.edit(stroke, last);
+        None
     }
 
     /// What Enter answers: nothing yet while the answer is too long.
@@ -187,14 +177,21 @@ impl Waiting {
         }
     }
 
-    fn edit(&mut self, key: Key, last: usize) {
+    fn edit(&mut self, stroke: &Stroke, last: usize) {
+        match stroke {
+            Stroke::Typed(character) => self.typed(character.encode_utf8(&mut [0; 4])),
+            Stroke::Pasted(text) => self.typed(text),
+            Stroke::Key(Key::Backspace) => drop(self.typed.pop()),
+            Stroke::Key(key) => self.scroll(*key, last),
+        }
+    }
+
+    /// Moves over the plugin's words, which scroll as far as `last`.
+    fn scroll(&mut self, key: Key, last: usize) {
         let top = self.top.min(last);
         match key {
             Key::Up => self.top = top.saturating_sub(1),
             Key::Down => self.top = (top + 1).min(last),
-            Key::Backspace => {
-                self.typed.pop();
-            }
             _ => {}
         }
     }

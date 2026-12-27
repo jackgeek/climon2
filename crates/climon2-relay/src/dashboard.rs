@@ -112,17 +112,17 @@ fn panes(key: Key, linked: bool) -> (Over, Act) {
             (Over::Stop { stop: false }, Act::Nothing),
         ][usize::from(linked)]
         .clone(),
+        Key::SignIn => (Over::Nothing, Act::SignIn),
         key => (Over::Nothing, letter(key)),
     }
 }
 
-/// What the pair, cut, accept and sign-in letters ask; nothing for any other key.
+/// What the pair, cut and accept letters ask; nothing for any other key.
 fn letter(key: Key) -> Act {
     match key {
         Key::Pair => Act::Invitation(Invite::Mint),
         Key::Cut => Act::Links(Change::Cut),
         Key::Accept => Act::Links(Change::Accept),
-        Key::SignIn => Act::SignIn,
         _ => Act::Nothing,
     }
 }
