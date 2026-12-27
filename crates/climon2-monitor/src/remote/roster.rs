@@ -8,7 +8,10 @@
 //! at once (#775, item 4); and it alone starts and ends link threads, from
 //! those looks (#785).
 use super::{Known, Remote, Standing};
-use crate::relays::{self, RelayView};
+use crate::{
+    links::Edits,
+    relays::{self, RelayView},
+};
 use climon2_core::pairing::Relay;
 use climon2_link::PublicKey;
 use std::io;
@@ -29,15 +32,11 @@ impl Remote {
             .collect()
     }
 
-    /// Changes the name, the address or both of the remembered relay with
-    /// key `relay` in the store, and asks for a look; or why not.
-    pub(crate) fn edit(
-        &mut self,
-        relay: &PublicKey,
-        name: Option<&str>,
-        address: Option<&str>,
-    ) -> Result<(), String> {
-        store::edit(&self.home, relay, name, address)?;
+    /// Makes `edits` to the remembered relay with key `relay` in the store,
+    /// and asks for a look: the machine column names it anew from that. Or
+    /// why not.
+    pub(crate) fn edit(&mut self, relay: &PublicKey, edits: &Edits) -> Result<(), String> {
+        store::edit(&self.home, relay, edits)?;
         self.look();
         Ok(())
     }
@@ -149,10 +148,9 @@ mod store {
     pub(super) fn edit(
         home: &HomeLayout,
         relay: &PublicKey,
-        name: Option<&str>,
-        address: Option<&str>,
+        edits: &links::Edits,
     ) -> Result<Relay, String> {
-        links::edit(home, relay, name, address).map_err(|unchanged| unchanged.to_string())
+        links::edit(home, relay, edits).map_err(|unchanged| unchanged.to_string())
     }
 
     pub(super) fn disconnect(

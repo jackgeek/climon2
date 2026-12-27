@@ -576,6 +576,12 @@ impl Interface {
         self.follow(&rows);
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
+        if device.links.finds() {
+            self.monitor.find_plugins();
+        }
+        if let Some(installed) = self.monitor.installed() {
+            device.links.installed(installed);
+        }
         // A hub monitor, which remembers a relay, has a status strip
         // (#511).
         let highlighted = device.drawer.highlighted(&rows);

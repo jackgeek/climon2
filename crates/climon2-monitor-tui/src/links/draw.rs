@@ -10,9 +10,9 @@
 //! box of its own over the dialog. Every text is cut with `…` to the room it has, and every
 //! relay's text arrives from the monitor library already shown literally.
 use super::{
-    Act, Bar, LinksDialog,
+    Act, Bar, Chooser, LinksDialog,
     field::Field,
-    forms::{Editing, Forgetting, Form, Naming, Pairing},
+    forms::{Editing, Forgetting, Form, Naming, Pairing, With},
 };
 use crate::{
     annotations::wrap,
@@ -52,8 +52,8 @@ const LAST: usize = 11;
 const NAME: usize = 20;
 /// The cells between two columns.
 const GAP: usize = 2;
-/// The cells of a form's label column: `Address` and a space.
-const LABEL: u16 = 8;
+/// The cells of a form's label column: `Transport` and two spaces.
+const LABEL: u16 = 11;
 
 /// What the dialog is drawn with.
 #[derive(Clone, Copy)]
@@ -95,6 +95,13 @@ enum Part<'a> {
         field: Field,
         focused: bool,
     },
+    /// A form's transport chooser, and whether it has the focus.
+    Choice {
+        chooser: &'a Chooser,
+        focused: bool,
+    },
+    /// What a form says, on as many rows as it takes.
+    Message(String),
     /// The buttons the dialog or a form ends in, and the focus.
     Buttons(Vec<Button>, &'a Foot),
 }
@@ -103,7 +110,7 @@ impl Part<'_> {
     /// Whether it has the focus, and so is kept in view.
     fn is_focused(&self) -> bool {
         match self {
-            Self::Field { focused, .. } => *focused,
+            Self::Field { focused, .. } | Self::Choice { focused, .. } => *focused,
             Self::Buttons(_, foot) => foot.button().is_some(),
             _ => false,
         }
@@ -117,7 +124,7 @@ impl LinksDialog {
         self.table.set(None);
         self.bar.borrow().foot().hide();
         if let Some(form) = &self.form {
-            form.foot().hide();
+            form.hide();
         }
         if !self.open {
             return Drawn::default();
@@ -150,7 +157,7 @@ impl LinksDialog {
     /// What the dialog's box holds: the open form, or the table under no
     /// form or the forget confirmation, which draws its own box; and with
     /// the table, what it lists.
-    fn parts<'a>(&'a self, look: Look<'_>, space: Space, bar: &'a Bar) -> (Vec<Part<'a>>, Listed) {
+    fn parts<'a>(&'a self, look: Look<'_>, space: Space, bar: &'a Bar) -> (Parts<'a>, Listed) {
         let (title, body) = match &self.form {
             Some(Form::Pair(pairing)) => (pairing.title(), pairing.parts()),
             Some(Form::Naming(naming)) => ("Name the relay", naming.parts()),
@@ -178,12 +185,7 @@ impl LinksDialog {
     /// many relays' rows as `space` has room for, the highlighted one in
     /// view. A dialog too short for all of it leaves out what is between
     /// the table and the buttons, from the top.
-    fn table_parts<'a>(
-        &self,
-        look: Look<'_>,
-        space: Space,
-        bar: &'a Bar,
-    ) -> (Vec<Part<'a>>, Listed) {
+    fn table_parts<'a>(&self, look: Look<'_>, space: Space, bar: &'a Bar) -> (Parts<'a>, Listed) {
         let room = space.room();
         let highlighted = self.highlighted(look.relays);
         let mut after = self.after(highlighted, room);
@@ -220,7 +222,7 @@ impl LinksDialog {
 
     /// What is between the table and the buttons: the detail strip and any
     /// message after a rule, then another.
-    fn after(&self, highlighted: Option<&RelayView>, room: usize) -> Parts {
+    fn after(&self, highlighted: Option<&RelayView>, room: usize) -> Parts<'static> {
         let mut after = Vec::new();
         let key = self.key_shown(Act::Run(ConsumerCommand::Answer));
         let detail = highlighted.map_or_else(Vec::new, |relay| detail(relay, key, room));
@@ -256,14 +258,22 @@ impl LinksDialog {
 
 /// The open form, within `room` cells, but for its buttons: its heading,
 /// its lines and fields, and the empty line before the buttons.
-fn form_parts(title: &'static str, body: Parts, room: usize) -> Parts {
+fn form_parts<'a>(title: &'static str, body: Parts<'a>, room: usize) -> Parts<'a> {
     let heading = Line::from(title).style(Style::new().bold());
-    let body = body.into_iter().map(|part| match part {
-        Part::Text(line) => Part::Text(fit(line, room)),
-        part => part,
+    let body = body.into_iter().flat_map(|part| match part {
+        Part::Text(line) => vec![Part::Text(fit(line, room))],
+        Part::Message(said) => wrapped(&said, room),
+        part => vec![part],
     });
     let parts = [Part::Text(fit(heading, room))].into_iter().chain(body);
     parts.chain([Part::Text(Line::default())]).collect()
+}
+
+/// `said` on rows of `room` cells.
+fn wrapped<'a>(said: &str, room: usize) -> Parts<'a> {
+    let rows = wrap::rows(said, room).into_iter();
+    rows.map(|row| Part::Text(clipped(said[row].trim_end(), room)))
+        .collect()
 }
 
 /// How many of `parts` are above the first of the `height` rows the dialog
@@ -331,6 +341,11 @@ fn draw_part(
             let field = (label, placeholder, &field);
             return draw_field(field, (row, style), buffer).filter(|_| focused);
         }
+        Part::Choice { chooser, focused } => {
+            if let Some((area, _)) = labelled("Transport", row, buffer) {
+                chooser.draw(focused, theme, area, buffer);
+            }
+        }
         Part::Row {
             line,
             highlighted,
@@ -379,15 +394,7 @@ fn draw_field(
     (row, style): (Rect, Style),
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
-    let last = row.width.checked_sub(1)?;
-    let line = clipped(label, row.width.into());
-    buffer.set_line(row.x, row.y, &line, row.width);
-    let label = LABEL.min(last);
-    let area = Rect {
-        x: row.x + label,
-        width: row.width - label,
-        ..row
-    };
+    let (area, last) = labelled(label, row, buffer)?;
     let room = crate::field::room(area);
     let shown = field.shown();
     let shown = truncate(&shown, room);
@@ -399,6 +406,22 @@ fn draw_field(
         row: row.y,
         style: 0,
     }))
+}
+
+/// Draws `label` in the label column of `row`; returns the rest of the row,
+/// its last cell at least, and that cell's column in the row, unless the row
+/// has none.
+fn labelled(label: &str, row: Rect, buffer: &mut Buffer) -> Option<(Rect, u16)> {
+    let last = row.width.checked_sub(1)?;
+    let line = clipped(label, row.width.into());
+    buffer.set_line(row.x, row.y, &line, row.width);
+    let label = LABEL.min(last);
+    let area = Rect {
+        x: row.x + label,
+        width: row.width - label,
+        ..row
+    };
+    Some((area, last))
 }
 
 /// The relays a table lists: how many rows, and the first's index.
@@ -470,10 +493,8 @@ const NO_RELAYS: &str = "A relay is a program on another machine that offers tha
      sessions to this monitor. Run c2 relay on the other machine and press p there to get a PIN.";
 
 /// [`NO_RELAYS`] wrapped to `room` cells.
-fn empty(room: usize) -> Parts {
-    let rows = wrap::rows(NO_RELAYS, room).into_iter();
-    rows.map(|row| Part::Text(clipped(NO_RELAYS[row].trim_end(), room)))
-        .collect()
+fn empty<'a>(room: usize) -> Parts<'a> {
+    wrapped(NO_RELAYS, room)
 }
 
 /// The columns' widths in `room` cells: NAME half the rest, up to 20,
@@ -538,7 +559,7 @@ fn cell(text: &str, most: usize) -> String {
 /// transport plugin when its record names one (#2404), with the `key` that
 /// opens what it asks while it asks something, and while its link is down,
 /// why and what happens next.
-fn detail(relay: &RelayView, key: Option<String>, room: usize) -> Parts {
+fn detail(relay: &RelayView, key: Option<String>, room: usize) -> Parts<'static> {
     let print = format!(
         "Fingerprint {} · paired {}",
         relay.fingerprint, relay.paired
@@ -563,7 +584,7 @@ fn asking(asks: bool, key: Option<String>) -> String {
 }
 
 /// A form's lines and fields.
-type Parts = Vec<Part<'static>>;
+type Parts<'a> = Vec<Part<'a>>;
 
 /// What an empty address and an empty PIN show after the cursor (chrome.md,
 /// "Placeholders"); a name's field has no placeholder.
@@ -590,30 +611,52 @@ fn text(text: impl Into<String>) -> Part<'static> {
 impl Pairing {
     /// The heading the pairing form starts with.
     fn title(&self) -> &'static str {
-        ["Pair with a relay", "Pair again"][usize::from(self.again.is_some())]
+        match self.with {
+            With::New { .. } => "Pair with a relay",
+            With::Again { .. } => "Pair again",
+        }
     }
 
-    fn parts(&self) -> Parts {
+    fn parts(&self) -> Parts<'_> {
         let at = self.foot.field();
-        let mut parts = match &self.again {
-            Some(name) => vec![text(format!(
-                "Pair again with {name} at {}",
-                self.address.text()
-            ))],
-            None => vec![field(("Address", ADDRESS), &self.address, at == Some(0))],
-        };
+        let mut parts = self.with.parts(at);
         // The PIN is the last field, or the only one.
-        let last = usize::from(self.again.is_none());
-        parts.push(field(("PIN", PIN), &self.pin, at == Some(last)));
-        let pairing = format!("Pairing with the relay at {}...", self.address.text());
+        let last = at == Some([0, 2][usize::from(self.with.chooser().is_some())]);
+        parts.push(field(("PIN", PIN), &self.pin, last));
+        let pairing = format!("Pairing with the relay at {}...", self.with.address());
         let said = self.error.clone().or(self.pairing.then_some(pairing));
-        parts.extend(said.map(text));
+        let said = said.map(Part::Message);
+        parts.extend(said.or(self.with.chooser().and_then(unread)));
         parts
     }
 }
 
+impl With {
+    /// The fields that ask for the relay, the one `at` its place focused, or
+    /// what is known of it.
+    fn parts(&self, at: Option<usize>) -> Parts<'_> {
+        match self {
+            Self::New { address, transport } => vec![
+                field(("Address", ADDRESS), address, at == Some(0)),
+                Part::Choice {
+                    chooser: transport,
+                    focused: at == Some(1),
+                },
+            ],
+            Self::Again { name, address, .. } => {
+                vec![text(format!("Pair again with {name} at {address}"))]
+            }
+        }
+    }
+}
+
+/// Why `chooser` has no plugin to offer, if they could not be read.
+fn unread(chooser: &Chooser) -> Option<Part<'static>> {
+    chooser.unread().map(|why| Part::Message(why.to_owned()))
+}
+
 impl Naming {
-    fn parts(&self) -> Parts {
+    fn parts(&self) -> Parts<'_> {
         let paired = &self.paired;
         let mut parts = vec![
             text(format!("Paired. Suggested name: {}.", paired.suggested)),
@@ -621,13 +664,13 @@ impl Naming {
             text("compare it with the relay's screen."),
             field(("Name", None), &self.name, self.foot.field().is_some()),
         ];
-        parts.extend(self.error.clone().map(text));
+        parts.extend(self.error.clone().map(Part::Message));
         parts
     }
 }
 
 impl Editing {
-    fn parts(&self) -> Parts {
+    fn parts(&self) -> Parts<'_> {
         let mut parts = vec![
             field(("Name", None), &self.name, self.foot.field() == Some(0)),
             field(
@@ -635,8 +678,13 @@ impl Editing {
                 &self.address,
                 self.foot.field() == Some(1),
             ),
+            Part::Choice {
+                chooser: &self.transport,
+                focused: self.foot.field() == Some(2),
+            },
         ];
-        parts.extend(self.error.clone().map(text));
+        let said = self.error.clone().map(Part::Message);
+        parts.extend(said.or(unread(&self.transport)));
         parts
     }
 }
@@ -812,44 +860,45 @@ mod tests {
             let cells = buffer.content.iter();
             let italic = cells.filter(|cell| cell.modifier == Modifier::ITALIC);
             let italic: String = italic.map(|cell| cell.symbol()).collect();
-            let opened = |y: &u16| buffer[(11, *y)].symbol() == "[";
-            let bold = |y: &u16| buffer[(11, *y)].modifier == Modifier::BOLD;
-            let rows = (0..30).filter(opened);
+            let opened = |y: &u16| buffer[(14, *y)].symbol() == "[";
+            let bold = |y: &u16| buffer[(14, *y)].modifier == Modifier::BOLD;
+            // The buttons under them have a bracket there too.
+            let rows = (0..30).filter(opened).take(2);
             let focus: Vec<_> = rows.map(|y| bold(&y)).collect();
-            let fields = in_form(&lines, heading)[..2].to_vec();
+            let fields = in_form(&lines, heading)[..3].to_vec();
             (fields, italic, focus, told.cursor.map(|at| at.column))
         };
-        let field = |label: &str, text: &str| format!("{label:8}[ {text:42} ]");
+        let field = |label: &str, text: &str| format!("{label:11}[ {text:39} ]");
         let (address, pin) = (field("Address", " host:port"), field("PIN", " 8 digits"));
         dialog.pair(None);
         let new = "Pair with a relay";
         assert_eq!(
             shown(&dialog, new),
             (
-                vec![address.clone(), pin.clone()],
+                vec![address.clone(), NONE.to_owned(), pin.clone()],
                 "host:port8 digits".into(),
                 vec![true, false],
-                Some(13)
+                Some(16)
             )
         );
         let long = "x".repeat(50);
         inputs(&mut dialog, &super::super::tests::typed(&long), &listed);
-        let cut = field("Address", &format!("{}…", "x".repeat(41)));
+        let cut = field("Address", &format!("{}…", "x".repeat(38)));
         assert_eq!(
             shown(&dialog, new),
             (
-                vec![cut, pin],
+                vec![cut, NONE.to_owned(), pin],
                 "8 digits".into(),
                 vec![true, false],
                 Some(54)
             )
         );
-        inputs(&mut dialog, &[tab(), key(b"1")], &listed);
+        inputs(&mut dialog, &[tab(), tab(), key(b"1")], &listed);
         let (fields, italic, focus, at) = shown(&dialog, new);
-        assert_eq!(fields[1], field("PIN", "•"));
+        assert_eq!(fields[2], field("PIN", "•"));
         assert_eq!(
             (italic.as_str(), focus, at),
-            ("", vec![false, true], Some(14))
+            ("", vec![false, true], Some(17))
         );
 
         dialog.edit(&listed[1]);
@@ -857,9 +906,12 @@ mod tests {
         let keys = [&gone[..], &[tab()], &gone].concat();
         inputs(&mut dialog, &keys, &listed);
         let (fields, italic, _, _) = shown(&dialog, "Edit the relay");
-        assert_eq!(fields, [field("Name", ""), address]);
+        assert_eq!(fields, [field("Name", ""), address, NONE.to_owned()]);
         assert_eq!(italic, "host:port");
     }
+
+    /// The chooser's line with no plugin chosen.
+    const NONE: &str = "Transport  ‹ none ›";
 
     fn tab() -> Routed {
         key(b"\t")
@@ -892,15 +944,16 @@ mod tests {
         let mut dialog = LinksDialog::new(prefix(), &keymap(), false);
         dialog.open();
         dialog.pair(None);
-        // Four rows of host leave the form two of its five lines.
+        // Four rows of host leave the form two of its six lines.
         let shown = |dialog: &LinksDialog, rows: u16| {
             let (buffer, _) = painted(dialog, &[], 60, rows);
             inside(&drawn(&buffer).0)
         };
         let whole = [
             "Pair with a relay",
-            "Address [  host:port                                 ]",
-            "PIN     [  8 digits                                  ]",
+            "Address    [  host:port                              ]",
+            NONE,
+            "PIN        [  8 digits                               ]",
             "",
             "[ Cancel ] [ Pair ]",
         ];
@@ -919,10 +972,10 @@ mod tests {
             dialog.input(&Routed::Mouse(mouse), &[]);
             dialog.form.is_some()
         };
-        for lines in [&whole[..2], &whole[1..3], &whole[3..]] {
+        for lines in [&whole[..2], &whole[1..3], &whole[2..4], &whole[4..]] {
             assert_eq!(shown(&dialog, rows), lines);
             rendered(&dialog, &[], 60, 30);
-            assert_eq!(click(&mut dialog), lines != &whole[3..], "{lines:?}");
+            assert_eq!(click(&mut dialog), lines != &whole[4..], "{lines:?}");
             dialog.input(&tab(), &[]);
         }
     }

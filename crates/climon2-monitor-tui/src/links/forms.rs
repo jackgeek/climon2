@@ -3,13 +3,16 @@
 //! forget confirmation. Each ends in [buttons](crate::buttons), takes keys
 //! and clicks and says what to ask the monitor for; a form whose change is
 //! under way stays open until the monitor says what it came to.
-use super::Field;
+use super::{Chooser, Field};
 use crate::{
     buttons::{Button, Foot},
     press::{Press, press},
     router::Routed,
 };
-use climon2_monitor::{Change, Linking, Paired, Pin, PublicKey, RelayView};
+use climon2_core::plugin::PluginName;
+use climon2_monitor::{
+    Change, Installed, Linking, Paired, Pin, PublicKey, RelayView, links::Edits,
+};
 
 /// Why a PIN was not taken: as `c2 monitor pair` says it, before anything
 /// is dialled (CM11).
@@ -28,6 +31,12 @@ pub(crate) enum Form {
     Forget(Forgetting),
 }
 
+/// A field of a form, as its keys and clicks reach it.
+enum Input<'a> {
+    Text(&'a mut Field),
+    Choice(&'a mut Chooser),
+}
+
 /// What input leaves of a form, and what it asks the monitor for.
 type Step = (Option<Form>, Option<Linking>);
 
@@ -41,6 +50,7 @@ impl Form {
         match press(input) {
             Some(Press::Cancel) => (None, None),
             Some(press) => self.key(press),
+            None if self.stepped(input) => (Some(self), None),
             None => {
                 let button = self.foot_mut().input(input);
                 self.pressed(button)
@@ -59,10 +69,48 @@ impl Form {
         if press == Press::Enter {
             return self.submit();
         }
-        if let Some(field) = self.focused() {
-            type_in(field, press);
+        match self.focused() {
+            Some(Input::Text(field)) => type_in(field, press),
+            Some(Input::Choice(chooser)) => chooser.take(press),
+            None => {}
         }
         (Some(self), None)
+    }
+
+    /// Whether `input` is a click on an arrow of its chooser, which steps
+    /// wherever the focus is.
+    fn stepped(&mut self, input: &Routed) -> bool {
+        let Routed::Mouse(mouse) = input else {
+            return false;
+        };
+        let chooser = self.chooser_mut();
+        chooser.is_some_and(|chooser| chooser.click(*mouse))
+    }
+
+    /// Its transport chooser, if it has one.
+    pub(crate) fn chooser_mut(&mut self) -> Option<&mut Chooser> {
+        match self {
+            Self::Pair(pairing) => match &mut pairing.with {
+                With::New { transport, .. } => Some(transport),
+                With::Again { .. } => None,
+            },
+            Self::Edit(editing) => Some(&mut editing.transport),
+            _ => None,
+        }
+    }
+
+    /// No frame shows it: neither its buttons nor its chooser is under a
+    /// click.
+    pub(crate) fn hide(&self) {
+        self.foot().hide();
+        let chooser = match self {
+            Self::Pair(pairing) => pairing.with.chooser(),
+            Self::Edit(editing) => Some(&editing.transport),
+            _ => None,
+        };
+        if let Some(chooser) = chooser {
+            chooser.hide();
+        }
     }
 
     /// In a form with fields Up and Down walk as Shift+Tab and Tab do.
@@ -127,18 +175,18 @@ impl Form {
     }
 
     /// The field with the focus, unless a button has it.
-    fn focused(&mut self) -> Option<&mut Field> {
+    fn focused(&mut self) -> Option<Input<'_>> {
         let at = self.foot().field();
         let mut fields = self.fields().into_iter();
         fields.nth(at?)
     }
 
     /// Its fields, in Tab's order.
-    fn fields(&mut self) -> Vec<&mut Field> {
+    fn fields(&mut self) -> Vec<Input<'_>> {
         match self {
             Self::Pair(pairing) => pairing.fields(),
-            Self::Naming(naming) => vec![&mut naming.name],
-            Self::Edit(editing) => vec![&mut editing.name, &mut editing.address],
+            Self::Naming(naming) => vec![Input::Text(&mut naming.name)],
+            Self::Edit(editing) => editing.fields(),
             Self::Forget(_) => Vec::new(),
         }
     }
@@ -193,13 +241,11 @@ const EDITS: [(Press<'static>, Edit); 5] = [
     (Press::End, Field::end),
 ];
 
-/// The pairing form: the address and the PIN, or only the PIN to pair
-/// again with a remembered relay at its address (#474, items 6, 7 and 10).
+/// The pairing form (#474, items 6, 7 and 10; #2405): the relay it pairs
+/// with, and the PIN.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Pairing {
-    /// The remembered relay paired with again, by name; none for a new one.
-    pub(crate) again: Option<String>,
-    pub(crate) address: Field,
+    pub(crate) with: With,
     pub(crate) pin: Field,
     pub(crate) foot: Foot,
     pub(crate) error: Option<String>,
@@ -207,50 +253,108 @@ pub(crate) struct Pairing {
     pub(crate) pairing: bool,
 }
 
+/// The relay a pairing is with.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum With {
+    /// One at the address typed, reached through the transport chosen.
+    New { address: Field, transport: Chooser },
+    /// A remembered one again, at its address and through its transport: the
+    /// form asks only for the PIN.
+    Again {
+        name: String,
+        address: String,
+        transport: Option<PluginName>,
+    },
+}
+
+impl With {
+    pub(crate) fn address(&self) -> &str {
+        match self {
+            Self::New { address, .. } => address.text(),
+            Self::Again { address, .. } => address,
+        }
+    }
+
+    /// The transport to pair through, or why the one shown cannot be.
+    fn transport(&self) -> Result<Option<PluginName>, String> {
+        match self {
+            Self::New { transport, .. } => transport.chosen(),
+            Self::Again { transport, .. } => Ok(transport.clone()),
+        }
+    }
+
+    pub(crate) fn chooser(&self) -> Option<&Chooser> {
+        match self {
+            Self::New { transport, .. } => Some(transport),
+            Self::Again { .. } => None,
+        }
+    }
+}
+
 impl Pairing {
-    /// Pairing with a new relay: the address first.
-    pub(crate) fn new() -> Self {
-        Self {
-            again: None,
+    /// Pairing with a new relay: the address first, and no transport of
+    /// those `installed` chosen.
+    pub(crate) fn new(installed: Option<&Installed>) -> Self {
+        let with = With::New {
             address: Field::default(),
+            transport: Chooser::on(None, installed),
+        };
+        Self::with(with, 3)
+    }
+
+    /// Pairing again with `relay`.
+    pub(crate) fn again(relay: &RelayView) -> Self {
+        let with = With::Again {
+            name: relay.name.clone(),
+            address: relay.address.clone(),
+            transport: transport(relay),
+        };
+        Self::with(with, 1)
+    }
+
+    /// The form for pairing `with` a relay, of `fields` fields.
+    fn with(with: With, fields: usize) -> Self {
+        Self {
+            with,
             pin: Field::masked(),
-            foot: Foot::new(2, 2),
+            foot: Foot::new(fields, 2),
             error: None,
             pairing: false,
         }
     }
 
-    /// Pairing again with `relay`, at its remembered address: the PIN
-    /// only.
-    pub(crate) fn again(relay: &RelayView) -> Self {
-        Self {
-            again: Some(relay.name.clone()),
-            address: Field::holding(&relay.address),
-            foot: Foot::new(1, 2),
-            ..Self::new()
+    fn fields(&mut self) -> Vec<Input<'_>> {
+        let pin = Input::Text(&mut self.pin);
+        match &mut self.with {
+            With::New { address, transport } => {
+                vec![Input::Text(address), Input::Choice(transport), pin]
+            }
+            With::Again { .. } => vec![pin],
         }
     }
 
-    /// Its fields: pairing again has no address to type.
-    fn fields(&mut self) -> Vec<&mut Field> {
-        let known = usize::from(self.again.is_some());
-        let fields = [&mut self.address, &mut self.pin];
-        fields.into_iter().skip(known).collect()
+    /// What it asks for: once there is an address, a transport that can be
+    /// chosen and a PIN of 8 digits. Otherwise which is wrong.
+    fn asked(&self) -> Result<Linking, String> {
+        let address = self.with.address().trim().to_owned();
+        if address.is_empty() {
+            return Err(NO_ADDRESS.to_owned());
+        }
+        let transport = self.with.transport()?;
+        let pin = Pin::parse(self.pin.text()).ok_or(NOT_A_PIN)?;
+        Ok(Linking::Pair {
+            address,
+            pin,
+            transport,
+        })
     }
 
-    /// Pairs, once the PIN is 8 digits and there is an address;
-    /// otherwise says which is wrong, and dials nothing.
+    /// Pairs, or says what is wrong with the form, and dials nothing.
     fn submit(mut self) -> Step {
-        let address = self.address.text().trim().to_owned();
-        let pin = Pin::parse(self.pin.text());
-        let (error, asked) = match (address.is_empty(), pin) {
-            (true, _) => (Some(NO_ADDRESS), None),
-            (false, None) => (Some(NOT_A_PIN), None),
-            (false, Some(pin)) => (None, Some(Linking::Pair { address, pin })),
-        };
-        self.error = error.map(str::to_owned);
-        self.pairing = asked.is_some();
-        (Some(Form::Pair(self)), asked)
+        let asked = self.asked();
+        self.error = asked.as_ref().err().cloned();
+        self.pairing = asked.is_ok();
+        (Some(Form::Pair(self)), asked.ok())
     }
 }
 
@@ -284,17 +388,17 @@ impl Naming {
         }
         let asked = Linking::Relay(
             self.paired.relay,
-            Change::Edit {
+            Change::Edit(Edits {
                 name: Some(name),
-                address: None,
-            },
+                ..Edits::default()
+            }),
         );
         (Some(Form::Naming(self)), Some(asked))
     }
 }
 
-/// Editing a relay's name and address in one form, with no PIN (#474,
-/// item 11). It writes only the fields its user changed (spec #705, M1):
+/// Editing a relay's name, address and transport in one form, with no PIN
+/// (#474, item 11; #2405). It writes only the fields its user changed (spec #705, M1):
 /// a form left open does not undo what another monitor of the home
 /// changed meanwhile.
 #[derive(Debug, PartialEq, Eq)]
@@ -302,6 +406,7 @@ pub(crate) struct Editing {
     pub(crate) relay: PublicKey,
     pub(crate) name: Field,
     pub(crate) address: Field,
+    pub(crate) transport: Chooser,
     /// The name and the address the form opened with.
     opened: (String, String),
     pub(crate) foot: Foot,
@@ -309,28 +414,54 @@ pub(crate) struct Editing {
 }
 
 impl Editing {
-    pub(crate) fn new(relay: &RelayView) -> Self {
+    /// The form open on `relay`, its transport among those `installed`.
+    pub(crate) fn new(relay: &RelayView, installed: Option<&Installed>) -> Self {
         Self {
             relay: relay.relay,
             name: Field::holding(&relay.name),
             address: Field::holding(&relay.address),
+            transport: Chooser::on(transport(relay), installed),
             opened: (relay.name.clone(), relay.address.clone()),
-            foot: Foot::new(2, 2),
+            foot: Foot::new(3, 2),
             error: None,
         }
     }
 
+    fn fields(&mut self) -> Vec<Input<'_>> {
+        vec![
+            Input::Text(&mut self.name),
+            Input::Text(&mut self.address),
+            Input::Choice(&mut self.transport),
+        ]
+    }
+
     /// Saves: each field its user changed is asked for, and no other; a
-    /// form with nothing changed closes, asking for nothing.
-    fn submit(self) -> Step {
-        let name = changed(&self.name, &self.opened.0);
-        let address = changed(&self.address, &self.opened.1);
-        if name.is_none() && address.is_none() {
+    /// form with nothing changed closes, asking for nothing. One that shows
+    /// a transport that cannot be chosen says why.
+    fn submit(mut self) -> Step {
+        let transport = match self.transport.changed() {
+            Ok(transport) => transport,
+            Err(why) => {
+                self.error = Some(why);
+                return (Some(Form::Edit(self)), None);
+            }
+        };
+        let edits = Edits {
+            name: changed(&self.name, &self.opened.0),
+            address: changed(&self.address, &self.opened.1),
+            transport,
+        };
+        if edits == Edits::default() {
             return (None, None);
         }
-        let asked = Linking::Relay(self.relay, Change::Edit { name, address });
+        let asked = Linking::Relay(self.relay, Change::Edit(edits));
         (Some(Form::Edit(self)), Some(asked))
     }
+}
+
+/// The plugin `relay`'s record names.
+fn transport(relay: &RelayView) -> Option<PluginName> {
+    PluginName::parse(&relay.transport.as_ref()?.name)
 }
 
 /// What `field` holds, if it is not what it `opened` with.
@@ -365,7 +496,7 @@ mod tests {
     /// The line of the field `label` holding `text`, on a host of 100
     /// columns.
     fn field(label: &str, text: &str) -> String {
-        format!("{label:8}[ {text:76} ]")
+        format!("{label:11}[ {text:73} ]")
     }
 
     /// The terminal's cursor just after `text`, drawn in `lines`.
@@ -385,7 +516,7 @@ mod tests {
     }
     use super::super::*;
     use crate::router::{Begin, Pasted};
-    use climon2_monitor::Pin;
+    use climon2_monitor::{Pin, links::Edits};
 
     /// LNK-04 (pure supplement): in a form's field Left, Right, Home and
     /// End move the cursor, text and Backspace edit at it, and no other
@@ -433,7 +564,7 @@ mod tests {
             bytes: b"relay.example:72222".to_vec(),
             ends: true,
         });
-        let mut keys = vec![pasted, key(b"\x7f"), key(b"\t")];
+        let mut keys = vec![pasted, key(b"\x7f"), key(b"\t"), key(b"\t")];
         keys.extend(typed("1234 567"));
         keys.push(enter());
         assert!(inputs(&mut dialog, &keys, &listed).is_empty());
@@ -448,6 +579,7 @@ mod tests {
         let pair = Linking::Pair {
             address: "relay.example:7222".to_owned(),
             pin,
+            transport: None,
         };
         assert_eq!(asked, [pair]);
         assert!(inputs(&mut dialog, &[enter(), ESCAPE, key(b"9")], &listed).is_empty());
@@ -499,7 +631,7 @@ mod tests {
         }
         assert_eq!(
             painted(&dialog, &listed, 100, 30).1.cursor,
-            Some(cursor_after(&lines, "Name    [ buildbox")),
+            Some(cursor_after(&lines, "Name       [ buildbox")),
             "the name has the focus"
         );
         assert_eq!(
@@ -550,6 +682,7 @@ mod tests {
         let again = Linking::Pair {
             address: "10.0.0.3:7222".to_owned(),
             pin: Pin::parse("87654321").unwrap(),
+            transport: None,
         };
         assert_eq!(asked, [again]);
         let (lines, _) = rendered(&dialog, &listed, 100, 30);
@@ -581,13 +714,7 @@ mod tests {
         keys.extend(typed("!"));
         keys.push(enter());
         let asked = inputs(&mut dialog, &keys, &listed);
-        let edit = Linking::Relay(
-            listed[1].relay,
-            Change::Edit {
-                name: Some("yak2!".to_owned()),
-                address: Some("10.0.0.2:7223".to_owned()),
-            },
-        );
+        let edit = Linking::Relay(listed[1].relay, edits(Some("yak2!"), Some("10.0.0.2:7223")));
         assert_eq!(asked, [edit]);
         dialog.heard(&LinkNews::Refused(
             "another relay is already named yak2!".to_owned(),
@@ -626,11 +753,7 @@ mod tests {
             (asked, dialog.form.is_some())
         };
         let change = |name: Option<&str>, address: Option<&str>| {
-            let (name, address) = (name.map(str::to_owned), address.map(str::to_owned));
-            vec![Linking::Relay(
-                listed[1].relay,
-                Change::Edit { name, address },
-            )]
+            vec![Linking::Relay(listed[1].relay, edits(name, address))]
         };
         let (name, address) = (listed[1].name.clone(), listed[1].address.clone());
         let (named, moved) = (format!("{name}2"), format!("{address}3"));
@@ -736,10 +859,11 @@ mod tests {
         let listed = relays();
         let typing = || (String::new(), true);
         let on = |button: &str| (button.to_owned(), false);
+        let choice = || on("‹ none ›");
         let (pair, save) = ("[ Pair ]", "[ Save ]");
-        let new = [typing(), typing(), on("[ Cancel ]"), on(pair)];
+        let new = [typing(), choice(), typing(), on("[ Cancel ]"), on(pair)];
         let again = [typing(), on("[ Cancel ]"), on(pair)];
-        let edit = [typing(), typing(), on("[ Cancel ]"), on(save)];
+        let edit = [typing(), typing(), choice(), on("[ Cancel ]"), on(save)];
         let name = [typing(), on("[ Keep name ]")];
         type Opening<'a> = &'a dyn Fn(&mut LinksDialog);
         let forms: [(Opening<'_>, &[(String, bool)]); 4] = [
@@ -791,11 +915,7 @@ mod tests {
         assert_eq!(focus(&dialog), on(save));
         for press in [enter(), key(b" ")] {
             let asked = inputs(&mut dialog, &[press], &listed);
-            let name = Some("yak2".to_owned());
-            let change = Change::Edit {
-                name,
-                address: None,
-            };
+            let change = edits(Some("yak2"), None);
             assert_eq!(asked, [Linking::Relay(listed[1].relay, change)]);
         }
         for press in [enter(), key(b" ")] {
@@ -819,10 +939,7 @@ mod tests {
         assert_eq!(click(&mut dialog, "Name "), None);
         assert_eq!(click(&mut dialog, "[ Cancel ] "), None, "between the two");
         assert!(dialog.form.is_some());
-        let change = Change::Edit {
-            name: Some("yak2".to_owned()),
-            address: None,
-        };
+        let change = edits(Some("yak2"), None);
         let asked = Some(Linking::Relay(listed[1].relay, change));
         assert_eq!(click(&mut dialog, "[ Save"), asked);
         assert_eq!(click(&mut dialog, "[ Cancel"), None);
@@ -843,7 +960,7 @@ mod tests {
         dialog.input(&ESCAPE, &listed);
 
         dialog.pair(None);
-        let mut keys = typed("box:7222\t12345678");
+        let mut keys = typed("box:7222\t\t12345678");
         assert!(inputs(&mut dialog, &keys, &listed).is_empty());
         assert!(matches!(
             click(&mut dialog, "[ Pair "),
@@ -860,10 +977,15 @@ mod tests {
 
     /// Asks for the relay just paired with to be named `name`.
     fn rename(name: &str) -> Linking {
-        let change = Change::Edit {
-            name: Some(name.to_owned()),
-            address: None,
-        };
-        Linking::Relay(paired(false).relay, change)
+        Linking::Relay(paired(false).relay, edits(Some(name), None))
+    }
+
+    /// An edit of the name and the address alone.
+    fn edits(name: Option<&str>, address: Option<&str>) -> Change {
+        Change::Edit(Edits {
+            name: name.map(str::to_owned),
+            address: address.map(str::to_owned),
+            transport: None,
+        })
     }
 }

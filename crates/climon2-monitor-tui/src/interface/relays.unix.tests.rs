@@ -17,8 +17,8 @@ const HOST: TerminalSize = TerminalSize { cols: 90, rows: 30 };
 struct Asked {
     stopping: Stopping,
     run: Run,
-    _stand_in: PluginStandIn,
-    _directory: tempfile::TempDir,
+    stand_in: PluginStandIn,
+    directory: tempfile::TempDir,
 }
 
 impl Asked {
@@ -46,8 +46,8 @@ impl Asked {
         Self {
             stopping,
             run,
-            _stand_in: stand_in,
-            _directory: directory,
+            stand_in,
+            directory,
         }
     }
 
@@ -223,4 +223,42 @@ fn prm_06_c_writes_the_address_to_the_hosts_clipboard() {
     asked.offers(false);
     assert!(!asked.answering());
     assert!(asked.interface().device.links.on_table());
+}
+
+/// TLK-14 (Monitor supplement, #2405): the edit form finds the
+/// home's plugins as the dialog opens, starting none, and what its user
+/// chooses there by keys is what the relay's record names.
+#[test]
+fn tlk_14_the_edit_form_chooses_among_the_homes_plugins() {
+    let mut asked = Asked::new();
+    let plugins = asked.directory.path().join("plugins");
+    asked
+        .stand_in
+        .install(&plugins, "bar", "link = [\"hub\"]\n");
+    fs::remove_file(plugins.join("climon2-transport-bar.toml")).unwrap();
+    asked.input(b"\x0c");
+    asked.show();
+    asked.input(b"e\t\t");
+    crate::give_up::wait_for("the plugins to be found", || {
+        asked.show();
+        asked.interface().monitor.installed()
+    });
+    asked.show();
+    asked.input(b"b");
+    asked.show();
+    asked.interface().hand_on().unwrap();
+    let frame = String::from_utf8_lossy(asked.interface().output.pending()).into_owned();
+    assert!(
+        frame.contains("bar (its metadata file is missing)"),
+        "{frame:?}"
+    );
+    asked.input(b"\r");
+    assert!(!asked.interface().device.links.on_table(), "it is refused");
+    asked.input(b"n\r");
+    asked.until("the record to name no plugin", |interface| {
+        let relays = interface.monitor.relays();
+        relays[0].transport.is_none().then_some(())
+    });
+    assert!(asked.interface().monitor.relays()[1].transport.is_some());
+    assert_eq!(asked.stand_in.runs().len(), 1, "only the relays' plugin");
 }

@@ -13,6 +13,7 @@
 //! receives reaches a session.
 mod answering;
 mod bar;
+mod chooser;
 mod draw;
 mod field;
 mod forms;
@@ -28,9 +29,10 @@ use crate::press::{Press, press};
 use crate::router::Routed;
 use answering::Answering;
 use bar::{Act, Bar};
+use chooser::Chooser;
 use climon2_core::keys::ControlKey;
 use climon2_monitor::command::{Command, ConsumerCommand, HighlightedRelay, KeyMode, Keymap};
-use climon2_monitor::{LinkNews, Linking, PublicKey, RelayView};
+use climon2_monitor::{Installed, LinkNews, Linking, PublicKey, RelayView};
 use field::Field;
 use forms::{Editing, Forgetting, Form, Naming, Pairing};
 use ratatui::layout::{Position, Rect};
@@ -73,6 +75,11 @@ pub(crate) struct LinksDialog {
     /// While the monitor cannot read its pairing store, what it says of
     /// it (#789).
     notice: Option<String>,
+    /// The transport plugins the monitor last found.
+    installed: Option<Installed>,
+    /// Whether they are to be found again: as the dialog, and each form with
+    /// a chooser, opens.
+    finds: bool,
     /// Each relay command's first key, as its button names it.
     keys: Vec<(ConsumerCommand, String)>,
     /// Whether key hints are on: a button's key is one.
@@ -96,6 +103,8 @@ impl LinksDialog {
             answering: None,
             said: None,
             notice: None,
+            installed: None,
+            finds: false,
             keys: Vec::new(),
             hints,
             bar: RefCell::new(Bar::new()),
@@ -125,11 +134,27 @@ impl LinksDialog {
         self.notice = notice;
     }
 
+    /// Whether the installed transport plugins are to be looked for, once
+    /// for each time they are wanted (#2405).
+    pub(crate) fn finds(&mut self) -> bool {
+        std::mem::take(&mut self.finds)
+    }
+
+    /// The monitor found the plugins `installed`, which an open form's
+    /// chooser lists from now on.
+    pub(crate) fn installed(&mut self, installed: Installed) {
+        if let Some(chooser) = self.form.as_mut().and_then(Form::chooser_mut) {
+            chooser.follow(&installed);
+        }
+        self.installed = Some(installed);
+    }
+
     /// "Monitor links" opens it with the focus on its table; while it is open it changes
     /// nothing.
     pub(crate) fn open(&mut self) {
         if !self.open {
             self.open = true;
+            self.finds = true;
             self.said = None;
             self.bar = RefCell::new(Bar::new());
         }
@@ -263,12 +288,15 @@ impl LinksDialog {
     /// with a relay at an address typed.
     pub(crate) fn pair(&mut self, relay: Option<&RelayView>) {
         let again = relay.filter(|relay| relay.offers.pair_again);
-        self.form = Some(Form::Pair(again.map_or_else(Pairing::new, Pairing::again)));
+        let new = || Pairing::new(self.installed.as_ref());
+        self.form = Some(Form::Pair(again.map_or_else(new, Pairing::again)));
+        self.finds = true;
     }
 
-    /// Edit relay: edits `relay`'s name and address.
+    /// Edit relay: edits `relay`'s name, address and transport.
     pub(crate) fn edit(&mut self, relay: &RelayView) -> Option<Asks> {
-        self.form = Some(Form::Edit(Editing::new(relay)));
+        self.form = Some(Form::Edit(Editing::new(relay, self.installed.as_ref())));
+        self.finds = true;
         None
     }
 
@@ -817,7 +845,7 @@ mod tests {
         assert!(dialog.on_table());
         dialog.pair(None);
         assert!(!dialog.on_table());
-        let mut keys = vec![key(b"\t")];
+        let mut keys = vec![key(b"\t"), key(b"\t")];
         keys.extend(typed("12345678"));
         keys.push(enter());
         let mut address = typed("box:7222");

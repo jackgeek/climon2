@@ -6,7 +6,7 @@
 //! Each returns once `links/relays.json` is written; a running monitor
 //! notices the change and acts on it (ST14).
 
-use crate::links::{self, Unchanged, Unnamed};
+use crate::links::{self, Edits, Unchanged, Unnamed};
 use climon2_core::{layout::HomeLayout, monitor::Edit, pairing::Relay};
 use climon2_link::PublicKey;
 use climon2_platform::key_storage::KeyStore;
@@ -56,12 +56,12 @@ pub fn edit(home: &HomeLayout, relay: &str, edit: &Edit) -> Result<(), Refused> 
     let edited = named(home, relay)
         .map_err(Refused::from)
         .and_then(|record| {
-            Ok(links::edit(
-                home,
-                &key(&record),
-                edit.name(),
-                edit.address(),
-            )?)
+            let edits = Edits {
+                name: edit.name().map(str::to_owned),
+                address: edit.address().map(str::to_owned),
+                transport: None,
+            };
+            Ok(links::edit(home, &key(&record), &edits)?)
         });
     logged("edited", relay, edited)
 }

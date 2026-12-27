@@ -33,6 +33,7 @@
 //! creates none.
 use crate::{
     Greeting,
+    installed::Finder,
     monitor::Clock,
     redial::Ending,
     relayed::Relays,
@@ -245,6 +246,8 @@ pub(crate) struct Remote {
     links: Links,
     /// The pairing under way, if one is.
     pairing: Option<Receiver<pairing::Outcome>>,
+    /// The transport plugins a user can choose from (#2405).
+    pub(crate) finder: Finder,
     /// The watcher's latest good look at the store.
     snapshots: Arc<Snapshots>,
     /// The number of the last look the roster followed.
@@ -297,6 +300,7 @@ impl Remote {
         (links, transports): (Links, Transports),
     ) -> io::Result<Self> {
         let (clock, looks) = clocks;
+        let finder = Finder::new(transports.places().clone());
         let plugins = transports.start(Arc::clone(&clock), dispatch.clone())?;
         let (report, heard) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
@@ -328,6 +332,7 @@ impl Remote {
             home: home.clone(),
             links,
             pairing: None,
+            finder,
             snapshots,
             looked: 0,
             watcher: None,
@@ -674,6 +679,10 @@ mod tests {
                 snapshots: Arc::clone(&snapshots),
                 transports: Asking::nowhere(),
             },
+            finder: Finder::new(climon2_plugin_host::Places::new(
+                &std::env::temp_dir(),
+                &HomeLayout::at(&std::env::temp_dir()).unwrap(),
+            )),
             home: HomeLayout::at(&std::env::temp_dir()).unwrap(),
             links: Links::new(Amount::default()),
             pairing: None,

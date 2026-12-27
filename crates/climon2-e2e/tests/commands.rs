@@ -387,7 +387,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     let pin = relay.mint();
     first.send("p").unwrap();
     in_box(&mut first, LINKS, &["Pair with a relay", "Address", "PIN"]);
-    first.send(format!("{address}\t{pin}\r")).unwrap();
+    first.send(format!("{address}\t\t{pin}\r")).unwrap();
     in_box(&mut first, LINKS, &["Name the relay", "Paired."]);
     first.send("\r").unwrap();
     closed(&mut first, " Name the relay ");
@@ -481,7 +481,10 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
 
     // The second monitor's form opens on the name yak.
     second.send("e").unwrap();
-    let opened = ["Name    [ yak".to_owned(), format!("Address [ {address}")];
+    let opened = [
+        "Name       [ yak".to_owned(),
+        format!("Address    [ {address}"),
+    ];
     let opened: Vec<_> = opened.iter().map(String::as_str).collect();
     in_box(
         &mut second,
@@ -520,7 +523,7 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
 
     // The second's form is open when the first forgets the relay.
     second.send("e").unwrap();
-    in_box(&mut second, LINKS, &["Edit the relay", "Name    [ ox"]);
+    in_box(&mut second, LINKS, &["Edit the relay", "Name       [ ox"]);
     first.send("\x1b[3~").unwrap();
     in_box(&mut first, " Forget the relay ", &["Forget ox?"]);
     first.send("\x1b[C\r").unwrap();

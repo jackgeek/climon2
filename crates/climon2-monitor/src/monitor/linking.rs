@@ -7,6 +7,7 @@ use super::{Event, LinkNews, Monitor};
 use crate::{
     action::{Change, Linking},
     down::{self, Label},
+    installed::Installed,
     registry::Recovery,
     remote::Stored,
 };
@@ -26,8 +27,13 @@ impl Monitor {
     /// at once, or for a pairing once it ends.
     pub(super) fn link(&mut self, linking: Linking) {
         let news = match linking {
-            Linking::Pair { address, pin } => {
-                self.remote.pair(address, pin).err().map(LinkNews::Unpaired)
+            Linking::Pair {
+                address,
+                pin,
+                transport,
+            } => {
+                let started = self.remote.pair(address, pin, transport);
+                started.err().map(LinkNews::Unpaired)
             }
             Linking::Relay(relay, change) => changed(self.change(&relay, change)),
         };
@@ -37,22 +43,23 @@ impl Monitor {
     /// Makes `change` to the remembered relay with key `relay`.
     fn change(&mut self, relay: &PublicKey, change: Change) -> Result<(), String> {
         match change {
-            Change::Edit { name, address } => self.edit(relay, name.as_deref(), address.as_deref()),
+            Change::Edit(edits) => self.remote.edit(relay, &edits),
             Change::Disconnect => self.remote.disconnect(relay, true),
             Change::Reconnect => self.reconnect(relay),
             Change::Forget => self.forget(*relay),
         }
     }
 
-    /// Changes a relay's name and address: the machine column names it
-    /// anew from the look that follows.
-    fn edit(
-        &mut self,
-        relay: &PublicKey,
-        name: Option<&str>,
-        address: Option<&str>,
-    ) -> Result<(), String> {
-        self.remote.edit(relay, name, address)
+    /// Has the transport plugins that can be chosen for a relay looked for
+    /// again (#2405). It starts none of them and waits for nothing:
+    /// [`Monitor::installed`] has them once they are found.
+    pub fn find_plugins(&mut self) {
+        self.remote.finder.look();
+    }
+
+    /// The transport plugins the last look found, once one has ended.
+    pub fn installed(&self) -> Option<Installed> {
+        self.remote.finder.latest()
     }
 
     /// Reconnects a relay as `c2 monitor reconnect` does: the store's

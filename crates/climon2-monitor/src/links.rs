@@ -10,14 +10,16 @@
 mod errand;
 mod name;
 mod plan;
+pub(crate) mod warned;
 
 pub use errand::{Console, Hosting, Look};
-pub use plan::{Planned, pair_at, plan};
+pub use plan::{Planned, plan};
 
 use crate::Greeting;
 use climon2_core::{
     layout::HomeLayout,
     pairing::{self, Pairings, PrivateKey, PublicKey as StoredKey, Relay},
+    plugin::PluginName,
 };
 use climon2_link::{
     Carrier, Ended, HubClose, HubEnd, Introduction, Link, Next, Opening, PairingRun, PublicKey,
@@ -474,31 +476,46 @@ impl Unchanged {
     }
 }
 
-/// Changes the name, the address or both of the remembered relay with key
-/// `relay`, in `home`'s `relays.json` (D11): no PIN is needed. A name that
+/// What an edit changes of a remembered relay's record: only what is given.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Edits {
+    pub name: Option<String>,
+    pub address: Option<String>,
+    /// The transport plugin it is to be reached through, or none (#2405).
+    pub transport: Option<Option<PluginName>>,
+}
+
+#[cfg(test)]
+impl Edits {
+    /// A name and an address as typed, and no other edit.
+    pub(crate) fn typed(name: Option<&str>, address: Option<&str>) -> Self {
+        Self {
+            name: name.map(str::to_owned),
+            address: address.map(str::to_owned),
+            transport: None,
+        }
+    }
+}
+
+/// Makes `edits` to the remembered relay with key `relay`, in `home`'s
+/// `relays.json` (D11), all of them or none: no PIN is needed. A name that
 /// is not usable ([`name`]) or is another relay's is refused (D9), and so
 /// is an empty address; each is taken as typed, without surrounding spaces.
 /// A running monitor dials a changed address at once. Returns the record as
 /// it now stands.
-pub fn edit(
-    home: &HomeLayout,
-    relay: &PublicKey,
-    name: Option<&str>,
-    address: Option<&str>,
-) -> Result<Relay, Unchanged> {
-    recorded(relay, "edited", edited(home, relay, name, address))
+pub fn edit(home: &HomeLayout, relay: &PublicKey, edits: &Edits) -> Result<Relay, Unchanged> {
+    recorded(relay, "edited", edited(home, relay, edits))
 }
 
 /// Edits the relay with key `relay` as [`edit`] does, without its record.
-fn edited(
-    home: &HomeLayout,
-    relay: &PublicKey,
-    name: Option<&str>,
-    address: Option<&str>,
-) -> Result<Relay, Unchanged> {
-    let (name, address) = typed(name, address)?;
+fn edited(home: &HomeLayout, relay: &PublicKey, edits: &Edits) -> Result<Relay, Unchanged> {
+    let (name, address) = typed(edits.name.as_deref(), edits.address.as_deref())?;
     change(home, relay, |relays, record| {
-        renamed(relays, record, name, address)
+        renamed(relays, record, name, address)?;
+        if let Some(transport) = &edits.transport {
+            record.transport.clone_from(transport);
+        }
+        Ok(())
     })
 }
 
@@ -811,7 +828,11 @@ mod tests {
         let root = std::fs::canonicalize(directory.path()).unwrap();
         let home = stored(&root, &[relay("buildbox", 1), relay("yak", 2)]);
         let first = PublicKey::from_bytes([1; 32]);
-        let refusal = |name, address| edit(&home, &first, name, address).unwrap_err().to_string();
+        let refusal = |name, address| {
+            edit(&home, &first, &Edits::typed(name, address))
+                .unwrap_err()
+                .to_string()
+        };
         assert_eq!(
             refusal(Some("yak"), None),
             "another relay is already named yak"
@@ -819,20 +840,25 @@ mod tests {
         assert_eq!(refusal(Some(" \u{7} "), None), "a relay needs a name");
         assert_eq!(refusal(None, Some("  ")), "a relay needs an address");
         let gone = PublicKey::from_bytes([9; 32]);
-        let forgotten = edit(&home, &gone, Some("pi"), None).unwrap_err();
+        let forgotten = edit(&home, &gone, &Edits::typed(Some("pi"), None)).unwrap_err();
         assert_eq!(forgotten.to_string(), "this relay is no longer remembered");
         assert_eq!(
             names(&home)[0],
             ("buildbox".into(), "127.0.0.1:9".into(), false)
         );
 
-        let edited = edit(&home, &first, Some(" pi "), None).unwrap();
+        let edited = edit(&home, &first, &Edits::typed(Some(" pi "), None)).unwrap();
         assert_eq!(
             (edited.name.as_str(), edited.address.as_str()),
             ("pi", "127.0.0.1:9")
         );
-        edit(&home, &first, None, Some(" host:7222 ")).unwrap();
-        edit(&home, &first, Some("buildbox"), Some("10.0.0.5:7222")).unwrap();
+        edit(&home, &first, &Edits::typed(None, Some(" host:7222 "))).unwrap();
+        edit(
+            &home,
+            &first,
+            &Edits::typed(Some("buildbox"), Some("10.0.0.5:7222")),
+        )
+        .unwrap();
         assert_eq!(
             names(&home),
             [
@@ -850,7 +876,7 @@ mod tests {
         let home = stored(&root, &[relay("buildbox", 1)]);
         std::fs::write(home.links().join("relays.json"), b"{").unwrap();
         let first = PublicKey::from_bytes([1; 32]);
-        let edited = edit(&home, &first, Some("pi"), None).unwrap_err();
+        let edited = edit(&home, &first, &Edits::typed(Some("pi"), None)).unwrap_err();
         assert!(matches!(edited, Unchanged::Store(_)), "{edited:?}");
         let damaged = edited.to_string();
         assert!(

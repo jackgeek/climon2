@@ -10,16 +10,19 @@
 //! of its own dials: a prompt can come, and Ctrl+C be heard, while a dial
 //! is under way. The plugin is told the relay's address and the user's name
 //! for it, and nothing else of the pairing.
-use super::{Paired, Pin, Unpaired, plan::Planned};
+use super::{
+    Paired, Pin, Unpaired,
+    plan::Planned,
+    warned::{self, Empty},
+};
 use crate::{
     Clock, Greeting, System,
     plain_prompt::{LINE, PlainPrompt, Typed},
 };
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use climon2_plugin_host::{
-    Candidates, Code, Event, HostPort, Launch, Places, Plugin, Programs, RESOLVE_WITHIN,
-    RelayNumber, Reply, Report, Serving, Snapshot, Standing, TURN_EVERY, UNUSABLE_ADDRESS,
-    Unresolved,
+    Candidates, Event, HostPort, Launch, Places, Plugin, Programs, RESOLVE_WITHIN, RelayNumber,
+    Reply, Report, Serving, Snapshot, Standing, TURN_EVERY, Unresolved,
 };
 use std::{
     path::Path,
@@ -260,22 +263,15 @@ impl<'a, L: Launch> Errand<'a, L> {
     fn over(&self) -> Option<String> {
         let name = self.name;
         if let Standing::NotLoaded(why) = self.plugin.standing() {
-            return Some(format!("transport {name} not loaded: {why}"));
+            return Some(warned::not_loaded(name, &why.to_string()));
         }
         if let Some(crash) = &self.crashed {
-            return Some(self.offers_none(Some(crash)));
+            return Some(warned::offers_none(name, Some(crash)));
         }
         match &self.question {
             Question::Empty(why) if !self.hopes() => Some(self.unhelpful(why.as_deref())),
             _ => None,
         }
-    }
-
-    /// The warning for a plugin that has no candidates, with why if that is
-    /// known.
-    fn offers_none(&self, why: Option<&str>) -> String {
-        let why = why.map(|why| format!("{why}; ")).unwrap_or_default();
-        format!("transport {}: {why}it offers no address", self.name)
     }
 
     /// The warning for a loaded plugin that answered with no candidate,
@@ -284,14 +280,16 @@ impl<'a, L: Launch> Errand<'a, L> {
     fn unhelpful(&self, why: Option<&str>) -> String {
         let name = self.name;
         if self.mute() {
-            return format!(
-                "transport {name}: sign-in needed: run c2 monitor pair in a terminal once"
-            );
+            return warned::mute(name);
         }
         match self.plugin.standing() {
-            Standing::Running(Report::SignInNeeded) => self.offers_none(Some("sign-in needed")),
-            Standing::Running(report) => self.offers_none(report.why(name).as_deref().or(why)),
-            _ => self.offers_none(why),
+            Standing::Running(Report::SignInNeeded) => {
+                warned::offers_none(name, Some("sign-in needed"))
+            }
+            Standing::Running(report) => {
+                warned::offers_none(name, report.why(name).as_deref().or(why))
+            }
+            _ => warned::offers_none(name, why),
         }
     }
 
@@ -442,22 +440,12 @@ impl<'a, L: Launch> Errand<'a, L> {
 
     /// The plugin's answer to the question.
     fn resolved(&mut self, answer: Result<Candidates, Unresolved>) {
-        let unready = |why: &Unresolved| matches!(why, Unresolved::Refused(fault) if fault.code == Code::NotReady);
-        self.hope.any = self.hope.again || answer.as_ref().is_err_and(unready);
+        let empty = Empty::of(self.name, &answer);
+        self.hope.any = self.hope.again || empty.unready;
         self.question = match answer {
             Ok(found) if !found.addresses.is_empty() => Question::Answered(found.addresses),
-            Ok(found) => Question::Empty(found.unusable.then(|| UNUSABLE_ADDRESS.to_owned())),
-            Err(why) => Question::Empty(self.refused(&why)),
+            _ => Question::Empty(empty.why),
         };
-    }
-
-    /// Why the plugin gave no candidates, as its user reads it.
-    fn refused(&self, why: &Unresolved) -> Option<String> {
-        match why {
-            Unresolved::Refused(fault) => Some(fault.shown(self.name)),
-            Unresolved::Late => Some("it did not answer in time".to_owned()),
-            Unresolved::Gone => None,
-        }
     }
 
     /// Stops the plugin, and returns once nothing of it runs. A prompt still

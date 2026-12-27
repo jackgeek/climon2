@@ -25,7 +25,7 @@
 //! [`Transports`] is what a monitor's consumer gives it: the plugins
 //! installed with climon2 and in the home, run as programs, or whatever a
 //! [`Launch`] of a test's own starts in their place.
-use crate::remote::LinkClock;
+use crate::{links::warned::Empty, remote::LinkClock};
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use climon2_plugin_host::{
     Candidates, Event, HostPort, Launch, Places, Plugin, Programs, PromptNumber, RelayNumber,
@@ -36,7 +36,7 @@ use std::{
     io,
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvError, RecvTimeoutError, Sender},
     },
@@ -63,6 +63,8 @@ type Start = Box<dyn FnOnce(LinkClock, tracing::Dispatch, bool) -> io::Result<Ru
 /// None is started until a relay whose record names it is dialled.
 pub struct Transports {
     start: Start,
+    /// Where they are found.
+    places: Places,
     /// Whether the consumer shows what a plugin asks.
     prompting: bool,
 }
@@ -84,6 +86,7 @@ impl Transports {
         L: Launch + Clone + Send + 'static,
         L::Pipes: Send,
     {
+        let found = places.clone();
         let start: Start = Box::new(move |clock, dispatch, prompting| {
             let (ask, asked) = mpsc::channel();
             let standings = Standings::default();
@@ -111,6 +114,7 @@ impl Transports {
         });
         Self {
             start,
+            places: found,
             prompting: false,
         }
     }
@@ -124,6 +128,11 @@ impl Transports {
             prompting: true,
             ..self
         }
+    }
+
+    /// Where the plugins are found.
+    pub(crate) fn places(&self) -> &Places {
+        &self.places
     }
 
     /// Starts the thread the plugins belong to, on `clock`, logging to
@@ -153,23 +162,38 @@ pub(crate) struct Asking(Sender<Request>);
 
 /// Whether a plugin has said `ready` since a link thread last took it: one
 /// for each path a plugin holds, so no other plugin's reaches a relay. It
-/// holds one word however often the plugin says it.
+/// holds one word however often the plugin says it, and beside it the last
+/// answer without a candidate that the plugin gave for the path (#2405).
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Ready(Arc<AtomicBool>);
+pub(crate) struct Ready {
+    said: Arc<AtomicBool>,
+    empty: Arc<Mutex<Option<Empty>>>,
+}
 
 impl Ready {
     pub(crate) fn say(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.said.store(true, Ordering::Relaxed);
     }
 
     /// Whether it was said and not yet taken.
     pub(crate) fn said(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.said.load(Ordering::Relaxed)
     }
 
     /// Whether it was said since it was last taken.
     pub(crate) fn take(&self) -> bool {
-        self.0.swap(false, Ordering::Relaxed)
+        self.said.swap(false, Ordering::Relaxed)
+    }
+
+    /// The plugin itself answered the path's question with no candidate.
+    fn answered(&self, empty: Empty) {
+        *self.empty.lock().expect("no holder panics") = Some(empty);
+    }
+
+    /// How the plugin itself last answered with no candidate, once: nothing
+    /// when it gave no answer of its own, as one that is not loaded.
+    pub(crate) fn empty(&self) -> Option<Empty> {
+        self.empty.lock().expect("no holder panics").take()
     }
 }
 
@@ -633,8 +657,12 @@ fn resolved(
     if let Err(why) = &answer {
         tracing::debug!(plugin = %name, ?why, "transport plugin gave no candidates");
     }
+    let question = open.remove(index);
+    if !matches!(answer, Err(Unresolved::Gone)) {
+        question.ready.answered(Empty::of(name, &answer));
+    }
     let candidates = answer.map(|found| found.addresses).unwrap_or_default();
-    let _ = open.remove(index).answer.send(candidates);
+    let _ = question.answer.send(candidates);
 }
 
 /// Says in the log that the plugin `name`, which `stood` otherwise, now
@@ -665,10 +693,7 @@ mod plugins;
 mod tests {
     use super::{plugins::Plugins, *};
     use crate::give_up::wait_for;
-    use std::{
-        sync::{Arc, Mutex},
-        time::SystemTime,
-    };
+    use std::time::SystemTime;
 
     /// A clock the test moves, how far it did, that keeps how long each
     /// wait on it was to be.

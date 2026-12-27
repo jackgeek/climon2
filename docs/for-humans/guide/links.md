@@ -373,8 +373,8 @@ and Space or Enter presses one:
 
 | Key | Button | Action |
 | --- | --- | --- |
-| `P` | Pair | Pair with a new relay, asking its address and PIN, or pair again |
-| `E` | Edit | Change its name and address (this renames it) |
+| `P` | Pair | Pair with a new relay, asking its address, [transport](#choosing-a-transport) and PIN, or pair again |
+| `E` | Edit | Change its name (this renames it), address and [transport](#choosing-a-transport) |
 | `D` | Disconnect | Close its link and stop dialling it |
 | `R` | Reconnect | Dial a relay that is disconnected or waiting to dial again: every monitor of the home dials it now |
 | `S` | Answer | Open what its transport plugin asks, [when it asks something](#answering-a-transport-plugin) |
@@ -402,6 +402,35 @@ monitor whose link is down, which gives up a dial to the old address that is
 under way; a monitor that is linked keeps its link. If another monitor forgot a relay while
 you were editing it, your change is refused with `this relay is no longer
 remembered`.
+
+### Choosing a transport
+
+The Pair and Edit forms have a `Transport` field, which names the
+[transport plugin](commands.md#transport-plugins) that finds the way to the
+relay:
+
+```text
+Pair with a relay
+Address    [ my-pc.tail1234.ts.net:7222                                  ]
+Transport  ‹ tailscale ›
+PIN        [ ••••••••                                                    ]
+
+[ Cancel ] [ Pair ]
+```
+
+Move to the field with Tab, then press Left or Right to step through `none`
+and your installed plugins, or type a letter to go to the next name that
+starts with it. You can also click `‹` or `›`.
+
+A plugin that cannot be used is dimmed, with the reason beside it, such as
+`devtunnel (not installed)`. You can step past it but not choose it. A relay
+that already names such a plugin keeps it until you choose another.
+
+If the plugin gives no address when you pair, climon2 dials the one you typed,
+provided it is a host and a port. When that fails too, the form says what was
+wrong with the plugin. If the plugin needs you to sign in first, run
+`c2 monitor pair` with [`--transport`](#pair-through-a-transport-plugin) in a
+terminal once.
 
 ### A relay's transport
 

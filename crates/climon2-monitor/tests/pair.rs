@@ -5,6 +5,8 @@
 //! `links/relays.json`.
 
 mod common;
+#[path = "pair/dialog.rs"]
+mod dialog;
 #[path = "pair/instance.rs"]
 mod instance;
 #[allow(dead_code)]
@@ -831,6 +833,7 @@ fn pair_09_a_dialog_pairing_takes_the_first_free_suffix_and_lists_the_relay() {
     let asked = Action::Link(Linking::Pair {
         address: address.clone(),
         pin,
+        transport: None,
     });
     monitor.act(asked, common::now(), &common::Fake);
 
@@ -887,7 +890,11 @@ fn pair_09_a_dialog_pairing_again_keeps_the_relays_one_entry_and_dials_it() {
     relay.serve(identity);
     let pin = relay.invitations.mint(now(), &mut System);
     let address = relay.address.to_string();
-    let asked = Action::Link(Linking::Pair { address, pin });
+    let asked = Action::Link(Linking::Pair {
+        address,
+        pin,
+        transport: None,
+    });
     monitor.act(asked, common::now(), &common::Fake);
     let LinkNews::Paired(paired) = news(&mut monitor) else {
         panic!("the relay pairs again");
