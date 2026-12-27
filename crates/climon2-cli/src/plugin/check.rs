@@ -25,7 +25,7 @@ use climon2_plugin_host::{
     Programs, Read, Refusal, Role, STOP_WITHIN, Serving, Snapshot, Standing, State, Unchecked,
     Unloaded, Violation,
 };
-use std::{cell::RefCell, io, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 mod report;
 mod tap;
@@ -253,19 +253,12 @@ impl Kit<'_> {
                 self.settle(Check::ByHand, judged);
                 Ok(true)
             }
-            Err(error) => self.unstartable(&error),
+            Err(error) => {
+                let seen = format!("a program that cannot be started: {error}");
+                self.findings.failed(Check::Files, seen);
+                Ok(false)
+            }
         }
-    }
-
-    /// The program cannot be started, which is the plugin's fault unless
-    /// this platform starts none.
-    fn unstartable(&mut self, error: &io::Error) -> Result<bool, Error> {
-        if error.kind() == io::ErrorKind::Unsupported {
-            return Err(cannot(&NotLoaded::NoStart));
-        }
-        let seen = format!("a program that cannot be started: {error}");
-        self.findings.failed(Check::Files, seen);
-        Ok(false)
     }
 
     /// A plugin is started in the climon2 home, which nothing here makes.
@@ -400,10 +393,9 @@ impl Kit<'_> {
 }
 
 /// Whether `why` is this platform's doing and no plugin's: Windows has no
-/// file check (#2440) and no start (#2441) yet.
+/// file check (#2440) yet.
 fn unavailable(why: &NotLoaded) -> bool {
-    let unchecked = NotLoaded::Files(Refusal::Unchecked(Unchecked::NoForm));
-    [unchecked, NotLoaded::NoStart].contains(why)
+    *why == NotLoaded::Files(Refusal::Unchecked(Unchecked::NoForm))
 }
 
 /// The error for a check this platform cannot make yet.
@@ -658,11 +650,13 @@ impl Counted {
 mod tests {
     use super::*;
 
-    /// Only Windows says so today (#2440, #2441), and it starts no plugin.
+    /// Only Windows says so today (#2440), and it checks no plugin.
     #[test]
-    fn a_platform_that_starts_no_plugin_is_said_plainly() {
-        let error = cannot(&NotLoaded::NoStart).to_string();
-        let sentence = "c2 plugin check cannot check a plugin here: it cannot be started on ";
+    fn a_platform_that_checks_no_plugin_is_said_plainly() {
+        let unchecked = NotLoaded::Files(Refusal::Unchecked(Unchecked::NoForm));
+        assert!(unavailable(&unchecked));
+        let error = cannot(&unchecked).to_string();
+        let sentence = "c2 plugin check cannot check a plugin here: its files cannot be checked";
         assert!(error.contains(sentence), "{error}");
     }
 }

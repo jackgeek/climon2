@@ -11,7 +11,8 @@
 //! - the folder the host names as its working directory;
 //! - three pipes as its standard streams, and no other descriptor of the
 //!   host's;
-//! - a process group of its own, which [`Process::kill`] ends whole.
+//! - a process group of its own, or a job of its own on Windows, which
+//!   [`Process::kill`] ends whole. In this module "group" means either.
 //!
 //! No call of a [`Process`] waits for the plugin: a write hands over what
 //! the pipe takes now, and a read gives what the pipe holds now, at most
@@ -28,11 +29,17 @@
 //!   standard input close, which the contract tells it to obey; one that
 //!   does not can outlive a host that was killed. That is a stated limit
 //!   (ADR 0028).
-//! - **Windows** has no form yet (#2441): [`start`] fails with
-//!   [`io::ErrorKind::Unsupported`].
+//! - **Windows** (`plugin_process.windows.rs`): the system ends the
+//!   plugin's job the moment the host is gone, however it went.
+//!
+//! On Windows the plugin also gets a console of its own with no window, so
+//! none appears for it or for a console program it starts, and neither
+//! reaches the terminal its host runs in.
 //!
 //! What the seam does not do: it is no sandbox. The plugin runs as the
-//! user, and a process it moves out of its group is not ended with it.
+//! user. On Unix a process it moves out of its group is not ended with it;
+//! nothing it starts leaves a Windows job, but a program it asks another
+//! program to start, such as a service, is in none.
 use std::{io, path::Path};
 
 /// The one argument every plugin is started with (#905, item 43).
@@ -52,7 +59,9 @@ pub enum Output {
     Bytes(Vec<u8>),
     /// Nothing yet.
     Nothing,
-    /// Every writer closed it, as when the plugin has exited.
+    /// Every writer closed it, as when the plugin has exited. On Windows
+    /// the standard output is also closed once the plugin itself has exited
+    /// and what it wrote is given, whatever it left running.
     Closed,
 }
 
@@ -62,7 +71,7 @@ pub struct Process(os::Process);
 /// Starts the plugin `program`, a full path, with `home` as its working
 /// directory.
 pub fn start(program: &Path, home: &Path) -> io::Result<Process> {
-    os::start(program, home, &[ONLY_ARGUMENT]).map(Process)
+    run(program, home, &[ONLY_ARGUMENT])
 }
 
 /// Starts the plugin `program` as [`start`] does, but with no argument at
@@ -70,7 +79,16 @@ pub fn start(program: &Path, home: &Path) -> io::Result<Process> {
 /// this (#2435), to see that such a plugin says what it is and exits. No
 /// host serves with one.
 pub fn start_by_hand(program: &Path, home: &Path) -> io::Result<Process> {
-    os::start(program, home, &[]).map(Process)
+    run(program, home, &[])
+}
+
+fn run(program: &Path, home: &Path, arguments: &[&str]) -> io::Result<Process> {
+    if !program.is_absolute() {
+        // A bare name would be looked up on `PATH`.
+        let message = "a plugin is started by its full path";
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+    }
+    os::start(program, home, arguments).map(Process)
 }
 
 impl Process {

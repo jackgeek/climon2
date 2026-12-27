@@ -38,11 +38,6 @@ pub(in crate::plugin_process) fn start(
     home: &Path,
     arguments: &[&str],
 ) -> io::Result<Process> {
-    if !program.is_absolute() {
-        // A bare name would be looked up on `PATH`.
-        let message = "a plugin is started by its full path";
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
-    }
     let guard = Guard::new()?;
     let mut command = command(program, home, arguments, guard.group());
     before_fork();

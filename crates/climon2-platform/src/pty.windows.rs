@@ -41,14 +41,14 @@ use crate::{
     command::Launch,
     notifier::{Notifier, Waker},
     waiting::Watch,
-    windows::{Attributes, check, started, wide},
+    windows::{Attributes, check, kill_on_close_job, started, wide},
 };
 use climon2_core::exit::ExitStatus;
 use std::{
     ffi::OsStr,
     io::{self, PipeReader, PipeWriter, Write},
     os::windows::{
-        io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+        io::{AsRawHandle, OwnedHandle, RawHandle},
         process::CommandExt,
     },
     path::Path,
@@ -73,9 +73,7 @@ use windows_sys::{
             },
             Environment::SetEnvironmentVariableW,
             JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+                AssignProcessToJobObject, JOB_OBJECT_LIMIT_BREAKAWAY_OK, TerminateJobObject,
             },
             LibraryLoader::{
                 GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -208,7 +206,7 @@ pub(super) struct Opened {
 /// when its last handle closes; never `SILENT_BREAKAWAY_OK`. Then the
 /// pseudoconsole, `rows` by `cols`.
 pub(super) fn open(conpty: ConPty, rows: u16, cols: u16) -> io::Result<Opened> {
-    let job = session_job()?;
+    let job = kill_on_close_job(JOB_OBJECT_LIMIT_BREAKAWAY_OK)?;
     let ((console_input, input), (output, console_output)) = pipes()?;
     let mut handle = isize::default();
     // Both pipe ends are open; the pseudoconsole keeps its own copies, so
@@ -238,29 +236,6 @@ type Pipes = ((PipeReader, PipeWriter), (PipeReader, PipeWriter));
 
 fn pipes() -> io::Result<Pipes> {
     Ok((io::pipe()?, io::pipe()?))
-}
-
-fn session_job() -> io::Result<OwnedHandle> {
-    // An anonymous job with default security.
-    let raw = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
-    if raw.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    // `raw` is a new job handle that nothing else owns.
-    let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags =
-        JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    // The call reads one JOBOBJECT_EXTENDED_LIMIT_INFORMATION of the size given.
-    check(unsafe {
-        SetInformationJobObject(
-            raw,
-            JobObjectExtendedLimitInformation,
-            (&raw const limits).cast(),
-            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        )
-    })?;
-    Ok(job)
 }
 
 impl Opened {

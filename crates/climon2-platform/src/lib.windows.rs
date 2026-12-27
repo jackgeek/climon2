@@ -1,7 +1,8 @@
 //! The process-start helpers every Windows seam shares: a thread attribute
 //! list, a command line quoted as the C runtime parses it, a NUL-terminated
-//! UTF-16 string, a failed call's error, and the handles of a started
-//! process. `pty`, `daemon`, `command` and `handover` reach them as
+//! UTF-16 string, a failed call's error, a job that ends with its last
+//! handle, and the handles of a started process. `pty`, `daemon`, `command`,
+//! `handover` and `plugin_process` reach them as
 //! `crate::windows::…` (#1659). They are no seam's interface, so they stay
 //! crate-private.
 use std::{
@@ -9,16 +10,23 @@ use std::{
     io,
     os::windows::{
         ffi::OsStrExt,
-        io::{FromRawHandle, OwnedHandle},
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     ptr,
 };
 use windows_sys::{
     Win32::{
         Foundation::FALSE,
-        System::Threading::{
-            DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
-            LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, UpdateProcThreadAttribute,
+        System::{
+            JobObjects::{
+                CreateJobObjectW, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject,
+            },
+            Threading::{
+                DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
+                LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, UpdateProcThreadAttribute,
+            },
         },
     },
     core::BOOL,
@@ -145,6 +153,31 @@ pub(crate) fn check(result: BOOL) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// A new job that ends whatever is left in it when its last handle closes,
+/// with `limits` beside that. No program inherits the handle. Nothing in the
+/// job may break away from it unless `limits` allow it.
+pub(crate) fn kill_on_close_job(limits: JOB_OBJECT_LIMIT) -> io::Result<OwnedHandle> {
+    // An anonymous job with default security.
+    let raw = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // `raw` is a new job handle that nothing else owns.
+    let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut information = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    information.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | limits;
+    // The call reads one JOBOBJECT_EXTENDED_LIMIT_INFORMATION of the size given.
+    check(unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw const information).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    })?;
+    Ok(job)
 }
 
 /// The new process's handle, its first thread's and its PID.

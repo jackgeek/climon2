@@ -107,9 +107,6 @@ pub enum NotLoaded {
     /// It was started and broke the contract before it acknowledged
     /// `start`, so it was killed.
     BrokeContract(Violation),
-    /// This platform has no way to start a plugin yet (#2441), so it was
-    /// not started.
-    NoStart,
 }
 
 /// Why a started plugin was stopped at the first exchange (#905, item 11).
@@ -173,18 +170,9 @@ impl NotLoaded {
             Self::BadOptions(name) => return Code::BadOptions.sentence(name),
             Self::Files(refusal) => file_check::sentence(*refusal),
             Self::Lacks(role) => role.lacking(),
-            other => other.unusable(),
+            _ => "its metadata file cannot be read",
         };
         sentence.to_owned()
-    }
-
-    /// The sentence for a plugin that nothing of its own files or options
-    /// can be done with: its metadata file, or this platform.
-    fn unusable(&self) -> &'static str {
-        match self {
-            Self::NoStart => "it cannot be started on Windows yet",
-            _ => "its metadata file cannot be read",
-        }
     }
 }
 
