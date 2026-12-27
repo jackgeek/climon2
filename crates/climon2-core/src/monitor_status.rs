@@ -6,14 +6,19 @@
 //! The file is one line of JSON. Its header, the process ID and the
 //! instance ID, reads whatever the file's `version`; only the per-relay part
 //! is version-specific. Each relay's entry is its link thread's last report,
-//! typed: no label, no reason text, no store fact and no store health. A
-//! relay with no report yet is absent. A cause this release does not know
+//! typed: no label, no reason text of a link, no store fact and no store health. A
+//! relay with no report yet is absent. Beside the relays stand the transport
+//! plugins the monitor runs (#2404), each with its state and the sentence
+//! shown for the reason, which may quote the plugin's own words. A cause this release does not know
 //! reads as [`Cause::Unknown`], and fields it does not know are tolerated,
 //! so a running monitor of another build is still read. This module parses
 //! and performs no I/O.
-use crate::pairing::PublicKey;
-use serde::{Deserialize, Serialize};
-use std::io;
+use crate::{
+    pairing::PublicKey,
+    plugin::{Condition, PluginName},
+};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::{fmt, io};
 
 /// The folder of the status files, in a home's `links/` folder.
 pub const FOLDER: &str = "status";
@@ -37,6 +42,8 @@ pub struct Status {
     pub header: Header,
     /// Each relay whose link thread reported anything yet.
     pub relays: Vec<RelayReport>,
+    /// Each transport plugin the monitor runs or could not load.
+    pub transports: Vec<TransportReport>,
 }
 
 /// One relay's link thread's last report.
@@ -59,7 +66,13 @@ pub enum Report {
     Dialling,
     /// A link connection is established, the relay naming `release` in its
     /// Hello.
-    Linked { release: String },
+    Linked {
+        release: String,
+        /// What the link goes through, for a relay whose record names a
+        /// transport plugin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        through: Option<Through>,
+    },
     /// A dial or a link ended for `cause`, and is dialled again as `retry`
     /// says; `behind` names the machine to upgrade for an incompatible one.
     Down {
@@ -68,6 +81,45 @@ pub enum Report {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         behind: Option<Behind>,
     },
+}
+
+/// What the link to a relay reached through a transport plugin goes
+/// through. It is displayed as it follows `linked through`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Through {
+    /// The relay's stored address: the plugin contributed nothing.
+    Stored,
+    /// A host and a port the plugin gave.
+    Candidate(String),
+}
+
+impl fmt::Display for Through {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Stored => formatter.write_str("the stored address"),
+            Self::Candidate(address) => formatter.write_str(address),
+        }
+    }
+}
+
+/// How one transport plugin of a monitor stands.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TransportReport {
+    pub name: PluginName,
+    /// Its state: none for one another release wrote, which this one does
+    /// not know.
+    #[serde(default, deserialize_with = "known")]
+    pub state: Option<Condition>,
+    /// The sentence shown for the reason, plain text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// The state a file gives, if this release knows it.
+fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Condition>, D::Error> {
+    let state = serde_json::Value::deserialize(deserializer)?;
+    Ok(Condition::deserialize(state).ok())
 }
 
 /// Why a link is down: the relay's Close, the monitor's own, or a loss.
@@ -147,6 +199,7 @@ pub fn encode(status: &Status) -> Vec<u8> {
         version: VERSION,
         header: status.header.clone(),
         relays: status.relays.clone(),
+        transports: status.transports.clone(),
     };
     let mut line = serde_json::to_vec(&file).expect("a status file always encodes");
     line.push(b'\n');
@@ -164,6 +217,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Read> {
     Ok(Read::Current(Status {
         header: file.header,
         relays: file.relays,
+        transports: file.transports,
     }))
 }
 
@@ -190,4 +244,6 @@ struct File {
     #[serde(flatten)]
     header: Header,
     relays: Vec<RelayReport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    transports: Vec<TransportReport>,
 }

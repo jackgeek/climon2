@@ -92,7 +92,7 @@ as `exec_windows.rs`:
 | --- | --- | --- |
 | Dist | Always | Builds the release zip with `cargo xtask dist`, after testing that command's own checks and `cargo xtask install`; also the mutation runner's Windows tests, `xtask/tests/mutation_runner_windows.rs` ([#2043](https://github.com/jackgeek/climon2/issues/2043)) |
 | Smoke | Always | The smoke test, `smoke_windows.rs`, against that exact zip |
-| Platform | When affected | The whole `climon2-platform` package, the launcher's and the installer's tests, and clippy over those three packages |
+| Platform | When affected | The whole `climon2-platform` package, the tests of the launcher, the installer and `climon2-plugin-base` with its provider stand-in, and clippy over those packages |
 | Scenarios | When affected | The platform scenarios, `scenarios_windows.rs` and `scenarios_windows_relays.rs`, against that exact zip |
 | Archive | When affected and packaging changed | The installer's archive tests and an `install.ps1` smoke test on that exact zip, under Windows PowerShell 5.1 and PowerShell 7 |
 | Quality | When affected | The native-only gate over Windows platform files; during development, only when its own switch is on (see [The Quality job during development](#the-quality-job-during-development)) |
@@ -252,8 +252,8 @@ Ownership of that source does not move.
 
 The gate needs three changes before its result means anything on Windows.
 The gate covers and judges with what the Platform job
-runs: the installer's, the launcher's and the `climon2-platform` package's
-tests, each run on its own
+runs: the tests of the installer, the launcher, `climon2-platform`, the
+provider stand-in and `climon2-plugin-base`, each run on its own
 ([#1613](https://github.com/jackgeek/climon2/issues/1613),
 [#1663](https://github.com/jackgeek/climon2/issues/1663)). The list is
 `PLATFORM_SUITE` in `xtask/src/quality.rs`. A mutant of a `.windows.rs` file
@@ -293,8 +293,8 @@ gate's coverage run shows no test reaching fails the gate, as a survivor does
 ([#1613](https://github.com/jackgeek/climon2/issues/1613)). In the launcher's
 and the installer's listed files such a mutant is skipped. On Windows the
 coverage run is the `PLATFORM_SUITE` runs. `cargo xtask
-uncovered-platform-mutants` prints the mutants that the `climon2-platform`
-package's tests alone leave uncovered.
+uncovered-platform-mutants` prints the mutants that the tests of
+`climon2-platform` and `climon2-plugin-base` alone leave uncovered.
 
 **Timeouts.** On Windows a mutant's tests are the runs its file chooses, or
 the `PLATFORM_SUITE` runs, in order. Before any mutant runs, the mutator runs them once on the unchanged

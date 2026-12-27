@@ -806,10 +806,10 @@ mod tests {
         key(&mut palette, bytes(b"\x1b[5~"));
         key(&mut palette, Key::Cursor(b'A'));
         let shown = entries(&palette).0;
-        assert_eq!(shown[8], closed.0);
+        assert_eq!(shown[7], closed.0);
         let (buffer, _) = drawn(&palette);
-        let cell = |x: u16| buffer[(x, FIRST + 8)].symbol().to_owned();
-        assert_eq!((cell(73), cell(74)), ("g".to_owned(), "█".to_owned()));
+        let cell = |x: u16| buffer[(x, FIRST + 7)].symbol().to_owned();
+        assert_eq!((cell(73), cell(74)), ("g".to_owned(), "▆".to_owned()));
     }
 
     fn lines_of(palette: &CommandPalette) -> Vec<String> {
@@ -1015,7 +1015,7 @@ mod tests {
             (first.unwrap(), highlighted.unwrap())
         };
         // The scroll bar, in the padding inside the line's right side
-        // beside the 12 entries: 34 eighths of its 96 for 12 of 34.
+        // beside the 12 entries: 33 eighths of its 96 for 12 of 35.
         let bar = |palette: &CommandPalette| {
             let buffer = drawn(palette).0;
             let track = |y: u16| buffer[(74, y)].bg == Color::DarkGray;
@@ -1025,29 +1025,29 @@ mod tests {
         };
         key(&mut palette, Key::Cursor(b'A'));
         assert_eq!(at(&palette), (0, 0), "no wrap");
-        assert_eq!(bar(&palette), format!("████▆~{:7}", ""));
+        assert_eq!(bar(&palette), format!("████▇~{:7}", ""));
         key(&mut palette, bytes(b"\x1b[6~"));
         assert_eq!(at(&palette), (1, 11));
-        assert_eq!(bar(&palette), format!("▅███▃~{:7}", ""));
+        assert_eq!(bar(&palette), format!("▅███▄~{:7}", ""));
         key(&mut palette, Key::Cursor(b'B'));
         assert_eq!(at(&palette), (2, 11));
         for _ in 0..3 {
             key(&mut palette, bytes(b"\x1b[6~"));
         }
-        assert_eq!(at(&palette), (22, 11), "no wrap");
-        assert_eq!(bar(&palette), format!("{:7}▂████", ""));
+        assert_eq!(at(&palette), (23, 11), "no wrap");
+        assert_eq!(bar(&palette), format!("{:7}▁████", ""));
         assert_eq!(
             entries(&palette).0[11],
             padded("Exit the monitor", "Ctrl+5 then X")
         );
         key(&mut palette, bytes(b"\x1b[5~"));
-        assert_eq!(at(&palette), (21, 0));
+        assert_eq!(at(&palette), (22, 0));
         key(&mut palette, Key::Cursor(b'A'));
-        assert_eq!(at(&palette), (20, 0));
-        assert_eq!(bar(&palette), format!("{:7}████▆~", ""));
+        assert_eq!(at(&palette), (21, 0));
+        assert_eq!(bar(&palette), format!("{:7}▆███▅~", ""));
         key(&mut palette, Key::Keypad(b'p'));
         palette.input(&Routed::Focus(true), AREA, &available);
-        assert_eq!(at(&palette), (20, 0));
+        assert_eq!(at(&palette), (21, 0));
     }
 
     /// KEY-07 (pure supplement, #1497; chrome.md, "Scroll bars"): with

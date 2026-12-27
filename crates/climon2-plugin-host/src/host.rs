@@ -2,13 +2,13 @@
 //! calls [`Host::turn`] with the time it read from its own clock; nothing
 //! here reads a clock, waits or starts anything.
 use crate::{
-    AtHello, AtStart, Lines, Pipes, Read, Report, Started, Unloaded, Violation,
+    AtHello, AtStart, Lines, Pipes, Read, Report, Role, Started, Unloaded, Violation,
     envelope::{self, Fault, Id, Message},
     hello, report, start,
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 mod resolve;
 pub use resolve::{Candidates, MOST_CANDIDATES, RESOLVE_WITHIN, RelayNumber, Unresolved};
@@ -98,6 +98,8 @@ pub struct Host<P: Pipes> {
     last: Id,
     /// The relays the plugin holds a path for, at the hub end.
     paths: resolve::Paths,
+    /// The roles and ends its reply to `hello` offered, once accepted.
+    offered: BTreeSet<Role>,
     /// The prompt the plugin has open, if it has one.
     prompts: prompt::Prompts,
     /// Its process: whether it is being stopped, and its diagnostics.
@@ -116,6 +118,7 @@ impl<P: Pipes> Host<P> {
             last: 0,
             paths: resolve::Paths::default(),
             prompts: prompt::Prompts::default(),
+            offered: BTreeSet::new(),
             started,
             life: stop::Life::default(),
         };
@@ -125,6 +128,14 @@ impl<P: Pipes> Host<P> {
 
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    /// Whether the plugin said in its reply to `hello` that it supports
+    /// `role` (#2408), whatever it was started for: a relay names its
+    /// plugin to a hub only when the plugin has a hub end. A plugin whose
+    /// reply was not accepted offers nothing.
+    pub fn offers(&self, role: Role) -> bool {
+        self.offered.contains(&role)
     }
 
     /// Reads what the plugin has written and acts on it, then on the time
@@ -260,8 +271,9 @@ impl<P: Pipes> Host<P> {
     /// `hello` was answered. A plugin the host goes on with is sent
     /// `start` at once, and has from now to acknowledge it.
     fn greeted(&mut self, answer: Result<Value, Fault>) {
-        if let Err(refusal) = hello::check(answer, &self.started) {
-            return self.refuse(refusal);
+        match hello::check(answer, &self.started) {
+            Ok(offered) => self.offered = offered,
+            Err(refusal) => return self.refuse(refusal),
         }
         self.state = State::Unacknowledged;
         self.give_up = self.now + START_WITHIN;

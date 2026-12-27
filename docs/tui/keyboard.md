@@ -99,6 +99,7 @@ dropping the second defaults prefix `P`, `G`, `J`, `K`, `D`, `R`, `C`, `H`,
 | `links.edit` | Edit relay | Links dialog | `E`, in the links dialog only |
 | `links.disconnect` | Disconnect relay | Links dialog | `D`, in the links dialog only |
 | `links.reconnect` | Reconnect relay | Links dialog | `R`, in the links dialog only |
+| `links.answer` | Answer transport prompt | Links dialog | `S`, in the links dialog only |
 | `links.forget` | Forget relay | Links dialog | `Delete`, in the links dialog only |
 | `exit` | Exit the monitor | Monitor | prefix `X` |
 

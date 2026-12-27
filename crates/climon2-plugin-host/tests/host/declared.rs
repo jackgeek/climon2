@@ -122,3 +122,26 @@ fn plg_09_one_plugins_metadata_is_read_by_its_name() {
     assert_eq!(read("bad"), Err(NotLoaded::MetadataUnreadable));
     assert_eq!(read("none-such").unwrap_err().to_string(), "not installed");
 }
+
+/// #2435: a table is ill formed when it lacks its description, has neither
+/// a default nor an example or has both, or says `retired` in another type,
+/// and so is anything but a table. Its key is fit to stand in quotes.
+#[test]
+fn issue2435_an_ill_formed_option_table_is_named_by_its_key() {
+    let ill = |text: &str| metadata(text).ill_formed_options().to_vec();
+    let good = "[options.a]\ndescription = \"A\"\ndefault = 1\n\
+        [options.b]\ndescription = \"B\"\nexample = 1\nretired = true\n";
+    assert_eq!(ill(good), [""; 0]);
+    assert_eq!(ill("web = true\n"), [""; 0]);
+    let bad = "[options]\ng = 3\n\
+        [options.a]\ndefault = 1\n\
+        [options.b]\ndescription = \"\\u200B\"\ndefault = 1\n\
+        [options.c]\ndescription = \"C\"\n\
+        [options.d]\ndescription = \"D\"\ndefault = 1\nexample = 1\n\
+        [options.e]\ndescription = \"E\"\ndefault = 1\nretired = \"yes\"\n\
+        [options.f]\ndescription = 1\ndefault = 1\n";
+    assert_eq!(ill(bad), ["a", "b", "c", "d", "e", "f", "g"]);
+    assert_eq!(ill("options = []\n"), ["options"]);
+    let long = format!("[options.\"\\u001B\\\"{}\"]\n", "x".repeat(600));
+    assert_eq!(ill(&long), [format!("'{}", "x".repeat(499))]);
+}

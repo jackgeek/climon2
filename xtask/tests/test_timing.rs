@@ -42,7 +42,8 @@
 //!    platform crate's (`handoff.windows.rs`); the Windows wait's
 //!    `System` (`climon2-platform/src/waiting.windows.rs`); the relay's
 //!    `LinkClock` (`climon2-relay/src/wire.rs`); and the CLI's `rest`
-//!    (`climon2-cli/src/pace.rs`).
+//!    (`climon2-cli/src/pace.rs`); and the first-party plugins' `System`
+//!    (`climon2-plugin-base/src/clock.rs`).
 //!
 //! Two files of test code are exempt from rules 1 and 3, by name
 //! ([`timing::HOST_TIMINGS`]): the timing of a real host or peer the

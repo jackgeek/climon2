@@ -13,7 +13,8 @@ use crate::support::{
 use climon2_platform::plugin_file::Kind;
 use climon2_plugin_host::{
     AtHello, Crash, Event, FIRST_DELAY, LONGEST_DELAY, LONGEST_LINE, MOST_DIAGNOSTICS, NotLoaded,
-    Report, Role, STEADY_AFTER, STOP_WITHIN, Standing, State, Unloaded, Unresolved, Violation,
+    Report, Role, STEADY_AFTER, STOP_WITHIN, Standing, State, TURN_EVERY, Unloaded, Unresolved,
+    Violation,
 };
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
@@ -346,6 +347,22 @@ fn a_plugin_that_fails_the_check_before_a_start_gets_no_process() {
     assert!(kept.plugin.finished());
 }
 
+/// Where the platform has no way to start a plugin yet, the plugin is not
+/// loaded, with a sentence that says so.
+#[test]
+fn a_platform_with_no_start_leaves_the_plugin_not_loaded() {
+    let launcher = Launcher::default();
+    launcher.fail_as(std::io::ErrorKind::Unsupported);
+    let kept = Kept::launched(Kept::home(EVERYTHING), [], launcher);
+    assert_eq!(kept.standing(), not_loaded(NotLoaded::NoStart));
+    assert_eq!(
+        NotLoaded::NoStart.to_string(),
+        "it cannot be started on Windows yet"
+    );
+    assert_eq!(kept.starts(), 0);
+    assert!(kept.plugin.finished());
+}
+
 /// A start the operating system refuses at a restart ends the restarts.
 #[test]
 fn a_restart_the_operating_system_refuses_ends_the_restarts() {
@@ -621,4 +638,37 @@ fn the_process_is_started_from_the_path_that_was_checked() {
         metadata: named.metadata,
     };
     assert_eq!(kept.files(), [examined]);
+}
+
+/// #2401: a plugin tells its owner when it next needs a turn. One with a
+/// process is looked at every 10 milliseconds, a stopping one included;
+/// one that waits for its restart needs none until that moment, and one
+/// that is over none at all. An owner that turns then keeps each bound.
+#[test]
+fn a_plugin_says_when_it_next_needs_a_turn() {
+    let next = |kept: &Kept| kept.plugin.next_turn(kept.now);
+    let soon = |kept: &Kept| Some(kept.now + TURN_EVERY);
+    assert_eq!(TURN_EVERY, Duration::from_millis(10));
+    let ignores = || StandIn::exact().stop(Stop::Ignores);
+    let mut kept = Kept::start(Kept::home(EVERYTHING), [StandIn::exact(), ignores()]);
+    assert_eq!(next(&kept), soon(&kept));
+    kept.load();
+    assert_eq!(next(&kept), soon(&kept));
+
+    kept.crash();
+    let restart = kept.now + FIRST_DELAY;
+    assert_eq!(next(&kept), Some(restart));
+    kept.pass(FIRST_DELAY - MILLISECOND);
+    assert_eq!((next(&kept), kept.starts()), (Some(restart), 1));
+    kept.pass(MILLISECOND);
+    assert_eq!((next(&kept), kept.starts()), (soon(&kept), 2));
+
+    kept.plugin.stop(kept.now);
+    kept.pass(STOP_WITHIN - MILLISECOND);
+    assert_eq!(next(&kept), soon(&kept));
+    kept.pass(MILLISECOND);
+    assert_eq!(next(&kept), None);
+
+    let missing = Kept::start(crate::support::Installed::new(), []);
+    assert_eq!(next(&missing), None, "not loaded");
 }
