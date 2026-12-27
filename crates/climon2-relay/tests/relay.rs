@@ -261,6 +261,7 @@ fn a_relay_stopped_from_its_menu_listens_no_more() {
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
     assert!(!listens(port.address()).unwrap());
+    home.assert_clean();
 }
 
 /// #501 (X6, P4-5, ST5): the pair key mints a link invitation, whose PIN

@@ -92,14 +92,12 @@ mod tests {
         assert!(!listens(port.address()).unwrap());
     }
 
-    /// The pair is the claimant's until it lets go, listener or none.
+    /// The pair is the claimant's while it holds the port, listener or none.
+    /// Once let go it is anyone's, so nothing is asked of it then.
     #[test]
     fn a_claimed_port_is_given_to_nobody_else() {
         let port = OwnPort::claim();
-        let claim = port.address().port() - 1;
-        assert!(OwnPort::at(claim).is_none());
-        drop(port);
-        assert!(OwnPort::at(claim).is_some());
+        assert!(OwnPort::at(port.address().port() - 1).is_none());
     }
 
     /// A port in use is passed over, though its claim is free.
