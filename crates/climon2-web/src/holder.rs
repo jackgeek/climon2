@@ -209,7 +209,6 @@ mod tests {
     /// the user can reach is not known, so nobody is stopped for it.
     #[test]
     fn wcmd_07_nobody_is_known_by_a_socket_in_a_folder_others_can_reach() {
-        let own = note(std::process::id());
         let (folder, chosen) = (Folder::new(), key_files::private_tempdir());
         let socket = chosen.path().join("web.sock");
         let _listener = runtime::bind(&socket).unwrap();
@@ -220,9 +219,11 @@ mod tests {
             socket: socket.to_str().unwrap().to_owned(),
         };
         let _state = StateFile::write(folder.path(), &running, &[]).unwrap();
-        assert!(known(folder.path(), &own).is_some(), "it is private");
+        assert!(reached(folder.path()).is_some(), "it is private");
         key_files::expose_folder(chosen.path());
-        assert!(known(folder.path(), &own).is_none(), "it is not");
+        assert!(reached(folder.path()).is_none(), "it is not");
+        let own = note(std::process::id());
+        assert!(known(folder.path(), &own).is_none());
     }
 
     /// The other end is there while it sends or has nothing to send, and
