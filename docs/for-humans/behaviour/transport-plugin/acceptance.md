@@ -487,9 +487,9 @@ run. Struck through are those that exist:
 - ~~the Host layer for the hub monitor: plugins in memory handed to the
   monitor library, on the links' clock the test moves~~ (#2399, in the
   tests of `climon2-monitor`), and ~~the plugin stand-in installed in a
-  packaged hub's home for the Pair layer~~ (#2399, in `climon2-e2e`). No
-  command writes a relay's transport yet, so those scenarios write it into
-  the link store themselves;
+  packaged hub's home for the Pair layer~~ (#2399, in `climon2-e2e`). Those
+  scenarios write a relay's transport into the link store themselves; the
+  ones of `c2 monitor pair --transport` (#2402) let the command write it;
 - ~~two monitors of one home at the Host layer, each with plugins in memory of
   its own, one of which can ignore its `stop`~~ (#2401, in the tests of
   `climon2-monitor`);

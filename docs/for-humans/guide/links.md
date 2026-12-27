@@ -195,6 +195,56 @@ home is linked with it: use Del in the [links dialog](#the-links-dialog) or
 tells the relay to forget your home too. Otherwise the relay's user can remove
 the older entry afterwards: press `f` on the relay and forget it there.
 
+### Pair through a transport plugin
+
+When the relay is on another network, a [transport
+plugin](commands.md#transport-plugins) on the hub monitor's machine can find
+the way to it. Name the plugin as you pair, and give the address the relay
+shows for it, which only the plugin may understand:
+
+```sh
+c2 monitor pair buildbox.tailnet.example --transport tailscale
+```
+
+`-t` is short for `--transport`. The command asks for the PIN first. Then it
+starts the plugin, asks it where the relay can be reached, pairs there, and
+stops the plugin. Your address and the plugin's name are remembered, so every
+monitor of your home reaches this relay through the plugin from then on.
+Pairing again by the relay's name uses the same plugin; `--transport none`
+goes back to dialling the address itself.
+
+If the plugin's service needs you to sign in, its question appears in the same
+terminal:
+
+```text
+From the transport plugin mytunnel, not from climon2:
+  Sign in to use the tunnel.
+  Open  https://tunnel.example/activate
+  Code  ABCD-1234
+Enter Done  Esc Cancel
+```
+
+The first line is climon2's; the indented text is the plugin's. Enter sends
+your answer or closes a message, Esc cancels the question, and Ctrl+C stops the
+command without pairing. An answer the plugin wants hidden shows as dots. What
+you type before a question appears is not taken as its answer. Without a
+terminal, for example in a script, no question can be asked: pair in a terminal
+once to sign in. A running monitor cannot show a plugin's questions yet either.
+
+A plugin that cannot be used is only a warning:
+
+```text
+climon2: warning: transport mytunnel not loaded: not installed
+```
+
+The command then dials the address itself. If only the plugin can use that
+address, the command says so and exits 125. climon2 waits 30 seconds for a
+plugin that is not ready, not counting the time a question is open. On Windows
+climon2 starts no plugin yet, so one is always `not loaded` there.
+
+A PIN is tried on one machine only. If pairing starts at one of the plugin's
+addresses and fails there, the command stops, and you run it again.
+
 ## What the monitor shows
 
 Once the hub monitor is running, `c2 monitor` dials every relay it remembers.
@@ -310,7 +360,7 @@ one-letter shortcut.
 
 | Command | Shortcut | What it does |
 | --- | --- | --- |
-| `c2 monitor pair <host:port> [--name <name>]` | `c2 m p [-n <name>]` | Pair with a relay |
+| `c2 monitor pair <host:port> [--name <name>] [--transport <name>\|none]` | `c2 m p [-n <name>] [-t <name>\|none]` | Pair with a relay |
 | `c2 monitor pair <relay>` | `c2 m p` | Pair again with a remembered relay |
 | `c2 monitor list [--json]` | `c2 m l [-j]` | List remembered relays |
 | `c2 monitor edit <relay> [--name <name>] [--address <host:port>]` | `c2 m e [-n <name>] [-a <host:port>]` | Rename or move a relay |

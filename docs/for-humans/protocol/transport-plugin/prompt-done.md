@@ -1,6 +1,6 @@
 # prompt-done
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2394). No climon2 program draws a prompt yet: a hub monitor (#2399) and a relay (#2408) answer every prompt with `unsupported`.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2394). `c2 monitor pair` draws a prompt in its own terminal (#2402). A running hub monitor (#2399) and a relay (#2408) draw none yet and answer every prompt with `unsupported`.**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)
 withdraws the prompt it has open. It is a
