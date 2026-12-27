@@ -61,7 +61,7 @@ what the command works on:
 | `plugin` | `p` | `<verb>` |
 | `plugin list` | `l` | `[-j]` |
 | `plugin options` | `o` | `transport <name>` |
-| `plugin check` | `c` | `[-n] [-l [-r web\|relay\|hub] [-a <address>]] transport <name>` |
+| `plugin check` | `c` | `[-n] [-l] [-r web\|relay\|hub] [-a <address>] transport <name>` |
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md).
