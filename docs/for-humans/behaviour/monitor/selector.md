@@ -205,7 +205,7 @@ sixth until it links or fails:
 | `On hold` | the relay's user cut the link or holds the relay, or another [hub home](../../../../GLOSSARY.md#monitor-links) has it or replaced this one | retries every minute |
 | `Relay full` | the relay already links 8 monitors of this climon2 home ([#708](https://github.com/jackgeek/climon2/issues/708)) | retries every minute |
 | `Upgrade` | the two share no link revision | retries every minute, until one machine upgrades |
-| `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped; or only a [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) that is not loaded could use its address ([#2403](https://github.com/jackgeek/climon2/issues/2403)) | does not dial it; looks for the plugin again every minute |
+| `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped; or only a [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) that is not loaded could use its address ([#2403](https://github.com/jackgeek/climon2/issues/2403)) | does not dial it, and in the last case looks for the plugin again every minute |
 | `Dialling` | a dial the user asked for, by reconnecting the relay or pairing with it again, is under way; the links dialog also says it from the start for each relay the monitor dials, which has no rows until it links ([#512](https://github.com/jackgeek/climon2/issues/512), owner decision 2026-11-29) | dials it now |
 
 While the monitor remembers a relay, a **status strip** sits on the row

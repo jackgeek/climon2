@@ -598,7 +598,7 @@ and the strip under the [sessions list](monitor.md#the-sessions-list) names the 
 | `On hold` | The relay's user cut the link, or a monitor of another climon2 home has the relay. | Tries again every minute |
 | `Relay full` | The relay is already linked with 8 monitors of this climon2 home. The reason says to see `c2 monitor list`, which lists them. | Tries again every minute |
 | `Upgrade` | The two ends share no link revision. | Tries every minute, until one machine upgrades |
-| `Disconnected` | You disconnected it, it forgot this monitor, or you forgot it. Or it needs a transport plugin that is not loaded. | Does not dial it. Looks for the plugin every minute |
+| `Disconnected` | You disconnected it, it forgot this monitor, or you forgot it. Or it needs a transport plugin that is not loaded. | Does not dial it, but looks for a missing plugin every minute |
 | `Dialling` | A dial is under way, or the monitor has not yet tried: it has just started, or you reconnected the relay. | Dials now, and says how it went |
 
 A session keeps running on its own machine when its link is lost. While the
