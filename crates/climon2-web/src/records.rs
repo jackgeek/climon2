@@ -216,12 +216,13 @@ impl Records {
         }
     }
 
-    /// The web monitor stopped at `now`, on `signal`.
+    /// The web monitor stopped at `now`, on `signal`: the record says what
+    /// stopped it, and the line, the run's last, where the log is.
     pub(crate) fn stopped(&mut self, now: Now, signal: u32) {
         let cause = cause(signal);
         tracing::info!(status = 128 + signal, cause, "web monitor stopped");
         self.tell_trouble(now);
-        self.say(now, &format!("stopped: {cause}"));
+        self.say(now, &format!("stopped; {}", self.log.named()));
     }
 
     /// The web monitor restarts in place at `now`, into the version `into`
@@ -508,7 +509,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         access::Access,
-        log::tests::{Held, logged, logged_at},
+        log::tests::{FILE, Held, logged, logged_at},
         request::Addresses,
         start,
         terminal::tests::Printed,
@@ -925,10 +926,10 @@ pub(crate) mod tests {
         assert_eq!(printed, "");
     }
 
-    /// D2, D14: a stop leaves one record and one line, which say what
-    /// stopped it.
+    /// D2, D14, WCON-03: a stop leaves one record, which says what stopped
+    /// it, and one line, which names the log.
     #[test]
-    fn a_stop_is_one_record_and_one_line_that_say_why() {
+    fn wcon_03_a_stop_is_one_record_that_says_why_and_one_line_that_names_the_log() {
         for (signal, status, cause) in [
             (1, 129, "its terminal closed"),
             (2, 130, "Ctrl+C"),
@@ -940,7 +941,7 @@ pub(crate) mod tests {
             assert_eq!(log.lines().count(), 1, "{log}");
             let said = format!("web monitor stopped status={status} cause=\"{cause}\"\n");
             assert!(log.contains(" INFO ") && log.ends_with(&said), "{log}");
-            let line = format!("2026-12-23 01:05:09 c2 web: stopped: {cause}\n");
+            let line = format!("2026-12-23 01:05:09 c2 web: stopped; the log is {FILE}\n");
             assert_eq!(printed, line);
         }
     }
@@ -1462,7 +1463,8 @@ pub(crate) mod tests {
                 ),
             "{printed}"
         );
-        assert_eq!(lines[1], "2026-12-26 08:05:09 c2 web: stopped: Ctrl+C");
+        let last = format!("2026-12-26 08:05:09 c2 web: stopped; the log is {FILE}");
+        assert_eq!(lines[1], last);
 
         let (log, printed) = recorded(usize::MAX, run);
         assert_eq!(log.lines().count(), 4, "{log}");
@@ -1476,10 +1478,8 @@ pub(crate) mod tests {
         let lines: Vec<_> = printed.lines().collect();
         assert_eq!(lines.len(), 2, "{printed}");
         assert!(lines[0].contains("the log cannot be written"), "{printed}");
-        assert!(
-            lines[1].ends_with("stopped: a termination signal"),
-            "{printed}"
-        );
+        let last = format!("stopped; the log is {FILE}");
+        assert!(lines[1].ends_with(&last), "{printed}");
     }
 
     /// D13: a start whose own record is lost says so right after its

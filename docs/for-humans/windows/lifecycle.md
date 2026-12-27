@@ -594,8 +594,8 @@ publish:
   as Enter. The guide also notes the focus-reporting pair that the host's
   own pseudoconsole, not the bundled one, sends.
 
-For the web monitor, the guide's
-[command page](../guide/commands.md#the-web-monitor) says what stops it on Windows.
+For the web monitor, [its page of the guide](../guide/web.md#stopping-it)
+says what stops it on Windows.
 Exception 12, the processes that wait after each upgrade, is not in the guide
 yet. It comes with the web monitor's own guide
 ([#1443](https://github.com/jackgeek/climon2/issues/1443)).

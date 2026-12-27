@@ -14,6 +14,7 @@
 //!   ([`Access::read_again`]): whoever it knew and the files hold no
 //!   longer was revoked there. When several went and nobody is left at
 //!   all, that is said once, with how many went, and not once for each.
+//!   One browser that was paired at several addresses is not several.
 //! - Nothing here is kept for later. A change is said in the turn it is
 //!   found in, to the web views that are connected then: who was not
 //!   connected reads it on the serving machine (#1132, item 20).
@@ -35,7 +36,7 @@ use crate::{
     passkeys::Passkey,
     supplied::Supplied,
 };
-use std::{fmt, io};
+use std::{collections::BTreeSet, fmt, io};
 
 /// A paired browser or a passkey, as it is said: by its name and its
 /// browser ID or passkey ID.
@@ -352,7 +353,7 @@ impl Access {
     /// that changed them, and hold `browsers` and `passkeys` now. Whoever
     /// was known and is there no longer was revoked on the serving
     /// machine: each is a change, or all of them are one when several
-    /// went and nobody is left. A file that could not be read says
+    /// browsers and passkeys went and nobody is left. A file that could not be read says
     /// nothing of who went, and what was known of it stays as it was.
     pub(crate) fn read_again(
         &mut self,
@@ -370,13 +371,20 @@ impl Access {
             browsers: self.browsers.len(),
             passkeys: self.passkeys.len(),
         };
-        if nobody && went.len() > 1 {
+        if nobody && self.several() {
             self.changes.push(all);
         } else {
             self.changes.extend(went);
         }
         self.browsers = browsers;
         self.passkeys = passkeys;
+    }
+
+    /// Whether more than one browser or passkey is known. A browser that is
+    /// paired at several addresses has one browser ID, and is one.
+    fn several(&self) -> bool {
+        let browsers: BTreeSet<String> = self.browsers.iter().map(Paired::id).collect();
+        browsers.len() + self.passkeys.len() > 1
     }
 
     /// Each pairing that is known and is not among `browsers`.
@@ -671,6 +679,20 @@ pub(crate) mod tests {
                 passkeys: 1
             }]
         );
+        // One browser that was paired at two addresses is not everybody: it
+        // is named, at each of them.
+        let twice = vec![pairing(laptop()), pairing(away())];
+        let mut one = Access::knowing(Ok(twice.clone()), Ok(Vec::new()));
+        one.read_again(Ok(Vec::new()), Ok(Vec::new()));
+        let laptop_at = |address: &str| {
+            format!("revoked \"Laptop\" ({ID_OF_DOUBLED}) at {address}, on this machine")
+        };
+        let at_both = [laptop_at(HERE), laptop_at("https://buildbox.example.net")];
+        assert_eq!(said(&mut one), at_both);
+        // With a passkey, it is.
+        let mut both = Access::knowing(Ok(twice), Ok(vec![other_key()]));
+        both.read_again(Ok(Vec::new()), Ok(Vec::new()));
+        assert_eq!(both.changes().len(), 1);
         // While a passkey is kept, or a browser paired, each is said.
         let mut access = self::access();
         access.read_again(Ok(Vec::new()), Ok(vec![other_key()]));

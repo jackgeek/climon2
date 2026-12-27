@@ -51,7 +51,7 @@ use support::{
     restart::{FLAGS, LOOK, restarted, started, started_with, upgraded, web_of},
     scripted,
     view::{Page, closed, gets},
-    web::{STOPPED, c2, config, listing, pair, pair_at, pairings},
+    web::{c2, config, listing, names_its_log, pair, pair_at, pairings},
 };
 
 #[cfg(windows)]
@@ -300,7 +300,7 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_under_its_web_views(
     ends(&package);
 }
 
-/// WLIFE-03 (PS9, PS13), with nobody connected, and with a session that a
+/// WLIFE-03 (PS9, PS13), WCON-03, with nobody connected, and with a session that a
 /// terminal controls. The web monitor restarts in place just the same,
 /// and takes no session by itself: the terminal's session stays the
 /// terminal's, and a browser that was paired before signs in and chooses
@@ -347,7 +347,7 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connecte
 
     logged_one_restart(&package);
     let printed = printed(web);
-    assert_eq!(printed.last().map(String::as_str), Some(STOPPED));
+    names_its_log(printed.last().unwrap());
     drop(terminal);
     ends(&package);
 }
@@ -685,7 +685,7 @@ mod windows {
             let (web, chain) = restarted_twice(&package);
             let ended = web.stop(signal);
             assert_eq!(ended.status.code(), Some(130), "{signal:?}: {ended:?}");
-            assert_eq!(lines(&ended.stdout).last().unwrap(), STOPPED);
+            names_its_log(lines(&ended.stdout).last().unwrap());
             all_end_with(&chain, 130);
             assert!(free(&package));
             package.isolation.assert_clean();

@@ -1558,7 +1558,7 @@ times of every climon2 log. So far it holds, at the normal level:
 | `wrong pairing code` | `address`, the one the request came to |
 | `browser paired` | `browser`, its name; `id`, its browser ID; `address`; and `method`: `a pairing code`, or `the passkey` with its name and its passkey ID |
 | `browser revoked` | `browser`, `id` and `address` of the browser that was revoked; `by`: `this machine`, or the name of the paired browser whose web view revoked it, with `by_id`, its browser ID. Only a web monitor that runs writes it |
-| `all revoked` | `browsers` and `passkeys`, how many went; `by`: `this machine`. Written when several went at once and nobody is left |
+| `all revoked` | `browsers` and `passkeys`, how many went; `by`: `this machine`. Written when more than one browser or passkey went at once and nobody is left. A browser that was paired at several addresses is one, and has a `browser revoked` record for each |
 | `pairing expired` | `browser`, `id` and `address` of the browser whose pairing was not used |
 | `passkey added` | `passkey`, its name; `id`, its passkey ID; `by` and `browser`, the name and the browser ID of the paired browser that added it; `address` |
 | `passkey removed` | `passkey` and `id`; `by`: `this machine`, or the name of the paired browser that removed it, with `browser`, its browser ID |
@@ -1630,9 +1630,12 @@ that a pairing started and how it ended, that a paired browser's first web
 view connected and that its last one left, each change to who can get in,
 a relay that a web view paired with or forgot, the summary of
 what visitors were refused, as `visitors refused: 3 (2 not found, 1 not
-paired)`, and that it stopped and why. It gets no line about a session, a
-protocol violation or an address that was withdrawn. No record and no line holds a pairing code, a
-check number or a key. When the log
+paired)`, and last that it stopped and where the log is, as
+`stopped; the log is <path>`, or `stopped; this run has no log` when the log
+could not be opened. A log that is full or can no longer be written is named
+too. Why the web monitor stopped is in its record. The terminal gets no line
+about a session, a protocol violation or an address that was withdrawn. No
+record and no line holds a pairing code, a check number or a key. When the log
 is full, cannot be written or could not be opened, one more line says so,
 once for each run, and the web monitor keeps serving.
 
@@ -5563,7 +5566,7 @@ The licences of the packages, the font and the icons are in
   run it through `c2 web` in a package: `crates/climon2-e2e/tests/web_records.rs`
   (WLOG-01, WLOG-02, WLOG-04 and WLOG-05), `crates/climon2-e2e/tests/web.rs`
   (WREQ-01, WLIFE-01, WCMD-08 for `c2 web` and `c2 exec`, the "still running" record of
-  WLOG-01, and WLOG-06), `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except
+  WLOG-01, WLOG-06 and WCON-03), `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except
   the notification worker's script, which does not exist yet, and the Web
   part of WREQ-18) and `crates/climon2-e2e/tests/web_requests.rs` (the
   `localhost` cases of WREQ-02, and WREQ-03, WREQ-08, WREQ-09 and WLIM-05
@@ -5631,8 +5634,8 @@ The licences of the packages, the font and the icons are in
   test's clock; a web view stays connected over days because the web
   monitor is stopped while the clock moves and finds the web view's
   message when it goes on),
-  `crates/climon2-e2e/tests/web_announced.rs` (WSIGN-09 and WTOAST-03, on
-  the test's clock, which a release archive does not have: these do not
+  `crates/climon2-e2e/tests/web_announced.rs` (WSIGN-09, WTOAST-03 and
+  WCON-02, on the test's clock, which a release archive does not have: these do not
   run against one),
   `crates/climon2-e2e/tests/web_owner_only.rs` (WREV-07 and WCMD-07, with
   every program started under no umask; what another user is kept from is
@@ -6814,6 +6817,10 @@ scenario say `supplement` there instead of a layer.
 | WLIM-08 (supplement, #1413): the limits that are recorded together, each with its value | `wlim_08_the_limits_the_release_fixes_are_named_with_their_values` (`src/limits.rs`) |
 | WLOG-03 Web, on the test's clock: 284 refusals of twelve kinds in one minute leave no record before the minute is over and then one summary record and one terminal line, by reason; a refusal in the next minute is told at its end, and a minute with none is not told; at the normal level no single refusal is recorded; at the most detailed level each has one record with its reason alone, and a failed credential check has none; no record and no line holds the address or the description that the visitors sent, or a visitor's own port | `wlog_03_visitors_are_counted_in_one_summary_a_minute` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLOG-03 (supplement, #1364): the summary's record and line and their minute; the single record and its level; what a request, a socket and a pairing request are counted as | `wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason`, `wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level` (`src/records.rs`), `a_summary_is_due_every_minute_and_not_before`, `a_leap_past_several_minutes_is_due_once` (`src/refused.rs`), `each_refusal_is_counted_as_the_check_that_failed` (`src/request.rs`), `a_refused_request_is_counted_by_its_reason` (`src/visitors.rs`), `every_other_answer_closes_the_socket_with_not_paired` (`src/visitors/signing.rs`), `a_code_with_none_outstanding_and_a_wrong_body_are_counted` (`src/site.rs`) |
+| WCON-02 Web, on the test's clock: `c2 web revoke` revokes a browser and removes a passkey, a web view does the same and a browser revokes itself in its own, an unused pairing expires, and `c2 web revoke --all` removes the last two; the terminal has exactly one line for each, in that order, with the browser or passkey and the place | `wcon_02_each_revocation_and_expiry_is_one_line_that_names_who_and_where` (`climon2-e2e/tests/web_announced.rs`) |
+| WCON-02 (supplement, #2336), in the crate: the words of each line, a name that tries to end its quotes, and a browser paired at two addresses that goes alone, which is named at each and is not everybody | `wtoast_03_each_change_a_web_monitor_makes_is_said_with_who_made_it`, `wsign_09_a_name_cannot_pass_for_the_words_around_it`, `wtoast_03_everybody_revoked_at_once_is_one_change` (`src/access.rs`) |
+| WCON-03 Web: the last line names the run's own log file after Ctrl+C, a termination signal and a hang-up, after Ctrl+C and Ctrl+Break in a Windows console, after an upgrade restart, and with a log that is full and taken away or that the operating system refuses to write; with no log it says so | `it_serves_on_loopback_until_a_signal_stops_it`, `a_log_that_cannot_be_opened_leaves_it_serving` (`climon2-web/tests/web.rs`), `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`), `wlife_02_w_ctrl_c_and_ctrl_break_stop_c2_web_with_130` (`climon2-e2e/tests/web_windows.rs`), `wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connected` (`climon2-e2e/tests/web_restart.rs`) |
+| WCON-03 (supplement, #2336), in the crate: the line and the record for each signal; what is said of a log that was opened and of one that was not | `wcon_03_a_stop_is_one_record_that_says_why_and_one_line_that_names_the_log` (`src/records.rs`), `a_run_logs_to_one_file_under_the_web_role`, `a_log_that_was_not_opened_is_told_of_once` (`src/log.rs`) |
 | WLOG-07 Web, for what is sent so far: two browsers turn notifications on, a session needs attention and ends, the push service refuses and then cannot be reached; each send is one record with the browser ID, the push host, the kind, the session reference and the result, and no record holds the rest of a subscription's address or its keys; a notification withheld because its browser is no longer paired is recorded at the most detailed level alone. The pairing kind comes with its ticket. On a test build alone | `wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level` (`climon2-e2e/tests/web_notifications.rs`) |
 | WLOG-07 (supplement, #1419): each result and each kind in its record, and the level of a withheld one | `wlog_07_each_send_is_one_record_with_browser_host_kind_session_and_result`, `wlog_07_a_withheld_notification_is_recorded_only_at_the_most_detailed_level` (`src/push/outbox.rs`), `wlog_07_each_kind_has_its_word_in_a_record` (`src/push/text.rs`) |
 | WLINK-01, WLINK-02 (supplement, #1408), with the packaged programs: beside a packaged relay with a real session, two web views are told the relay by its key and the name the hub remembers; the relay is killed, and each is told that its link is down, lists its session as `Link lost` and is shown one `link` toast that names the relay apart from its text; the one that showed the session shows its history, read-only, under the banner of a lost link; the relay is back, the link is up, and no second toast is raised. What a page draws of it is the page's (`browser/tests/links.spec.ts`, above) | `wlink_02_a_link_that_goes_down_is_told_to_every_web_view_with_one_toast` (`climon2-e2e/tests/web_links.rs`) |

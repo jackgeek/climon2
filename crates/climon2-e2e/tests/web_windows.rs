@@ -204,20 +204,19 @@ fn assert_gone(package: &Package, port: u16) {
     }
 }
 
-/// WLIFE-02-W, with no web view: Ctrl+C and Ctrl+Break in the console of
-/// `c2 web` each stop it with 130, which the launcher passes on, and the
-/// home then starts another.
+/// WLIFE-02-W, with no web view, WCON-03: Ctrl+C and Ctrl+Break in the
+/// console of `c2 web` each stop it with 130, which the launcher passes on,
+/// its last line names its log, and the home then starts another.
 #[test]
 fn wlife_02_w_ctrl_c_and_ctrl_break_stop_c2_web_with_130() {
     let package = Package::new();
     for signal in [Signal::CtrlC, Signal::CtrlBreak] {
         let web = started(&package, "");
-        let port = web.port();
+        let (port, last) = (web.port(), web.last_line());
         let stopped = web.stop(signal);
         assert_eq!(stopped.status.code(), Some(130), "{signal:?}: {stopped:?}");
         let printed = web::lines(&stopped.stdout);
-        let last = printed.last().map(String::as_str);
-        assert_eq!(last, Some("c2 web: stopped: Ctrl+C"), "{signal:?}");
+        assert_eq!(printed.last(), Some(&last), "{signal:?}");
         assert_gone(&package, port);
     }
     package.isolation.assert_clean();

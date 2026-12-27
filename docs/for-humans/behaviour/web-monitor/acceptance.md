@@ -258,6 +258,7 @@ changed an earlier one, the scenario states the later rule.
 | W | [Define the browser protocol document: message names, close codes and paths](https://github.com/jackgeek/climon2/issues/1143) |
 | CL | [Change a session's clipboard copy from sent by value to pulled on demand, and raise its limit to 1 MiB](https://github.com/jackgeek/climon2/issues/1263) |
 | TL | [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455): its section "Web view parity", not numbered, and the owner's decisions where it and the web monitor disagreed, numbered 1 to 10 in a [first](https://github.com/jackgeek/climon2/issues/1455#issuecomment-7858282054) and a [second](https://github.com/jackgeek/climon2/issues/1455#issuecomment-7858476503) comment |
+| WC | The resolutions of [Chart the terminal interface for c2 web with pairing built in](https://github.com/jackgeek/climon2/issues/2265), not numbered |
 | EV | This ticket's own decisions, listed in its resolution |
 | WN | [The amendment that brought Windows into the specification](https://github.com/jackgeek/climon2/issues/1300#issuecomment-7846537525), not numbered |
 
@@ -297,11 +298,11 @@ when the Windows test job does not run a file listed here.
 
 | Test file | Scenarios |
 |---|---|
-| `web.rs` | WREQ-01, WLOG-01, WLOG-06, WCMD-08, WLIFE-01 |
+| `web.rs` | WREQ-01, WLOG-01, WLOG-06, WCMD-08, WLIFE-01, WCON-03 |
 | `web_actions.rs` | WMSG-03 |
 | `web_addresses.rs` | WREQ-02, WREQ-05, WSIGN-04, WSIGN-12 |
 | `web_annotations.rs` | WANN-05, WANN-06, WANN-11 |
-| `web_announced.rs` | WSIGN-09, WTOAST-03 |
+| `web_announced.rs` | WSIGN-09, WTOAST-03, WCON-02 |
 | `web_behind.rs` | WSEL-05 |
 | `web_clipboard.rs` | WMSG-05, WCLIP-01, WCLIP-02, WCLIP-03, WCLIP-04, WCLIP-05, WCLIP-06, WCLIP-08 |
 | `web_close_codes.rs` | WMSG-07, WLOSS-13 |
@@ -332,10 +333,10 @@ when the Windows test job does not run a file listed here.
 | `web_pasting.rs` | WMSG-05, WTERM-06 |
 | `web_policy.rs` | WREQ-17 |
 | `web_preferences.rs` | WPREF-01, WPREF-02, WPREF-03 |
-| `web_records.rs` | WLOG-01, WLOG-02, WLOG-04, WLOG-05 |
+| `web_records.rs` | WLOG-01, WLOG-02, WLOG-04, WLOG-05, WCON-03 |
 | `web_reopen.rs` | WSEL-03, WSEL-08 |
 | `web_requests.rs` | WREQ-02, WREQ-03, WREQ-08, WREQ-09, WLIM-05 |
-| `web_restart.rs` | WLIFE-03, WLIFE-03-W, WLIFE-04, WLIFE-05 |
+| `web_restart.rs` | WLIFE-03, WLIFE-03-W, WLIFE-04, WLIFE-05, WCON-03 |
 | `web_resume.rs` | WSEL-05, WSEL-06, WSEL-08, WSEL-11, WLOSS-10 |
 | `web_revoke.rs` | WREV-01, WCMD-05 |
 | `web_revoke_all.rs` | WREV-02, WCMD-05, WCMD-06, WLIFE-03 |
@@ -354,7 +355,7 @@ when the Windows test job does not run a file listed here.
 | `web_viewing.rs` | WSEL-02, WSEL-07 |
 | `web_views.rs` | WMSG-01, WMSG-06, WLOSS-01 |
 | `web_visitors.rs` | WLIM-04, WLIM-08, WLOG-03 |
-| `web_windows.rs` | WREQ-01-W, WREV-07-W, WCMD-07-W, WLIFE-02-W |
+| `web_windows.rs` | WREQ-01-W, WREV-07-W, WCMD-07-W, WLIFE-02-W, WCON-03 |
 | `web_windows_notifications.rs` | WREV-02, WREV-07-W |
 
 Pairing, signing in and the commands of `c2 web`
