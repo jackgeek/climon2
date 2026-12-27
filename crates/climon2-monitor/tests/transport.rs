@@ -15,12 +15,14 @@ mod owner;
 #[allow(dead_code, reason = "the pairing suite uses the rest (#2402)")]
 #[path = "transport/plugins.rs"]
 mod plugins;
+#[path = "transport/prompts.rs"]
+mod prompts;
 #[path = "transport/shown.rs"]
 mod shown;
 
 use climon2_core::{pairing::Relay, plugin::PluginName};
 use climon2_link::{Ended, Link, Opening, PublicKey, RelayClose, Revisions};
-use climon2_monitor::{Action, Change, LinkState, Linking, Monitor, System as Clock};
+use climon2_monitor::{Action, Change, LinkState, Linking, Monitor, System as Clock, Transports};
 use common::*;
 use plugins::{Plugins, Says};
 use serde_json::{Value, json};
@@ -84,6 +86,12 @@ impl Hub {
     /// A monitor of the home at `root` as it is now, its plugins being
     /// `plugins`, on a clock of its own.
     fn in_home(root: PathBuf, plugins: Plugins) -> Self {
+        let transports = plugins.transports(&root).prompting();
+        Self::reaching(root, plugins, transports)
+    }
+
+    /// The same, `transports` being what the monitor is given of `plugins`.
+    fn reaching(root: PathBuf, plugins: Plugins, transports: Transports) -> Self {
         let clock = Manual::new();
         let system = || -> SharedClock { Arc::new(Clock) };
         let clocks = Clocks {
@@ -92,7 +100,6 @@ impl Hub {
             schedule: system(),
             shutdown: Arc::new(Standing),
         };
-        let transports = plugins.transports(&root);
         let monitor = started_reaching(&root, STEADY, clocks, "debug", transports);
         Self {
             _directory: None,

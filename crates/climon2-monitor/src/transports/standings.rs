@@ -3,7 +3,7 @@
 //! alone writes it, whole at every turn, so however often a plugin changes
 //! its state only the latest is ever held.
 use climon2_core::plugin::{Condition, PluginName};
-use climon2_plugin_host::Standing;
+use climon2_plugin_host::{Prompt, PromptNumber, Standing};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -16,14 +16,23 @@ pub(crate) struct Stood {
     /// The host's sentence for the reason, then the plugin's own words in
     /// quotes, both plain text.
     pub(crate) why: Option<String>,
+    /// What it asks its user, until they reply or it takes that back
+    /// (#2406). Its words are for the surface its user opens it on.
+    pub(crate) prompt: Option<Prompt>,
 }
 
 impl Stood {
-    /// How the plugin `name` stands: nothing for one that is stopped.
-    pub(super) fn of(name: &PluginName, standing: &Standing) -> Option<Self> {
+    /// How the plugin `name` stands, with the `prompt` it has open: nothing
+    /// for one that is stopped.
+    pub(super) fn of(
+        name: &PluginName,
+        standing: &Standing,
+        prompt: Option<Prompt>,
+    ) -> Option<Self> {
         Some(Self {
             condition: standing.condition()?,
             why: standing.why(name),
+            prompt,
         })
     }
 }
@@ -38,6 +47,19 @@ pub(crate) struct Standings(Arc<Mutex<Stands>>);
 impl Standings {
     pub(crate) fn leave(&self, stands: Stands) {
         *self.0.lock().expect("no holder panics") = stands;
+    }
+
+    /// The prompt the plugin `name` has open.
+    pub(crate) fn prompt(&self, name: &PluginName) -> Option<Prompt> {
+        let stands = self.0.lock().expect("no holder panics");
+        stands.get(name)?.prompt.clone()
+    }
+
+    /// Whether `number` is the prompt a plugin has open.
+    pub(crate) fn asks(&self, number: PromptNumber) -> bool {
+        let stands = self.0.lock().expect("no holder panics");
+        let mut prompts = stands.values().filter_map(|stood| stood.prompt.as_ref());
+        prompts.any(|prompt| prompt.number() == number)
     }
 
     pub(crate) fn latest(&self) -> Stands {
