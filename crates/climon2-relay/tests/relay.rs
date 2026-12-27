@@ -6,6 +6,7 @@
 //! The dashboard's states, panes and boxes, RLY-04 to RLY-06, come from the
 //! relay interface resolution (#408) (#510).
 
+use climon2_test_net::{OwnPort, listens};
 #[cfg(unix)]
 use climon2_test_term::InputTerminal;
 use climon2_test_term::{
@@ -225,7 +226,7 @@ fn assert_stopped(terminal: &mut Terminal, status: u32) {
 
 /// RLY-01, RLY-03 (X11, CM4): the listener is bound at start, to the port the
 /// system picked when asked for port 0, and the screen shows that port. The
-/// key bar names stop, and stop from it exits 0 and closes the listener.
+/// key bar names stop, and stop from it exits 0.
 #[test]
 fn the_relay_listens_shows_the_bound_address_and_stops_from_its_menu() {
     let home = Isolation::new();
@@ -245,11 +246,21 @@ fn the_relay_listens_shows_the_bound_address_and_stops_from_its_menu() {
     TcpStream::connect(address).expect("the listener is bound");
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
-    assert!(
-        TcpStream::connect(address).is_err(),
-        "a stopped relay listens no more"
-    );
     home.assert_clean();
+}
+
+/// RLY-03 (X11): stop closes the listener. Its port is the test's own, so
+/// whatever listened there afterwards would be the relay's (#2562).
+#[test]
+fn a_relay_stopped_from_its_menu_listens_no_more() {
+    let home = Isolation::new();
+    let port = OwnPort::claim();
+    let mut terminal = start(&home, &["--listen", &port.address().to_string()]);
+    assert_eq!(listening(&mut terminal), port.address());
+    assert!(listens(port.address()).unwrap());
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+    assert!(!listens(port.address()).unwrap());
 }
 
 /// #501 (X6, P4-5, ST5): the pair key mints a link invitation, whose PIN
