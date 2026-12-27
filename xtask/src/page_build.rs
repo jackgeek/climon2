@@ -49,10 +49,12 @@ fn options(args: &[OsString]) -> io::Result<(&Path, Option<&Path>)> {
     }
 }
 
-/// Removes the page an earlier run left in `to`. A folder that holds
-/// anything else is refused: a mistyped name must not cost its files.
+/// Removes the page an earlier run left in `to`, or an empty folder there. A
+/// folder that holds anything else is refused: a mistyped name must not cost
+/// its files.
 fn clear(to: &Path) -> io::Result<()> {
-    if !to.exists() {
+    // Only an empty folder can be removed so.
+    if !to.exists() || fs::remove_dir(to).is_ok() {
         return Ok(());
     }
     if to.join("index.html").is_file() && to.join("assets").is_dir() {
@@ -146,6 +148,17 @@ mod tests {
             let error = options(&args(words)).unwrap_err().to_string();
             assert_eq!(error, "usage: page-build <dir> [--same-as <dir>]");
         }
+    }
+
+    /// An empty folder has nothing to lose. A build cache that keeps
+    /// `target` without the page in it leaves one behind.
+    #[test]
+    fn an_empty_folder_is_no_page_and_is_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let to = root.path().join("page");
+        fs::create_dir(&to).unwrap();
+        clear(&to).unwrap();
+        assert!(!to.exists());
     }
 
     #[test]
