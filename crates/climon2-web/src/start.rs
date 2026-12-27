@@ -239,6 +239,7 @@ pub(crate) fn start(
         pid: std::process::id(),
         port: config.web().port,
         since: now.as_secs(),
+        started: state::own_start()?,
         socket: ready.socket,
     };
     let settings = settings::effective(&config)?;
@@ -511,6 +512,12 @@ pub(crate) mod tests {
         let state: Value = serde_json::from_str(&state(&home)).unwrap();
         assert_eq!(state["port"], port);
         assert_eq!(state["since"], NOW.as_secs());
+        let started = climon2_platform::process::start_time(pid).unwrap();
+        assert_eq!(
+            state["started"].as_u64(),
+            started,
+            "its process, not its serving"
+        );
         SocketStream::connect(&socket).expect("its command socket listens");
         let lock = serving.closes();
         let third = refusal(start(home.path(), &any_port, NOW));
@@ -652,11 +659,13 @@ pub(crate) mod tests {
             format!("process {pid}, port 7280")
         );
         let socket = home.runtime().join("web.sock");
+        let started = climon2_platform::process::start_time(pid).unwrap();
+        let started = started.expect("this process runs");
         assert_eq!(
             state(&home),
             format!(
                 "{{\"addresses\":[],\"pid\":{pid},\"port\":7280,\"since\":1797498720,\
-                 \"socket\":{:?},\"version\":\"{}\"}}\n",
+                 \"socket\":{:?},\"started\":{started},\"version\":\"{}\"}}\n",
                 socket.to_str().unwrap(),
                 env!("CARGO_PKG_VERSION")
             )

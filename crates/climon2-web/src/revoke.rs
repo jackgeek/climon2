@@ -478,6 +478,7 @@ pub(crate) mod tests {
             pid: std::process::id(),
             port: 7280,
             since: THEN.as_secs(),
+            started: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
         let state = StateFile::write(folder.path(), &running, &[]).unwrap();
@@ -542,6 +543,7 @@ pub(crate) mod tests {
             pid: 1,
             port: 7280,
             since: 5,
+            started: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
         let _left = StateFile::write(folder.path(), &running, &[]).unwrap();

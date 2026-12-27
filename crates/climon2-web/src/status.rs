@@ -367,6 +367,7 @@ pub(crate) mod tests {
             pid: std::process::id(),
             port: 7280,
             since: THEN.as_secs(),
+            started: 5,
             socket: "/not/used".to_owned(),
         }
     }

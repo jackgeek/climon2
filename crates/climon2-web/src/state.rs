@@ -10,7 +10,7 @@
 //! it as a setting.
 use crate::json;
 use climon2_core::config::web::Origin;
-use climon2_platform::{home_lock, private, runtime::SocketStream};
+use climon2_platform::{home_lock, private, process, runtime::SocketStream};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -35,8 +35,13 @@ pub(crate) struct Running {
     pub(crate) pid: u32,
     /// The port it serves on loopback.
     pub(crate) port: u16,
-    /// When it started, in seconds since the Unix epoch.
+    /// When it started serving, in seconds since the Unix epoch, as the
+    /// wall clock had it.
     pub(crate) since: u64,
+    /// When its process started, as [`process::start_time`] reads it: with
+    /// the process ID it names one process and no later one (ADR 0025,
+    /// decision 3).
+    pub(crate) started: u64,
     /// Its command socket, in the private runtime directory (web-control
     /// protocol, The socket).
     pub(crate) socket: String,
@@ -58,10 +63,19 @@ impl Running {
             "port": self.port,
             "since": self.since,
             "socket": self.socket,
+            "started": self.started,
             "version": env!("CARGO_PKG_VERSION"),
         });
         format!("{state}\n")
     }
+}
+
+/// When this process started, for the state file. A web monitor that cannot
+/// tell does not start: no command could tell it from a later process with
+/// its process ID.
+pub(crate) fn own_start() -> io::Result<u64> {
+    let started = process::start_time(std::process::id())?;
+    started.ok_or_else(|| io::Error::other("cannot tell when this process started"))
 }
 
 /// The most bytes of a state file that are read: far more than one holds.
@@ -73,8 +87,11 @@ pub(crate) struct Found {
     /// The process ID it says it has. Alone it proves nothing: a killed web
     /// monitor leaves its state file, and another process may get its ID.
     pub(crate) pid: u32,
-    /// When it says it started, in seconds since the Unix epoch.
+    /// When it says it started serving, in seconds since the Unix epoch.
     pub(crate) since: u64,
+    /// When it says its process started, as [`process::start_time`] reads
+    /// it.
+    pub(crate) started: u64,
     /// The port it serves on loopback.
     pub(crate) port: u16,
     /// Its command socket.
@@ -138,10 +155,11 @@ fn read(text: &str) -> Option<Found> {
 
 /// What the state file `state` names.
 fn named(state: &Value) -> Option<Found> {
-    let (pid, since) = process(state)?;
+    let (pid, started) = named_process(state)?;
     Some(Found {
         pid,
-        since,
+        since: json::number(state, "since")?,
+        started,
         port: port(state)?,
         socket: socket(state)?,
         addresses: addresses(state)?,
@@ -156,10 +174,11 @@ fn socket(state: &Value) -> Option<PathBuf> {
     socket.is_absolute().then_some(socket)
 }
 
-/// The process ID that the state file `state` names, and its start.
-fn process(state: &Value) -> Option<(u32, u64)> {
+/// The process ID that the state file `state` names, and when that process
+/// started.
+fn named_process(state: &Value) -> Option<(u32, u64)> {
     let pid = u32::try_from(json::number(state, "pid")?).ok()?;
-    Some((pid, json::number(state, "since")?))
+    Some((pid, json::number(state, "started")?))
 }
 
 /// The port that the state file `state` names. None when it is no port.
@@ -302,6 +321,7 @@ mod tests {
             pid: 41873,
             port: 7280,
             since: 1_797_498_720,
+            started: 1_797_498_719_250_000,
             socket: SOCKET.to_owned(),
         }
     }
@@ -342,7 +362,7 @@ mod tests {
         let expected = format!(
             "{{\"addresses\":[\"https://web.example.com\",\
              \"https://tunnel.example.net:8443\"],\"pid\":41873,\"port\":7280,\"since\":1797498720,\
-             \"socket\":\"{SOCKET}\",\"version\":\"{}\"}}\n",
+             \"socket\":\"{SOCKET}\",\"started\":1797498719250000,\"version\":\"{}\"}}\n",
             env!("CARGO_PKG_VERSION")
         );
         assert_eq!(text, expected);
@@ -351,6 +371,7 @@ mod tests {
         let named = Found {
             pid: 41873,
             since: 1_797_498_720,
+            started: 1_797_498_719_250_000,
             port: 7280,
             socket: PathBuf::from(SOCKET),
             addresses: served(),
@@ -373,7 +394,7 @@ mod tests {
     }
 
     /// A state file that is damaged, names no process,
-    /// no start or no port, names a socket by a
+    /// no start of it, no time it serves since or no port, names a socket by a
     /// path that is not absolute, or lists no addresses or one that is no
     /// public address is a failure, never "no web monitor". So is one that
     /// is no plain file.
@@ -385,21 +406,23 @@ mod tests {
             "",
             "{",
             "[]",
-            "{\"since\":5,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
-            "{\"pid\":1,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
-            "{\"pid\":4294967296,\"since\":5,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
-            "{\"pid\":1,\"since\":5,\"port\":7280}",
+            "{\"since\":5,\"started\":4,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
+            "{\"pid\":1,\"started\":4,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"started\":-4,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
+            "{\"pid\":4294967296,\"since\":5,\"started\":4,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":7280}",
             "{\"pid\":1,\"since\":5,\"socket\":\"//climon2/run/web.sock\"}",
-            "{\"pid\":1,\"since\":5,\"port\":0,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[]}",
-            "{\"pid\":1,\"since\":5,\"port\":65536,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[]}",
-            "{\"pid\":1,\"since\":5,\"port\":\"7280\",\"socket\":\"//climon2/run/web.sock\",\"addresses\":[]}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"web.sock\",\"addresses\":[]}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":7,\"addresses\":[]}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\"}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\"addresses\":\"https://a.example\"}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[7]}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[\"http://a.example\"]}",
-            "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":0,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":65536,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":\"7280\",\"socket\":\"//climon2/run/web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":7280,\"socket\":\"web.sock\",\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":7280,\"socket\":7,\"addresses\":[]}",
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":7280,\"socket\":\"//climon2/run/web.sock\"}",
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\"addresses\":\"https://a.example\"}",
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[7]}",
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\"addresses\":[\"http://a.example\"]}",
+            "{\"pid\":1,\"since\":5,\"started\":4,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\
              \"addresses\":[\"https://a.example\",\"http://localhost:7280\"]}",
         ] {
             crate::key_files::owner_only_file_anew(&path, damaged);
@@ -407,7 +430,7 @@ mod tests {
             assert_eq!(failed.kind(), io::ErrorKind::InvalidData, "{damaged}");
             assert_eq!(failed.to_string(), "the state file is damaged");
         }
-        let later = "{\"pid\":1,\"since\":5,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[],\"later\":true}";
+        let later = "{\"pid\":1,\"since\":5,\"started\":4,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[],\"later\":true}";
         crate::key_files::owner_only_file_anew(&path, later);
         let named = found(folder.path()).unwrap().unwrap();
         assert_eq!(

@@ -334,6 +334,7 @@ mod tests {
             pid,
             port: 7280,
             since: THEN.as_secs(),
+            started: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
         let Taken::Held(mut lock) = home_lock::take(&folder.join(LOCK)).unwrap() else {
@@ -444,6 +445,7 @@ mod tests {
             pid: std::process::id(),
             port: 7280,
             since: 5,
+            started: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
         let _left = StateFile::write(folder.path(), &running, &[]).unwrap();

@@ -518,6 +518,7 @@ mod tests {
             pid: std::process::id(),
             port: 7280,
             since: 5,
+            started: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
         let _state = state::StateFile::write(folder.path(), &running, &[]).unwrap();

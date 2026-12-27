@@ -479,7 +479,7 @@ mod tests {
         let state = |socket: &Path| {
             let text = format!(
                 "{{\"addresses\":[\"https://web.example.com\"],\"pid\":1,\"port\":7280,\
-                 \"since\":1,\"socket\":{:?},\"version\":\"1\"}}\n",
+                 \"since\":1,\"socket\":{:?},\"started\":1,\"version\":\"1\"}}\n",
                 socket.to_str().unwrap()
             );
             crate::key_files::owner_only_file_anew(folder.path().join("state.json"), text);

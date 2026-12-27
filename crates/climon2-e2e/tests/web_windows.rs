@@ -630,7 +630,7 @@ fn wcmd_07_w_a_changed_runtime_directory_is_refused_and_left_as_it_was() {
     let listener = climon2_platform::runtime::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
     let state = json!({
-        "addresses": [], "pid": std::process::id(), "port": port, "since": 1,
+        "addresses": [], "pid": std::process::id(), "port": port, "since": 1, "started": 1,
         "socket": socket, "version": "1",
     });
     let home = package.isolation.climon2_home();
