@@ -161,12 +161,14 @@ impl Interface {
     }
 
     /// A notice for each relay whose link went down, or that marked this
-    /// home as no longer remembered, and for the store notice when it
-    /// starts (toasts.md, "Link toasts").
+    /// home as no longer remembered, for the store notice when it starts
+    /// (toasts.md, "Link toasts"), and for each transport that needs its
+    /// user (toasts.md, "Transport toasts").
     pub(super) fn link_toasts(&mut self) {
         let relays = self.monitor.relays();
         let notice = self.monitor.store_notice();
-        let toasts = self.watch.heard(&relays, notice.as_deref());
+        let now = self.clock.now();
+        let toasts = self.watch.heard(&relays, notice.as_deref(), now);
         toasts
             .into_iter()
             .for_each(|toast| self.ask(library::Action::Look(library::Look::Toast(toast))));

@@ -18,6 +18,7 @@ mod chooser;
 mod draw;
 mod field;
 mod forms;
+mod needs;
 mod pairing;
 mod table;
 mod toasts;

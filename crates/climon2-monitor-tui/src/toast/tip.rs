@@ -2,6 +2,7 @@
 //! cut, so it takes up to three lines, and waits where they do not hold it.
 //! Pure.
 
+use climon2_monitor::truncate;
 use unicode_width::UnicodeWidthStr;
 
 /// A tip takes at most this many lines.
@@ -12,6 +13,12 @@ const WRAPPED_LINES: usize = 3;
 /// the whole needs more.
 pub(super) fn wrapped(text: &str, room: usize) -> Option<Vec<String>> {
     whole(broken(text, 0, room), WRAPPED_LINES, room)
+}
+
+/// [`wrapped`], or where that does not fit, `text` on one line of `room`
+/// cells, cut: what a toast says that waits for no better room (#2407).
+pub(super) fn fitted(text: &str, room: usize) -> Vec<String> {
+    wrapped(text, room).unwrap_or_else(|| vec![truncate(text, room).into_owned()])
 }
 
 /// `lines`, if they are at most `most`, each of at most `room` cells.
@@ -50,9 +57,14 @@ mod tests {
     /// The rows of the toast of a tip saying `text` as it holds, on a viewport
     /// `cols` wide, top-left without a margin; none without room.
     fn drawn(text: &str, cols: u16) -> Option<Vec<String>> {
+        drawn_as(Wraps::Whole, text, cols)
+    }
+
+    /// [`drawn`], for a toast that breaks as `wraps` says.
+    fn drawn_as(wraps: Wraps, text: &str, cols: u16) -> Option<Vec<String>> {
         let lines = Lines {
             first: text.to_owned(),
-            wraps: Wraps::Whole,
+            wraps,
             ..Lines::default()
         };
         let viewport = Rect::new(0, 0, cols, 9);
@@ -91,5 +103,38 @@ mod tests {
             drawn("日本 語", 20),
             rows(&["╭──────╮", "│ 日 本  │", "│ 語    │", "╰──────╯"])
         );
+    }
+
+    /// #2407 (pure supplement): what a toast says of a transport plugin
+    /// breaks at its spaces as a tip does, so that an 80-column host with
+    /// the small drawer says what the plugin needs; a name too long for
+    /// that is cut on one line, and keeps nothing waiting.
+    #[test]
+    fn a_transport_toast_breaks_at_its_spaces_and_is_cut_only_without_room() {
+        let rows = |rows: &[&str]| Some(rows.iter().map(|row| (*row).to_owned()).collect());
+        let drawn = |text: &str, cols| drawn_as(Wraps::Fitting, text, cols);
+        let asks = "transport tailscale: sign-in needed";
+        assert_eq!(
+            drawn(asks, 100),
+            rows(&[
+                "╭─────────────────────────────────────╮",
+                "│ transport tailscale: sign-in needed │",
+                "╰─────────────────────────────────────╯"
+            ])
+        );
+        assert_eq!(
+            drawn(asks, 60),
+            rows(&[
+                "╭──────────────────────╮",
+                "│ transport tailscale: │",
+                "│ sign-in needed       │",
+                "╰──────────────────────╯"
+            ])
+        );
+        assert_eq!(
+            drawn(asks, 30),
+            rows(&["╭──────────╮", "│ transpo… │", "╰──────────╯"])
+        );
+        assert_eq!(drawn(asks, 9), None, "no room for text");
     }
 }

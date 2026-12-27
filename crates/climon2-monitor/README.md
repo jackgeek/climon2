@@ -1899,8 +1899,7 @@ the e2e suite `tests/transport_candidates.rs` with the packaged monitor, a
 packaged relay and the plugin stand-in as a real program. What is shown
 (TLK-07, TLK-14 for the list and WIRE-09, at the Monitor layer) is in
 `tests/transport/shown.rs`, `tests/listing.rs` and the e2e suite's
-`tests/transport_candidates/shown.rs`. Prompts (PRM-02 but for its toast,
-PRM-06, and HST-05, at the Monitor layer) are in `tests/transport/prompts.rs`,
+`tests/transport_candidates/shown.rs`. Prompts (PRM-02, PRM-06, and HST-05, at the Monitor layer) are in `tests/transport/prompts.rs`,
 in `src/links/answering.rs` and `src/interface/relays.unix.tests.rs` of
 `../climon2-monitor-tui`, and in the e2e suite's
 `tests/transport_candidates/asked.rs`, which also signs in to Tailscale from
@@ -1982,6 +1981,21 @@ pairing went. `links/plan.rs` decides and `links/errand.rs` runs the plugin.
 | TLK-08 (Host): nothing dialled, the state and its wording, a look each minute and at a Reconnect | `tests/transport/unloaded.rs`, `tlk_08_only_a_plugin_not_loaded_ends_a_pass_with_no_transport` (`src/remote/hold/pass.rs`) |
 | TLK-08 (Monitor): the same in the packaged monitor's dialog, strip and list | the `tlk_08_` tests of `climon2-e2e/tests/transport_candidates/unloaded.rs` |
 | TLK-13 (Pair, the hub end): the candidates move and the address is edited with no new pairing | `tlk_13_a_link_returns_with_no_new_pairing_when_its_address_or_candidates_move` (the same file) |
+
+### Toasts that a transport needs its user (#2407)
+
+`src/links/needs.rs` of `../climon2-monitor-tui` decides which toast a look at
+the relays raises, by the rules of
+[Transport toasts](../../docs/for-humans/behaviour/monitor/toasts.md#transport-toasts).
+It keeps when it last raised one for each relay and for each plugin, reads the
+interface's clock, and passes nothing on that a plugin said.
+
+| Scenario | Test |
+| --- | --- |
+| TLK-15 (Monitor): every state of a plugin while a session is shown, with the whole list of toasts and the links slot in every frame | `tlk_15_only_what_needs_the_user_raises_a_toast` (`climon2-e2e/tests/transport_candidates/told.rs`) |
+| PLG-05 (Monitor): a plugin not installed, and one others may write, is a notice toast; the stored address is dialled | `plg_05_a_plugin_not_loaded_is_a_notice_and_the_stored_address_is_dialled` (the same file) |
+| PRM-02 (Monitor): the toast as a prompt starts waiting | `prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into` (`climon2-e2e/tests/transport_candidates/asked.rs`), `prm_02_a_prompt_raises_one_notice_as_it_starts_waiting` (`src/interface/relays.unix.tests.rs` of `../climon2-monitor-tui`) |
+| #2407 (pure supplement): one toast for one cause, and what bounds a plugin that asks or fails without end | the tests of `src/links/needs.rs` of `../climon2-monitor-tui` |
 
 ## The monitor instance ID (#707)
 

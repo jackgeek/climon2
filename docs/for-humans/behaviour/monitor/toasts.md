@@ -81,9 +81,10 @@ bell.
 
 ## What a toast says
 
-One line of text, cut with `…` at a cell-safe width, inside the border. Two
-kinds take more lines instead: a [tip](#tips), and a toast about
-[keys that may not have arrived](#keys-that-may-not-have-arrived).
+One line of text, cut with `…` at a cell-safe width, inside the border. Three
+kinds take more lines instead: a [tip](#tips), a toast about
+[keys that may not have arrived](#keys-that-may-not-have-arrived), and one
+about a [transport plugin](#transport-toasts).
 
 - **A session's toast:** its label, `name • title` with the name in the
   session's colour, or the title alone for an unnamed session. A remote
@@ -127,8 +128,8 @@ The first-run toast, the notices shown while every drawer is hidden, the
 `Host too small` notice raised when the host shrinks under 5 rows and closes
 the [annotations editor](annotations.md#layout) (held back while a failed
 save's draft keeps the editor open), and the
-[link toasts](#link-toasts) join the same queue and count towards the
-overflow toast. A notice identical to one shown or queued is not queued again.
+[link toasts](#link-toasts) and [transport toasts](#transport-toasts) join the
+same queue and count towards the overflow toast. A notice identical to one shown or queued is not queued again.
 
 ### Link toasts
 
@@ -146,6 +147,47 @@ Three events about them raise a notice toast, wherever the user is:
 The relay's name is drawn as a [machine chip](chrome.md#the-machine-chip),
 styled by `tui.theme.machine`. A failed redial, a link coming back up and a
 successful pairing raise none. Identical notices merge, as every notice does.
+
+### Transport toasts
+
+A relay may be reached through a
+[transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts), an
+optional program that finds the way to it. The links dialog shows the
+[plugin's state](links-dialog.md#the-transport-line). Three events that need
+the user raise a notice toast, never a failure's
+([#2407](https://github.com/jackgeek/climon2/issues/2407)):
+
+| Event | Toast |
+|---|---|
+| The plugin starts to [ask its user something](links-dialog.md#what-a-transport-plugin-asks) | `transport <name>: sign-in needed` |
+| The plugin becomes `Not loaded` or `Failed` | `transport <name>: not loaded` or `transport <name>: failed` |
+| A relay enters [`No transport`](links-dialog.md#a-relay-that-needs-its-transport), also when the monitor starts | The relay's chip, a space, then `No transport` |
+
+A plugin that starts, is up, tries again or is started again raises none. The
+band's [links slot](chrome.md#the-links-slot) does not change for a plugin.
+
+**No word of the plugin's is in a toast.** It holds the plugin's name and
+climon2's own words. What the plugin says is in the links dialog.
+
+**One cause raises one toast.** A plugin that is not loaded can leave a relay
+with no way to be reached. Then only the relay's toast shows, one for each such
+relay, since it names what the user cannot reach; the dialog says why. The
+plugin's own toast shows when its relays can still be dialled at their stored
+address. A plugin that is looked at again every minute and is still not loaded
+raises nothing new, and neither does a relay that its user disconnects and
+reconnects meanwhile. A plugin's trouble is over once it is up, and a relay's
+once its state is another than `No transport`, but for being dialled or
+disconnected.
+
+**A plugin cannot fill the screen.** For each plugin at most one toast in five
+minutes says that it asks something, and at most one that it is not loaded or
+has failed. For each relay at most one in five minutes says `No transport`. What
+happens again sooner is told once the five minutes are over, if it still holds
+then. The five minutes are fixed.
+
+The two toasts that name a plugin break at their spaces into at most three
+lines where they do not fit on one. When a long name leaves no room for that,
+the text is cut on one line, so the toast never waits for a wider host.
 
 ## Tips
 
@@ -223,7 +265,7 @@ Every toast has a rounded border (`╭─╮│╰╯`) in its colour:
 | The overflow toast | bright black | `theme.toast.overflow` |
 | A link toast about a relay's link or `Pair again` | its label's colour (`Link lost`'s, `Relay full`'s, `Pair again`'s, …) | the label's `theme.status` entry |
 | Keys that may not have arrived | the session's error's colour, red | `theme.bar.error` |
-| Any other notice, the store notice included | bright black | `theme.toast.notice` |
+| Any other notice, the store notice and the toasts that name a transport plugin included | bright black | `theme.toast.notice` |
 | The first-run toast, or a tip | magenta | `theme.toast.hint` |
 
 A border takes only the colour, never the state's bold, inverted or fill
@@ -279,4 +321,6 @@ These are unchanged:
 
 TST-01 to TST-10 in the
 [acceptance matrix](acceptance.md#toasts-redesigned-interface), and LNK-08
-for the link toasts. TST-01 and TST-02 hold on small hosts as written.
+for the link toasts. PLG-05, PRM-02 and TLK-15 in the
+[transport plugins' matrix](../transport-plugin/README.md) are for the
+transport toasts. TST-01 and TST-02 hold on small hosts as written.
