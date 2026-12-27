@@ -39,14 +39,13 @@ pub(crate) fn run(
         let planned = links::plan(&startup.home, address, name, transport);
         planned.and_then(|planned| paired(&startup, &planned, &pin))
     })?;
-    ended(paired, name.is_some())
+    ended(paired)
 }
 
-/// How the command ends once the pairing `paired`; `named` says whether a
-/// name was given.
-fn ended(paired: Result<Paired, Unpaired>, named: bool) -> Result<u32, Error> {
+/// How the command ends once the pairing `paired`.
+fn ended(paired: Result<Paired, Unpaired>) -> Result<u32, Error> {
     match paired {
-        Ok(paired) => println!("{}", reported(&paired, named)),
+        Ok(paired) => println!("{}", reported(&paired)),
         Err(Unpaired::Stopped(status)) => return Ok(status),
         Err(unpaired) => return Err(Error::new(CLIMON2_ERROR, unpaired)),
     }
@@ -75,13 +74,12 @@ fn warn(warning: &str) {
     eprintln!("climon2: warning: {warning}");
 }
 
-/// The line that reports a pairing, and, when no name was given, the
-/// suggested name a new relay could not have (CM12).
-fn reported(paired: &Paired, named: bool) -> String {
-    let taken = !named && !paired.known && paired.name != paired.suggested;
-    match taken {
-        true => format!("{paired}: another relay is named {}", paired.suggested),
-        false => paired.to_string(),
+/// The line that reports a pairing, and the name the relay could not have
+/// (CM12).
+fn reported(paired: &Paired) -> String {
+    match &paired.taken {
+        Some(taken) => format!("{paired}: another relay is named {taken}"),
+        None => paired.to_string(),
     }
 }
 
@@ -136,42 +134,37 @@ fn read_pin(
 mod tests {
     use super::*;
 
-    fn paired(name: &str, known: bool) -> Paired {
+    fn paired(name: &str, taken: Option<&str>) -> Paired {
         let relay = climon2_monitor::PublicKey::from_bytes([1; 32]);
         Paired {
             name: name.to_owned(),
             fingerprint: relay.fingerprint(),
             relay,
             suggested: "buildbox".to_owned(),
-            known,
+            taken: taken.map(str::to_owned),
+            known: false,
         }
     }
 
-    /// CM12, CM15: a new relay whose suggested name was taken is reported
-    /// under its suffix and the name it could not have; a known relay, or
-    /// one named by `--name`, only by its name.
+    /// CM12, CM15: a relay whose name was taken is reported under its suffix
+    /// and the name it could not have; any other only by its name.
     #[test]
-    fn a_pairing_says_when_the_suggested_name_was_taken() {
-        let print = paired("x", false).fingerprint;
+    fn a_pairing_says_which_name_was_taken() {
+        let print = paired("x", None).fingerprint;
         let line = |name: &str| format!("paired with {name} (key fingerprint {print})");
         assert_eq!(
-            reported(&paired("buildbox-2", false), false),
+            reported(&paired("buildbox-2", Some("buildbox"))),
             format!("{}: another relay is named buildbox", line("buildbox-2"))
         );
-        assert_eq!(
-            reported(&paired("buildbox", false), false),
-            line("buildbox")
-        );
-        assert_eq!(reported(&paired("yak", true), false), line("yak"));
-        assert_eq!(reported(&paired("yak", false), true), line("yak"));
+        assert_eq!(reported(&paired("yak", None)), line("yak"));
     }
 
     /// PRM-04: a pairing that worked exits 0, and one that was stopped as
     /// what stopped it says.
     #[test]
     fn prm_04_a_pairing_ends_the_command_with_its_status() {
-        assert_eq!(ended(Ok(paired("buildbox", false)), false).unwrap(), 0);
-        assert_eq!(ended(Err(Unpaired::Stopped(130)), false).unwrap(), 130);
+        assert_eq!(ended(Ok(paired("buildbox", None))).unwrap(), 0);
+        assert_eq!(ended(Err(Unpaired::Stopped(130))).unwrap(), 130);
     }
 
     fn read(terminal: bool, input: &str) -> (String, String) {

@@ -823,6 +823,7 @@ mod tests {
             fingerprint: relay.fingerprint(),
             relay,
             suggested: "buildbox".to_owned(),
+            taken: Some("buildbox".to_owned()),
             known,
         }
     }

@@ -173,3 +173,22 @@ fn prm_04_enter_dismisses_a_message() {
         assert!(matches!(typing.entry.typed(enter), Some(Reply::Dismissed)));
     }
 }
+
+/// PRM-03 (#2409): a surface that reads the keys itself gives text, of
+/// which nothing is a key, takes a character back and enters the line.
+#[test]
+fn prm_03_text_given_whole_is_an_answer_and_holds_no_key() {
+    let mut typing = Typing::ask(true);
+    typing.entry.text("s3\r\n\x1b\u{7f}λ日");
+    assert_eq!(typing.entry.shown(), "••••");
+    typing.entry.erase();
+    let reply = typing.entry.entered().unwrap();
+    assert!(typing.harness.host.answer(typing.prompt.number(), reply));
+    let answered = answers(&typing.harness).pop().unwrap();
+    let answered: Value = serde_json::from_str(&answered).unwrap();
+    assert_eq!(answered["result"]["answer"], "s3λ");
+    let mut show = Typing::show();
+    show.entry.text("s");
+    assert_eq!(show.entry.shown(), "");
+    assert!(matches!(show.entry.entered(), Some(Reply::Dismissed)));
+}

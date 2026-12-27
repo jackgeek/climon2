@@ -39,9 +39,6 @@ places to dial, and `Release`, the end of the monitor's interest in it. It
 answers the first at once, with `Host::candidates` or an error, and calls
 `Host::ready` when asking again is worth it.
 
-What is not here yet, because no plugin needs it: addresses in an `up`
-notice. The ticket that needs them adds them here.
-
 ## Prompts
 
 A plugin speaks to its user only through its host: a

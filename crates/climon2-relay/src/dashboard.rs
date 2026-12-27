@@ -37,6 +37,8 @@ pub(crate) enum Act {
     Nothing,
     Invitation(Invite),
     Links(Change),
+    /// Open the prompt the transport plugin has waiting, if it has one.
+    SignIn,
     Stop,
 }
 
@@ -110,6 +112,7 @@ fn panes(key: Key, linked: bool) -> (Over, Act) {
             (Over::Stop { stop: false }, Act::Nothing),
         ][usize::from(linked)]
         .clone(),
+        Key::SignIn => (Over::Nothing, Act::SignIn),
         key => (Over::Nothing, letter(key)),
     }
 }
@@ -233,6 +236,8 @@ mod tests {
             (Key::Pair, Act::Invitation(Invite::Mint)),
             (Key::Cut, Act::Links(Change::Cut)),
             (Key::Accept, Act::Links(Change::Accept)),
+            (Key::SignIn, Act::SignIn),
+            (Key::Backspace, Act::Nothing),
             (Key::Stop, Act::Stop),
             (Key::Escape, Act::Nothing),
             (Key::Enter, Act::Nothing),
@@ -258,6 +263,7 @@ mod tests {
             (Key::Cut, Act::Nothing),
             (Key::Accept, Act::Nothing),
             (Key::Forget, Act::Nothing),
+            (Key::SignIn, Act::Nothing),
             (Key::Enter, Act::Nothing),
         ] {
             assert_eq!(press(&Over::Nothing, key, &pairing), (Over::Nothing, act));

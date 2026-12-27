@@ -9,14 +9,17 @@
 //!
 //! What it says of itself reaches the screen three ways: its address or its
 //! state in the detail row, a line in the events pane for each change, and
-//! its address in the pair box ([`Shown`]). The host's plugin code made
+//! its address in the pair box ([`Shown`]). What it asks its user waits
+//! behind the dashboard's `i Sign in` (#2409, `prompt.rs`), and the reply
+//! goes to it alone. The host's plugin code made
 //! every word of a plugin plain and bounded before it comes here.
 use climon2_core::{
     layout::HomeLayout,
     plugin::{PluginName, TransportChoice},
 };
 use climon2_plugin_host::{
-    Address, Event, Places, Plugin, Programs, Report, Role, Serving, Snapshot, Standing,
+    Address, Event, Places, Plugin, Programs, Prompt, PromptNumber, Reply, Report, Role, Serving,
+    Snapshot, Standing,
 };
 use std::{net::SocketAddr, path::Path, time::Duration};
 
@@ -46,6 +49,8 @@ pub(crate) struct Kept {
     name: PluginName,
     plugin: Plugin<Programs>,
     told: Told,
+    /// The last prompt an events line told of.
+    told_prompt: Option<PromptNumber>,
 }
 
 /// What the dashboard shows of the transport now, beside its events.
@@ -59,6 +64,8 @@ pub(crate) struct Shown {
     pub(crate) addresses: Vec<String>,
     /// Whether it has a hub end, so that a hub can be told its name.
     pub(crate) hub_end: bool,
+    /// Whether it has a prompt waiting for its user (#2409).
+    pub(crate) asks: bool,
 }
 
 impl Shown {
@@ -69,6 +76,7 @@ impl Shown {
             state,
             addresses: addresses.iter().map(|&at| at.to_owned()).collect(),
             hub_end,
+            asks: false,
         }
     }
 
@@ -102,7 +110,7 @@ impl Transport {
             TransportChoice::Misnamed(word) => return Self::misnamed(&word),
             TransportChoice::Plugin(name) => name,
         };
-        let mut plugin = Plugin::start(
+        let plugin = Plugin::start(
             Programs::new(home),
             &Places::new(version_folder, home),
             &Snapshot::take(home),
@@ -112,12 +120,12 @@ impl Transport {
             },
             now,
         );
-        // #2409 takes this away: the dashboard's `i Sign in` opens the
-        // prompt that `plugin.host()` holds from `Event::Prompted` on.
-        // Until then a plugin that asks is told `unsupported`.
-        plugin.cannot_prompt();
-        let told = Told::default();
-        Self::Plugin(Box::new(Kept { name, plugin, told }))
+        Self::Plugin(Box::new(Kept {
+            name,
+            plugin,
+            told: Told::default(),
+            told_prompt: None,
+        }))
     }
 
     /// `word` is the user's own, but a file may hold anything: it is shown
@@ -142,7 +150,7 @@ impl Transport {
             }
             Self::Plugin(kept) => {
                 kept.turn(now);
-                kept.tell(now)
+                kept.tell(now).or_else(|| kept.tell_prompt(now))
             }
         }
     }
@@ -155,8 +163,27 @@ impl Transport {
                 state: NOT_LOADED,
                 addresses: Vec::new(),
                 hub_end: false,
+                asks: false,
             }),
             Self::Plugin(kept) => kept.shown(),
+        }
+    }
+
+    /// The prompt that waits for the relay's user, if one does.
+    pub(crate) fn prompt(&mut self) -> Option<Prompt> {
+        match self {
+            Self::Plugin(kept) => kept.plugin.host()?.prompt().cloned(),
+            Self::None | Self::Misnamed { .. } => None,
+        }
+    }
+
+    /// Hands the plugin its user's `reply` to the prompt `to`. It is dropped
+    /// when that prompt no longer waits.
+    pub(crate) fn answer(&mut self, to: PromptNumber, reply: Reply) {
+        if let Self::Plugin(kept) = self
+            && let Some(mut host) = kept.plugin.host()
+        {
+            let _ = host.answer(to, reply);
         }
     }
 
@@ -194,8 +221,24 @@ impl Kept {
         Some(line)
     }
 
+    /// The events pane's line for a prompt that began to wait. It is
+    /// climon2's own and holds nothing of the prompt. It counts among the
+    /// changes told, so that prompts that come and go cannot flood the pane.
+    fn tell_prompt(&mut self, now: Duration) -> Option<String> {
+        let waiting = self.waiting().filter(|it| self.told_prompt != Some(*it))?;
+        self.told.room(now).then(|| {
+            self.told_prompt = Some(waiting);
+            asking(&self.name)
+        })
+    }
+
+    fn waiting(&mut self) -> Option<PromptNumber> {
+        self.plugin.host()?.prompt().map(Prompt::number)
+    }
+
     fn shown(&mut self) -> Option<Shown> {
         let standing = self.plugin.standing();
+        let asks = self.waiting().is_some();
         let hub_end = self
             .plugin
             .host()
@@ -205,8 +248,14 @@ impl Kept {
             state: state(&standing)?,
             addresses: addresses(&standing),
             hub_end,
+            asks,
         })
     }
+}
+
+/// The events line for a prompt of the plugin `name`.
+fn asking(name: &PluginName) -> String {
+    format!("transport {name}: it asks for you: press i to sign in")
 }
 
 /// The port the plugin is to make reachable. A plugin forwards to this
@@ -318,12 +367,17 @@ impl Told {
     /// `line`, when it is new and it is time to tell it at `now`.
     fn tell(&mut self, line: Option<String>, now: Duration) -> Option<String> {
         let new = line.filter(|line| self.last.as_ref() != Some(line))?;
+        self.room(now).then(|| self.last.insert(new).clone())
+    }
+
+    /// Takes the time one line uses up, if it is time for one at `now`.
+    fn room(&mut self, now: Duration) -> bool {
         let used = self.used.max(now) + TOLD_EVERY;
-        if used > now + TOLD_EVERY * TOLD_AT_ONCE {
-            return None;
+        let room = used <= now + TOLD_EVERY * TOLD_AT_ONCE;
+        if room {
+            self.used = used;
         }
-        self.used = used;
-        self.last.insert(new).clone().into()
+        room
     }
 }
 
@@ -467,6 +521,16 @@ mod tests {
         });
         assert!(log.contains("WARN") && log.contains(&told), "{log}");
         transport.end(|| panic!("nothing to wait for"));
+    }
+
+    /// PRM-03: a relay without a plugin has no prompt, and an answer to one
+    /// goes nowhere.
+    #[test]
+    fn prm_03_without_a_plugin_nothing_waits() {
+        for mut transport in [Transport::None, Transport::misnamed("My Tunnel")] {
+            assert!(transport.prompt().is_none());
+            assert!(!transport.shown().is_some_and(|shown| shown.asks));
+        }
     }
 
     /// A plugin that changes its state without rest is told of ten times,

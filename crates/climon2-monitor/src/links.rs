@@ -373,7 +373,9 @@ fn remember(store: &KeyStore, remembered: &Remembered<'_>, met: Met) -> io::Resu
 /// Records the relay `met` in `relays`, connected, paired and linked now,
 /// and says so: under the name given, else under the user's name for it
 /// when it is already remembered, else under the name it suggested, made
-/// usable, with the first free suffix when another relay has that (CM12).
+/// usable. When another relay has that name it gets the first free suffix
+/// (CM12): a name given was free before the pairing, which another change
+/// to the store can overtake.
 fn record(
     relays: &mut Pairings<Relay>,
     remembered: &Remembered<'_>,
@@ -388,11 +390,13 @@ fn record(
     let linked = before.and_then(|known| known.last_linked_at).max(Some(now));
     let known = found.is_some();
     let transport = remembered.transport(before);
-    let name = remembered
-        .name
-        .map(str::to_owned)
-        .or(found)
-        .unwrap_or_else(|| name::free(relays.records(), &suggested));
+    let wanted = remembered.name.map(str::to_owned).or(found);
+    let wanted = wanted.unwrap_or_else(|| suggested.clone());
+    let taken = name::taken(relays.records(), &wanted, &relay_key).then(|| wanted.clone());
+    let name = match &taken {
+        Some(name) => name::free(relays.records(), name),
+        None => wanted,
+    };
     let record = Relay {
         name,
         address: remembered.address.to_owned(),
@@ -411,6 +415,7 @@ fn record(
         fingerprint: relay_key.fingerprint(),
         relay: relay_key,
         suggested,
+        taken,
         known,
     };
     relays.insert(record).map_err(|_| full())?;

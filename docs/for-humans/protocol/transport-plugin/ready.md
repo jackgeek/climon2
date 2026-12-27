@@ -1,6 +1,6 @@
 # ready
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2395), and a hub monitor acts on it for the relays whose records name the plugin (#2400).**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2395). `c2 monitor pair` asks a plugin again once it is ready (#2402), and a hub monitor acts on it for the relays whose records name the plugin (#2400).**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) at
 the hub end says that candidates are ready, so that asking again is worth it.
@@ -40,12 +40,16 @@ dialled at once: the plugin is asked again, and what it answers is dialled as
 always. This skips that one wait. The waits after it are as long as they would
 have been.
 
+A `ready` sent while the relay is being dialled is kept: if that attempt fails,
+the wait after it is the one skipped. So a sign-in that completes while the
+monitor tries the stored address is not missed. It is kept from the moment the
+monitor asks its `resolve` for that attempt; an earlier one asks for what that
+`resolve` already does. If the attempt links, it is dropped.
+
 `ready` does nothing:
 
 - for a relay that uses another plugin, or none;
 - while the relay is linked;
-- while the relay is being dialled. Such a `ready` is not kept for the wait
-  after it;
 - while the relay is dialled only once a minute, because it answered that it
   is busy, on hold or otherwise refuses this monitor;
 - until the moment a wait it skipped would have ended. So a plugin cannot
