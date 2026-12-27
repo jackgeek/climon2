@@ -1,6 +1,7 @@
 //! Shared platform seams from ADR 0003.
 pub mod clock;
 pub mod command;
+pub mod command_terminal;
 pub mod connection;
 pub mod daemon;
 pub mod descriptor_limit;

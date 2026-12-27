@@ -76,11 +76,16 @@ impl Code {
         CODES[self as usize].0
     }
 
+    /// The code of the closed list that `word` is, if it is one.
+    pub fn parse(word: &str) -> Option<Self> {
+        let known = CODES.iter().find(|(known, _)| *known == word);
+        known.map(|(_, code)| *code)
+    }
+
     /// The code `word` names. One the host does not know reads as
     /// [`Code::Internal`].
     fn named(word: &str) -> Self {
-        let known = CODES.iter().find(|(known, _)| *known == word);
-        known.map_or(Self::Internal, |(_, code)| *code)
+        Self::parse(word).unwrap_or(Self::Internal)
     }
 }
 

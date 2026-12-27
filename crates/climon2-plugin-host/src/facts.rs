@@ -46,6 +46,28 @@ impl Facts {
             reach: reach(given),
         }
     }
+
+    /// Both facts on one line (#938, item 34): the short form of each, and
+    /// of one that is not known the worst there is.
+    pub fn short(&self) -> String {
+        let (reader, reach) = (self.reader(), self.reached());
+        format!("read by {reader}, {reach}")
+    }
+
+    fn reader(&self) -> &str {
+        match &self.reads {
+            Some(Reads::Devices) => "your devices only",
+            Some(Reads::Provider(name)) => name.as_deref().unwrap_or("the provider"),
+            None => "a third party",
+        }
+    }
+
+    fn reached(&self) -> &'static str {
+        match self.reach {
+            Some(Reach::Gated) => "gated by the provider",
+            Some(Reach::Open) | None => "open to anyone",
+        }
+    }
 }
 
 fn reads(given: &Value) -> Option<Reads> {
@@ -69,4 +91,31 @@ fn provider(given: &Value) -> Option<String> {
     let name = plain::paragraph(given.as_str()?);
     let kept: String = name.chars().take(LONGEST_PROVIDER).collect();
     Some(kept).filter(|kept| !kept.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_short_form_tells_the_worst_of_what_is_not_known() {
+        for (given, short) in [
+            (
+                json!({"reads": "devices", "reach": "gated"}),
+                "read by your devices only, gated by the provider",
+            ),
+            (
+                json!({"reads": "provider", "provider": "Example", "reach": "open"}),
+                "read by Example, open to anyone",
+            ),
+            (
+                json!({"reads": "provider"}),
+                "read by the provider, open to anyone",
+            ),
+            (json!({}), "read by a third party, open to anyone"),
+        ] {
+            assert_eq!(Facts::read(&given).short(), short);
+        }
+    }
 }

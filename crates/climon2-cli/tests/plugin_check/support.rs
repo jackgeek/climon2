@@ -12,7 +12,7 @@ use std::{
     env::consts::EXE_SUFFIX,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     time::Duration,
 };
 
@@ -109,22 +109,35 @@ impl Setup {
 
     /// The same, while the test does `meanwhile`.
     pub fn run_while(&self, arguments: &[&str], meanwhile: impl FnOnce()) -> Ran {
-        let cli = self.version().join(format!("climon2-cli{EXE_SUFFIX}"));
-        if !cli.exists() {
-            copy_executable(Path::new(env!("CARGO_BIN_EXE_climon2-cli")), &cli);
-        }
-        fs::write(self.clock(), "=0").unwrap();
-        let command = Command::new(cli)
-            .args(arguments)
-            .env("CLIMON2_HOME", self.home())
-            .env("CLIMON2_CLI_CLOCK", self.clock())
-            .env_remove("CLIMON2_LOG")
+        let command = self
+            .command(arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         meanwhile();
+        self.ran(command)
+    }
+
+    /// `c2` with `arguments`, on a clock that stands still, not yet run.
+    pub fn command(&self, arguments: &[&str]) -> Command {
+        let cli = self.version().join(format!("climon2-cli{EXE_SUFFIX}"));
+        if !cli.exists() {
+            copy_executable(Path::new(env!("CARGO_BIN_EXE_climon2-cli")), &cli);
+        }
+        fs::write(self.clock(), "=0").unwrap();
+        let mut command = Command::new(cli);
+        command
+            .args(arguments)
+            .env("CLIMON2_HOME", self.home())
+            .env("CLIMON2_CLI_CLOCK", self.clock())
+            .env_remove("CLIMON2_LOG");
+        command
+    }
+
+    /// What `command` came to, once it has ended.
+    pub fn ran(&self, command: Child) -> Ran {
         let output = command.wait_with_output().unwrap();
         let text = |bytes| String::from_utf8(bytes).unwrap();
         let ran = Ran {
@@ -132,15 +145,26 @@ impl Setup {
             stdout: text(output.stdout),
             stderr: text(output.stderr),
         };
-        let printed = [ran.stdout.clone(), ran.stderr.clone()];
-        self.printed.borrow_mut().extend(printed);
+        self.has_printed(&ran.stdout);
+        self.has_printed(&ran.stderr);
         ran
+    }
+
+    /// Keeps `text` to be looked through for the test's secret.
+    pub fn has_printed(&self, text: &str) {
+        self.printed.borrow_mut().push(text.to_owned());
+    }
+
+    /// The home, and where its plugins are.
+    pub fn found(&self) -> (HomeLayout, Places) {
+        let home = HomeLayout::at(&self.home()).unwrap();
+        let places = Places::new(&self.version(), &home);
+        (home, places)
     }
 
     /// Checks `foo` in this process, on `clock`.
     pub fn check_on(&self, clock: &mut dyn FnMut() -> Duration) -> Findings {
-        let home = HomeLayout::at(&self.home()).unwrap();
-        let places = Places::new(&self.version(), &home);
+        let (home, places) = self.found();
         let name = PluginName::parse("foo").unwrap();
         let give_up = GiveUp::new();
         let mut clock = || {

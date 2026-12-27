@@ -17,8 +17,8 @@ pub mod flags;
 mod help;
 
 use flags::{
-    CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED,
-    NO_DEADLINES, NOTE, RELAY_TRANSPORT, Reach, SESSION_NAME,
+    CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, LIVE, NESTED,
+    NO_DEADLINES, NOTE, RELAY_TRANSPORT, RESOLVED, ROLE, Reach, SESSION_NAME,
 };
 pub use help::{Problem, Usage, help};
 
@@ -93,7 +93,19 @@ pub enum PluginArgs {
         kind: String,
         name: String,
         deadlines: bool,
+        /// `--live`: what to do once that report is made (#2436).
+        live: Option<LiveArgs>,
     },
+}
+
+/// `plugin check --live`: starts the plugin for good, with its user's
+/// options and its real provider. Both words are as typed.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LiveArgs {
+    /// `--role`: what to run it as.
+    pub role: Option<String>,
+    /// `--address`: what to ask it about at the hub end.
+    pub address: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -401,7 +413,7 @@ static PLUGIN_CHECK: Syntax = Syntax {
     shortcut: "c",
     operands: "transport <name>",
     summary: "Run a plugin and report whether it keeps climon2's contract",
-    flags: &[NO_DEADLINES],
+    flags: &[NO_DEADLINES, LIVE, ROLE, RESOLVED],
 };
 
 /// `config set`: the only command, with `config unset`, that writes
@@ -690,18 +702,50 @@ fn plugin_options(operands: &[OsString]) -> Result<PluginArgs, UsageError> {
     plugin_named(operands).map(|(kind, name)| PluginArgs::Options { kind, name })
 }
 
-/// `plugin check` takes `--no-deadlines`, once and anywhere, beside its
-/// kind and name.
+/// `plugin check` takes its flags each once and anywhere, beside its kind
+/// and name. `--role` and `--address` say more of `--live`, and are nothing
+/// without it.
 fn plugin_check(arguments: &[OsString]) -> Result<PluginArgs, UsageError> {
     let mut operands = arguments.to_vec();
-    let given = operands.iter().position(|word| word == NO_DEADLINES.long);
-    let deadlines = given.map(|index| operands.remove(index)).is_none();
+    let live = live_args(&mut operands)?;
+    let deadlines = !taken(&mut operands, &NO_DEADLINES);
     let (kind, name) = plugin_named(&operands)?;
     Ok(PluginArgs::Check {
         kind,
         name,
         deadlines,
+        live,
     })
+}
+
+/// Takes `--live` and what says more of it out of `operands`.
+fn live_args(operands: &mut Vec<OsString>) -> Result<Option<LiveArgs>, UsageError> {
+    let more = LiveArgs {
+        role: taken_value(operands, &ROLE)?,
+        address: taken_value(operands, &RESOLVED)?,
+    };
+    let live = taken(operands, &LIVE);
+    if !live && more != LiveArgs::default() {
+        return Err(UsageError);
+    }
+    Ok(live.then_some(more))
+}
+
+/// Takes `flag` out of `operands`, once. Says whether it was there.
+fn taken(operands: &mut Vec<OsString>, flag: &Flag) -> bool {
+    let given = operands.iter().position(|word| word == flag.long);
+    given.map(|index| operands.remove(index)).is_some()
+}
+
+/// Takes `flag` and the value after it out of `operands`, once. Gives the
+/// value, if the flag was there.
+fn taken_value(operands: &mut Vec<OsString>, flag: &Flag) -> Result<Option<String>, UsageError> {
+    let Some(index) = operands.iter().position(|word| word == flag.long) else {
+        return Ok(None);
+    };
+    let mut both = operands.drain(index..operands.len().min(index + 2));
+    let value = both.nth(1).and_then(|word| word.into_string().ok());
+    value.map(Some).ok_or(UsageError)
 }
 
 /// Exactly a kind and a name, neither of them a flag, which

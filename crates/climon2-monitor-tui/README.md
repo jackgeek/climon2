@@ -14,7 +14,8 @@ prints `paired with <name> (key fingerprint <fingerprint>)`, adding
 `: another relay is named <suggested>` when the relay's suggested name was
 taken and a suffix given. `pair --name <name>` names the relay, and
 `--transport <name>|none` chooses the plugin it is reached through (#2402),
-whose prompts `src/pair/console.rs` takes in the raw terminal. A PIN that
+whose prompts `src/pair/console.rs` takes in the raw terminal, the
+`CommandTerminal` of `climon2-platform`. A PIN that
 is not 8 digits, and every pairing failure, exit 125. `forget`, `edit`,
 `disconnect` and `reconnect` (#507, #513) change a remembered relay,
 print nothing and exit 0; `list` prints NAME, MONITOR, STATE, VERSION,

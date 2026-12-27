@@ -43,6 +43,7 @@ mod options;
 mod pipes;
 mod places;
 mod plain;
+mod plain_prompt;
 mod program;
 mod prompt_box;
 mod report;
@@ -51,6 +52,11 @@ mod sentence;
 mod start;
 mod toml_file;
 mod uses;
+
+/// The prompts the host's code makes for every surface's tests.
+#[cfg(test)]
+#[path = "../tests/checks/prompted.rs"]
+mod prompted;
 
 pub use address::{Address, HostPort, TransportAddress, WebAddress};
 pub use declared::Declared;
@@ -70,6 +76,7 @@ pub use metadata::{Metadata, Role};
 pub use options::{Options, Snapshot};
 pub use pipes::{MOST_UNWRITTEN, Pipes, Read};
 pub use places::{Files, Found, Listed, NeverRun, Origin, Places};
+pub use plain_prompt::{LINE, PlainPrompt, Typed};
 pub use program::{Program, Programs};
 pub use prompt_box::{PromptBox, Replied, Room, Stroke};
 pub use report::{MOST_ADDRESSES, Report, Up};

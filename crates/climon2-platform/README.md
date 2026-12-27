@@ -507,6 +507,12 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `terminal::STOPPING_SIGNALS` names the signals a client's
   `termination_signal()` can report: HUP, INT and TERM on Unix; 1 (close,
   logoff, shutdown) and 2 (Ctrl+C) on Windows.
+- `command_terminal::CommandTerminal` is the terminal of a command that runs a
+  transport plugin (#2402, #2436): raw from `open` to `give_back`, when stdin
+  and stdout both are terminals. `look` gives what was typed, or the exit status
+  once Ctrl+C, a signal or a lost terminal ends the command. It is built on this
+  seam alone and is the same on every platform
+  (`tests/command_terminal_unix.rs`).
 - `terminal::Prompt::new(input, output)` is the terminal while `exec` waits
   for an answer to its nested-start prompt (#139): raw, input typed before it
   discarded (`tcflush(TCIFLUSH)`, `FlushConsoleInputBuffer`), `show` writing

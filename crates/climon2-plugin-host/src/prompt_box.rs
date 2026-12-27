@@ -308,14 +308,10 @@ fn fitting(characters: impl Iterator<Item = char>, cells: usize) -> usize {
     fits.map(char::len_utf8).sum()
 }
 
-/// The prompts of `tests/checks/prompted.rs`, which names this crate.
-#[cfg(test)]
-#[path = "../tests/checks/prompted.rs"]
-mod prompted;
-
 #[cfg(test)]
 mod tests {
-    use super::{prompted::kind, *};
+    use super::*;
+    use crate::prompted::{self, kind};
     use serde_json::{Value, json};
 
     const WIDE: Room = Room {

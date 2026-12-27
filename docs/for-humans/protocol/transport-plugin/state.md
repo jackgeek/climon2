@@ -1,6 +1,6 @@
 # state
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2392). A hub monitor starts the plugin a relay's record names (#2399), and a relay the one its user names (#2408); no web monitor starts one yet. The relay shows its plugin's state on its dashboard (#2408), and a monitor in its links dialog and in `c2 monitor list` (#2404). The host's code reads the two facts of a web address (#2420), and nothing shows them yet (#2412).**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2392). A hub monitor starts the plugin a relay's record names (#2399), and a relay the one its user names (#2408); no web monitor starts one yet. The relay shows its plugin's state on its dashboard (#2408), and a monitor in its links dialog and in `c2 monitor list` (#2404). `c2 plugin check --live` prints each one (#2436). The host's code reads the two facts of a web address (#2420), and only that command shows them yet (#2412).**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)'s
 notice of how its transport is doing: a [JSON-RPC](../TERMS.md#json-rpc)
