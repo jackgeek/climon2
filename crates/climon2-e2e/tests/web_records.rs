@@ -429,10 +429,14 @@ fn wlog_01_every_event_is_one_record_with_its_fields_and_the_listed_ones_one_lin
         (parts(&["web monitor started"]), 2),
         (parts(&["transport reported an address", &at_public]), 1),
         // A pairing is started for the address its command names: the
-        // public one, while there is one.
+        // public one, while there is one, unless it names `localhost`.
         (
             parts(&["pairing started", &at_public, "by=\"this machine\""]),
-            5,
+            3,
+        ),
+        (
+            parts(&["pairing started", &at_here, "by=\"this machine\""]),
+            2,
         ),
         (parts(&["pairing started"]), 5),
         (parts(&["pairing ended result=\"cancelled\""]), 1),
@@ -560,12 +564,13 @@ fn wlog_01_every_event_is_one_record_with_its_fields_and_the_listed_ones_one_lin
     before_restart.truncate(restarting.map_or(before_restart.len(), |at| at + 1));
     let keys = format!("\"Keys\" ({})", made.passkey_id());
     let started = format!("pairing started on this machine for {REPORTED}");
+    let started_here = format!("pairing started on this machine for {here}");
     let expected = [
         started.clone(),
         "pairing ended: it was cancelled".to_owned(),
         started.clone(),
         "pairing ended: the code expired".to_owned(),
-        started.clone(),
+        started_here.clone(),
         format!(
             "paired {} at {here}, with a pairing code",
             named("Phone", &phone)
@@ -580,7 +585,7 @@ fn wlog_01_every_event_is_one_record_with_its_fields_and_the_listed_ones_one_lin
             named("Tablet", &tablet)
         ),
         format!("passkey removed: {keys}, in {}", named("Phone", &phone)),
-        started.clone(),
+        started_here,
         format!(
             "paired {} at {here}, with a pairing code",
             named("Laptop", &laptop)

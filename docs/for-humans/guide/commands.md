@@ -56,7 +56,7 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `monitor forget` | `f` | `<relay>` |
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `web` | `w` | `[-f] [-p <port>] [-a <https origin>]... [-t <name>\|none] [<verb>]` |
-| `web pair` | `p` | `[-a <https origin>]` |
+| `web pair` | `p` | `[-a <https origin>\|localhost]` |
 | `web status` | `s` | `[-j]` |
 | `web list` | `l` | `[-j]` |
 | `web edit` | `e` | `[-n <name>] [-N off] <browser>` |
@@ -106,7 +106,7 @@ given more than once, each time with its own value.
 | `web` | `-p, --port <port>` | Serve on this port for this run, in place of the web.port setting |
 | `web` | `-a, --address <https origin>` | Serve at this public address for this run, in place of the web.addresses setting (can be repeated) |
 | `web` | `-t, --transport <name>\|none` | Start this transport plugin, or none, for this run, in place of the web.transport setting |
-| `web pair` | `-a, --address <https origin>` | Pair at this public address of the web monitor, without asking which |
+| `web pair` | `-a, --address <https origin>\|localhost` | Pair at this address of the web monitor, without asking which |
 | `web status` | `-j, --json` | Print one line of JSON instead of text |
 | `web list` | `-j, --json` | Print one line of JSON instead of text |
 | `web edit` | `-n, --name <name>` | The paired browser's new name |

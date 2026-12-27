@@ -100,8 +100,9 @@ connection.
   terminal and writes it nowhere.
 - `c2 web pair` reads the public addresses it may name from the web
   monitor's state file, `web/state.json`, whose `addresses` member lists
-  them for the run. With none it names `localhost`, with one that one, and
-  with several the one its user chooses or `--address` names. The web
+  them for the run. `--address` names one of them, or `localhost`. Without
+  it, with none it names `localhost`, with one that one, and
+  with several the one its user chooses. The web
   monitor checks the address whatever the command read.
 - The code after the `#` of `link` is no part of any request: a browser
   sends nothing after a `#`. The page takes it out of its address before it

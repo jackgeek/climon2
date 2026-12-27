@@ -1,11 +1,11 @@
 //! Which address `c2 web pair` pairs a browser at (resolution #1142,
-//! item 9): the one `--address` names, when the web monitor serves it;
-//! else its one public address; else, with several, the one the user
+//! item 9): the one `--address` names, `localhost` or a public one that
+//! the web monitor serves; else its one public address; else, with several, the one the user
 //! chooses by its number; and `localhost` when it has none. Pure: the
 //! question is asked and answered at the command's terminal
 //! ([`super::dialogue`]).
 use crate::answers;
-use climon2_core::config::web::Origin;
+use climon2_core::{config::web::Origin, web::PairAt};
 
 /// What is known of the address before anything is asked.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -21,15 +21,24 @@ pub(crate) enum Choice {
 /// addresses `served`, when `--address` named `named`. An address that
 /// the web monitor does not serve is refused with the reason given.
 pub(crate) fn choice(
-    named: Option<&Origin>,
+    named: Option<&PairAt>,
     served: &[Origin],
     port: u16,
 ) -> Result<Choice, String> {
     match named {
-        Some(named) if served.contains(named) => Ok(Choice::At(named.to_string())),
-        Some(named) => Err(unserved(named, served)),
+        Some(PairAt::Localhost) => Ok(Choice::At(answers::localhost(port))),
+        Some(PairAt::Public(named)) => public(named, served),
         None => Ok(offered(served, port)),
     }
+}
+
+/// The choice when the public address `named` was named: that one, when it
+/// is one of `served`.
+fn public(named: &Origin, served: &[Origin]) -> Result<Choice, String> {
+    if served.contains(named) {
+        return Ok(Choice::At(named.to_string()));
+    }
+    Err(unserved(named, served))
 }
 
 /// The choice when no address was named: `localhost` with no public
@@ -117,10 +126,16 @@ pub(crate) mod tests {
         let three = origins(&[ONE, TWO, "https://c.example"]);
         assert_eq!(choice(None, &three, 7280), Ok(Choice::Among(three.clone())));
 
+        let public = |origin: &Origin| PairAt::Public(origin.clone());
         for named in &both {
-            assert_eq!(choice(Some(named), &both, 7280), at(&named.to_string()));
+            let chosen = choice(Some(&public(named)), &both, 7280);
+            assert_eq!(chosen, at(&named.to_string()));
         }
-        assert_eq!(choice(Some(&both[0]), &both[..1], 7280), at(ONE));
+        assert_eq!(choice(Some(&public(&both[0])), &both[..1], 7280), at(ONE));
+        for served in [&both[..], &both[..1], &[]] {
+            let chosen = choice(Some(&PairAt::Localhost), served, 7301);
+            assert_eq!(chosen, at("http://localhost:7301"));
+        }
     }
 
     /// C9: an address the web monitor does not serve is refused, with the
@@ -128,7 +143,7 @@ pub(crate) mod tests {
     #[test]
     fn an_address_the_web_monitor_does_not_serve_is_refused() {
         let both = origins(&[ONE, TWO]);
-        let other = &origins(&["https://other.example"])[0];
+        let other = &PairAt::Public(Origin::parse("https://other.example").unwrap());
         assert_eq!(
             choice(Some(other), &both, 7280),
             Err(

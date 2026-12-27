@@ -183,9 +183,8 @@ export async function pair(
   address: string = web.address,
 ): Promise<void> {
   await page.goto(address);
-  // A pairing for a public address is started for that address.
-  const at = address === web.address ? [] : ["--address", new URL(address).origin];
-  const terminal = web.terminal(["web", "pair", ...at]);
+  // A code is good only at the address its pairing was started for.
+  const terminal = web.terminal(["web", "pair", "--address", new URL(address).origin]);
   await enterCode(page, await shownCode(terminal, used));
   await approve(terminal, await checkNumber(page), "keys");
   await clocks.advance(ASK_EVERY);
