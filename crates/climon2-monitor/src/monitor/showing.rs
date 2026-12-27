@@ -480,6 +480,7 @@ pub(super) mod tests {
             paste(b"more"),
             Action::Drive(Drive::Pointer(b"m".to_vec())),
             typed(b"k"),
+            Action::Drive(Drive::Break),
         ] {
             assert_eq!(two.act(0, act), unsent);
         }
@@ -496,6 +497,8 @@ pub(super) mod tests {
         assert_eq!(two.act(0, Action::Drive(Drive::Pointer(b"m".to_vec()))), []);
         let report = Request::Pointer(held, b"m".to_vec());
         assert_eq!(two.asked(), [(alpha.clone(), report)]);
+        assert_eq!(two.act(0, Action::Drive(Drive::Break)), []);
+        assert_eq!(two.asked(), [(alpha.clone(), Request::Break(held))]);
 
         two.views.views[0].presence.set(Presence::Covered);
         assert_eq!(two.act(0, paste(b"dropped")), []);

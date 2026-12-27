@@ -1,6 +1,6 @@
 //! What a web view asks and is told of the session it shows (web view
 //! protocol, `session_select`, `attention_jump`, `session_take_control`, `session_acknowledge`,
-//! `report`, `ack`, `show` and Terminal bytes). What it asks goes to the thread that owns the monitor library,
+//! `report`, `ack`, `break`, `show` and Terminal bytes). What it asks goes to the thread that owns the monitor library,
 //! and what that thread answers is said here ([`crate::showing`]).
 //!
 //! Here a message is only held to what the web view can know. It can have
@@ -96,6 +96,17 @@ impl Shows {
         })
     }
 
+    /// Takes a `break`, which the user pressed on the `show` with the number
+    /// `restoration`. False for a violation: a `show` that the web view was
+    /// not sent.
+    fn breaks(&self, restoration: u32) -> bool {
+        let sent = self.was_sent(restoration);
+        if sent {
+            self.line.ask(Ask::Break(restoration));
+        }
+        sent
+    }
+
     /// The next of its session to say to the web view, which it was sent
     /// from now on. One that fell behind with nothing left to acknowledge
     /// will send no `ack`, so it is due its new `show` at once.
@@ -142,8 +153,8 @@ impl Open {
     }
 
     /// Takes `message` when it is about the session the web view shows: a
-    /// request about a session ([`Self::asked_of_a_session`]), a `report` or an
-    /// `ack`. Gives whether it was taken, as an error, and otherwise the
+    /// request about a session ([`Self::asked_of_a_session`]), a `report`, an
+    /// `ack` or a `break`. Gives whether it was taken, as an error, and otherwise the
     /// message back.
     pub(super) fn shows(&mut self, message: Message) -> Result<Message, bool> {
         let message = self.jumps(message)?;
@@ -151,7 +162,7 @@ impl Open {
         self.told(message)
     }
 
-    /// Takes `message` when it is a `report` or an `ack`, and otherwise gives
+    /// Takes `message` when it is a `report`, an `ack` or a `break`, and otherwise gives
     /// it back, as [`Self::shows`] does.
     fn told(&mut self, message: Message) -> Result<Message, bool> {
         match message {
@@ -160,6 +171,7 @@ impl Open {
                 Err(true)
             }
             Message::Ack { restoration, bytes } => Err(self.shows.acked(restoration, bytes)),
+            Message::Break { restoration } => Err(self.shows.breaks(restoration)),
             other => Ok(other),
         }
     }
@@ -598,6 +610,44 @@ pub(super) mod tests {
         let mut hall = Hall::new();
         let (mut browser, _) = opened(&mut hall);
         sends(&mut hall, &browser, keys(0, b"a"));
+        assert!(violated(&mut browser), "before any show");
+    }
+
+    /// The `break` for the `show` `restoration`.
+    fn breaks(restoration: u32) -> Frame {
+        text(&json!({ "type": "break", "restoration": restoration }))
+    }
+
+    /// WMSG-03, WTERM-04 (#2373): Ctrl+Break goes to the library's thread
+    /// between the keys that its user pressed around it, with the number of
+    /// its `show`, and has no answer. It is a violation as input is: before
+    /// any `show`, and for one that the web view was not sent.
+    #[test]
+    fn wterm_04_ctrl_break_is_passed_on_between_the_keys_around_it() {
+        let mut hall = Hall::new();
+        let (mut browser, view) = opened(&mut hall);
+        shown(&mut hall, &mut browser, view, 4, b"restored");
+        let around = [keys(4, b"a"), breaks(4), breaks(3), keys(4, b"b")];
+        hall.sent(browser.get_ref(), around.to_vec(), AT);
+        let typed = |bytes: &[u8]| {
+            Ask::Typed(Typed {
+                restoration: 4,
+                kind: Kind::Keys,
+                bytes: bytes.to_vec(),
+            })
+        };
+        assert_eq!(
+            asked(&hall).asks,
+            [typed(b"a"), Ask::Break(4), Ask::Break(3), typed(b"b")]
+        );
+        assert!(super::super::tests::quiet(browser.get_ref()), "no answer");
+        sends(&mut hall, &browser, breaks(5));
+        assert!(violated(&mut browser));
+        assert_eq!(asked(&hall).asks, []);
+
+        let mut hall = Hall::new();
+        let (mut browser, _) = opened(&mut hall);
+        sends(&mut hall, &browser, breaks(0));
         assert!(violated(&mut browser), "before any show");
     }
 

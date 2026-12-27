@@ -11,6 +11,7 @@ import { COLUMNS, ROWS, given, input } from "../given";
 import { type Clocks, expect, test } from "../harness";
 import { Program } from "../program";
 import { shown } from "../shown";
+import { TOGGLE, freezes, picture } from "../snapshot-mode";
 import type { WebMonitor } from "../web-monitor";
 
 declare global {
@@ -291,6 +292,123 @@ test("WKEY-01: a prefix waits for the key after it, and a key is a command's or 
   await expect(page.locator("#header-items")).toContainText("Prefixed");
   await types(["Control+s"], "\x13");
   await keyboard(page, "#terminal");
+});
+
+/** What the session was given, in order: input, and `break` with the number of its `show`. */
+function drove(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    sent.flatMap((one) => {
+      const { type, restoration } = one.startsWith("{") ? JSON.parse(one) : { type: "input", restoration: 0 };
+      return type === "input" ? [one] : type === "break" ? [`break ${restoration}`] : [];
+    }),
+  );
+}
+
+/** Presses Ctrl and the key that a browser calls `key`, as Windows, Linux and macOS have it, and holds it when it is `repeat`ed. */
+function breaks(page: Page, key = "Cancel", repeat = false): Promise<void> {
+  return page.evaluate(
+    ({ key, repeat }) => {
+      const press = { key, repeat, ctrlKey: true, bubbles: true, cancelable: true };
+      (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", press));
+    },
+    { key, repeat },
+  );
+}
+
+test("WMSG-03: Ctrl+Break is given to the session once, between the keys around it, in both key modes @all", async ({ page, web, clocks }) => {
+  await opened(page, web, clocks);
+  const cue = page.locator("#prefix");
+  await page.keyboard.press("a");
+  // By the browser's own press, held down, and by each name of the key.
+  await page.keyboard.down("Control");
+  await page.keyboard.down("Pause");
+  await page.keyboard.down("Pause");
+  await page.keyboard.up("Pause");
+  await page.keyboard.up("Control");
+  expect(await kept(page)).toBe(true);
+  await page.keyboard.press("b");
+  const given = ["input a", "break 1", "input b"];
+  expect(await drove(page)).toEqual(given);
+  for (const key of ["Cancel", "Attn"]) {
+    await breaks(page, key);
+    await breaks(page, key, true);
+    given.push("break 1");
+    expect(await drove(page)).toEqual(given);
+  }
+  // Pause alone is no Ctrl+Break.
+  await page.keyboard.press("Pause");
+  expect(await drove(page)).toEqual(given);
+
+  // A prefix waits on for the key after it.
+  await page.keyboard.press(PREFIX);
+  await expect(cue).toBeVisible();
+  await breaks(page);
+  given.push("break 1");
+  expect(await drove(page)).toEqual(given);
+  await expect(cue).toBeVisible();
+  await page.keyboard.press("2");
+  await expect(page.locator("#header-items")).toContainText("Prefixed");
+  await breaks(page);
+  given.push("break 1");
+  expect(await drove(page)).toEqual(given);
+});
+
+test("WMSG-03: Ctrl+Break goes nowhere but to a session that takes input, and not later @all", async ({ page, web, clocks }) => {
+  await opened(page, web, clocks);
+  const drops = async () => {
+    await breaks(page);
+    expect(await drove(page)).toEqual([]);
+  };
+  await test.step("the sidebar", async () => {
+    await page.keyboard.press(PREFIX);
+    await page.keyboard.press("Tab");
+    await keyboard(page, "#sidebar");
+    await drops();
+    await page.keyboard.press("Escape");
+    await keyboard(page, "#terminal");
+  });
+  await test.step("the command palette", async () => {
+    await page.keyboard.press("Control+p");
+    await expect(page.getByRole("combobox", { name: "Type a command" })).toBeFocused();
+    await drops();
+    await page.keyboard.press("Escape");
+    await keyboard(page, "#terminal");
+  });
+  await test.step("the annotations drawer", async () => {
+    await page.keyboard.press("Control+e");
+    await expect(page.locator("#annotations-drawer")).toBeVisible();
+    await drops();
+    await page.keyboard.press("Escape");
+    await keyboard(page, "#terminal");
+  });
+  await test.step("Snapshot mode, which goes on", async () => {
+    await freezes(page);
+    await drops();
+    await expect(picture(page)).toBeVisible();
+    await page.keyboard.press(TOGGLE);
+    await expect(picture(page)).toBeHidden();
+  });
+  await test.step("a session controlled elsewhere", async () => {
+    await stands(page, "placeholder", "not_controlling", "Elsewhere");
+    await expect(page.locator("#take-control")).toBeVisible();
+    await drops();
+    await page.locator("#terminal textarea").focus();
+    await drops();
+  });
+  // Taken again, it is given nothing of all that.
+  await stands(page, "live", "controlling");
+  await tell(page, [{ type: "show", restoration: 2, session: "1", columns: COLUMNS, rows: ROWS }]);
+  await page.evaluate(() => gives("again"));
+  await shows(page, clocks, "again");
+  await page.locator("#terminal textarea").focus();
+  expect(await drove(page)).toEqual([]);
+  await breaks(page);
+  expect(await drove(page)).toEqual(["break 2"]);
+  // Nor is it given anything once the connection is lost.
+  await page.evaluate(() => ends(1006));
+  await expect(page.locator("#lost")).toBeVisible();
+  await breaks(page);
+  expect(await drove(page)).toEqual(["break 2"]);
 });
 
 test("WKEY-02: the keys change and leave a real session, which is typed none of them @all", async ({ page, web, clocks, used }) => {

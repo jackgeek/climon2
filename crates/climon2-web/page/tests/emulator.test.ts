@@ -26,6 +26,7 @@ function started(awaits = false) {
     made: (text) => text !== "used up",
     awaits: () => awaits,
     pasted: (text) => said.push(["pasted", text]),
+    breaks: () => said.push("break"),
     reads: ({ back, older }) => said.push(older ? "older" : back),
   });
   const { terminal } = emulator;
@@ -254,10 +255,12 @@ test("what is typed, reported and pasted over the alternate screen leads the nor
   begins(20, 3);
   draws("1\r\n2\r\n3\r\n4\r\n5");
   const { coreService } = (terminal as never as { _core: Binary })._core;
+  Object.defineProperty(terminal, "textarea", { value: { value: "" } });
   for (const types of [
     () => terminal.input("k"),
     () => coreService.triggerBinaryEvent("\x1b[M\x20\xff\x80"),
     () => emulator.pastes("text"),
+    () => emulator.breaks(),
   ]) {
     emulator.reading.by(-1);
     draws("\x1b[?1049h");
@@ -283,6 +286,28 @@ test("a paste is told as it is, whatever the program asked, and shows the newest
   terminal.scrollLines(-1);
   emulator.pastes("");
   expect(said()).toEqual([true]);
+});
+
+test("Ctrl+Break is told once, shows the newest output, and ends the selection and the text that can be corrected", () => {
+  const { emulator, terminal, said, begins, draws } = started();
+  const textarea = { value: "typed before" };
+  Object.defineProperty(terminal, "textarea", { value: textarea });
+  const cleared = jest.spyOn(terminal, "clearSelection").mockImplementation(() => {});
+  begins(20, 3);
+  draws("1\r\n2\r\n3\r\n4");
+  terminal.scrollLines(-1);
+  said();
+  emulator.breaks();
+  expect(said()).toEqual([false, "break"]);
+  expect(textarea.value).toBe("");
+  expect(cleared).toHaveBeenCalledTimes(1);
+  // In a picture that takes no input it does nothing.
+  emulator.freeze(true);
+  textarea.value = "still there";
+  emulator.breaks();
+  expect(said()).toEqual([]);
+  expect(textarea.value).toBe("still there");
+  expect(cleared).toHaveBeenCalledTimes(1);
 });
 
 test("history is held up to the most rows a session can have", () => {

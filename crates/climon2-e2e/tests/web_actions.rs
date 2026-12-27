@@ -110,6 +110,8 @@ fn wmsg_03_each_action_that_is_asked_for_has_one_result() {
     // Reports, which are answered by nothing.
     page.reports(120, 40);
     page.view.say("{\"type\":\"acted\"}");
+    let shown = page.show["restoration"].as_u64().unwrap();
+    page.breaks(u32::try_from(shown).unwrap());
     page.caught_up();
     for id in 1..=id {
         page.whole_result(id);

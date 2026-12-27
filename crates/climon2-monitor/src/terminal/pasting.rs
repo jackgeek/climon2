@@ -48,12 +48,23 @@ impl Terminal {
     /// Whether `bytes` of input typed now are refused, which the error slot
     /// says: part of a paste still has to go.
     pub(crate) fn refuses(&mut self, bytes: usize) -> bool {
+        self.withholds(|| not_sent(bytes, "a paste is under way"))
+    }
+
+    /// The same for Ctrl+Break, which has no bytes: it may not overtake the
+    /// paste either (#2373).
+    pub(crate) fn refuses_break(&mut self) -> bool {
+        self.withholds(|| "Ctrl+Break not sent: a paste is under way".to_owned())
+    }
+
+    /// Whether part of a paste still has to go, and so what the user does
+    /// now is lost, which the error slot says as `why` has it.
+    fn withholds(&mut self, why: impl FnOnce() -> String) -> bool {
         let going = |pasting: &&Pasting| !pasting.rest.is_empty();
         let Some(pasting) = self.pasting.as_ref().filter(going) else {
             return false;
         };
-        let why = not_sent(bytes, "a paste is under way");
-        self.error = Some(Failure::lost(why, pasting.authority));
+        self.error = Some(Failure::lost(why(), pasting.authority));
         self.unsent = true;
         true
     }
@@ -216,6 +227,10 @@ mod tests {
         assert_eq!(terminal.error(), Some(said));
         assert!(terminal.take_unsent());
         assert!(!terminal.take_unsent());
+        assert!(terminal.refuses_break());
+        let said = "Ctrl+Break not sent: a paste is under way";
+        assert_eq!(terminal.error(), Some(said));
+        assert!(terminal.take_unsent());
         assert_eq!(
             terminal.pastes(authority(2, 3), true, b"more".to_vec()),
             None
@@ -225,6 +240,7 @@ mod tests {
         assert_eq!(last, Some(part(3, false, false, b"p", true)));
         let typed = Request::Input(authority(2, 3), b"d".to_vec());
         assert_eq!(terminal.typed(b"d"), Some(typed));
+        assert!(!terminal.refuses_break());
         assert!(!terminal.take_unsent());
     }
 

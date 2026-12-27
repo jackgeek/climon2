@@ -228,6 +228,9 @@ fn wterm_06_nothing_is_typed_into_the_middle_of_a_paste() {
     assert_eq!(page.ends_paste(2, before.len() as u64, last), Value::Null);
     page.types(1, "EARLY");
     page.until("that it is discarded", |page| page.discarded == 1);
+    // Nor does Ctrl+Break overtake it (#2373), whatever the session's console has.
+    page.breaks(1);
+    page.until("that it is discarded too", |page| page.discarded == 2);
     let unavailable = json!({ "code": "unavailable", "text": null });
     assert_eq!(page.pastes(3, &alpha, 1, "EARLY"), unavailable);
     drop(stopped);
@@ -236,7 +239,7 @@ fn wterm_06_nothing_is_typed_into_the_middle_of_a_paste() {
     page.types(1, "k");
     all.push('k');
     gets(&package, "Alpha", &all);
-    assert_eq!(page.discarded, 1);
+    assert_eq!(page.discarded, 2);
 
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     finish(&package);

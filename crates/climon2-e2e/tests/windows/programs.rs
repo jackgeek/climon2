@@ -115,6 +115,9 @@ impl Session<'_> {
 
     /// `remote::watched`.
     fn watched(&self, title: &str) -> i32 {
+        // Before the test hears that it runs.
+        self.console
+            .keeps_breaks(&self.home.join(format!("{title}.breaks")));
         self.works();
         self.title(title);
         self.keeps_input(title);

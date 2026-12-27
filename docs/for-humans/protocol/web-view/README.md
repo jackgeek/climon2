@@ -90,6 +90,7 @@ Use the [overview](../README.md), the
 | [part.md](part.md) | `part`: one part of that paste, of that snapshot, or of that copy. |
 | [part-ack.md](part-ack.md) | `part_ack`: the side that takes the parts has taken these. |
 | [input-discarded.md](input-discarded.md) | `input_discarded`: the session could not take some of a web view's input. |
+| [break.md](break.md) | `break`: the user of a web view pressed Ctrl+Break in its session. |
 | [show.md](show.md) | `show`: the web monitor tells a web view to draw a session from the start. |
 | [ack.md](ack.md) | `ack`: a web view says how much it has drawn. |
 | [acted.md](acted.md) | `acted`: a web view says that its user did something there. |
@@ -262,6 +263,8 @@ The web monitor decides which input reaches a session:
 - After any other new `show`, of another session, of a session chosen again
   or after control was lost and gained again, input for an older restoration
   number is dropped and reaches no session.
+- Ctrl+Break is a message of its own, [`break`](break.md). It keeps its place
+  among the keys, and is never kept for later.
 - Dropped input is not an error and gets no answer.
 - There is no limit on how fast input may come. What the session cannot take
   is discarded, is not sent later, and the web view is told with
@@ -416,6 +419,7 @@ Reports have no answer.
 | [`pong`](pong.md) | | Answers `ping`. |
 | [`ping`](ping.md) | | Asks whether a connection that reads as open still works. |
 | [`ack`](ack.md) | `restoration`, `bytes` | Bytes drawn since that `show`. |
+| [`break`](break.md) | `restoration` | The user pressed Ctrl+Break on the picture of that `show`. |
 | [`part_ack`](part-ack.md) | `id`, `number` | The page has taken this part of a snapshot or of a clipboard copy, and every one before it. |
 | [`report`](report.md) | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}`, a size a session can have, or null with no room. |
 | [`acted`](acted.md) | | The user did something that sends nothing else. At most one every 10 seconds. |
@@ -471,7 +475,8 @@ Each action of the monitor library has exactly one message above, with two
 exceptions. Scrolling happens inside the page, which reports `scrolled`. A
 change of size is part of `report`. Keys and mouse reports are both the bytes
 of a binary message, which says which of the two it carries
-([Terminal bytes](#terminal-bytes)).
+([Terminal bytes](#terminal-bytes)). Ctrl+Break has no byte, and is
+[`break`](break.md).
 
 ## Rules for particular messages
 
@@ -616,7 +621,9 @@ The page decides what a key does, because a browser must be told during the
 key press whether to keep its own action. It uses `bindings` and the key mode
 in `preferences`, under the
 [routing rules](../../behaviour/monitor/keys.md#routing-a-key) every monitor
-follows. It sends the bytes xterm.js made, or the request of the command. It
+follows. It sends the bytes xterm.js made, or the request of the command.
+Ctrl+Break is no key of that table: the page sends [`break`](break.md) for it
+in every key mode, and a prefix that waits goes on waiting. It
 also filters the sessions list and ranks the command palette itself.
 
 A text field of the page, such as the composer, keeps the keys that edit text in

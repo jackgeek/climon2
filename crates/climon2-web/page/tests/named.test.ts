@@ -4,7 +4,7 @@
 // those of the terminal monitor's hosts (docs/tui/keyboard.md, "Default
 // keys") and of xterm's documents on control sequences.
 import { expect, test } from "bun:test";
-import { character, counts, named, sent, spoken } from "../src/keys";
+import { breaks, character, counts, named, sent, spoken } from "../src/keys";
 import type { Key } from "../src/typing";
 
 type Held = Partial<Pick<Key, "ctrlKey" | "altKey" | "metaKey" | "shiftKey" | "keyCode" | "isComposing">>;
@@ -35,6 +35,16 @@ test("a key with Ctrl is named by its letter, whatever Caps Lock and the layout 
     ctrl("~", { keyCode: 83 }),
   ];
   expect(names.map((key) => named(key, false))).toEqual(["Ctrl+S", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+S", undefined, undefined, undefined]);
+});
+
+test("Ctrl+Break is Ctrl and the Pause key, under each name that a browser has for it", () => {
+  for (const key of ["Cancel", "Pause", "Attn"]) {
+    // Shift and Alt change nothing, as in the terminal monitor.
+    const held = [ctrl(key), ctrl(key, { shiftKey: true }), ctrl(key, { altKey: true })];
+    expect(held.map(breaks)).toEqual([true, true, true]);
+    expect([press(key), press(key, { shiftKey: true }), ctrl(key, { metaKey: true }), ctrl(key, { isComposing: true })].map(breaks)).toEqual([false, false, false, false]);
+  }
+  expect([ctrl("c"), ctrl("F15"), ctrl("ScrollLock"), ctrl("Control")].map(breaks)).toEqual([false, false, false, false]);
 });
 
 test("keys that send one control byte have one name", () => {

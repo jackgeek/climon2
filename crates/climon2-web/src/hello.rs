@@ -1,6 +1,6 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `report`, `acted`, `ack`, `policy_violation`, `session_select`, `attention_jump`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
+//! `report`, `acted`, `ack`, `break`, `policy_violation`, `session_select`, `attention_jump`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
 //! `snapshot_take` and `clipboard_pull` with their `part_ack`,
 //! `annotations_set`, `session_delete`,
 //! `binding_set`, `binding_remove`, `binding_reset`,
@@ -45,6 +45,12 @@ pub(crate) enum Message {
     Ack {
         restoration: u32,
         bytes: u64,
+    },
+    /// The user pressed Ctrl+Break on the picture of the `show` with the
+    /// restoration number `restoration`. The key has no byte, so it is no
+    /// binary message.
+    Break {
+        restoration: u32,
     },
     /// The browser refused the page something under its content security
     /// policy: the rule, and where what it refused would have come from.
@@ -491,6 +497,7 @@ pub(crate) mod tests {
             "report",
             "acted",
             "ack",
+            "break",
             "policy_violation",
             "session_select",
             "attention_jump",
