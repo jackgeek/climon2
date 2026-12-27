@@ -419,12 +419,14 @@ mod tests {
                 "1.2.3/climon2-relay.exe",
                 "1.2.3/climon2-transport-tailscale.exe",
                 "1.2.3/climon2-transport-devtunnel.exe",
+                "1.2.3/climon2-transport-ngrok.exe",
                 "1.2.3/climon2_client.dll",
                 "1.2.3/conpty.dll",
                 "1.2.3/OpenConsole.exe",
                 "1.2.3/THIRD-PARTY-NOTICES.txt",
                 "1.2.3/climon2-transport-tailscale.toml",
                 "1.2.3/climon2-transport-devtunnel.toml",
+                "1.2.3/climon2-transport-ngrok.toml",
             ]
         );
         let kinds: Vec<_> = files.iter().map(|file| file.kind).collect();
@@ -433,7 +435,7 @@ mod tests {
             kinds,
             [
                 program, program, None, None, None, program, program, program, program, program,
-                program, program, library, library, program, None, None, None
+                program, program, program, library, library, program, None, None, None, None
             ]
         );
         assert_eq!(files[1].source, Source::Installer);

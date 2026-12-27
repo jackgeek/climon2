@@ -1,0 +1,22 @@
+web = true
+link = ["relay"]
+
+[options.program]
+description = "The full path of the ngrok program; found on PATH when absent"
+example = "/usr/local/bin/ngrok"
+
+[options.domain]
+description = "The host name of the web monitor's address, one your ngrok account has; ngrok picks one when absent"
+example = "example.ngrok.app"
+
+[options.tcp_address]
+description = "The TCP address reserved in your ngrok account for a relay, as host:port; ngrok picks one, which can change, when absent"
+example = "1.tcp.ngrok.io:12345"
+
+[options.allow_emails]
+description = "The email addresses that may open the web monitor, after signing in with Google; nobody is let in by this when absent"
+example = ["you@example.com"]
+
+[options.public]
+description = "true lets anyone who finds the address reach the relay, and the web monitor too unless allow_emails is set"
+default = false

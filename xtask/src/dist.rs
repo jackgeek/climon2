@@ -384,6 +384,8 @@ mod tests {
         "1.2.3/climon2-transport-tailscale.toml",
         "1.2.3/climon2-transport-devtunnel",
         "1.2.3/climon2-transport-devtunnel.toml",
+        "1.2.3/climon2-transport-ngrok",
+        "1.2.3/climon2-transport-ngrok.toml",
     ];
 
     /// #1629: the macOS archive holds exactly its agreed files, the client

@@ -906,6 +906,8 @@ fn extract_payload(archive: &std::ffi::OsStr, directory: &Path) -> (PathBuf, Str
         format!("{root}/{version}/climon2-transport-tailscale.toml"),
         format!("{root}/{version}/climon2-transport-devtunnel"),
         format!("{root}/{version}/climon2-transport-devtunnel.toml"),
+        format!("{root}/{version}/climon2-transport-ngrok"),
+        format!("{root}/{version}/climon2-transport-ngrok.toml"),
         format!("{root}/LICENSE"),
         format!("{root}/THIRD-PARTY-LICENSES.txt"),
         format!("{root}/README.md"),

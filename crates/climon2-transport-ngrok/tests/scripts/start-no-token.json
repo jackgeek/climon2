@@ -1,0 +1,23 @@
+{
+  "program": "ngrok",
+  "source": {
+    "by-hand": "The level, message, code and exit code #935 measured from `ngrok http` 3.39.14 on Linux. The error's text is that of https://ngrok.com/docs/errors/err_ngrok_4018/"
+  },
+  "run": [
+    {
+      "stdout": "{\"lvl\":\"info\",\"msg\":\"no configuration paths supplied\",\"t\":\"2026-12-27T10:00:00+0000\"}\n"
+    },
+    {
+      "stdout": "{\"lvl\":\"info\",\"msg\":\"starting component\",\"name\":\"Tunnel session\",\"obj\":\"tunnels.session\",\"t\":\"2026-12-27T10:00:00+0000\"}\n"
+    },
+    {
+      "stdout": "{\"err\":\"authentication failed: This ngrok session is not authenticated. ngrok requires an account and a valid credential to start a session.\\nSign up for an account: https://dashboard.ngrok.com/signup\\nGet your credential: https://dashboard.ngrok.com/get-started/your-authtoken\\r\\n\\r\\nERR_NGROK_4018\\r\\n\",\"lvl\":\"crit\",\"msg\":\"command failed\",\"t\":\"2026-12-27T10:00:00+0000\"}\n"
+    },
+    {
+      "stderr": "ERROR:  authentication failed: This ngrok session is not authenticated. ngrok requires an account and a valid credential to start a session.\nSign up for an account: https://dashboard.ngrok.com/signup\nGet your credential: https://dashboard.ngrok.com/get-started/your-authtoken\r\n\r\nERR_NGROK_4018\r\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

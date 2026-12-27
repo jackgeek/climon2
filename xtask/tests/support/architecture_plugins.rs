@@ -48,6 +48,7 @@ fn fp_09_first_party_plugins_use_only_the_public_contract() {
     let expected = [
         PLUGIN_BASE,
         "climon2-transport-devtunnel",
+        "climon2-transport-ngrok",
         "climon2-transport-tailscale",
     ];
     assert_eq!(names, expected);

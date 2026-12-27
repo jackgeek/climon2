@@ -1,0 +1,14 @@
+{
+  "program": "ngrok",
+  "source": {
+    "by-hand": "The sentence of https://ngrok.com/docs/ for `ngrok config add-authtoken`; not run. It repeats an invented authtoken, as the worst case"
+  },
+  "run": [
+    {
+      "stdout": "Authtoken saved to configuration file: /home/you/.config/ngrok/ngrok.yml (2pastedInvented_Token00)\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

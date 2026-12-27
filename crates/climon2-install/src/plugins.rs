@@ -4,7 +4,11 @@ use std::path::{Path, PathBuf};
 
 /// Each plugin's executable, without the platform's suffix. It is also the
 /// name of the plugin's package.
-pub const PLUGINS: [&str; 2] = ["climon2-transport-tailscale", "climon2-transport-devtunnel"];
+pub const PLUGINS: [&str; 3] = [
+    "climon2-transport-tailscale",
+    "climon2-transport-devtunnel",
+    "climon2-transport-ngrok",
+];
 
 /// The metadata file beside each plugin's executable, the same on every
 /// platform: a version folder's one kind of file that is neither built nor

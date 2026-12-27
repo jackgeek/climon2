@@ -1,0 +1,17 @@
+{
+  "program": "ngrok",
+  "source": {
+    "by-hand": "Invented: a failure of `ngrok config add-authtoken` was not measured. It repeats an invented authtoken, as the worst case"
+  },
+  "run": [
+    {
+      "stdout": "cannot save 2pastedInvented_Token00\n"
+    },
+    {
+      "stderr": "ERROR:  cannot save 2pastedInvented_Token00\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

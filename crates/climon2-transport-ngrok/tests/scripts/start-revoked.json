@@ -1,0 +1,23 @@
+{
+  "program": "ngrok",
+  "source": {
+    "by-hand": "The form #935 measured for the codes 4018 and 105; 107 was not measured. The error's text is that of https://ngrok.com/docs/errors/err_ngrok_107/"
+  },
+  "run": [
+    {
+      "stdout": "{\"lvl\":\"info\",\"msg\":\"no configuration paths supplied\",\"t\":\"2026-12-27T10:00:00+0000\"}\n"
+    },
+    {
+      "stdout": "{\"lvl\":\"info\",\"msg\":\"starting component\",\"name\":\"Tunnel session\",\"obj\":\"tunnels.session\",\"t\":\"2026-12-27T10:00:00+0000\"}\n"
+    },
+    {
+      "stdout": "{\"err\":\"authentication failed: The authtoken you specified is properly formed, but it is invalid.\\nThis usually happens when:\\n- You reset your authtoken\\nGo to your ngrok dashboard and double check that your authtoken is correct:\\nhttps://dashboard.ngrok.com/get-started/your-authtoken\\r\\n\\r\\nERR_NGROK_107\\r\\n\",\"lvl\":\"crit\",\"msg\":\"command failed\",\"t\":\"2026-12-27T10:00:00+0000\"}\n"
+    },
+    {
+      "stderr": "ERROR:  authentication failed: The authtoken you specified is properly formed, but it is invalid.\nThis usually happens when:\n- You reset your authtoken\nGo to your ngrok dashboard and double check that your authtoken is correct:\nhttps://dashboard.ngrok.com/get-started/your-authtoken\r\n\r\nERR_NGROK_107\r\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

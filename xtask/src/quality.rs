@@ -114,6 +114,7 @@ pub(crate) const SHIPPED: &[&str] = &[
     "crates/climon2-plugin-base/src",
     "crates/climon2-transport-tailscale/src",
     "crates/climon2-transport-devtunnel/src",
+    "crates/climon2-transport-ngrok/src",
 ];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Scope {

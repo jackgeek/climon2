@@ -1,0 +1,20 @@
+{
+  "program": "ngrok",
+  "source": {
+    "recorded": {
+      "version": "ngrok version 3.39.14",
+      "platform": "linux-x86_64",
+      "arguments": [
+        "version"
+      ]
+    }
+  },
+  "run": [
+    {
+      "stdout": "ngrok version 3.39.14\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

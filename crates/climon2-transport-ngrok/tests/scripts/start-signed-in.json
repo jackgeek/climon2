@@ -1,0 +1,21 @@
+{
+  "program": "ngrok",
+  "source": {
+    "by-hand": "The levels and messages #935 measured from `ngrok http` 3.39.14 on Linux; the other lines are invented, and `start --none` was not run"
+  },
+  "run": [
+    {
+      "stdout": "{\"lvl\":\"info\",\"msg\":\"no configuration paths supplied\",\"t\":\"2026-12-27T10:00:00+0000\"}\n"
+    },
+    {
+      "stdout": "{\"lvl\":\"info\",\"msg\":\"starting component\",\"name\":\"Tunnel session\",\"obj\":\"tunnels.session\",\"t\":\"2026-12-27T10:00:00+0000\"}\n"
+    },
+    {
+      "stdout": "{\"lvl\":\"info\",\"msg\":\"client session established\",\"obj\":\"tunnels.session\",\"t\":\"2026-12-27T10:00:00+0000\"}\n"
+    },
+    {
+      "stdout": "{\"lvl\":\"info\",\"msg\":\"tunnel session started\",\"obj\":\"tunnels.session\",\"t\":\"2026-12-27T10:00:00+0000\"}\n"
+    }
+  ],
+  "then": "stays"
+}

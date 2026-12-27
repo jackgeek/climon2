@@ -1,13 +1,16 @@
 //! One of climon2's own plugins as a release installs it, with a provider
 //! stand-in in its provider's place: what the Plugin-layer scenarios of
-//! `devtunnel.rs` share, whichever plugin a later file is about.
-use crate::support::{Kept, Scenario};
+//! `devtunnel.rs` and `ngrok.rs` share, whichever plugin a later file is
+//! about.
+use crate::support::{Kept, Scenario, mode};
 use climon2_core::plugin::PluginName;
 use climon2_plugin_host::{Event, PromptKind, PromptNumber, Report, Serving, Snapshot, Standing};
 use climon2_provider_stand_in::{Program, ProviderStandIn, Script};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
 pub const SIGN_IN_NEEDED: Standing = Standing::Running(Report::SignInNeeded);
@@ -60,6 +63,32 @@ impl Packaged {
         }
     }
 
+    /// Has the plugin run with `variables` set for it, whatever this test's
+    /// own process has: a script takes the executable's place and becomes
+    /// it.
+    pub fn surrounded(&self, variables: &[(&str, &Path)]) {
+        let moved = self.scenario.elsewhere().join("plugin");
+        fs::rename(&self.executable, &moved).unwrap();
+        let mut script = "#!/bin/sh\n".to_owned();
+        for (name, value) in variables {
+            script.push_str(&format!("export {name}='{}'\n", value.display()));
+        }
+        script.push_str(&format!("exec '{}' \"$@\"\n", moved.display()));
+        // Made by a program of its own: no process this test forks may hold
+        // it open for writing as it is run.
+        let mut written = Command::new("tee")
+            .arg(&self.executable)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut input = written.stdin.take().unwrap();
+        input.write_all(script.as_bytes()).unwrap();
+        drop(input);
+        assert!(written.wait().unwrap().success());
+        mode(&self.executable, 0o755);
+    }
+
     /// The script `script` of the plugin's own tests.
     pub fn script(&self, script: &str) -> Script {
         let packages = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -109,6 +138,22 @@ impl Packaged {
     /// Takes turns until a `show` of the plugin's waits, and gives it with
     /// its number. The state beside it is `Sign-in needed`.
     pub fn prompted(&self, plugin: &mut Kept) -> (PromptNumber, Shown) {
+        let (number, text, kind) = self.waiting(plugin);
+        let PromptKind::Show { url, code } = kind else {
+            panic!("the prompt is {kind:?}");
+        };
+        (number, Shown { text, url, code })
+    }
+
+    /// The same for an `ask` for a secret, of which there is only the text.
+    pub fn asked(&self, plugin: &mut Kept) -> (PromptNumber, String) {
+        let (number, text, kind) = self.waiting(plugin);
+        assert_eq!(kind, PromptKind::Ask { hidden: true });
+        (number, text)
+    }
+
+    /// Takes turns until a prompt of the plugin's waits.
+    fn waiting(&self, plugin: &mut Kept) -> (PromptNumber, String, PromptKind) {
         self.scenario
             .until(plugin, "the plugin to prompt", |_, events| {
                 let prompted = |event: &Event| matches!(event, Event::Prompted(_));
@@ -119,15 +164,8 @@ impl Packaged {
         let prompt = host.prompt().expect("a prompt that waits");
         let heading = format!("From the transport plugin {}, not from climon2:", self.name);
         assert_eq!(prompt.heading(), heading);
-        let PromptKind::Show { url, code } = prompt.kind() else {
-            panic!("the prompt is {prompt:?}");
-        };
-        let shown = Shown {
-            text: prompt.text().to_owned(),
-            url: url.clone(),
-            code: code.clone(),
-        };
-        (prompt.number(), shown)
+        let text = prompt.text().to_owned();
+        (prompt.number(), text, prompt.kind().clone())
     }
 
     /// Takes turns until the plugin has withdrawn its prompt and, after

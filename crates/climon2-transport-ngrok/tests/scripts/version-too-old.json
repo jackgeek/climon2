@@ -1,0 +1,14 @@
+{
+  "program": "ngrok",
+  "source": {
+    "by-hand": "The line `ngrok version` of 3.39.14 printed on Linux, with an older version"
+  },
+  "run": [
+    {
+      "stdout": "ngrok version 3.39.13\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}
