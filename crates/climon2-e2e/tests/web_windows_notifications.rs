@@ -258,8 +258,9 @@ fn held(path: &Path) -> File {
 /// ADR 0025, decision 2 (WREV-02): another program of the user has the file
 /// of subscriptions open, and lets nobody replace it. The web monitor's
 /// change waits for it, and is made whole once it lets go. So does `c2 web
-/// revoke --all`, with that file and the notification key held: both are
-/// gone when it returns.
+/// revoke --all`, with that file and the notification key held and no web
+/// monitor running: it is not over while they are held, though another
+/// command starts and ends meanwhile, and both are gone when it returns.
 #[test]
 fn wrev_02_the_files_are_replaced_and_removed_though_another_program_has_them_open() {
     if archive() {
@@ -286,6 +287,8 @@ fn wrev_02_the_files_are_replaced_and_removed_though_another_program_has_them_op
     let kept: Value = serde_json::from_slice(&text).expect("JSON");
     assert_eq!(kept["subscriptions"][0]["hide_names"], true, "{kept}");
     assert_private(&files[0]);
+    drop(view);
+    on.web.stopped();
 
     let holders = files.each_ref().map(|file| held(file));
     let revoked = thread::scope(|scope| {
@@ -293,6 +296,9 @@ fn wrev_02_the_files_are_replaced_and_removed_though_another_program_has_them_op
         give_up::wait_for("the paired browsers to be removed", || {
             (!on.folder.join("browsers.json").exists()).then_some(())
         });
+        let other = scripted(&on.package, "c2", &["--version"]);
+        assert_eq!(other.status.code(), Some(0), "{other:?}");
+        assert!(!command.is_finished(), "it waits for the holder");
         assert!(files.iter().all(|file| file.exists()), "they are held");
         drop(holders);
         command.join().expect("the command")
@@ -301,7 +307,5 @@ fn wrev_02_the_files_are_replaced_and_removed_though_another_program_has_them_op
     for file in &files {
         assert!(!file.exists(), "{file:?}");
     }
-    drop(view);
-    on.web.stopped();
     on.package.isolation.assert_clean();
 }

@@ -29,8 +29,8 @@ mod tests {
         (folder, files)
     }
 
-    /// #1259: a holder that lets go within the second fails neither a read
-    /// nor a replace. Here it lets go at the first rest.
+    /// #1259: a holder that lets go within the second fails neither a read,
+    /// a replace nor a removal. Here it lets go at the first rest.
     #[test]
     fn a_holder_that_lets_go_is_waited_out() {
         let (_folder, [one, two]) = files();
@@ -53,6 +53,17 @@ mod tests {
         replaced.unwrap();
         assert_eq!(hook::now(), Some(MILLISECOND));
         assert_eq!(fs::read(&one).unwrap(), b"new");
+
+        // Nor a removal (#1439).
+        let mut holder = Some(held(&one));
+        hook::stand_still(move |_| {
+            drop(holder.take());
+            MILLISECOND
+        });
+        let removed = Patience::default().attempt(&one, || fs::remove_file(&one));
+        removed.unwrap();
+        assert_eq!(hook::now(), Some(MILLISECOND));
+        assert!(!one.exists());
     }
 
     /// #1259: two files held for good cost one second between them, and

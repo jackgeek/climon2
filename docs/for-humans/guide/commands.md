@@ -1265,7 +1265,9 @@ Nothing is asked first. The command does this, in this order:
 
 1. It removes the files of paired browsers, of passkeys and of notification
    subscriptions, and the key that sends notifications. From that moment no
-   browser can connect, to this web monitor or to one you start later.
+   browser can connect, to this web monitor or to one you start later. On
+   Windows it waits up to a second for another program that has the
+   subscriptions or the key open.
 2. It has a web monitor that runs close every web view and end the pairing
    code that is out, and waits for it to say that it has.
 

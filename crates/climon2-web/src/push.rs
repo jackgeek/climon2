@@ -86,7 +86,7 @@ pub(crate) use text::Kind;
 pub(crate) use working::Working;
 
 use crate::{browsers, lock, request::Addresses, state};
-use climon2_platform::{clock, key_storage::KeyStore, randomness};
+use climon2_platform::{clock, key_storage::KeyStore, patience::Patience, randomness};
 use composer::Composer;
 use outbox::{Carriers, Links, Outbox, Pairings, Sends};
 use std::{
@@ -256,10 +256,17 @@ fn started(
 /// notification key. Each removal stands for itself: one that fails does
 /// not keep the other from being done. True when either was there. A web
 /// monitor that runs holds both until it is told to read its files again
-/// ([`Subscribers::read_again`]).
+/// ([`Subscribers::read_again`]). On Windows a file that another program
+/// holds is waited for, up to a second for the two together, as a replace of
+/// it is (ADR 0025, decision 2).
 pub(crate) fn forget(folder: &Path) -> io::Result<bool> {
-    let subscriptions = state::gone(fs::remove_file(folder.join(subscriptions::FILE)));
-    let key = state::gone(fs::remove_file(folder.join(token::FILE)));
+    let mut patience = Patience::default();
+    let mut remove = |name| {
+        let file = folder.join(name);
+        state::gone(patience.attempt(&file, || fs::remove_file(&file)))
+    };
+    let subscriptions = remove(subscriptions::FILE);
+    let key = remove(token::FILE);
     Ok(subscriptions? | key?)
 }
 

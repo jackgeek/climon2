@@ -42,7 +42,9 @@ Windows, with decisions 5 and 7; the restart for an upgrade is still a plan
    user, with exactly the private access list and not empty. It is replaced
    through a private temporary file and a rename that a reader never sees
    half done. A read or a replace that another program holds up waits for up
-   to one second. It stays a plain file: no DPAPI and no Credential Manager,
+   to one second. So does the removal of the key and the subscriptions by
+   `c2 web revoke --all`, one second for both
+   ([#1439](https://github.com/jackgeek/climon2/issues/1439)). It stays a plain file: no DPAPI and no Credential Manager,
    for ADR 0013's reasons.
 3. **The home lock and the state file.** The web monitor holds a home lock
    of ADR 0013's kind (decision 5) for its life: an open of the lock file
