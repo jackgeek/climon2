@@ -42,17 +42,25 @@ impl Facts {
     /// The facts in `given`, an entry of `addresses`.
     pub(crate) fn read(given: &Value) -> Self {
         Self {
-            reads: match given["reads"].as_str() {
-                Some("devices") => Some(Reads::Devices),
-                Some("provider") => Some(Reads::Provider(provider(&given["provider"]))),
-                _ => None,
-            },
-            reach: match given["reach"].as_str() {
-                Some("gated") => Some(Reach::Gated),
-                Some("open") => Some(Reach::Open),
-                _ => None,
-            },
+            reads: reads(given),
+            reach: reach(given),
         }
+    }
+}
+
+fn reads(given: &Value) -> Option<Reads> {
+    match given["reads"].as_str()? {
+        "devices" => Some(Reads::Devices),
+        "provider" => Some(Reads::Provider(provider(&given["provider"]))),
+        _ => None,
+    }
+}
+
+fn reach(given: &Value) -> Option<Reach> {
+    match given["reach"].as_str()? {
+        "gated" => Some(Reach::Gated),
+        "open" => Some(Reach::Open),
+        _ => None,
     }
 }
 

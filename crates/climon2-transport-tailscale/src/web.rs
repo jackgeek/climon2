@@ -115,10 +115,16 @@ impl Web {
         if self.funnel && !status.may_funnel() {
             return Err(Lack::Funnel);
         }
-        Ok(match self.port {
+        Ok(self.address(&name))
+    }
+
+    /// The machine `name` on the port it is served on, as a browser writes
+    /// it.
+    fn address(&self, name: &str) -> String {
+        match self.port {
             HTTPS_PORT => format!("https://{name}"),
             port => format!("https://{name}:{port}"),
-        })
+        }
     }
 
     fn state(&self) -> State {
