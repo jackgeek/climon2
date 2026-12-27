@@ -410,10 +410,12 @@ fn used(files: &[(&str, &str)]) -> (Package, PathBuf) {
     (package, folder)
 }
 
-/// Holds that `said`, on stderr, names `path`, and that what is there has
-/// the descriptor of `changed` still.
+/// Holds that `said`, on stderr, names what is at `changed`'s path, and that
+/// it has the descriptor of `changed` still. The commands name a path of the
+/// home in its canonical form; a test's own may hold a short name.
 fn assert_refused(said: &str, changed: &Kept) {
-    let path = changed.path.to_str().expect("Unicode");
+    let path = fs::canonicalize(&changed.path).expect("it is there");
+    let path = path.to_str().expect("Unicode").trim_start_matches(r"\\?\");
     assert!(said.contains(path), "{path} is not named: {said}");
     assert_eq!(&at(&changed.path), changed);
 }
@@ -484,21 +486,20 @@ fn refusal_of(failed: &std::process::Output) -> String {
     String::from_utf8(failed.stderr.clone()).expect("UTF-8 on stderr")
 }
 
-/// WREV-07-W: with a `logs` folder whose access list was changed the web
-/// monitor writes no log, says so with the folder's name, and serves. The
-/// folder is left as it was.
+/// WREV-07-W: a `logs` folder whose access list was changed refuses
+/// `c2 web` by its name and is left as it was. It is the CLI that says so,
+/// which keeps a log there too and starts the web monitor.
 #[test]
-fn wrev_07_w_no_log_is_written_in_a_changed_folder() {
+fn wrev_07_w_a_changed_logs_folder_refuses_the_start() {
     let package = Package::new();
     let logs = package.isolation.climon2_home().join("logs");
     private::private_directory(&logs).unwrap();
     let changed = changed(&logs);
-    let web = started(&package, "");
-    stated_build(web.addresses()[0]);
-    let stopped = web.stop(Signal::CtrlC);
-    let said = String::from_utf8(stopped.stderr).expect("UTF-8 on stderr");
-    assert!(said.contains("this run has no log ("), "{said}");
+    let (port, held) = web::taken_port();
+    drop(held);
+    let said = refusal(&refused(&package, &["web"], &config(port, "")));
     assert_refused(&said, &changed);
+    assert_eq!(fs::read_dir(&logs).unwrap().count(), 0, "nothing is made");
     package.isolation.assert_clean();
 }
 
