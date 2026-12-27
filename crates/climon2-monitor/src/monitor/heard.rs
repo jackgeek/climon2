@@ -309,7 +309,8 @@ impl Monitor {
         if matches!(event, ClientEvent::Ended) {
             let held = self.held_at_the_end(id);
             self.holders.lost(id, held);
-            self.clipboard.lost(id);
+            let reach = self.reach(id);
+            self.clipboard.lost(id, reach);
             for saved in self.annotations.lost(id) {
                 self.events.push(Event::Annotations(id.clone(), saved));
             }
