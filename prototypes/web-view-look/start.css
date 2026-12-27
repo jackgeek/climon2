@@ -1,0 +1,106 @@
+/* PROTOTYPE, throwaway (#2594): the Start session dialog. */
+#sdback{position:absolute;inset:0;z-index:20;background:#00000080}
+.sd{position:absolute;z-index:21;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,94%);max-height:92%;display:flex;flex-direction:column;background:var(--tint);border:1px solid #ffffff1f;border-radius:10px;box-shadow:var(--shadow);font:14px/20px var(--ui)}
+.sd h3{margin:0;padding:14px 16px 12px;font-size:15px;line-height:20px;border-bottom:1px solid var(--hair);display:flex;align-items:center}
+.sd h3 .x{margin:-4px -6px -4px auto;width:28px;height:28px;display:grid;place-items:center;border-radius:var(--r);color:var(--fg2)}
+.sd .body{padding:14px 16px 4px;display:flex;flex-direction:column;gap:12px;min-height:0}
+.sd .fl{display:grid;grid-template-columns:128px minmax(0,1fr);gap:4px 12px;align-items:center;position:relative}
+.sd .fl>label,.sd .fl>.lb{color:var(--fg2)}
+.sd .bx{position:relative;display:flex}
+.sd input[type=text]{flex:1;width:100%;min-width:0;height:36px;box-sizing:border-box;padding:0 10px;border:1px solid #737b8a;border-radius:4px;background:#14161b;color:var(--fg);font:14px var(--ui)}
+.sd .mono{font-family:var(--mono)!important;font-size:13px!important}
+.sd .bx.dd input{padding-right:36px}
+.sd input[readonly]{cursor:pointer}
+.sd input::placeholder{color:#9ba1ae;opacity:1}
+.sd input[type=text]:focus{outline:2px solid #7aa2f7;outline-offset:-1px;box-shadow:none}
+.sd .bad input[type=text]{border-color:#f7768e}
+.sd .chev{position:absolute;right:1px;top:1px;width:34px;height:34px;display:grid;place-items:center;color:var(--fg2)}
+.sd .er{grid-column:2;color:#ff9aa2;font-size:13px}
+.sd .er:empty,.sd .ds:empty{display:none}
+.sd .ds{grid-column:2;color:var(--fg2);font-size:13px}
+.sdl{background:var(--surf2);border:1px solid #5d6370;border-radius:6px;overflow:auto;max-height:236px}
+.sd .bx .sdl{position:absolute;left:0;right:0;top:40px;z-index:5;box-shadow:var(--shadow)}
+.sdl .o{display:flex;align-items:center;min-height:32px;padding:0 6px 0 10px;cursor:pointer;gap:8px}
+.sdl .o .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sdl .o.hi{background:var(--brandbg);color:#fff}
+.sdl .o:not(.hi):hover{background:var(--hair)}
+.sdl .o b{color:#ffd98a}
+.sdl .o .rm{visibility:hidden;width:28px;height:28px;display:grid;place-items:center;border-radius:4px;flex:none}
+.sdl .o.hi .rm,.sdl .o:hover .rm{visibility:visible}
+.sdl .o.clr{border-top:1px solid var(--hair);color:var(--fg2)}.sdl .o.clr.hi{color:#fff}
+.sdl .o .nt{color:var(--fg2);font:12px var(--ui)}.sdl .o.hi .nt{color:#fff}
+.sdl .em{padding:9px 10px;color:var(--fg2);font:italic 13px var(--ui)}
+.sd .sws{display:grid;grid-template-columns:repeat(9,26px);gap:8px;padding:4px;border-radius:6px;width:max-content;outline-offset:2px}
+.sd .sws:focus{outline:2px solid #7aa2f7}
+.sd .sws span{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;cursor:pointer;box-sizing:border-box}
+.sd .sws span:nth-child(10){grid-column-start:2}
+.sd .sws .no,.sd .sws .blk{box-shadow:inset 0 0 0 1px #6b7280}
+.sd .sws .on{box-shadow:0 0 0 2px var(--tint),0 0 0 4px #fff}
+.sd .ck{display:flex;align-items:center;min-height:24px;cursor:pointer;width:max-content}
+.sd .msg{margin:0;padding:8px 10px;border-left:3px solid #f7768e;background:#f7768e1a;border-radius:4px;font-size:13px;overflow-wrap:anywhere}
+.sd .msg.info{border-color:var(--brand);background:#479ef51a}
+.sd .msg:empty{display:none}
+.sd .ft{display:flex;gap:8px;justify-content:flex-end;align-items:center;padding:12px 16px 14px}
+.sd .ft .hint{margin-right:auto;color:var(--fg2);font-size:12px}
+.sd .btn[aria-disabled=true]{opacity:.45}
+.sd.busy .body{opacity:.55;pointer-events:none}
+.spin{width:12px;height:12px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(1turn)}}
+/* B: the command first, its list always there, the rest in one block under it */
+.sd.vB{width:min(640px,94%)}
+.sd.vB .cmdfl{display:block}.sd.vB .cmdfl>label{display:none}
+.sd.vB .cmdfl input{height:46px;font-size:15px!important}
+.sd.vB .cmdfl .sdl{position:static;max-height:172px;height:172px;margin-top:8px;border-color:var(--hair);box-shadow:none}
+.sd.vB .cmdfl .bx{display:block}.sd.vB .cmdfl .chev{display:none}
+.sd.vB .rest{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px 14px}
+.sd.vB .rest .fl{grid-template-columns:minmax(0,1fr)}.sd.vB .rest .er,.sd.vB .rest .ds{grid-column:1}
+.sd.vB .rest .wide{grid-column:1/-1}
+/* C: the fields at the left, and what the focused one offers at the right */
+.sd.vC{width:min(860px,96%)}
+.sd.vC .body{flex-direction:row;gap:0;padding:0}
+.sd.vC .lft{flex:1;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.sd.vC .fl{grid-template-columns:minmax(0,1fr)}.sd.vC .er,.sd.vC .ds{grid-column:1}
+.sd.vC .rgt{width:46%;border-left:1px solid var(--hair);background:#0002;padding:14px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.sd.vC .rgt .sdl{flex:1;max-height:none;border:0;background:none;min-height:300px}
+.sd.vC .rgt .hd2{color:var(--fg2);font-size:13px}
+.sd.vC .chev{display:none}
+/* the phone: a sheet; lists push the fields down and never cover them */
+body.phone .sd{left:0;right:0;top:auto;bottom:0;transform:none;width:auto;max-height:94%;border-radius:14px 14px 0 0;border-bottom:0}
+body.phone .sd .body{overflow-y:auto;overscroll-behavior:contain}
+body.phone .sd .fl{grid-template-columns:minmax(0,1fr)}
+body.phone .sd .er,body.phone .sd .ds{grid-column:1}
+body.phone .sd input[type=text]{height:44px;font-size:16px!important}
+body.phone .sd .chev{width:44px;height:42px}
+body.phone .sd .bx.dd{flex-wrap:wrap}body.phone .sd .bx.dd input{padding-right:46px}
+body.phone .sd .bx .sdl{position:static;width:100%;margin-top:4px;box-shadow:none;max-height:236px}
+body.phone .sdl .o{min-height:44px}
+body.phone .sdl .o .rm{visibility:visible;width:44px;height:44px;color:var(--fg2)}
+body.phone .sd .sws{grid-template-columns:repeat(9,30px);gap:8px 7px}body.phone .sd .sws span{width:30px;height:30px}
+body.phone .sd .ck{min-height:44px}
+body.phone .sd .ft .btn{flex:1;min-height:44px}body.phone .sd .ft .hint{display:none}
+body.phone .sd.vB .rest{grid-template-columns:minmax(0,1fr)}
+body.phone .sd.vB .cmdfl .sdl{height:auto;max-height:180px}
+body.phone .sd.vC .body{display:block}
+body.phone .sd.vC .rgt{display:none}
+body.phone .sd.vC.pick{height:94%}
+body.phone .sd.vC.pick .lft,body.phone .sd.vC.pick .ft{display:none}
+body.phone .sd.vC.pick .rgt{display:flex;width:auto;border:0;height:100%;box-sizing:border-box}
+.sdnew{color:var(--fg2)}
+#nosess{position:absolute;inset:0;z-index:6;background:#14161b;display:grid;place-content:center;justify-items:center;gap:14px;color:var(--fg2);font:14px var(--ui)}
+/* prototype controls */
+#proto,#scen,#state{display:none!important}
+#sdp{position:fixed;left:50%;bottom:8px;transform:translateX(-50%);z-index:99;display:flex;gap:4px;align-items:center;background:#ffd400;color:#000;border-radius:999px;padding:4px 8px;font:12px system-ui;box-shadow:0 2px 10px #000a;white-space:nowrap}
+#sdp button{padding:4px 8px;border-radius:999px;background:#0002;color:#000}
+#sdp.min :not(#sdf){display:none}
+#sdm,#sdsay{position:fixed;z-index:98;background:#ffd400;color:#000;font:12px/17px system-ui;border-radius:10px;padding:8px;box-shadow:0 2px 10px #000a;display:none}
+#sdm{left:50%;transform:translateX(-50%);bottom:46px;width:min(560px,94%);max-height:60%;overflow:auto}
+#sdm b{display:block;margin:6px 0 2px}#sdm button{background:#0002;border-radius:6px;padding:4px 7px;margin:2px;color:#000}#sdm button.on{background:#000;color:#ffd400}
+#sdsay{left:8px;bottom:46px;width:300px;max-height:40%;overflow:auto;white-space:pre-wrap}
+#sdlive{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+body.phone #sdp{bottom:auto;top:4px}body.phone #sdm{bottom:auto;top:44px}body.phone #sdsay{bottom:auto;top:44px;max-height:22%}
+body.phone .sd .gap{display:none}
+.sd.vB .cmdfl>label{display:block;margin-bottom:4px}
+.sd.vB .rest .fl{align-content:start}
+.sd.vC .gap{display:none}
+.sd .pq{display:none;gap:8px}
+body.phone .sd.vC.pick .pq{display:flex}
+body.phone .ov.large .btn[data-run="session.start"]{order:0}

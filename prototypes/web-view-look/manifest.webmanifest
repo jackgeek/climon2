@@ -1,0 +1,2 @@
+{"name":"climon2","short_name":"climon2","start_url":"./","scope":"./","display":"standalone","background_color":"#14161b","theme_color":"#14161b",
+ "icons":[{"src":"icons/icon-a-192.png","sizes":"192x192","type":"image/png"},{"src":"icons/icon-a-512.png","sizes":"512x512","type":"image/png"},{"src":"icons/icon-a-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}
