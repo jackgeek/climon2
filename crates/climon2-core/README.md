@@ -314,7 +314,11 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
     `{"public_key":<key>,"name":<string>,"paired_at":<seconds>,"last_linked_at":<seconds or null>}`.
   - `relays.json` (`RELAYS_FILE`), a hub monitor's record per relay:
     `{"version":1,"relays":[...]}`, each relay
-    `{"name":<string>,"address":<string>,"relay_public_key":<key>,"public_key":<key>,"private_key":<key>,"paired_at":<seconds>,"last_linked_at":<seconds or null>,"disconnected":<bool>,"forgotten_by_relay":<bool>,"reconnects":<count>}`.
+    `{"name":<string>,"address":<string>,"relay_public_key":<key>,"public_key":<key>,"private_key":<key>,"paired_at":<seconds>,"last_linked_at":<seconds or null>,"disconnected":<bool>,"forgotten_by_relay":<bool>,"reconnects":<count>}`,
+    and `"transport":<plugin name>` when the relay is reached through a
+    transport plugin (#2399). A record without `transport` names none, the
+    field is not written for such a record, and a value that is no plugin
+    name makes the file damaged.
     `public_key` and `private_key` are the home's keypair for that
     pairing, which every monitor of the home dials with (#710).
     `forgotten_by_relay` is true once the relay answered any monitor of the
@@ -354,13 +358,21 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   for `c2 monitor list`. It does no I/O: `encode` gives one line of JSON and
   a newline, `{"version":1,"process":<pid>,"instance":<32 hex digits>,"relays":[...]}`,
   each relay `{"relay_public_key":<key>,"link":<report>,...}`: `"idle"`,
-  `"dialling"`, `"linked"` with `"release":<string>`, or `"down"` with
+  `"dialling"`, `"linked"` with `"release":<string>` and, for a relay
+  reached through a transport plugin, `"through":"stored"` or
+  `"through":{"candidate":<host:port>}` (#2404), or `"down"` with
   `"cause":<code>`, `"retry":"backoff"|"slow"|"never"` and, for an
   incompatible relay, `"behind":"relay"|"monitor"`. The causes are
   `link_lost`, `relay_stopping`, `relay_restarting`, `cut`, `not_paired`,
   `on_hold`, `busy`, `replaced`, `protocol_violation`, `relay_full`,
   `incompatible`, `disconnected`, `forgotten` and `stopped`. A relay with no
-  report yet is absent. The file holds no label, reason text or store fact.
+  report yet is absent. `"transports"`, left out when empty, gives each
+  transport plugin the monitor needs:
+  `{"name":<name>,"state":<state>,"why":<sentence>}`, the state one of
+  `plugin::Condition`'s seven in snake case and `why` the sentence shown for
+  the reason, which may quote the plugin's own words as plain text. A state
+  this release does not know reads as none. The file holds no label, no
+  reason text of a link and no other store fact.
   `decode` reads the header, `process` and `instance`, whatever the
   `version` (`Read::Other`), and the whole file at version 1
   (`Read::Current`); a cause it does not know reads as `Cause::Unknown`, and
@@ -478,6 +490,7 @@ Integration tests call only these public boundaries:
 | STO-01, STO-02 (Contract, #500) and spec #488 user story 38: the three pairing files hold the specified fields as one line of version 1 JSON and are read back; a side that never paired has none; a missing relay identity is made only at a relay's start and never made again or replaced; every damaged shape, another version and unusable key files are errors naming the file, never an empty store, and no error or debug text carries a private key; at most 64 pairings per side, in memory and in a file; a record for the same peer replaces the old one; a forgotten pairing frees its place | `sto01_the_hub_monitor_keeps_one_record_per_relay_in_relays_json`, `sto01_saved_relays_are_read_back`, `sto01_the_relay_keeps_its_hub_monitors_and_its_hold_in_hub_monitors_json`, `sto01_saved_hub_monitors_are_read_back`, `sto01_a_side_that_never_paired_has_no_pairings`, `sto02_a_missing_relay_identity_is_created_on_the_relays_start`, `sto02_only_a_relays_start_creates_the_identity`, `sto02_an_identity_that_cannot_be_made_is_an_error`, `sto02_a_damaged_file_is_an_error_and_never_an_empty_store`, `sto02_a_file_of_another_version_is_refused`, `sto02_the_error_says_why_the_file_is_damaged`, `sto02_errors_and_debug_text_never_carry_a_private_key`, `sto02_key_files_that_cannot_be_used_are_an_error`, `at_most_64_pairings_are_kept_per_side`, `a_file_holds_at_most_64_pairings`, `a_record_for_the_same_peer_replaces_the_old_one`, `a_forgotten_pairing_is_removed_and_frees_its_place` |
 | STO-02 (Contract, #787; resolution #778, item 1): an unreadable store is neither damaged nor empty: every read fails with `pairing::Unreadable`, which names the file and keeps the operating system's error, and `pairing::unreadable` tells it from damage and from every other error | `sto02_an_unreadable_store_keeps_the_systems_error_and_is_never_damage` |
 | #792 (Contract; spec #705, S3, as amended): a status file holds its header and each relay's typed report as one line of version 1 JSON and reads back; every cause has its own code; an unknown cause reads as unknown and extra fields are tolerated; the header of another version is read; a damaged file is an error | `tests/monitor_status.rs`: `a_status_file_holds_its_header_and_each_relays_report`, `every_cause_has_its_own_code`, `an_unknown_cause_reads_as_unknown_and_extra_fields_are_tolerated`, `the_header_of_another_version_is_read`, `a_damaged_status_file_is_an_error`, `a_version_1_file_must_have_its_relays` |
+| #2404 (Contract; spec #2370; #938): a status file gives each transport plugin's state and why and what a link goes through, a state it does not know reading as none, and each is worded as it is shown | `tests/monitor_status.rs`: `a_status_file_holds_the_transport_plugins_and_what_a_link_goes_through`, `what_a_link_goes_through_is_worded` |
 | CMD-01, CMD-02 (Contract, #513): every `c2 monitor` verb parses under its name and its shortcut, bare `monitor` starts the monitor and an unknown verb is a usage error; `edit` needs a name, an address or both; `pair` takes `--name` and `list` `--json`; each flag once, in any order; the monitor reads back what the CLI hands it | `issue513_every_monitor_verb_has_a_one_letter_shortcut`, `issue513_edit_needs_a_name_an_address_or_both`, `issue513_pair_takes_a_name_and_list_takes_json`, `issue513_monitor_arguments_read_back_for_every_verb`, `issue513_an_edit_names_what_it_changes` |
 | INP-01 (Contract, amended by #644): the monitor shares the client bindings and their rules, and neither the escape prefix nor the take-control key can be turned off | `inp01_the_monitor_shares_the_client_keys_and_neither_can_be_turned_off` |
 | CFG-01 (Docs): the [configuration guide](../../docs/for-humans/guide/configuration.md)'s settings block, uncommented, spells out every client and monitor default, and its prose keeps the Escape/Alt warning about a `Ctrl+[` escape prefix | `cfg01_the_guide_documents_every_default_and_the_escape_warning` |

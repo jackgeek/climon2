@@ -37,9 +37,12 @@ need no shared library beyond glibc's. Outputs go to `target/dist`:
 Each archive contains the installer `install`, launcher `c2`, license
 (`LICENSE`), the licences of the third-party crates and of the Rust standard
 library (`THIRD-PARTY-LICENSES.txt`),
-README and `<version>/{climon2-cli,climon2-daemon,climon2-client,climon2-monitor,climon2-relay}`
+README and `<version>/{climon2-cli,climon2-daemon,climon2-client,climon2-monitor,climon2-relay,climon2-transport-tailscale,climon2-transport-devtunnel}`
 plus the client library, `libclimon2_client.dylib` on macOS or
-`libclimon2_client.so` on Linux.
+`libclimon2_client.so` on Linux, and `climon2-transport-tailscale.toml` and
+`climon2-transport-devtunnel.toml`, the metadata files that say what the
+[transport plugin](../../GLOSSARY.md#protocol-and-plugin-concepts) beside each
+supports.
 There are no test fixtures or Cargo dependencies inside the archive.
 The build lists the finished archive and fails unless it holds exactly these
 files, in one folder named `climon2-<version>-macos-universal` or

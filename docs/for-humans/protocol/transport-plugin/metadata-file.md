@@ -73,7 +73,8 @@ line commented out, retired options last. It makes every text of the tables
 description.
 
 climon2 never checks a user's options against the tables, and a table that is
-missing or wrong does not keep a plugin from starting. The plugin is the only
+missing or wrong does not keep a plugin from starting, though
+`c2 plugin check` reports a wrong one. The plugin is the only
 judge of its options, in its answer to [`start`](start.md#answer).
 
 ## Interpreters on Windows

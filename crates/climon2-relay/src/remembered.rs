@@ -93,7 +93,14 @@ mod tests {
 
     fn started(home: &Path, listen: &[SocketAddr]) -> io::Result<Startup> {
         let listen = listen.to_vec();
-        Startup::in_home(RelayArgs { listen }, home, &[])
+        Startup::in_home(
+            RelayArgs {
+                listen,
+                transport: None,
+            },
+            home,
+            &[],
+        )
     }
 
     /// The one address `startup` listens on.

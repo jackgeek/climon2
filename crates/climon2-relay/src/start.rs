@@ -8,9 +8,10 @@
 use crate::{
     admit::Admitting,
     discover::Discovery,
-    links::{Links, Remembered, Sessions},
+    links::{self, Links, Remembered, Sessions},
     logs, remembered,
     streams::Embedding,
+    transport::Transport,
 };
 use climon2_core::{
     SessionId,
@@ -19,11 +20,13 @@ use climon2_core::{
     keys::ClientSettings,
     layout::{ExecutableHome, HomeLayout, VersionBinary},
     pairing::{self, Keypair, PrivateKey, PublicKey as StoredKey, RelayPairings},
+    plugin::TransportChoice,
     relay::RelayArgs,
 };
 use climon2_embed::load::{self, Load, Refusal};
 use climon2_link::{StaticKey, display_name};
 use climon2_platform::{
+    clock,
     handover::{self, Handover},
     home,
     home_lock::{self, Held, Taken},
@@ -33,10 +36,20 @@ use climon2_platform::{
     link_socket::{self, LinkListener},
     private, randomness, runtime, terminal,
 };
-use std::{ffi::OsString, io, net::SocketAddr, path::Path, sync::Arc};
+use std::{
+    ffi::OsString,
+    io,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 /// The lock's file in a home's links folder.
 const LOCK: &str = "relay.lock";
+/// How long the relay rests between two turns of a plugin it waits for as
+/// it ends.
+const ENDING_TICK: Duration = Duration::from_millis(20);
 
 /// A validated start: nothing has touched the terminal yet.
 pub(crate) struct Startup {
@@ -62,6 +75,10 @@ pub(crate) struct Startup {
     arguments: RelayArgs,
     /// `relay.limits`, read once at the start.
     limits: RelayLimits,
+    /// The transport of this run: the flag's, else `relay.transport`.
+    transport: TransportChoice,
+    /// The folder this relay runs from, which holds climon2's own plugins.
+    version_folder: PathBuf,
     /// What the events pane says of remembered addresses that could not be
     /// read, which this relay leaves as they are (#1279).
     unread: Option<String>,
@@ -76,17 +93,36 @@ pub(crate) struct Serving {
     pub(crate) executables: Option<ExecutableHome>,
     /// What the upgrade restart starts the new relay with.
     pub(crate) arguments: RelayArgs,
+    /// The plugin that makes it reachable from elsewhere, if one is named.
+    pub(crate) transport: Transport,
     lock: Held,
 }
 
 impl Serving {
     /// Closes every link for an upgrade, as [`Links::restart`] does, and
     /// gives the listeners and the lock up for the relay that takes this
-    /// one's place.
-    pub(crate) fn restart(self) -> io::Result<(Vec<LinkListener>, Held)> {
+    /// one's place, which starts a plugin of its own.
+    pub(crate) fn restart(mut self) -> io::Result<(Vec<LinkListener>, Held)> {
         let listeners = self.links.restart()?;
+        gone(&mut self.transport);
         Ok((listeners, self.lock))
     }
+
+    /// Closes every link and the listeners, then ends the plugin.
+    pub(crate) fn stop(mut self) {
+        drop(self.links);
+        gone(&mut self.transport);
+    }
+}
+
+/// Ends the plugin, on the relay's clock. It goes after the links have
+/// closed: a link that came through the plugin's transport still hears why
+/// it closes.
+fn gone(transport: &mut Transport) {
+    transport.end(|| {
+        clock::rest(ENDING_TICK);
+        links::long()
+    });
 }
 
 impl Startup {
@@ -188,6 +224,8 @@ impl Start {
             own: self.own,
             embedding,
             limits: self.config.limits,
+            transport: self.arguments.transport(&self.config.transport),
+            version_folder: version_folder()?,
             arguments: self.arguments,
             unread: None,
         }
@@ -209,6 +247,7 @@ impl Startup {
         let name = display_name(&host_name::get().unwrap_or_default());
         let executables = self.embedding.executables.clone();
         let home = self.home;
+        let transport_home = home.clone();
         let discovery = self.limits.discovery();
         let sessions = Sessions {
             own: self.own,
@@ -225,8 +264,16 @@ impl Startup {
         if let Some(line) = &self.unread {
             links.note(line);
         }
+        let transport = Transport::start(
+            self.transport,
+            &self.version_folder,
+            &transport_home,
+            &self.addresses,
+            links::long(),
+        );
         Serving {
             links,
+            transport,
             addresses: self.addresses,
             executables,
             arguments: self.arguments,
@@ -315,6 +362,13 @@ fn embedding(home: &HomeLayout, config: &RelayConfig) -> io::Result<Embedding> {
         unsent_bytes: limits.queue_bytes_total(),
         filter: std::env::var("CLIMON2_LOG").unwrap_or_else(|_| "info".to_owned()),
     })
+}
+
+/// The folder of the running executable: the version folder, for a relay
+/// that runs from an installation.
+fn version_folder() -> io::Result<PathBuf> {
+    let executable = std::env::current_exe()?.canonicalize()?;
+    Ok(executable.parent().unwrap_or(&executable).to_owned())
 }
 
 /// A relay that runs from no version folder loads no library.
@@ -453,7 +507,17 @@ mod tests {
     fn any_port() -> RelayArgs {
         RelayArgs {
             listen: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
+            transport: None,
         }
+    }
+
+    /// climon2's own plugins are looked for beside the running executable.
+    #[test]
+    fn the_version_folder_is_the_running_executables() {
+        let folder = version_folder().unwrap();
+        let executable = std::env::current_exe().unwrap().canonicalize().unwrap();
+        assert!(folder.is_dir());
+        assert_eq!(folder.join(executable.file_name().unwrap()), executable);
     }
 
     fn refusal(start: io::Result<Startup>) -> String {
@@ -518,9 +582,16 @@ mod tests {
         let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = taken.local_addr().unwrap();
         let listen = vec![address];
-        let error = Startup::in_home(RelayArgs { listen }, home.path(), &[])
-            .err()
-            .unwrap();
+        let error = Startup::in_home(
+            RelayArgs {
+                listen,
+                transport: None,
+            },
+            home.path(),
+            &[],
+        )
+        .err()
+        .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
         let text = error.to_string();
         assert!(
@@ -736,7 +807,7 @@ mod tests {
             return;
         };
         let log = crate::tests::logged(|| {
-            let none_given = RelayArgs { listen: Vec::new() };
+            let none_given = RelayArgs::default();
             let next = Startup::in_home(none_given, home.path(), &environment).unwrap();
             assert_eq!(next.addresses(), [address]);
             assert_eq!(next.serve().links.shown().events, Vec::<String>::new());

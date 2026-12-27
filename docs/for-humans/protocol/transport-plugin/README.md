@@ -11,9 +11,15 @@ The host's code finds and checks a plugin's files on Linux and macOS (#2388,
 `resolve` and `release` and reads `ready` (#2395), and stops, kills and
 restarts a plugin (#2393). It holds a plugin's prompt, `show` or `ask`, and
 answers it (#2394). It is tested against the
-[transcripts](transcripts/README.md) of every message (#2397). No climon2 program
-starts a plugin or draws a prompt yet, and no release contains any part of
-this. Until a release does, version 1 may still change.
+[transcripts](transcripts/README.md) of every message (#2397). A hub monitor
+starts the plugin a relay's record names, dials the candidates it gives
+(#2399) and lets its `ready` skip a wait (#2400), and a relay starts the plugin its user names (#2408). The command
+`c2 monitor pair` starts one for a single pairing and draws its prompts
+(#2402), a relay draws its plugin's on its screen (#2409), and a hub monitor
+draws its plugins' in its links dialog (#2406); no other program draws a
+prompt yet. `c2 plugin check` starts an installed plugin to
+test it (#2435). No web monitor starts a plugin, and no release contains any
+part of this. Until a release does, version 1 may still change.
 
 **Audience:** Integrators and Contributors.
 
@@ -80,9 +86,9 @@ The other pages say what is not a message:
 | [transcripts/](transcripts/README.md) | Whole exchanges between a host and a plugin, line by line, to test a plugin against. Every message shown in this folder is a line of one. |
 
 A small example plugin with a walkthrough comes with
-[#2437](https://github.com/jackgeek/climon2/issues/2437), and a command that
-checks an installed plugin with
-[#2435](https://github.com/jackgeek/climon2/issues/2435).
+[#2437](https://github.com/jackgeek/climon2/issues/2437). To check a plugin you
+have installed, run `c2 plugin check transport <name>`: it tests the plugin
+against [some of the rules](rules.md#what-c2-plugin-check-tests).
 
 ## Capabilities added since version 1
 
@@ -229,9 +235,10 @@ working:
 
 ## Not settled here
 
-The web role adds two facts to an `up` notice: who can read the traffic and
-who can reach the address. They get their fields with the change that shows
-them ([#2412](https://github.com/jackgeek/climon2/issues/2412)).
+The web role adds [two facts](state.md#the-two-facts-of-a-web-address) to each
+address: who can read the traffic and who can reach the address. The sentences
+the user reads for them come with the change that shows them
+([#2412](https://github.com/jackgeek/climon2/issues/2412)).
 
 The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md) say
 what automated evidence shows the contract is met.

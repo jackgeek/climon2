@@ -1,0 +1,20 @@
+{
+  "program": "devtunnel",
+  "source": {
+    "by-hand": "Invented values in the sentence Microsoft's sign-in service gives a program to show for a device code, as Microsoft's own tools print it. No real `devtunnel user login -d` was run: the sentence, the stream it is on, the line after the login and the exit codes were not measured"
+  },
+  "run": [
+    {
+      "stdout": "To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ABCD12345 to authenticate.\n"
+    },
+    {
+      "wait": "signed-in"
+    },
+    {
+      "stdout": "Logged in as user@example.com using Microsoft.\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

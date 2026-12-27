@@ -258,7 +258,9 @@ impl Installed {
             run_installer(&payload, &installed.home());
         } else {
             let binary = bin_path("c2");
-            let payload = Payload::from_siblings(binary.parent().unwrap(), VERSION).unwrap();
+            let packages = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+            let built = binary.parent().unwrap();
+            let payload = Payload::from_siblings(built, packages, VERSION).unwrap();
             // The installer writes every file itself, and a child forked by
             // another test thread holds each descriptor it inherited until
             // it execs: Linux refuses to execute a file any process holds
@@ -315,10 +317,18 @@ impl Installed {
 /// What every test-hooks build contains, and a plain build does not.
 const HOOK_MARKER: &[u8] = b"CLIMON2_TEST_HOOKS_ENABLED";
 
+/// The files of a version folder whose test builds have hooks: all but the
+/// transport plugins', which use nothing of climon2 (FP-09).
+pub fn hooked_files() -> Vec<String> {
+    let mut files = climon2_install::version_files();
+    files.retain(|name| !name.starts_with("climon2-transport-"));
+    files
+}
+
 /// The files of the version folder `folder` built without their test
 /// hooks.
 pub fn unhooked(folder: &Path) -> Vec<PathBuf> {
-    climon2_install::version_files()
+    hooked_files()
         .into_iter()
         .map(|name| folder.join(name))
         .filter(|path| !hooked(&fs::read(path).unwrap()))
@@ -892,6 +902,10 @@ fn extract_payload(archive: &std::ffi::OsStr, directory: &Path) -> (PathBuf, Str
         format!("{root}/{version}/climon2-monitor"),
         format!("{root}/{version}/climon2-relay"),
         format!("{root}/{version}/{LIBRARY}"),
+        format!("{root}/{version}/climon2-transport-tailscale"),
+        format!("{root}/{version}/climon2-transport-tailscale.toml"),
+        format!("{root}/{version}/climon2-transport-devtunnel"),
+        format!("{root}/{version}/climon2-transport-devtunnel.toml"),
         format!("{root}/LICENSE"),
         format!("{root}/THIRD-PARTY-LICENSES.txt"),
         format!("{root}/README.md"),

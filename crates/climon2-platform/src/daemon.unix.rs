@@ -1,7 +1,7 @@
 //! Starting the daemon on Unix: fork and exec into a session of its own,
 //! keeping of the starter's descriptors past stdio only the readiness pipe
 //! (#158), whose reply is read only once poll has reported it readable.
-//! Each kernel closes the rest its own way: `super::os::close_all_on_exec`.
+//! Each kernel closes the rest its own way: `process::close_all_on_exec`.
 use super::{Deadline, Readiness};
 use crate::{
     process::unix::{self as process, Signal},
@@ -73,7 +73,7 @@ fn detach_on_exec(command: &mut Command, descriptor: i32) {
     unsafe {
         command.pre_exec(move || {
             crate::syscall::checked(libc::setsid())?;
-            super::os::close_all_on_exec();
+            process::close_all_on_exec();
             close_on_exec(descriptor, false)
         });
     }

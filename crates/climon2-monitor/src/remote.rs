@@ -31,11 +31,19 @@
 //!
 //! A monitor whose home has no `links/` folder remembers no relay and
 //! creates none.
-use crate::{Greeting, monitor::Clock, redial::Ending, relayed::Relays};
+use crate::{
+    Greeting,
+    monitor::Clock,
+    redial::Ending,
+    relayed::Relays,
+    transports::{Asking, Standings, Transports},
+};
 use climon2_core::{
     config::Backoff,
     layout::HomeLayout,
+    monitor_status::Through,
     pairing::{Pairings, Relay},
+    plugin::PluginName,
 };
 use climon2_embed::admission::Amount;
 use climon2_link::{Advertisement, PublicKey};
@@ -54,13 +62,14 @@ mod counted;
 mod derived;
 mod notice;
 mod pairing;
+mod prompts;
 mod published;
 mod roster;
 mod shown;
 mod watch;
 mod withdrawn;
 
-pub(crate) use derived::{Derived, derived, marked};
+pub(crate) use derived::{derived, marked};
 pub(crate) use shown::Report;
 use watch::Snapshots;
 pub(crate) use watch::Stored;
@@ -75,7 +84,13 @@ pub(crate) enum Heard {
     /// naming `release` in its Hello: it starts with nothing held, so
     /// whatever the previous one advertised is gone. When the home last
     /// linked is shown only as the store holds it (#786, item 3).
-    Linked { relay: PublicKey, release: String },
+    /// `reached` says how, for a relay whose record names a transport
+    /// plugin.
+    Linked {
+        relay: PublicKey,
+        release: String,
+        reached: Option<Reached>,
+    },
     /// The relay advertised something on the link.
     Advertised(PublicKey, Advertisement),
     /// The relay's link reports that it dials, having left its wait for
@@ -91,6 +106,15 @@ pub(crate) enum Heard {
         ending: Ending,
         next: Option<Instant>,
     },
+}
+
+/// How a link to a relay whose record names a transport plugin was made:
+/// held in memory while the link is up, and never stored (#2404).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reached {
+    /// The plugin that was asked.
+    pub(crate) plugin: PluginName,
+    pub(crate) through: Through,
 }
 
 /// Where the hub monitor's link to one relay stands (#504).
@@ -160,6 +184,10 @@ pub(crate) struct Known {
     pub(crate) forgotten_by_relay: bool,
     /// The release its Hello named on its last link this run, as shown.
     pub(crate) release: Option<String>,
+    /// The transport plugin its record names.
+    pub(crate) transport: Option<PluginName>,
+    /// How the link its thread last reported was made, until it ends.
+    pub(crate) reached: Option<Reached>,
 }
 
 impl Known {
@@ -173,7 +201,17 @@ impl Known {
             disconnected: relay.disconnected,
             forgotten_by_relay: relay.forgotten_by_relay,
             release: None,
+            transport: relay.transport.clone(),
+            reached: None,
         }
+    }
+
+    /// What the link its thread holds goes through, if the plugin its
+    /// record names now is the one that was asked: a link outlives an edit
+    /// of its relay's transport.
+    pub(crate) fn linked_through(&self) -> Option<&Through> {
+        let reached = self.reached.as_ref()?;
+        (self.transport.as_ref() == Some(&reached.plugin)).then_some(&reached.through)
     }
 }
 
@@ -218,6 +256,10 @@ pub(crate) struct Remote {
     failing: Option<(notice::Failure, Instant)>,
     /// This monitor's status file (#792).
     published: published::Published,
+    /// The thread its transport plugins belong to (#2399).
+    plugins: std::thread::JoinHandle<()>,
+    /// How those plugins stand.
+    standings: Standings,
 }
 
 /// One relay's link thread, as the roster keeps it.
@@ -233,21 +275,29 @@ struct Thread {
 /// Close goes out before the monitor's process ends.
 const CLOSING: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long it waits for its transport plugins to have ended (#2401): the
+/// time the contract gives a plugin to stop, after which their thread
+/// kills it, and as long again as a link has for that thread to see it.
+const PLUGINS_ENDING: std::time::Duration =
+    climon2_plugin_host::STOP_WITHIN.saturating_add(CLOSING);
+
 impl Remote {
     /// Starts the watcher of `home`'s store, its looks on the second of
     /// `clocks`, and holds the link of each relay its first look finds,
     /// dialling each one not disconnected, on the first, each thread
     /// logging to `dispatch`, whatever other monitors of the home do. A store that cannot be read is no error: the
     /// monitor holds no relay until a look reads it. `links` counts every
-    /// relay held.
+    /// relay held, and a relay whose record names a transport plugin is
+    /// dialled where that plugin of `transports` says.
     pub(crate) fn start(
         home: &HomeLayout,
         dialling: Dialling,
         clocks: (LinkClock, LinkClock),
         dispatch: &tracing::Dispatch,
-        links: Links,
+        (links, transports): (Links, Transports),
     ) -> io::Result<Self> {
         let (clock, looks) = clocks;
+        let plugins = transports.start(Arc::clone(&clock), dispatch.clone())?;
         let (report, heard) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let snapshots = Arc::new(Snapshots::default());
@@ -258,6 +308,7 @@ impl Remote {
             report,
             stopping: Arc::clone(&stopping),
             snapshots: Arc::clone(&snapshots),
+            transports: plugins.asking,
         };
         let (folder, stops) = (home.links(), Arc::clone(&stopping));
         let mut watcher = watch::Watcher::new(folder, Arc::clone(&snapshots), stops, looks);
@@ -282,6 +333,8 @@ impl Remote {
             watcher: None,
             failing: None,
             published: published::Published::default(),
+            plugins: plugins.thread,
+            standings: plugins.standings,
         };
         remote.stored();
         remote.watcher = Some(watcher.spawn(dispatch.clone())?);
@@ -321,16 +374,23 @@ impl Remote {
 
     /// Where `heard` moves its relay's link, and what it tells of it.
     fn follow(&mut self, heard: &Heard) {
-        if let Some(report) = report(heard) {
-            self.reports.insert(*heard.relay(), report);
-        }
-        let Heard::Linked { relay, release } = heard else {
+        let Some(report) = report(heard) else {
             return;
         };
+        let relay = heard.relay();
+        self.reports.insert(*relay, report);
         let known = self
             .known_mut(relay)
             .expect("only a remembered relay is heard");
-        known.release = Some(crate::registry::literal(release));
+        // Whatever is reported next ends the link, and what it went through.
+        known.reached = None;
+        if let Heard::Linked {
+            release, reached, ..
+        } = heard
+        {
+            known.release = Some(crate::registry::literal(release));
+            known.reached.clone_from(reached);
+        }
     }
 
     /// The remembered relay with key `relay`.
@@ -406,7 +466,9 @@ impl Remote {
     }
 
     /// Every link closes as "hub monitor stopped", and none is dialled
-    /// again.
+    /// again. The transport plugins run on, as a link's Close may go by a
+    /// path that a plugin holds up: they stop once the links have ended,
+    /// as this is dropped.
     pub(crate) fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
         self.snapshots.look_now();
@@ -416,23 +478,30 @@ impl Remote {
 impl Drop for Remote {
     /// Every link closes as "hub monitor stopped": each thread is given
     /// [`CLOSING`] on the links' clock to send its Close, and one still
-    /// dialling is left.
+    /// dialling is left. Only then is every transport plugin told to stop,
+    /// so none takes down a path a Close still has to go by. One that does
+    /// not stop is killed: their thread has [`PLUGINS_ENDING`] from then,
+    /// so no plugin outlives its monitor.
     fn drop(&mut self) {
+        let closed = self.clock.now() + CLOSING;
         self.stop();
-        let deadline = self.clock.now() + CLOSING;
-        let left = || deadline.saturating_duration_since(self.clock.now());
-        let watching = || {
-            self.watcher
-                .as_ref()
-                .is_some_and(|watcher| !watcher.is_finished())
-        };
         let held = self.threads.values().map(|thread| &thread.handle);
-        let mut links: Vec<_> = held.chain(&self.closing).collect();
-        let mut linking = || {
+        let mut links: Vec<_> = held.chain(&self.closing).chain(&self.watcher).collect();
+        self.wait(closed, || {
             links.retain(|link| !link.is_finished());
-            !links.is_empty()
-        };
-        while !left().is_zero() && (watching() || linking()) {
+            links.is_empty()
+        });
+        let ended = self.clock.now() + PLUGINS_ENDING;
+        self.shared.transports.stop();
+        self.wait(ended, || self.plugins.is_finished());
+    }
+}
+
+impl Remote {
+    /// Waits until `ended`, but no longer than until `deadline` on the
+    /// links' clock.
+    fn wait(&self, deadline: Instant, mut ended: impl FnMut() -> bool) {
+        while self.clock.now() < deadline && !ended() {
             crate::System.pause(std::time::Duration::from_millis(10));
         }
     }
@@ -515,6 +584,8 @@ struct Shared {
     stopping: Arc<AtomicBool>,
     /// The watcher's latest good look at the store.
     snapshots: Arc<Snapshots>,
+    /// The monitor's transport plugins, as a link thread asks them.
+    transports: Asking,
 }
 
 /// What the monitor keeps of one relay's link thread.
@@ -554,10 +625,12 @@ fn named(relay: &Relay) -> (PublicKey, String) {
 }
 
 mod hold;
+pub(crate) use hold::dialled;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_core::plugin::PluginName;
     use std::{thread, time::Duration};
 
     /// A Remote holding only `threads`, each told to stop by its flag.
@@ -599,6 +672,7 @@ mod tests {
                 report,
                 stopping,
                 snapshots: Arc::clone(&snapshots),
+                transports: Asking::nowhere(),
             },
             home: HomeLayout::at(&std::env::temp_dir()).unwrap(),
             links: Links::new(Amount::default()),
@@ -608,6 +682,8 @@ mod tests {
             watcher: None,
             failing: None,
             published: published::Published::default(),
+            plugins: std::thread::spawn(|| ()),
+            standings: Standings::default(),
         }
     }
 
@@ -736,6 +812,58 @@ mod tests {
         assert!(closed.load(Ordering::Relaxed), "a closing watcher was left");
     }
 
+    /// #2401: a dropped Remote tells its transport plugins to stop only
+    /// once its links have ended, as a link's Close may go by a path that a
+    /// plugin holds up. Both requests go to one queue, which gives their
+    /// order.
+    #[test]
+    fn a_dropped_remote_stops_its_plugins_only_once_its_links_have_ended() {
+        let (asking, told) = Asking::answering(|_| None);
+        let (stopping, clock) = (Arc::new(AtomicBool::new(false)), Still::new());
+        let (links, looked) = (asking.clone(), Arc::clone(&clock));
+        let link = thread::spawn(move || {
+            looked.read_times(3);
+            links.release(&PluginName::parse("foo").unwrap(), 1);
+        });
+        let mut remote = holding(vec![link], stopping);
+        remote.clock = clock;
+        remote.shared.transports = asking;
+        drop(remote);
+        assert_eq!(Vec::from_iter(told), ["release foo 1", "stop"]);
+    }
+
+    /// #2401: plugins have the whole of [`PLUGINS_ENDING`] on the links'
+    /// clock from when they are told to stop, though a link that never
+    /// closed took all of [`CLOSING`] before that. The drop reads the clock
+    /// for each deadline before it tells anyone to stop.
+    #[test]
+    fn a_dropped_remote_gives_its_plugins_their_time_after_a_link_that_never_closes() {
+        let (let_go, held) = mpsc::channel::<()>();
+        let stuck = thread::spawn(move || {
+            let _ = held.recv();
+        });
+        let (asking, told) = Asking::answering(|_| None);
+        let (clock, ended) = (Still::new(), Arc::new(AtomicBool::new(false)));
+        let (moving, seen) = (Arc::clone(&clock), Arc::clone(&ended));
+        let plugins = thread::spawn(move || {
+            moving.read_times(2);
+            moving.advance(CLOSING);
+            assert_eq!(told.recv(), Ok("stop".to_owned()));
+            moving.advance(PLUGINS_ENDING - Duration::from_millis(1));
+            // Two readings more: the drop looked, and still waits.
+            let readings = moving.at.lock().unwrap().1;
+            moving.read_times(readings + 2);
+            seen.store(true, Ordering::Relaxed);
+        });
+        let mut remote = holding(vec![stuck], Arc::new(AtomicBool::new(false)));
+        remote.clock = clock;
+        remote.shared.transports = asking;
+        remote.plugins = plugins;
+        drop(remote);
+        assert!(ended.load(Ordering::Relaxed), "the plugins were left");
+        let_go.send(()).unwrap();
+    }
+
     /// A record of the relay with key byte `relay`, paired with the hub
     /// monitor key byte `own`.
     fn paired(relay: u8, own: u8) -> Relay {
@@ -751,6 +879,7 @@ mod tests {
             disconnected: false,
             forgotten_by_relay: false,
             reconnects: 0,
+            transport: None,
         }
     }
 

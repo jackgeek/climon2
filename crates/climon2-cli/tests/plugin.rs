@@ -158,11 +158,44 @@ fn plg_07(setup: &Setup) -> Vec<String> {
     fs::write(setup.home().join("transport-mytunnel.toml"), "port = 1").unwrap();
     let config = "[web]\ntransport = \"mytunnel\"\n[relay]\ntransport = \"ssh\"\n";
     fs::write(setup.home().join("config.toml"), config).unwrap();
+    let records = [
+        relay_record(1, "build box", ",\"transport\":\"ssh\""),
+        relay_record(2, "desk", ""),
+        relay_record(3, "lab", ",\"transport\":\"mytunnel\""),
+    ];
+    remember(
+        setup,
+        &format!("{{\"version\":1,\"relays\":[{}]}}\n", records.join(",")),
+    );
     paths
 }
 
+/// A hub monitor's record of the relay its user calls `name`, whose key is
+/// `key` repeated, with `more` after its last field.
+fn relay_record(key: u8, name: &str, more: &str) -> String {
+    let key = format!("{key:02x}").repeat(32);
+    format!(
+        "{{\"name\":\"{name}\",\"address\":\"10.0.0.7:7222\",\"relay_public_key\":\"{key}\",\
+         \"public_key\":\"{key}\",\"private_key\":\"{key}\",\"paired_at\":1,\
+         \"last_linked_at\":null,\"disconnected\":false,\"forgotten_by_relay\":false,\
+         \"reconnects\":0{more}}}"
+    )
+}
+
+/// Makes `contents` the home's `relays.json`, in a `links` folder as a hub
+/// monitor makes it.
+fn remember(setup: &Setup, contents: &str) {
+    let links = setup.home().join("links");
+    fs::create_dir_all(&links).unwrap();
+    own(&links, 0o700);
+    let file = links.join("relays.json");
+    fs::write(&file, contents).unwrap();
+    own(&file, 0o600);
+}
+
 /// PLG-07: one row per reserved name and per file, the two files that never
-/// run last, and no plugin started.
+/// run last, and no plugin started. The uses that name a plugin are the
+/// settings of `config.toml` and the relays' records (#2399).
 #[test]
 #[cfg_attr(windows, ignore = "Windows has no plugin file check yet (#2440)")]
 fn plg_07_the_table_has_a_row_for_every_name_and_file() {
@@ -170,15 +203,15 @@ fn plg_07_the_table_has_a_row_for_every_name_and_file() {
     let paths = plg_07(&setup);
     let shown = setup.printed(&["plugin", "list"]);
     let rows = [
-        "NAME       KIND       FROM     SUPPORTS                   CHECK                         USED BY  OPTIONS  PATH",
-        "tailscale  transport  climon2  web, link hub, link relay  ok                            -        -        ",
-        "devtunnel  transport  climon2  web, link hub, link relay  ok                            -        -        ",
-        "ngrok      transport  climon2  web, link relay            ok                            -        -        ",
-        "ssh        transport  climon2  link hub                   ok                            relay    -        ",
-        "bare       transport  plugins  -                          its metadata file is missing  -        -        ",
-        "mytunnel   transport  plugins  web                        ok                            web      yes      ",
-        "ssh        transport  plugins  -                          reserved name, never run      -        -        ",
-        "-          transport  plugins  -                          not a plugin name             -        -        ",
+        "NAME       KIND       FROM     SUPPORTS                   CHECK                         USED BY                OPTIONS  PATH",
+        "tailscale  transport  climon2  web, link hub, link relay  ok                            -                      -        ",
+        "devtunnel  transport  climon2  web, link hub, link relay  ok                            -                      -        ",
+        "ngrok      transport  climon2  web, link relay            ok                            -                      -        ",
+        "ssh        transport  climon2  link hub                   ok                            relay, link build box  -        ",
+        "bare       transport  plugins  -                          its metadata file is missing  -                      -        ",
+        "mytunnel   transport  plugins  web                        ok                            web, link lab          yes      ",
+        "ssh        transport  plugins  -                          reserved name, never run      -                      -        ",
+        "-          transport  plugins  -                          not a plugin name             -                      -        ",
     ];
     let ends = [String::new()].into_iter().chain(paths);
     let expected: String = rows
@@ -218,7 +251,8 @@ fn plg_07_the_json_form_has_the_same_rows() {
         ),
         (Value::Null, "plugins", Value::Null, "not a plugin name"),
     ];
-    let used = [&[][..], &[], &[], &["relay"], &[], &["web"], &[], &[]];
+    let ssh = ["relay", "link build box"];
+    let used = [&[][..], &[], &[], &ssh, &[], &["web", "link lab"], &[], &[]];
     let mut expected = Vec::new();
     for (index, (name, from, supports, check)) in rows.into_iter().enumerate() {
         expected.push(json!({
@@ -354,6 +388,37 @@ fn a_malformed_config_file_is_an_error() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     let expected = "climon2: error: config.toml is malformed: ";
     assert!(stderr.starts_with(expected), "{stderr}");
+}
+
+/// #2536: a file of relays that is damaged leaves only the relays' uses
+/// unknown. Both forms list every plugin all the same, with the uses
+/// `config.toml` names, and a warning says what is missing and names the
+/// file, but prints nothing of it.
+#[test]
+#[cfg_attr(windows, ignore = "the test cannot make a Windows key folder by hand")]
+fn a_damaged_file_of_relays_is_a_warning_and_the_plugins_are_listed() {
+    let setup = Setup::new();
+    let config = "[relay]\ntransport = \"ssh\"\n";
+    fs::write(setup.home().join("config.toml"), config).unwrap();
+    for arguments in [&["plugin", "list"][..], &["plugin", "list", "--json"]] {
+        // As it is listed with no relay remembered.
+        let listed = setup.printed(arguments);
+        assert!(listed.contains("ssh") && listed.contains("relay"));
+        remember(
+            &setup,
+            "{\"version\":1,\"relays\":[{\"name\":\"secret box\"}]}\n",
+        );
+        let output = setup.run(arguments);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), listed);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let expected = "climon2: warning: the relays that use a plugin are not shown: \
+                        damaged pairing file relays.json: malformed at ";
+        assert!(stderr.starts_with(expected), "{stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(!stderr.contains("secret"), "{stderr}");
+        fs::remove_dir_all(setup.home().join("links")).unwrap();
+    }
 }
 
 /// Every path under `folder`, with what each file holds.

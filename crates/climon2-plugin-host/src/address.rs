@@ -2,8 +2,12 @@
 //! 26). A plugin's words are untrusted: each address is checked here, where
 //! it comes in, and one outside its shape is dropped. Holding one of these
 //! types proves the check was made.
+use crate::facts::Facts;
 use serde_json::Value;
-use std::{fmt, net::IpAddr};
+use std::{
+    fmt,
+    net::{IpAddr, Ipv6Addr},
+};
 
 /// The most characters a host may have.
 const LONGEST_HOST: usize = 253;
@@ -35,6 +39,17 @@ impl HostPort {
         Some(Self { host, port })
     }
 
+    /// The host and port `text` writes as `<host>:<port>`, an IPv6 literal
+    /// in brackets, as [`HostPort`] is displayed: how a host tells an
+    /// address it may dial as it is from one that only a plugin can use.
+    /// The port is 1 to 5 digits.
+    pub fn typed(text: &str) -> Option<Self> {
+        let (host, port) = text.rsplit_once(':')?;
+        let host = host_written(host)?;
+        let port = port_written(port)?;
+        Some(Self { host, port })
+    }
+
     pub fn host(&self) -> &str {
         &self.host
     }
@@ -42,6 +57,19 @@ impl HostPort {
     pub fn port(&self) -> u16 {
         self.port
     }
+}
+
+/// The host `written` before an address's last colon: an IPv6 literal in
+/// brackets, or a DNS name or an IPv4 literal as it is.
+fn host_written(written: &str) -> Option<String> {
+    let bracketed = written
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'));
+    let Some(literal) = bracketed else {
+        return host_given(&Value::from(written)).filter(|host| !host.contains(':'));
+    };
+    let literal = literal.parse::<Ipv6Addr>().ok().map(|_| literal);
+    literal.map(str::to_owned)
 }
 
 /// The host `given` is, if it is a DNS name or an IP literal.
@@ -152,8 +180,9 @@ fn port_written(digits: &str) -> Option<u16> {
 /// One address of an `up` notice, in the shape its role has.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Address {
-    /// The web role's: where a browser reaches the web monitor.
-    Web(WebAddress),
+    /// The web role's: where a browser reaches the web monitor, and what
+    /// the plugin says of it.
+    Web(WebAddress, Facts),
     /// The relay end's, when a hub can dial it as it is.
     Dial(HostPort),
     /// The relay end's, when only the hub's plugin can make sense of it.
@@ -161,10 +190,11 @@ pub enum Address {
 }
 
 impl Address {
-    /// The web role's address in `given`: its `origin`.
+    /// The web role's address in `given`: its `origin`, and the facts beside
+    /// it. No fact makes it unusable.
     pub(crate) fn web(given: &Value) -> Option<Self> {
         let origin = given.get("origin")?.as_str()?;
-        WebAddress::read(origin).map(Self::Web)
+        WebAddress::read(origin).map(|address| Self::Web(address, Facts::read(given)))
     }
 
     /// The relay end's address in `given`: its `transport` where it has

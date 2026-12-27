@@ -6,6 +6,9 @@
 //! (#503). One hub monitor is linked at a time, its user can cut the link
 //! and hold, and every deliberate close carries its reason (#506).
 //!
+//! One transport plugin its user named makes it reachable from elsewhere
+//! (`transport.rs`, #2408).
+//!
 //! The relay runs on macOS, Linux and Windows (`run.rs`). How it restarts
 //! for an upgrade is each platform's (`unix.rs`, `windows.rs`).
 
@@ -29,6 +32,7 @@ mod links;
 mod logs;
 mod moments;
 mod panes;
+mod prompt;
 mod records;
 mod remembered;
 mod repeats;
@@ -37,6 +41,7 @@ mod screen;
 mod start;
 mod stop;
 mod streams;
+mod transport;
 mod unsent;
 mod upgrade;
 mod wire;

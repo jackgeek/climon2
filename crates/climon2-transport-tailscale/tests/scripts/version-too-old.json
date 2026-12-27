@@ -1,0 +1,14 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "The lines `tailscale version` of 1.104.2 printed on Linux (2026-12-26), with an older version"
+  },
+  "run": [
+    {
+      "stdout": "1.104.1\n  tailscale commit: 0123456789abcdef0123456789abcdef01234567\n  go version: go1.27.3\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

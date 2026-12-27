@@ -13,7 +13,7 @@ use crate::{
     dashboard::Over,
     desk::Live,
     fit::fitted,
-    keys, moments, panes, upgrade,
+    keys, moments, panes, prompt, transport, upgrade,
 };
 use climon2_core::{pairing::HubMonitor, protocol::TerminalSize};
 use climon2_link::Revisions;
@@ -40,6 +40,10 @@ pub(crate) struct View {
     pub(crate) links: authority::Shown,
     /// The hub monitors the relay remembers.
     pub(crate) remembered: Vec<HubMonitor>,
+    /// The transport plugin, if one is named (#2408).
+    pub(crate) transport: Option<transport::Shown>,
+    /// The box of the plugin's prompt, while its user has it open (#2409).
+    pub(crate) prompt: Option<prompt::Shown>,
     /// The box open over the panes, besides the pair box.
     pub(crate) over: Over,
     /// The time now, in seconds since the Unix epoch.
@@ -53,8 +57,20 @@ pub(crate) struct View {
 
 /// The status bar's text and colour, and the detail row, for `view`: once
 /// an upgrade restart is under way, Restarting and the version it is into
-/// (RT9); before that, the links' state.
+/// (RT9); before that, the links' state. The transport's state ends the
+/// detail row while it has no address to give; the status bar never shows it
+/// (#938, item 43).
 fn status(view: &View) -> (String, Color, String) {
+    let (bar, colour, mut detail) = relayed(view);
+    let waiting = view.transport.as_ref().and_then(transport::Shown::waiting);
+    if let Some(waiting) = waiting {
+        detail += &format!(" · {waiting}");
+    }
+    (bar, colour, detail)
+}
+
+/// The status bar and the detail row, as the relay itself has them.
+fn relayed(view: &View) -> (String, Color, String) {
     match &view.upgrade {
         Some(upgrade) if !upgrade.waiting => (
             " Restarting".into(),
@@ -104,7 +120,8 @@ fn waiting(view: &View) -> (String, Color, String) {
 
 /// The status bar and detail of a relay nobody is linked to: pairing
 /// while an invitation is live (RT5), otherwise listening (RT4), with the
-/// listen address and how many hub monitors it remembers.
+/// listen address, where its transport is reached and how many hub monitors
+/// it remembers.
 fn idle(view: &View) -> (String, Color, String) {
     let count = view.remembered.len();
     let plural = ["s", ""][usize::from(count == 1)];
@@ -113,8 +130,10 @@ fn idle(view: &View) -> (String, Color, String) {
         (" Pairing", Color::Blue, "Invitation open · "),
     ][usize::from(view.invitation.is_some())];
     let firewall = ["", " · Windows Defender Firewall may block it"][usize::from(view.firewall)];
+    let reached = view.transport.as_ref().and_then(transport::Shown::reached);
+    let reached = reached.map(|at| format!(" · {at}")).unwrap_or_default();
     let detail = format!(
-        " {open}{}{firewall} · {count} hub monitor{plural} remembered",
+        " {open}{}{firewall}{reached} · {count} hub monitor{plural} remembered",
         crate::start::listed(&view.addresses)
     );
     (state.to_owned(), colour, detail)
@@ -185,8 +204,9 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     panes::render(view, panes, buffer);
     boxes::render(view, panes, buffer);
     if area.height > 1 {
-        let keys = fit(keys::bar(&view.links.state));
-        Line::raw(keys).render(row(area.height - 1, 1), buffer);
+        let asks = view.transport.as_ref().is_some_and(|shown| shown.asks);
+        let keys = keys::bar(&view.links.state, asks);
+        Line::raw(fit(&keys)).render(row(area.height - 1, 1), buffer);
     }
 }
 
@@ -284,6 +304,8 @@ mod tests {
                 failed: None,
             },
             remembered: Vec::new(),
+            transport: None,
+            prompt: None,
             over: Over::Nothing,
             wall: NOON,
             upgrade: None,
@@ -354,6 +376,49 @@ mod tests {
         assert!(top(&pairing)[1].starts_with(
             " Invitation open · 127.0.0.1:7222 · Windows Defender Firewall may block it"
         ));
+    }
+
+    /// TLK-12 (D43): the transport's address is in the detail row while the
+    /// relay listens or pairs, and its state ends any detail row while it has
+    /// none. The status bar's word and colour are the relay's own.
+    #[test]
+    fn tlk_12_the_transport_shows_in_the_detail_row_and_never_in_the_status_bar() {
+        let with = |state: State, shown: transport::Shown| View {
+            transport: Some(shown),
+            ..view(state)
+        };
+        let up = || transport::Shown::of("foo", "up", &["relay.example:7222"], true);
+        let waiting = || transport::Shown::of("foo", "sign-in needed", &[], true);
+        let listening = with(State::Listening, up());
+        assert_eq!(
+            top(&listening),
+            [
+                " Listening",
+                " 127.0.0.1:7222 · foo relay.example:7222 · 0 hub monitors remembered"
+            ]
+        );
+        assert_eq!(bar(&listening), Color::Green);
+        let waits = with(State::Listening, waiting());
+        assert_eq!(
+            top(&waits),
+            [
+                " Listening",
+                " 127.0.0.1:7222 · 0 hub monitors remembered · transport foo: sign-in needed"
+            ]
+        );
+        assert_eq!(bar(&waits), Color::Green);
+        let hold = with(State::OnHold(None), waiting());
+        let detail = rows(&hold, 140, 12)[1].clone();
+        assert!(
+            detail.ends_with(" kept · transport foo: sign-in needed"),
+            "{detail}"
+        );
+        assert_eq!(bar(&hold), Color::Yellow);
+        let linked = |shown| with(State::Linked(linked().into(), Sessions::default()), shown);
+        assert!(top(&linked(up()))[1].ends_with(" · climon2 0.0.97"));
+        assert_eq!(bar(&linked(waiting())), Color::Cyan);
+        let detail = &top(&linked(waiting()))[1];
+        assert!(detail.contains(" · transport foo: "), "{detail}");
     }
 
     /// RLY-04 (RT5): while an invitation is live and nobody is linked the

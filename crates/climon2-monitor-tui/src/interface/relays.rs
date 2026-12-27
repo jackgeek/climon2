@@ -1,23 +1,57 @@
 //! The links dialog's input and its relay commands (LNK-03): a relay
 //! command's key runs it on the table, and each runs on the relay the
-//! dialog highlights.
+//! dialog highlights. What that relay's transport plugin asks opens only so
+//! (#2406), and its user's reply goes to that plugin alone.
 
 use super::*;
+use crate::links::{Asks, Did};
+use selection::Copy;
 
 impl Interface {
     /// Input for the open links dialog: on its table a relay command's key
     /// runs it, without the prefix, if it applies (LNK-03); anything else
     /// goes to the dialog, what it asks for the library does, and the
-    /// dialog hears what that came to.
+    /// dialog hears what that came to. An open prompt's box takes it all.
     pub(super) fn links_input(&mut self, input: &Routed) -> Option<Ending> {
+        if self.device.links.answering() {
+            self.prompt_input(input);
+            return None;
+        }
         if let Some(command) = self.relay_command(input) {
             return self.command(command);
         }
         let relays = self.monitor.relays();
-        if let Some(linking) = self.device.links.input(input, &relays) {
-            self.ask(library::Action::Link(linking));
-        }
+        let asked = self.device.links.input(input, &relays);
+        self.linked(asked);
         None
+    }
+
+    /// Does what the links dialog asks for, if anything.
+    fn linked(&mut self, asked: Option<Asks>) {
+        match asked {
+            Some(Asks::Link(linking)) => self.ask(library::Action::Link(linking)),
+            Some(Asks::Prompt(relay)) => self.device.links.answer(self.monitor.prompt(&relay)),
+            None => {}
+        }
+    }
+
+    /// Input for the open box of a transport plugin's prompt. One whose
+    /// prompt has just gone takes none, until a frame has shown that.
+    fn prompt_input(&mut self, input: &Routed) {
+        self.follow_prompt();
+        match self.device.links.prompted(input) {
+            Some(Did::Reply(to, reply)) => self.monitor.answer_prompt(to, reply),
+            Some(Did::Copy(address)) => self.finish(Some(Copy::Text(address))),
+            None => {}
+        }
+    }
+
+    /// The open box of a transport plugin's prompt learns whether that
+    /// prompt still waits.
+    pub(super) fn follow_prompt(&mut self) {
+        let monitor = &self.monitor;
+        let waits = |number| monitor.prompt_waits(number);
+        self.device.links.follow_prompt(waits);
     }
 
     /// The relay command whose key `input` is, while the links dialog shows
@@ -32,7 +66,8 @@ impl Interface {
 
     /// A relay command run on `context`'s relay, as the links dialog's key
     /// or the palette opened over it ran it: pair, edit and forget open
-    /// their form, and disconnect and reconnect act at once. Chosen in the
+    /// their form, answer opens its plugin's prompt, and disconnect and
+    /// reconnect act at once. Chosen in the
     /// palette while the dialog is closed, it opens the dialog and runs on
     /// no relay (#1502).
     pub(super) fn relay(&mut self, command: ConsumerCommand, context: &Context) {
@@ -42,11 +77,14 @@ impl Interface {
             return self.device.links.open_on(command, &relays);
         }
         let relay = relays.iter().find(|relay| Some(relay.relay) == key);
-        if let Some(linking) = self.device.links.run(command, relay) {
-            self.ask(library::Action::Link(linking));
-        }
+        let asked = self.device.links.run(command, relay);
+        self.linked(asked);
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "relays.unix.tests.rs"]
+mod unix_tests;
 
 #[cfg(test)]
 mod tests {
@@ -126,7 +164,7 @@ mod tests {
     /// A relay record as the store holds it, with the key `byte`,
     /// disconnected by its user or forgotten by the relay: neither is ever
     /// dialled.
-    fn record(byte: u8, name: &str, disconnected: bool) -> serde_json::Value {
+    pub(super) fn record(byte: u8, name: &str, disconnected: bool) -> serde_json::Value {
         let key = format!("{byte:02x}").repeat(32);
         serde_json::json!({
             "name": name,
@@ -259,7 +297,7 @@ mod tests {
     }
 
     /// The pairing store of `home` holding `relays`.
-    fn remember(home: &std::path::Path, relays: &[serde_json::Value]) {
+    pub(super) fn remember(home: &std::path::Path, relays: &[serde_json::Value]) {
         use climon2_platform::private::{create_private_file, private_directory};
         use std::io::Write;
         private_directory(&home.join("links")).unwrap();
