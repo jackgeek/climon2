@@ -1011,11 +1011,12 @@ pub(crate) mod tests {
         assert_eq!(cell.modifier, Modifier::BOLD);
     }
 
-    /// STA-09 (pure supplement, #1473): each state's label takes the
-    /// colour and style of the state table: only `Needs attention` is
-    /// solid, `Running` green (its fill needs the host), `Idle`, both
-    /// `Disconnected` labels, `Dialling`, `Pair again` and `No transport` white; every
-    /// label is padded with one space on each side; nothing is dim.
+    /// STA-09 (pure supplement, #1473): each state's label takes the colour
+    /// and style of the state table: only `Needs attention` is solid,
+    /// `Running` green (its fill needs the host), `Idle`, both
+    /// `Disconnected` labels, `Dialling`, `Pair again` and `No transport`
+    /// white; every label is padded with one space on each side; nothing is
+    /// dim.
     #[test]
     fn sta_09_each_state_has_its_colour_and_style() {
         let theme = Theme::new(None);

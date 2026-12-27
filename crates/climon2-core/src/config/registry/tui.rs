@@ -189,7 +189,7 @@ const BRIGHTENED: [bool; 5] = [false, true, false, false, true];
 const ITALIC: [bool; 5] = [false, false, true, false, false];
 const FILL: [bool; 5] = [false, false, false, true, false];
 
-/// `tui.theme`: 36 settings, one for each style.
+/// `tui.theme`: 37 settings, one for each style.
 pub(super) const THEME: [Setting; 37] = [
     style(
         "tui.theme.machine",

@@ -30,8 +30,8 @@ pub(crate) struct Derived {
 
 /// How a running monitor whose status file gives `report` for the relay
 /// whose record is `relay`, if it gives anything, shows that relay, and
-/// `transport` for the plugin that record names. A report this release cannot read, a cause it does not know, shows
-/// nothing.
+/// `transport` for the plugin that record names. A report this release
+/// cannot read, a cause it does not know, shows nothing.
 pub(crate) fn derived(
     relay: &Relay,
     report: Option<&Typed>,

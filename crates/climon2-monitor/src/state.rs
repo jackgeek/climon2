@@ -94,9 +94,9 @@ impl SessionState {
 
     /// Its status letter, which stands for the label where a session shows
     /// as one block, such as the collapsed sessions drawer
-    /// (docs/for-humans/behaviour/monitor/sessions-drawer.md, "The collapsed
-    /// drawer"). None for `Pair again` and `No transport`, which no
-    /// session's row shows.
+    /// (docs/for-humans/behaviour/monitor/sessions-drawer.md, "The
+    /// collapsed drawer"). None for `Pair again` and `No transport`, which
+    /// no session's row shows.
     pub fn letter(self) -> Option<char> {
         LETTERS[self as usize]
     }
@@ -236,8 +236,8 @@ mod tests {
     }
 
     /// DRW-12 (Library, #1478): every state has the letter the collapsed
-    /// drawer's table gives its status; `Pair again` and
-    /// `No transport` have none.
+    /// drawer's table gives its status; `Pair again` and `No transport`
+    /// have none.
     #[test]
     fn drw_12_each_state_has_its_statuss_letter() {
         use SessionState as S;

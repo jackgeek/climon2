@@ -57,8 +57,9 @@ pub struct RelayView {
     pub relay: PublicKey,
     pub name: String,
     /// `Linked`, `Link lost`, `On hold`, `Relay full`, `Upgrade`,
-    /// `Disconnected`, `Pair again` or `No transport`; `Dialling` until the first dial since the monitor
-    /// started or its user acted says how it went.
+    /// `Disconnected`, `Pair again` or `No transport`; `Dialling` until the
+    /// first dial since the monitor started or its user acted says how it
+    /// went.
     pub state: &'static str,
     /// The state `state` shows (#848), which its STATE column is drawn in:
     /// none while `Linked`, which takes the default colours.

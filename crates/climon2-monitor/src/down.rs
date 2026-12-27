@@ -125,10 +125,9 @@ pub(crate) const DIALLING: &str = "dialling";
 pub(crate) const SEE_LIST: &str = " (see c2 monitor list)";
 
 /// Why the link to the relay called `relay` is down after `ending`, for
-/// `why` as `transport_line.rs` words it, and
-/// what happens next, dialled again at `next`, if ever, on the links'
-/// clock, which reads `now`: as the strip and the links dialog's detail
-/// strip say it (#474, item 3).
+/// `why` as `transport_line.rs` words it, and what happens next, dialled
+/// again at `next`, if ever, on the links' clock, which reads `now`: as the
+/// strip and the links dialog's detail strip say it (#474, item 3).
 pub(crate) fn reason(
     relay: &str,
     (ending, why): (Ending, &str),
