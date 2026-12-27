@@ -30,7 +30,10 @@ is told as for any input ([`input_discarded`](input-discarded.md)).
   Windows has such a console. In any other session it does nothing, and the
   session goes on.
 - A `break` keeps its place among the keys that the web view sent before and
-  after it. The web monitor passes them to the session in that order.
+  after it. The web monitor passes them to the session daemon in that order.
+  From there Ctrl+Break and keys go to the console by different ways, as for
+  every [client](../../../../GLOSSARY.md#sessions). A program may so hear of a
+  key and of a Ctrl+Break pressed in the same instant in either order.
 - It is taken on the same pictures as keys are: on the latest `show` once its
   [restoration](../../../../GLOSSARY.md#restoration-and-presentation) is
   acknowledged whole, and on an earlier picture, or on a new one before it is
