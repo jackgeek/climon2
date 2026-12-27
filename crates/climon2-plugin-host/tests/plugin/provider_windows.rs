@@ -8,7 +8,7 @@ use crate::{
     support::{PORT, playing},
 };
 use climon2_plugin_host::Serving;
-use climon2_provider_stand_in::{End, Program, ProviderStandIn, Script, Signal};
+use climon2_provider_stand_in::{Call, End, Program, ProviderStandIn, Script, Signal};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -54,19 +54,20 @@ impl Provider {
     }
 
     /// Starts the plugin's hub end in a host of its own, with `path` as its
-    /// `PATH` and `programs` as Windows's folder for programs, and gives it
-    /// once it asks `taken`.
-    fn takes(&self, packaged: &Packaged, taken: &ProviderStandIn, path: &[&Path], programs: &Path) {
+    /// `PATH`, until it asks `taken`.
+    fn takes(&self, packaged: &Packaged, taken: &ProviderStandIn, path: &[&Path]) {
         let mut command = Host::command(&packaged.scenario, &[self.name]);
         command
             .env("PATH", env::join_paths(path).unwrap())
-            .env("ProgramFiles", programs)
             .env(HUB, "1");
         let host = Host::start(command);
         taken.wait_for_call(self.asks, 1);
         drop(host);
     }
 }
+
+/// What a script goes on with that is asked to end and does not.
+const IGNORES: &str = r#""stays", "signals": {"CTRL_BREAK": {"then": "goes-on"}}"#;
 
 fn script(program: &str, run: &str, then: &str) -> Script {
     let source = r#"{"by-hand": "a test of the host"}"#;
@@ -104,9 +105,36 @@ fn wplg_07_the_exe_on_path_is_taken_and_no_script_and_nothing_of_the_home() {
         provider.hangs(&packaged, &packaged.provider);
         let elsewhere = packaged.scenario.elsewhere();
         let path = [Path::new("."), &scripts, &elsewhere];
-        provider.takes(&packaged, &packaged.provider, &path, &home);
+        provider.takes(&packaged, &packaged.provider, &path);
         assert!(!marker.exists());
         assert!(decoy.calls().is_empty());
+    }
+}
+
+/// The folder Tailscale's installer makes, made by a test and removed after
+/// it.
+struct Installed(PathBuf);
+
+impl Installed {
+    /// `None` but on a runner GitHub hosts, which is thrown away after its
+    /// job. Windows gives every process its own `ProgramFiles`, whatever its
+    /// parent sets, so only the machine's real folder will do.
+    fn new() -> Option<Self> {
+        if env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted") {
+            eprintln!("skipped: it writes to the machine's folder for programs");
+            return None;
+        }
+        let programs = PathBuf::from(env::var_os("ProgramFiles").unwrap());
+        let folder = programs.join("Tailscale");
+        // An error if a real one is there.
+        fs::create_dir(&folder).unwrap();
+        Some(Self(folder))
+    }
+}
+
+impl Drop for Installed {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -114,21 +142,21 @@ fn wplg_07_the_exe_on_path_is_taken_and_no_script_and_nothing_of_the_home() {
 /// none is on `PATH`, and the one on `PATH` is when there is one.
 #[test]
 fn wplg_08_tailscale_is_found_on_path_and_then_where_it_is_installed() {
+    let Some(place) = Installed::new() else {
+        return;
+    };
     let packaged = TAILSCALE.unnamed();
-    let programs = folder(&packaged, "Program Files");
-    let installed = programs.join("Tailscale");
-    fs::create_dir(&installed).unwrap();
-    let installed = ProviderStandIn::install(Program::Tailscale, &installed);
+    let installed = ProviderStandIn::install(Program::Tailscale, &place.0);
     for provider in [&packaged.provider, &installed] {
         TAILSCALE.hangs(&packaged, provider);
     }
     let elsewhere = packaged.scenario.elsewhere();
-    TAILSCALE.takes(&packaged, &packaged.provider, &[&elsewhere], &programs);
+    TAILSCALE.takes(&packaged, &packaged.provider, &[&elsewhere]);
     assert!(installed.calls().is_empty());
 
     let nowhere = folder(&packaged, "empty");
     let before = packaged.provider.calls().len();
-    TAILSCALE.takes(&packaged, &installed, &[&nowhere], &programs);
+    TAILSCALE.takes(&packaged, &installed, &[&nowhere]);
     assert_eq!(packaged.provider.calls().len(), before);
 }
 
@@ -141,8 +169,8 @@ fn wplg_07_what_a_providers_program_started_ends_with_it() {
     packaged.plays(TAILSCALE.asks, "status-needs-login");
     let run = r#"{"starts": "helper"}, {"wait": "signed-in"}"#;
     let provider = &packaged.provider;
-    provider.answer(&["login"], script("tailscale", run, "\"stays\""));
-    provider.answer(&["helper"], script("tailscale", "", "\"stays\""));
+    provider.answer(&["login"], script("tailscale", run, IGNORES));
+    provider.answer(&["helper"], script("tailscale", "", IGNORES));
     let mut plugin = packaged.start(Serving::Hub);
     packaged.scenario.until(&mut plugin, "the sign-in", |_, _| {
         let calls = provider.calls();
@@ -170,6 +198,11 @@ fn wplg_07_tailscale_serve_is_ended_at_once() {
     packaged.plays(TAILSCALE.asks, "status-certified");
     packaged.plays(&["serve"], "serve-https");
     let mut plugin = packaged.start(Serving::Web { port: PORT });
+    packaged.scenario.until(&mut plugin, "the serving", |_, _| {
+        let calls = packaged.provider.calls();
+        let serves = |call: &Call| call.arguments().first().is_some_and(|word| word == "serve");
+        calls.iter().any(serves)
+    });
     let serve = packaged.provider.wait_for_call(&["serve"], 1);
     plugin.stop(packaged.scenario.now);
     packaged.scenario.finish(&mut plugin);
@@ -196,8 +229,7 @@ fn wplg_07_a_dev_tunnel_sign_in_gets_ctrl_break_and_the_plugin_does_not() {
         let signals = format!(r#""stays", "signals": {{"CTRL_BREAK": {{"then": {then}}}}}"#);
         let run = r#"{"starts": "helper"}, {"wait": "signed-in"}"#;
         provider.answer(&["user", "login"], script("devtunnel", run, &signals));
-        let ignores = r#""stays", "signals": {"CTRL_BREAK": {"then": "goes-on"}}"#;
-        provider.answer(&["helper"], script("devtunnel", "", ignores));
+        provider.answer(&["helper"], script("devtunnel", "", IGNORES));
         let mut plugin = packaged.start(Serving::Hub);
         packaged.scenario.until(&mut plugin, "the sign-in", |_, _| {
             let calls = provider.calls();

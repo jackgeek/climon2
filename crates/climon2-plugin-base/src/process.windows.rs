@@ -72,26 +72,15 @@ impl Process {
         output: PipeWriter,
         errors: PipeWriter,
     ) -> io::Result<Self> {
-        let program = command.get_program();
-        if !is_exe(Path::new(program)) {
-            // Windows runs a script by its interpreter, which reads the
-            // arguments by rules of its own.
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
+        let mut start = Start::of(&command)?;
         let nothing = File::open(r"\\.\NUL")?;
         let job = kill_on_close_job()?;
-        let mut start = Start {
-            program: wide(program)?,
-            line: command_line(iter::once(program).chain(command.get_args()))?,
-            environment: environment(std::env::vars_os(), command.get_envs())?,
-            streams: [
-                inheritable(&nothing)?,
-                inheritable(&output)?,
-                inheritable(&errors)?,
-            ],
-            job: job.as_raw_handle(),
-        };
-        let (process, pid) = start.create()?;
+        let streams = [
+            nothing.as_raw_handle(),
+            output.as_raw_handle(),
+            errors.as_raw_handle(),
+        ];
+        let (process, pid) = start.create(streams, job.as_raw_handle())?;
         Ok(Self { process, pid, job })
     }
 
@@ -170,17 +159,31 @@ struct Start {
     program: Vec<u16>,
     line: Vec<u16>,
     environment: Vec<u16>,
-    /// The program's standard input, output and error: open, inheritable,
-    /// and all that it inherits.
-    streams: [RawHandle; 3],
-    job: RawHandle,
 }
 
 impl Start {
-    fn create(&mut self) -> io::Result<(OwnedHandle, u32)> {
-        let mut attributes = Attributes::new(2)?;
-        attributes.update(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &self.streams)?;
-        attributes.update(PROC_THREAD_ATTRIBUTE_JOB_LIST, &self.job)?;
+    fn of(command: &Command) -> io::Result<Self> {
+        let program = command.get_program();
+        if !is_exe(Path::new(program)) {
+            // Windows runs a script by its interpreter, which reads the
+            // arguments by rules of its own.
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(Self {
+            program: wide(program)?,
+            line: command_line(iter::once(program).chain(command.get_args()))?,
+            environment: environment(std::env::vars_os(), command.get_envs())?,
+        })
+    }
+
+    /// Starts it inside `job`, with `streams` as its standard input, output
+    /// and error and as all that it inherits. Gives its process and number.
+    fn create(
+        &mut self,
+        streams: [RawHandle; 3],
+        job: RawHandle,
+    ) -> io::Result<(OwnedHandle, u32)> {
+        let mut attributes = attributes(&streams, &job)?;
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of_val(&startup) as u32;
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -188,7 +191,7 @@ impl Start {
             startup.StartupInfo.hStdInput,
             startup.StartupInfo.hStdOutput,
             startup.StartupInfo.hStdError,
-        ] = self.streams;
+        ] = streams;
         startup.lpAttributeList = attributes.list();
         let mut information = PROCESS_INFORMATION::default();
         // NUL-terminated program, mutable command line and environment, this
@@ -267,13 +270,17 @@ impl Drop for Attributes {
     }
 }
 
-/// Makes `stream` a handle a program can inherit. Only the handle list
-/// passes it on.
-fn inheritable(stream: &impl AsRawHandle) -> io::Result<RawHandle> {
-    let stream = stream.as_raw_handle();
-    // The handle is open.
-    check(unsafe { SetHandleInformation(stream, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
-    Ok(stream)
+/// The attributes that name `job` and, as all it inherits, `streams`, which
+/// this makes inheritable. Only a handle list passes them on.
+fn attributes(streams: &[RawHandle; 3], job: &RawHandle) -> io::Result<Attributes> {
+    for stream in streams {
+        // The handle is open.
+        check(unsafe { SetHandleInformation(*stream, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
+    }
+    let mut attributes = Attributes::new(2)?;
+    attributes.update(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, streams)?;
+    attributes.update(PROC_THREAD_ATTRIBUTE_JOB_LIST, job)?;
+    Ok(attributes)
 }
 
 fn check(result: BOOL) -> io::Result<()> {
