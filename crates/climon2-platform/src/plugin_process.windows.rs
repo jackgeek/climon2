@@ -86,21 +86,14 @@ pub(super) struct Process {
 }
 
 pub(super) fn start(program: &Path, home: &Path, arguments: &[&str]) -> io::Result<Process> {
-    let (its_input, input) = pipe()?;
-    let (output, its_output) = pipe()?;
-    let (diagnostics, its_diagnostics) = pipe()?;
-    never_wait(&input)?;
+    let pipes = Pipes::new()?;
     let job = kill_on_close_job(0u32)?;
     let words = std::iter::once(program.as_os_str()).chain(arguments.iter().map(OsStr::new));
     let mut start = Start {
         program: wide(program.as_os_str()),
         line: command_line(words),
         home: wide(home.as_os_str()),
-        streams: [
-            inheritable(&its_input)?,
-            inheritable(&its_output)?,
-            inheritable(&its_diagnostics)?,
-        ],
+        streams: pipes.its_streams()?,
         job: job.as_raw_handle(),
     };
     let (process, _thread, pid) = without_error_boxes(|| start.create())?;
@@ -108,11 +101,45 @@ pub(super) fn start(program: &Path, home: &Path, arguments: &[&str]) -> io::Resu
         process,
         pid,
         job,
-        input: Some(input),
-        output,
-        diagnostics,
+        input: Some(pipes.input),
+        output: pipes.output,
+        diagnostics: pipes.diagnostics,
         owed: None,
     })
+}
+
+/// The three pipes of one start: the host's ends, and the plugin's, which
+/// this process closes once the plugin has them.
+struct Pipes {
+    input: File,
+    output: File,
+    diagnostics: File,
+    its: [File; 3],
+}
+
+impl Pipes {
+    fn new() -> io::Result<Self> {
+        let (its_input, input) = pipe()?;
+        let (output, its_output) = pipe()?;
+        let (diagnostics, its_diagnostics) = pipe()?;
+        never_wait(&input)?;
+        Ok(Self {
+            input,
+            output,
+            diagnostics,
+            its: [its_input, its_output, its_diagnostics],
+        })
+    }
+
+    /// The plugin's standard input, output and error.
+    fn its_streams(&self) -> io::Result<[RawHandle; 3]> {
+        let [input, output, diagnostics] = &self.its;
+        Ok([
+            inheritable(input)?,
+            inheritable(output)?,
+            inheritable(diagnostics)?,
+        ])
+    }
 }
 
 /// What `CreateProcessW` is given. The strings are NUL-terminated.
@@ -237,9 +264,7 @@ impl Process {
     /// what the plugin wrote is given, even while a process it started
     /// holds the pipe open: that is what has the host end the job.
     pub(super) fn output(&mut self) -> Output {
-        if self.owed.is_none() && exited(&self.process) {
-            self.owed = Some(held(&self.output).unwrap_or_default());
-        }
+        self.note_exit();
         let seen = look(&mut self.output, self.owed.unwrap_or(MOST_READ));
         match (&mut self.owed, seen) {
             (Some(_), Output::Nothing) => Output::Closed,
@@ -248,6 +273,14 @@ impl Process {
                 Output::Bytes(bytes)
             }
             (_, seen) => seen,
+        }
+    }
+
+    /// The first time the plugin's process is seen to have exited, notes how
+    /// much its standard output holds.
+    fn note_exit(&mut self) {
+        if self.owed.is_none() && exited(&self.process) {
+            self.owed = Some(held(&self.output).unwrap_or_default());
         }
     }
 
