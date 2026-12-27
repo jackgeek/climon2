@@ -151,13 +151,12 @@ impl Console {
         dialog.map(Bridged::watch_input).or(line)
     }
 
-    /// Whether the user typed or clicked within a tick, while the terminal
-    /// is read, and how much of the tick is left after that.
-    fn typed(&self) -> io::Result<(bool, Duration)> {
-        let Some(typing) = self.typing() else {
-            return Ok((false, TICK));
-        };
-        Ok((found(waiting::wait(&mut [typing], TICK))?, Duration::ZERO))
+    /// Whether the user typed or clicked within a tick, which is spent on
+    /// it. Nothing, and at once, while the terminal is not read.
+    fn typed(&self) -> io::Result<Option<bool>> {
+        let typing = self.typing();
+        let typed = typing.map(|typing| found(waiting::wait(&mut [typing], TICK)));
+        typed.transpose()
     }
 
     /// Waits a tick for the web monitor to send something or, while the
@@ -166,13 +165,14 @@ impl Console {
     /// ([`climon2_platform::waiting`]), so while the terminal is read the
     /// tick is spent on it, and then the web monitor is looked at.
     fn wait(&mut self) -> io::Result<()> {
-        let (typed, left) = self.typed()?;
+        let typed = self.typed()?;
+        let left = typed.map_or(TICK, |_| Duration::ZERO);
         let told = Watch::new(&self.stream, Interest::Read);
         let told = found(waiting::wait(&mut [told], left))?;
         if told {
             self.hear();
         }
-        if typed {
+        if typed == Some(true) {
             self.read_keys();
         }
         Ok(())

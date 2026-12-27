@@ -46,17 +46,22 @@ impl LineInput {
     pub(in crate::terminal) fn watch_input(&self) -> Watch<'_> {
         self.typed.watch()
     }
+
+    /// The line that the thread read, once it did.
+    fn read_line(&self) -> io::Result<Cursor<Vec<u8>>> {
+        match self.line.try_recv() {
+            Err(TryRecvError::Empty) => Err(io::ErrorKind::WouldBlock.into()),
+            came => Ok(Cursor::new(came.unwrap_or_default())),
+        }
+    }
 }
 
 impl Read for LineInput {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        if self.came.is_none() {
-            let line = match self.line.try_recv() {
-                Err(TryRecvError::Empty) => return Err(io::ErrorKind::WouldBlock.into()),
-                came => came.unwrap_or_default(),
-            };
-            self.came = Some(Cursor::new(line));
-        }
-        self.came.as_mut().map_or(Ok(0), |line| line.read(bytes))
+        let line = match self.came.take() {
+            Some(line) => line,
+            None => self.read_line()?,
+        };
+        self.came.insert(line).read(bytes)
     }
 }
