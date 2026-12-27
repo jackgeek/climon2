@@ -952,9 +952,9 @@ The command ends with 0 once the browser is paired, and prints the
 **browser ID**: eight characters that tell this browser from the others in
 the web monitor's log. Ctrl+C ends it with 130 at any moment and leaves no
 code behind: the web monitor cancels the pairing, so the code that the
-terminal still shows works no longer, and the terminal is as it was. Every
-other ending pairs nobody, says why and exits with 125. That includes the
-two things the command needs:
+terminal still shows works no longer, and the terminal is as it was. On
+Windows Ctrl+Break does the same. Every other ending pairs nobody, says why
+and exits with 125. That includes the two things the command needs:
 
 ```text
 climon2: error: no web monitor is running; start one with c2 web
