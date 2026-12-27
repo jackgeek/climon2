@@ -193,12 +193,12 @@ impl Isolation {
 }
 
 impl Drop for Isolation {
-    /// Ends the sessions the test left ([`Self::end_sessions`]). Then makes the blanket checks unless the test has already failed: those of
-    /// a monitor-link scenario (SEC-10) on a home with `links/`, and the
-    /// search for secrets and session text of a web monitor scenario (spec
-    /// #1300) on a home a web monitor ran in. The job's last handle goes
-    /// with the isolation, or with its last terminal, ending whatever is
-    /// still in it.
+    /// Ends the sessions the test left ([`Self::end_sessions`]). Then makes
+    /// the blanket checks unless the test has already failed: those of a
+    /// monitor-link scenario (SEC-10) on a home with `links/`, and the search
+    /// for secrets and session text of a web monitor scenario (spec #1300) on
+    /// a home a web monitor ran in. The job's last handle goes with the
+    /// isolation, or with its last terminal, ending whatever is still in it.
     fn drop(&mut self) {
         self.end_sessions();
         let home = self.climon2_home();
