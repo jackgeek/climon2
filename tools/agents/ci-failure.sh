@@ -142,8 +142,8 @@ while read -r run status event; do
   fi
 done < <(sort -rn <<< "$quality")
 
-# The workflows this pull request's files start (check.yml's and
-# dependencies.yml's pull_request path filters; docs.yml has none). GitHub can
+# The workflows this pull request's files start (check.yml's,
+# dependencies.yml's and pages.yml's pull_request path filters; docs.yml has none). GitHub can
 # list some of a head's runs before it lists them all, so a run that is not
 # listed yet must not read as green.
 need() { [ -n "${latest[$1]:-}" ] || [[ "$missing " == *" $1 "* ]] || missing+=" $1"; }
@@ -153,6 +153,8 @@ checks=$(python3 "$here/../quality_paths.py" --checks <<< "$files") || exit 3
 [ "$checks" = true ] && need Checks
 deps=$(python3 "$here/../quality_paths.py" --dependencies <<< "$files") || exit 3
 [ "$deps" = true ] && need Dependencies
+pages=$(python3 "$here/../quality_paths.py" --pages <<< "$files") || exit 3
+[ "$pages" = true ] && need Pages
 need Docs
 need Quality
 
