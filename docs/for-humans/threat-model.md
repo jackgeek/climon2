@@ -142,6 +142,30 @@ Three other boundaries have their own records and are not repeated here:
   service and holds the account, as the
   [transport provider](#terms) of every dev tunnel
   ([`climon2-transport-devtunnel`](../../crates/climon2-transport-devtunnel/README.md)).
+- **climon2's own `ngrok` plugin**, beside the web monitor or a relay, asks
+  the user's `ngrok` program for its version and starts it to learn whether it
+  has a login. It opens no endpoint yet, an endpoint being an address at ngrok
+  that leads to a port on this machine: such a start connects to ngrok's
+  service with the user's login and makes nothing reachable. ngrok's local
+  control interface, which any program on the machine could use, is off in
+  every start. The login is an authtoken, a secret of the user's ngrok
+  account. When `ngrok` has none, or a wrong one, the plugin asks for it in one
+  hidden prompt and hands it to ngrok's own command that saves it in ngrok's
+  configuration file. The authtoken is in no log, screen, state or message and
+  in no file of climon2's, and the plugin forgets it once that command has
+  begun. **The limit:** that command takes it only as an argument, so for the
+  moment it runs, other programs on the machine may be able to read it
+  ([THR-04](#thr-04) names the exception). It is in no other program's
+  arguments. An answer that is not in an authtoken's form is handed to no
+  program. What `ngrok` prints may repeat an authtoken, so of its errors only
+  the first line of one with ngrok's own code, not about the authtoken, is
+  passed on. This does not vouch for the `ngrok` program, which is the user's,
+  or for the file ngrok keeps the authtoken in. The plugin runs the program by
+  its full path, from the `program` option or `PATH`, never from the working
+  directory, and does not check who else could have replaced it. ngrok operates
+  the service and holds the account, as the [transport provider](#terms) of
+  every endpoint
+  ([`climon2-transport-ngrok`](../../crates/climon2-transport-ngrok/README.md)).
 - **A transport plugin at the hub end of a link** decides where the hub
   monitor dials a relay and nothing else. The monitor gives it the relay's
   stored address, the user's name for the relay and a handle drawn at
@@ -289,7 +313,13 @@ time stops working.
 worthless once used or expired.
 
 <a id="thr-04"></a>**THR-04 No leaked secrets.** No long-lived secret appears
-in a URL, a log or process arguments.
+in a URL, a log or process arguments. There is one exception. The authtoken of
+the user's ngrok account, when they paste it into the `ngrok` plugin's prompt, is
+an argument of ngrok's own command that saves it, because that command takes it
+in no other way. For the moment it runs, other programs on the machine may be
+able to read the authtoken
+([#935](https://github.com/jackgeek/climon2/issues/935), item 10). It is an
+argument of no other program.
 
 <a id="thr-05"></a>**THR-05 Announced pairings.** Every new pairing is
 announced on the serving machine's terminal and in every connected web view.

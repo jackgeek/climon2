@@ -713,7 +713,7 @@ can be used. It starts none of them and changes nothing:
 NAME       KIND       FROM     SUPPORTS                   CHECK                         USED BY  OPTIONS  PATH
 tailscale  transport  climon2  web, link hub, link relay  ok                            -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-tailscale
 devtunnel  transport  climon2  web, link hub, link relay  ok                            -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-devtunnel
-ngrok      transport  climon2  -                          not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ngrok
+ngrok      transport  climon2  web, link relay            ok                            -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ngrok
 ssh        transport  climon2  -                          not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ssh
 mytunnel   transport  plugins  web, link relay            ok                            relay    yes      /home/you/.climon2/plugins/climon2-transport-mytunnel
 other      transport  plugins  -                          its metadata file is missing  -        -        /home/you/.climon2/plugins/climon2-transport-other
@@ -724,10 +724,11 @@ looks on `PATH` or in the working directory:
 
 - `tailscale`, `devtunnel`, `ngrok` and `ssh` are reserved for climon2's own
   plugins, which belong in the folder of the climon2 version you run (`FROM`
-  is `climon2`). Only `tailscale` and `devtunnel` are installed so far. A
+  is `climon2`). `ssh` is not installed yet. A
   [relay](links.md#through-tailscale) can use `tailscale`, and a monitor can use
   it to [pair with a relay](links.md#pair-through-a-transport-plugin).
-  `devtunnel` can only sign you in so far: it sets up no connection.
+  `devtunnel` and `ngrok` can only sign you in so far: they set up no
+  connection.
 - Any other plugin is in the `plugins` folder of the climon2 home (`FROM` is
   `plugins`). climon2 never creates that folder.
 
