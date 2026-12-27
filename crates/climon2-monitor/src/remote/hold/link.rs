@@ -37,6 +37,11 @@ impl Linking {
         let mut noted = Noted::new(&mut wire, &doing);
         let _ = drive(&mut end, &mut noted, &mut System, between);
         let cause = noted.cause().to_owned();
+        if linked.is_some() {
+            // `ready` does nothing while linked: not for the wait after
+            // the link either (#2400).
+            self.said_ready(Ready::take);
+        }
         let ending = redial::ended(end.opening(), end.link());
         let Some(withdrawn) = withdrawal.get() else {
             let ended = self.ended(relay, &end, linked, &wire, &cause);

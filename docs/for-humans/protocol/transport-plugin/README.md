@@ -12,8 +12,8 @@ The host's code finds and checks a plugin's files on Linux and macOS (#2388,
 restarts a plugin (#2393). It holds a plugin's prompt, `show` or `ask`, and
 answers it (#2394). It is tested against the
 [transcripts](transcripts/README.md) of every message (#2397). A hub monitor
-starts the plugin a relay's record names and dials the candidates it gives
-(#2399), and a relay starts the plugin its user names (#2408). The command
+starts the plugin a relay's record names, dials the candidates it gives
+(#2399) and lets its `ready` skip a wait (#2400), and a relay starts the plugin its user names (#2408). The command
 `c2 monitor pair` starts one for a single pairing and draws its prompts
 (#2402), a relay draws its plugin's on its screen (#2409), and a hub monitor
 draws its plugins' in its links dialog (#2406); no other program draws a
