@@ -37,7 +37,7 @@ use sha2_current::Sha256;
 use std::{
     ffi::OsString,
     io::{self, Read, Write as _},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     path::Path,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
@@ -394,6 +394,16 @@ fn server(certificate: &rcgen::CertifiedKey) -> Arc<ServerConfig> {
     Arc::new(config)
 }
 
+/// Closes `stream` once its client has, as a server does, though the request
+/// is held: on Windows a client that gave up reads on until then. It takes
+/// what else the client sends, which is nothing after its one request.
+fn closes_after_its_client(mut stream: TcpStream) {
+    thread::spawn(move || {
+        let _ = io::copy(&mut stream, &mut io::sink());
+        let _ = stream.shutdown(Shutdown::Both);
+    });
+}
+
 /// One connection: the TLS handshake, one request, which `shared` keeps,
 /// and the answer it gives once the request may be answered.
 fn serve(mut stream: TcpStream, config: &Arc<ServerConfig>, shared: &Shared) -> io::Result<()> {
@@ -403,13 +413,15 @@ fn serve(mut stream: TcpStream, config: &Arc<ServerConfig>, shared: &Shared) -> 
     let mut tls = ServerConnection::new(Arc::clone(config)).map_err(io::Error::other)?;
     let mut secure = rustls::Stream::new(&mut tls, &mut stream);
     let request = request(&mut secure)?;
+    closes_after_its_client(secure.sock.try_clone()?);
     let (status, headers) = shared.keeps(request);
     let answer = format!(
         "HTTP/1.1 {status} Answered\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
     );
     secure.write_all(answer.as_bytes())?;
     secure.conn.send_close_notify();
-    secure.flush()
+    secure.flush()?;
+    secure.sock.shutdown(Shutdown::Write)
 }
 
 impl PushService {
@@ -812,6 +824,24 @@ mod tests {
         service.hang_up(false);
         assert!(send("/send/a").starts_with("HTTP/1.1 410 "));
         assert_eq!(service.received().len(), 5);
+    }
+
+    /// A client that gives its request up while it is held sees the
+    /// connection end, though the request is still held.
+    #[test]
+    fn a_client_that_gives_up_a_held_request_sees_the_connection_end() {
+        let service = PushService::start();
+        service.hold(None);
+        let mut stream = connected(&service, service.certificate(), "push.example.net");
+        let request = b"POST /send/a HTTP/1.1\r\nContent-Length: 0\r\n\r\n";
+        stream.write_all(request).unwrap();
+        assert_eq!(service.awaited(1).len(), 1);
+        stream.sock.shutdown(Shutdown::Write).unwrap();
+        let read = thread::spawn(move || io::copy(&mut stream.sock, &mut io::sink()));
+        give_up::wait_for("the end of the connection", || {
+            read.is_finished().then_some(())
+        });
+        assert_eq!(service.shared.held().open, 1, "still held");
     }
 
     /// The stand-in speaks TLS alone, and its certificate is for the

@@ -193,7 +193,8 @@ impl Carrier for Https {
     }
 
     /// A name that is being looked up and a connection that is being made are
-    /// not ended by this, but by [`LIMIT`].
+    /// not ended by this, but by [`LIMIT`]. So is, on Windows, the wait for
+    /// an answer, unless the push service closes its end first.
     fn cut(&self) {
         self.0.clone().shutdown();
     }
