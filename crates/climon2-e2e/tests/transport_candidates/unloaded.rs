@@ -184,7 +184,7 @@ fn tlk_13_a_link_returns_with_no_new_pairing_when_its_address_or_candidates_move
     let output = support::pair::piped(&paired.hub, &edit, "", &[]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     open(&mut monitor);
-    shows(&mut monitor, LINKS, &[OTHER_ADDRESS]);
+    monitor.wait_for_text(OTHER_ADDRESS).unwrap();
     close(&mut monitor);
     let linked = paired.links_made();
     second.inject(0, Direction::ToHub, &[0xff; 64]);
