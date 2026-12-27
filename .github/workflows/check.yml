@@ -742,9 +742,9 @@ jobs:
       RUNNER_LABEL: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
       TESTS: scenarios_macos
     steps: *macos-on-archive
-  # The climon2-platform package with no list of test files, and the
-  # launcher's and the installer's tests, when the change affects macOS
-  # (#1612, #1662). A mutant of a `.macos.rs` file is judged by the same
+  # The climon2-platform package with no list of test files, the launcher's and
+  # the installer's tests, and the transport plugins' and their host's, when
+  # the change affects macOS (#1612, #1662, #2539). A mutant of a `.macos.rs` file is judged by the same
   # package's tests alone. Clippy lints the macOS-only code no Linux run
   # compiles.
   macos-platform:
@@ -770,6 +770,12 @@ jobs:
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
         run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --no-fail-fast
+      # climon2's own transport plugins, and the host that starts them as real
+      # programs (#2539). Cargo builds the plugins and both stand-ins before the
+      # first test. The pattern takes in a plugin package added later.
+      - name: Test the first-party transport plugins and the plugin host
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-plugin-host -p climon2-plugin-stand-in -p climon2-provider-stand-in -p 'climon2-transport-*' --no-fail-fast
       - name: Upload failed tests' evidence
         if: failure()
         uses: actions/upload-artifact@v4
