@@ -350,13 +350,12 @@ be read, the form says why.
 
 A pairing with a transport chosen asks this monitor's own process of that
 plugin where the relay is and dials there. The plugin is never given the PIN.
-One that is
-not loaded is looked at again first, so a plugin installed or mended since is
-found without a restart of the monitor. A plugin that is not ready is waited
-for, at most 30 seconds. With a plugin
-that gives no address, the typed address is dialled if it is a host and a
-port. If the pairing then fails, the form says first what was wrong with the
-plugin, in the words of `c2 monitor pair`.
+One that is not loaded is looked at again first, so a plugin installed or
+mended since is found without a restart of the monitor. A plugin that is not
+ready is waited for, at most 30 seconds. With a plugin that gives no address,
+the typed address is dialled if it is a host and a port. If the pairing then
+fails, the form says first what was wrong with the plugin, in the words of `c2
+monitor pair`.
 
 ### While a pairing runs
 
