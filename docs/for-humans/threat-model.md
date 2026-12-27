@@ -159,7 +159,7 @@ Three other boundaries have their own records and are not repeated here:
   arguments. An answer that is not in an authtoken's form is handed to no
   program. What `ngrok` prints may repeat an authtoken, so of its errors only
   the first line of one with ngrok's own code, not about the authtoken, is
-  passed on. This does not vouch for the `ngrok` program, which is the user's,
+  passed on, and not when it holds text as long as one. This does not vouch for the `ngrok` program, which is the user's,
   or for the file ngrok keeps the authtoken in. The plugin runs the program by
   its full path, from the `program` option or `PATH`, never from the working
   directory, and does not check who else could have replaced it. ngrok operates

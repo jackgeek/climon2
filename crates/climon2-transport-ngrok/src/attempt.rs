@@ -3,8 +3,8 @@
 //!
 //! What ngrok logs is untrusted in form, and may repeat an authtoken: a
 //! line of it is passed on only with an error code of ngrok's own that is
-//! not about the authtoken.
-use crate::{configuration::Settings, program::NGROK, sign_in::Wrong};
+//! not about the authtoken, and never when it may hold one.
+use crate::{configuration::Settings, program::NGROK, sign_in::Wrong, token::of_a_token};
 use climon2_plugin_base::{Code, Event, Host, Run, RunEnd, Stopping, Stream, Trouble};
 use serde_json::Value;
 use std::{path::Path, time::Duration};
@@ -20,6 +20,10 @@ const CODE: &str = "ERR_NGROK_";
 
 /// The most characters of ngrok's own line that are passed on.
 const LONGEST_LINE: usize = 300;
+
+/// The fewest characters in a row that are taken for an authtoken. Known
+/// ones have about 50.
+const SHORTEST_TOKEN: usize = 32;
 
 /// How a start came out.
 pub enum Outcome {
@@ -128,14 +132,21 @@ fn code(error: &str) -> Option<&str> {
     (!number.is_empty()).then_some(number)
 }
 
-/// ngrok's first line about it, and its code.
+/// ngrok's first line about it, and its code. The code alone when that line
+/// may hold an authtoken.
 fn trouble(error: &str, code: &str) -> Trouble {
     let first = error.lines().map(str::trim).find(|line| !line.is_empty());
-    let first: String = first
-        .into_iter()
-        .flat_map(str::chars)
-        .take(LONGEST_LINE)
-        .collect();
-    let message = format!("ngrok did not start: {first} ({CODE}{code})");
+    let first = first.filter(|line| !may_hold_a_token(line));
+    let first =
+        first.map(|line| format!(": {}", line.chars().take(LONGEST_LINE).collect::<String>()));
+    let first = first.unwrap_or_default();
+    let message = format!("ngrok did not start{first} ({CODE}{code})");
     Trouble::new(Code::ProviderError, message)
+}
+
+/// Whether `line` holds an unbroken run of an authtoken's characters that is
+/// as long as one may be, which no word of ngrok's is.
+fn may_hold_a_token(line: &str) -> bool {
+    line.split(|part| !of_a_token(part))
+        .any(|run| run.len() >= SHORTEST_TOKEN)
 }

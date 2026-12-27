@@ -151,6 +151,33 @@ fn another_failure_is_told_with_ngroks_line_and_code() {
     assert_eq!(bare.said(), [retrying("provider-error", &cut)]);
 }
 
+/// A line that may hold an authtoken is not passed on, whatever its code:
+/// only the code is.
+#[test]
+fn a_line_that_may_hold_an_authtoken_is_told_by_its_code_alone() {
+    let told = |line: &str| {
+        let (mut bare, run) = Bare::found();
+        bare.prints(run, &log("command failed", &format!("{line}\nERR_NGROK_1")));
+        bare.ends(run, 1);
+        bare.said()
+    };
+    let short = "a".repeat(31);
+    let message = format!("ngrok did not start: words {short}. (ERR_NGROK_1)");
+    let passed = told(&format!("words {short}."));
+    assert_eq!(passed, [retrying("provider-error", &message)]);
+    for token in [
+        "a".repeat(32),
+        format!("2{}_{}-", "b".repeat(26), "C".repeat(21)),
+    ] {
+        let alone = [retrying(
+            "provider-error",
+            "ngrok did not start (ERR_NGROK_1)",
+        )];
+        assert_eq!(told(&format!("words '{token}'.")), alone);
+        assert_eq!(told(&format!("{} {token}", "word ".repeat(56))), alone);
+    }
+}
+
 /// Nothing without a code of ngrok's own is passed on: it may hold anything
 /// of the user's file.
 #[test]

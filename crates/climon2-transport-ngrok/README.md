@@ -103,8 +103,9 @@ plugin notices.
 
 What `ngrok` prints may repeat an authtoken, so none of what the saving command
 prints is passed on. Of a start, only the first line of an error that carries
-one of ngrok's own codes is, and never for the three codes above. An error
-without a code is told in the plugin's own words.
+one of ngrok's own codes is, and never for the three codes above. When that line
+holds 32 characters or more in a row that an authtoken may have, only the code is
+passed on. An error without a code is told in the plugin's own words.
 
 ## Working on it
 

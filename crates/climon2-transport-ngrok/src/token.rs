@@ -12,15 +12,19 @@ const LONGEST: usize = 256;
 /// it, once.
 pub struct Token(String);
 
+/// Whether an authtoken may hold `part`.
+pub fn of_a_token(part: char) -> bool {
+    part.is_ascii_alphanumeric() || matches!(part, '_' | '-')
+}
+
 impl Token {
     /// The authtoken in `typed`, without the spaces a paste may bring, when
     /// it is letters, digits, `_` and `-` alone. One that begins with a
     /// hyphen would be read as an option.
     pub fn read(typed: &Typed) -> Option<Self> {
         let token = typed.expose().trim();
-        let of_a_token = |byte: u8| byte.is_ascii_alphanumeric() || b"_-".contains(&byte);
         let fits = (1..=LONGEST).contains(&token.len());
-        let is_token = fits && !token.starts_with('-') && token.bytes().all(of_a_token);
+        let is_token = fits && !token.starts_with('-') && token.chars().all(of_a_token);
         is_token.then(|| Self(token.to_owned()))
     }
 
