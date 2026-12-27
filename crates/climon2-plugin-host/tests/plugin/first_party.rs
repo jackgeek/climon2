@@ -11,7 +11,6 @@ use crate::{
     host_gone::{HUB, Host},
     support::{Kept, PORT, Scenario, playing, sentence},
 };
-use climon2_core::plugin::PluginName;
 use climon2_plugin_host::{
     Address, Candidates, Event, Facts, HostPort, PromptKind, Reach, Reads, Reply, Report, Serving,
     Snapshot, Standing, Unresolved, WebAddress,
