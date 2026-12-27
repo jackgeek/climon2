@@ -19,7 +19,7 @@ const MOVES: [(Press<'static>, isize, isize); 6] = [
 impl LinksDialog {
     /// Input on the table and its buttons, with no form open. Returns what
     /// to ask the monitor for.
-    pub(super) fn table_input(&mut self, input: &Routed, relays: &[RelayView]) -> Option<Linking> {
+    pub(super) fn table_input(&mut self, input: &Routed, relays: &[RelayView]) -> Option<Asks> {
         let relay = self.highlighted(relays);
         let bar = self.bar.get_mut();
         bar.follow(relay);
@@ -35,7 +35,7 @@ impl LinksDialog {
     }
 
     /// Does what a pressed button does, on `relay`, the highlighted one.
-    fn act(&mut self, act: Act, relay: Option<&RelayView>) -> Option<Linking> {
+    fn act(&mut self, act: Act, relay: Option<&RelayView>) -> Option<Asks> {
         match act {
             Act::Run(command) => self.run(command, relay),
             Act::Close => {

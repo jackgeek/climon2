@@ -716,7 +716,7 @@ mod tests {
             row: row + 1,
             released: false,
         };
-        dialog.input(&Routed::Mouse(mouse), &relays())
+        inputs(dialog, &[Routed::Mouse(mouse)], &relays()).pop()
     }
 
     /// Which button is focused in the form open in `dialog`, and whether a

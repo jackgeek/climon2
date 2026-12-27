@@ -124,7 +124,14 @@ mod tests {
 
     fn stands(condition: Condition, why: Option<&str>) -> Stands {
         let why = why.map(str::to_owned);
-        Stands::from([(name("foo"), Stood { condition, why })])
+        Stands::from([(
+            name("foo"),
+            Stood {
+                condition,
+                why,
+                prompt: None,
+            },
+        )])
     }
 
     fn down(next: Option<Instant>) -> Standing {

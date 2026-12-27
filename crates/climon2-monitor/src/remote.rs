@@ -62,6 +62,7 @@ mod counted;
 mod derived;
 mod notice;
 mod pairing;
+mod prompts;
 mod published;
 mod roster;
 mod shown;

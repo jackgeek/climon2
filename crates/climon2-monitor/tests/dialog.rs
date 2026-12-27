@@ -96,6 +96,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
             down: None,
             transport: None,
             offers: Offers {
+                answer: false,
                 disconnect: true,
                 reconnect: false,
                 pair_again: false,
@@ -128,6 +129,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     assert_eq!(
         disconnected.offers,
         Offers {
+            answer: false,
             disconnect: false,
             reconnect: true,
             pair_again: false,
@@ -158,6 +160,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     assert_eq!(
         again.offers,
         Offers {
+            answer: false,
             disconnect: false,
             reconnect: false,
             pair_again: true,

@@ -36,7 +36,7 @@ use unicode_width::UnicodeWidthStr;
 
 const TITLE: &str = "links";
 /// The dialog's most cells across.
-const WIDEST: u16 = 92;
+pub(super) const WIDEST: u16 = 92;
 /// The host's rows the dialog leaves free.
 const SPARE: u16 = 4;
 
@@ -65,7 +65,7 @@ pub(crate) struct Look<'a> {
 }
 
 /// What a drawn dialog tells the frame: where it is, or the forget
-/// confirmation over it, which a click outside closes; where that confirmation is,
+/// confirmation or a transport plugin's prompt over it; where that is,
 /// which a toast keeps clear of (#859), and where the terminal's cursor
 /// shows, in a form's focused field.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -137,6 +137,9 @@ impl LinksDialog {
         }
         let form = self.form.as_ref();
         let confirmation = form.and_then(|form| boxed(form, look, under, buffer));
+        let prompt = self.answering.as_ref();
+        let prompt = prompt.map(|open| open.draw(look.dialog, under, buffer));
+        let confirmation = confirmation.or(prompt);
         Drawn {
             area: confirmation.or(Some(area)),
             confirmation,
@@ -219,7 +222,8 @@ impl LinksDialog {
     /// message after a rule, then another.
     fn after(&self, highlighted: Option<&RelayView>, room: usize) -> Parts {
         let mut after = Vec::new();
-        let detail = highlighted.map_or_else(Vec::new, |relay| detail(relay, room));
+        let key = self.key_shown(Act::Run(ConsumerCommand::Answer));
+        let detail = highlighted.map_or_else(Vec::new, |relay| detail(relay, key, room));
         let messages = [self.said.as_deref(), self.notice.as_deref()];
         let messages = messages.into_iter().flatten();
         let messages: Vec<_> = messages
@@ -531,18 +535,31 @@ fn cell(text: &str, most: usize) -> String {
 }
 
 /// The detail strip for `relay`: its key fingerprint and pairing date, its
-/// transport plugin when its record names one (#2404), and while its link is down, why and what happens next.
-fn detail(relay: &RelayView, room: usize) -> Parts {
+/// transport plugin when its record names one (#2404), with the `key` that
+/// opens what it asks while it asks something, and while its link is down,
+/// why and what happens next.
+fn detail(relay: &RelayView, key: Option<String>, room: usize) -> Parts {
     let print = format!(
         "Fingerprint {} · paired {}",
         relay.fingerprint, relay.paired
     );
     let mut lines = vec![Part::Text(clipped(&print, room))];
     let transport = relay.transport.as_ref();
-    lines.extend(transport.map(|transport| Part::Text(Line::from(transport.within(room)))));
+    let asks = asking(relay.offers.answer, key);
+    let left = room.saturating_sub(asks.width());
+    let transport = transport.map(|transport| format!("{}{asks}", transport.within(left)));
+    lines.extend(transport.map(|transport| Part::Text(clipped(&transport, room))));
     let down = relay.down.as_deref();
     lines.extend(down.map(|down| Part::Text(clipped(down, room))));
     lines
+}
+
+/// What the transport line ends in while the plugin `asks` something: the
+/// `key` that opens it, if it shows one (#938, item 22).
+fn asking(asks: bool, key: Option<String>) -> String {
+    let answers = key.map(|key| format!(" · {key} answers its question"));
+    let answers = answers.unwrap_or_else(|| " · it asks a question".to_owned());
+    answers.repeat(usize::from(asks))
 }
 
 /// A form's lines and fields.

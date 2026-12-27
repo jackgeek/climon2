@@ -14,14 +14,18 @@
 //! processes of its own. Every deadline is the host code's
 //! (`climon2-plugin-host`), on the links' clock.
 //!
+//! What a plugin asks its user waits, with no deadline, where the monitor's
+//! consumer finds it and answers it (#2406), if it said that it shows
+//! prompts.
+//!
 //! [`Transports`] is what a monitor's consumer gives it: the plugins
 //! installed with climon2 and in the home, run as programs, or whatever a
 //! [`Launch`] of a test's own starts in their place.
 use crate::remote::LinkClock;
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use climon2_plugin_host::{
-    Candidates, Event, HostPort, Launch, Places, Plugin, Programs, RelayNumber, Serving, Snapshot,
-    Standing, State, Unresolved,
+    Candidates, Event, HostPort, Launch, Places, Plugin, Programs, PromptNumber, RelayNumber,
+    Reply, Serving, Snapshot, Standing, State, Unresolved,
 };
 use std::{
     collections::BTreeMap,
@@ -43,12 +47,17 @@ const RESOLVE_WAIT: &str = "resolve wait";
 /// links' clock hears it kept: for a restart, or for a stop to end.
 const PLUGIN_WAIT: &str = "plugin wait";
 
-/// What starts the plugins' thread on the links' clock.
-type Start = Box<dyn FnOnce(LinkClock, tracing::Dispatch) -> io::Result<Running> + Send>;
+/// What starts the plugins' thread on the links' clock, its plugins able to
+/// prompt or not.
+type Start = Box<dyn FnOnce(LinkClock, tracing::Dispatch, bool) -> io::Result<Running> + Send>;
 
 /// The transport plugins a monitor may run, which its consumer gives it.
 /// None is started until a relay whose record names it is dialled.
-pub struct Transports(Start);
+pub struct Transports {
+    start: Start,
+    /// Whether the consumer shows what a plugin asks.
+    prompting: bool,
+}
 
 impl Transports {
     /// The plugins of the climon2 installed in `version_folder`, used with
@@ -67,7 +76,7 @@ impl Transports {
         L: Launch + Clone + Send + 'static,
         L::Pipes: Send,
     {
-        Self(Box::new(move |clock, dispatch| {
+        let start: Start = Box::new(move |clock, dispatch, prompting| {
             let (ask, asked) = mpsc::channel();
             let standings = Standings::default();
             let owner = Owner {
@@ -78,6 +87,7 @@ impl Transports {
                 open: Vec::new(),
                 now: Duration::ZERO,
                 standings: standings.clone(),
+                prompting,
             };
             let run = move || {
                 tracing::dispatcher::with_default(&dispatch, || owner.run(&asked, &*clock));
@@ -90,7 +100,22 @@ impl Transports {
                 standings,
                 thread,
             })
-        }))
+        });
+        Self {
+            start,
+            prompting: false,
+        }
+    }
+
+    /// For a consumer that shows its user what a plugin asks
+    /// ([`crate::Monitor::prompt`]) and hands back their reply. Any other's
+    /// plugins are told that a prompt can be shown nowhere.
+    #[must_use]
+    pub fn prompting(self) -> Self {
+        Self {
+            prompting: true,
+            ..self
+        }
     }
 
     /// Starts the thread the plugins belong to, on `clock`, logging to
@@ -100,7 +125,7 @@ impl Transports {
         clock: LinkClock,
         dispatch: tracing::Dispatch,
     ) -> io::Result<Running> {
-        (self.0)(clock, dispatch)
+        (self.start)(clock, dispatch, self.prompting)
     }
 }
 
@@ -121,6 +146,8 @@ pub(crate) struct Asking(Sender<Request>);
 enum Request {
     Resolve(Question),
     Release(PluginName, RelayNumber),
+    /// The user's reply to a prompt.
+    Answer(PromptNumber, Reply),
     Stop,
 }
 
@@ -145,7 +172,7 @@ impl Request {
         match self {
             Self::Resolve(question) => question.said(),
             Self::Release(plugin, relay) => format!("release {plugin} {relay}"),
-            Self::Stop => "stop".to_owned(),
+            other => ["answer", "stop"][usize::from(matches!(other, Self::Stop))].to_owned(),
         }
     }
 }
@@ -192,6 +219,12 @@ impl Asking {
     /// it is given up. A plugin that no relay uses is stopped.
     pub(crate) fn release(&self, plugin: &PluginName, relay: RelayNumber) {
         let _ = self.0.send(Request::Release(plugin.clone(), relay));
+    }
+
+    /// Hands the plugin whose prompt is `to` its user's `reply`. A reply to
+    /// a prompt that is gone goes nowhere.
+    pub(crate) fn answer(&self, to: PromptNumber, reply: Reply) {
+        let _ = self.0.send(Request::Answer(to, reply));
     }
 
     /// Stops every plugin, for good: the monitor stops.
@@ -277,6 +310,8 @@ struct Owner<L: Launch> {
     now: Duration,
     /// Where each turn leaves how every plugin stands.
     standings: Standings,
+    /// Whether a plugin's prompt can be shown.
+    prompting: bool,
 }
 
 impl<L: Launch + Clone> Owner<L> {
@@ -303,15 +338,18 @@ impl<L: Launch + Clone> Owner<L> {
         self.now = now.saturating_duration_since(base);
         act(self);
         self.turned();
-        self.standings.leave(self.stands());
+        let stands = self.stands();
+        self.standings.leave(stands);
         self.kept(clock, now);
     }
 
-    /// How each plugin that something needs stands.
-    fn stands(&self) -> Stands {
-        let plugins = self.plugins.iter();
+    /// How each plugin that something needs stands, and what it asks.
+    fn stands(&mut self) -> Stands {
+        let plugins = self.plugins.iter_mut();
         let stood = plugins.filter_map(|(name, kept)| {
-            let stood = Stood::of(name, &kept.plugin.standing())?;
+            let talking = kept.plugin.host();
+            let prompt = talking.and_then(|talking| talking.prompt().cloned());
+            let stood = Stood::of(name, &kept.plugin.standing(), prompt)?;
             Some((name.clone(), stood))
         });
         stood.collect()
@@ -341,6 +379,7 @@ impl<L: Launch + Clone> Owner<L> {
         match request {
             Some(Request::Resolve(question)) => self.resolve(question),
             Some(Request::Release(plugin, relay)) => self.release(&plugin, relay),
+            Some(Request::Answer(to, reply)) => self.answer(to, reply),
             _ => {}
         }
     }
@@ -372,10 +411,19 @@ impl<L: Launch + Clone> Owner<L> {
         let (places, options) = (&self.places, &self.options);
         let hub = Serving::Hub;
         let mut plugin = Plugin::start(launch, places, options, name.clone(), hub, self.now);
-        // No monitor shows a plugin's prompt yet.
-        plugin.cannot_prompt();
+        if !self.prompting {
+            plugin.cannot_prompt();
+        }
         stands(name, &Standing::Stopped, &plugin.standing());
         plugin
+    }
+
+    /// The plugin whose open prompt is `to` gets its user's `reply`.
+    fn answer(&mut self, to: PromptNumber, reply: Reply) {
+        let plugins = self.plugins.values_mut();
+        let mut talking = plugins.filter_map(|kept| kept.plugin.host());
+        let asks = talking.find(|talking| talking.prompt().is_some_and(|open| open.number() == to));
+        let _ = asks.is_some_and(|mut talking| talking.answer(to, reply));
     }
 
     /// The question open for `relay` at `plugin` is given up: whether

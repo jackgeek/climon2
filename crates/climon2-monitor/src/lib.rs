@@ -72,6 +72,9 @@ pub use climon2_embed::load;
 /// A relay's public key, by which a consumer names it, and the PIN of a
 /// relay's link invitation (spec #488).
 pub use climon2_link::{Pin, PublicKey};
+/// What a transport plugin asks its user, and the box a consumer draws it
+/// in (#2406).
+pub use climon2_plugin_host::{Prompt, PromptBox, PromptNumber, Replied, Reply, Room, Stroke};
 /// Read-only views of a session's terminal model: all of `climon2-vt` a
 /// consumer sees (ADR 0011, rule 4).
 pub use climon2_vt::view;
