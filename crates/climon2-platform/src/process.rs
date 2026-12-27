@@ -89,6 +89,6 @@ mod macos;
 use macos as os;
 #[cfg(windows)]
 #[path = "process.windows.rs"]
-pub(crate) mod windows;
+mod windows;
 #[cfg(windows)]
 use windows as os;

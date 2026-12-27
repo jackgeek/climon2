@@ -16,9 +16,8 @@
 //! before it reads, and its end of the standard input takes only what fits,
 //! so no call waits for the plugin.
 use super::{MOST_READ, Output};
-use crate::{
-    process::windows::{exited, open},
-    windows::{Attributes, check, command_line, kill_on_close_job, started, wide},
+use crate::windows::{
+    Attributes, check, command_line, exited, kill_on_close_job, open, started, wide,
 };
 use std::{
     ffi::{OsStr, OsString},
