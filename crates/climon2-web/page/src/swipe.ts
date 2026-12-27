@@ -8,6 +8,22 @@ export const LEAST = 48;
 /** How far from where it touched a finger may slip in a tap, in CSS pixels. */
 export const SLIP = 15;
 
+/** Fingers, each at its place on the page. */
+type Fingers = ArrayLike<{ clientX: number; clientY: number }>;
+
+/** Whether the last finger was lifted, alone, within `box`: `touches` are those still down. */
+export function liftedOn(
+  box: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
+  { touches, changedTouches }: { touches: Fingers; changedTouches: Fingers },
+): boolean {
+  const finger = changedTouches[0];
+  if (!finger || changedTouches.length > 1 || touches.length > 0) {
+    return false;
+  }
+  const { clientX: x, clientY: y } = finger;
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+}
+
 export class Swipe {
   /** The one finger on the strip, and where it touched. */
   private from: { id: number; x: number; y: number } | undefined;

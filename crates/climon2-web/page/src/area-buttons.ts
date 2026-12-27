@@ -4,18 +4,9 @@
 // keyboard. What each does to the layout is layout.ts's, and where the
 // keyboard goes then is the view's (view.ts).
 import type { Place } from "./layout";
+import { liftedOn } from "./swipe";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
-
-/** Whether the only finger of `event` was lifted within `box`. */
-function liftedOn(box: DOMRect, { touches, changedTouches }: TouchEvent): boolean {
-  const [finger, second] = changedTouches;
-  if (!finger || second || touches.length > 0) {
-    return false;
-  }
-  const { clientX: x, clientY: y } = finger;
-  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-}
 
 /** What the buttons ask of the view. */
 export type Areas = {
