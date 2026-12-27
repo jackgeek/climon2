@@ -13,6 +13,13 @@ serde_json.workspace = true
 toml = "1.2.3"
 
 [dev-dependencies]
+# The plugin stand-in the Plugin layer starts as a real program (#2396).
+# Its executable is built by `cargo test --workspace`, or by
+# `cargo test -p climon2-plugin-stand-in --no-run`.
+climon2-plugin-stand-in = { path = "../climon2-plugin-stand-in" }
+# The provider a packaged first-party plugin drives (#2416). The plugins'
+# executables are found beside this build too, and are no dependency.
+climon2-provider-stand-in = { path = "../climon2-provider-stand-in" }
 tempfile = "3.27.0"
 
 [lints]

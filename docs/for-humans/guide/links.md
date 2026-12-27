@@ -77,6 +77,54 @@ you gave and does not remember them. The events pane on its screen and its log
 say so, with the reason. The next relay that can read the file uses the
 remembered addresses again.
 
+### Reach it through a transport plugin
+
+A [transport plugin](commands.md#transport-plugins) is an optional program
+that makes the relay reachable from another network, through a service such as
+a tunnel. The relay uses none until you name one. To use one every time, name
+it in the [`relay.transport`](configuration.md) setting:
+
+```sh
+c2 config set relay.transport mytunnel
+```
+
+To use another for one run, or none, give `--transport` (`-t`), which wins over
+the setting and changes nothing you saved:
+
+```sh
+c2 relay --transport none
+```
+
+The relay starts the plugin once it is listening, tells it the port, and stops
+it when it stops itself. The plugin never replaces the addresses given with
+`--listen`; they work as before. It is not told a PIN or a key, and the link's
+encryption is climon2's own, so neither the plugin nor its service can read
+what a link carries. The relay reads the setting and the plugin's
+[options](commands.md#transport-plugins) when it starts, so restart it after
+changing either.
+
+While the plugin is up, the line under the status bar shows the address it
+gives the relay, as in `127.0.0.1:7222 · mytunnel relay.example:7222 · 2 hub
+monitors remembered`. Until then, or when something goes wrong, that line ends
+with the plugin's state:
+
+| State | Meaning |
+| --- | --- |
+| `starting` | It has started, and its transport is not up yet. |
+| `sign-in needed` | Its service wants you to sign in. The relay cannot show its question yet, so sign in with the service's own tool. |
+| `retrying` | It hit a problem and tries again by itself. |
+| `failed` | It cannot go on until you change something. |
+| `restarting` | It ended unexpectedly, and the relay starts it again after a short wait. |
+| `not loaded` | It cannot be used, and is not tried again until the relay starts again. |
+
+The events pane says why, as in `warning: transport mytunnel not loaded: not
+installed`. Whatever happens to the plugin, the relay runs on, and no link is
+closed for it, though a link that came through its service can lose its
+connection. On Windows climon2 starts no plugin yet, so one is always `not
+loaded` there.
+
+### Other things to know
+
 The relay checks the climon2 home as the other commands do, so it takes
 `--force` (`-f`) too (see
 [`--force` and the home owner](#--force-and-the-home-owner)).
@@ -100,6 +148,11 @@ PIN 1234-5678
 Address 10.0.0.7:7222 (a hint)
 Expires in 4m 58s · 3 attempts left
 ```
+
+A relay that is up through a [transport
+plugin](#reach-it-through-a-transport-plugin) shows an `Address` line for each
+address the plugin gives too. A `Transport` line names the plugin when the hub
+monitor's machine can use the same one to reach this relay.
 
 The PIN works once, for five minutes, and survives two wrong tries: the third
 failed try uses it up. Press `p` again for a new one, or Esc to cancel it. On the

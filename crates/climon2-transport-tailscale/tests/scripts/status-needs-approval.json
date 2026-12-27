@@ -1,0 +1,14 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "Invented values in the shape `tailscale status --json` of 1.104.2 printed on Linux (2026-12-26); the state's name is from Tailscale's own list of backend states and was not seen"
+  },
+  "run": [
+    {
+      "stdout": "{\n  \"Version\": \"1.104.2\",\n  \"TUN\": true,\n  \"BackendState\": \"NeedsMachineAuth\",\n  \"HaveNodeKey\": true,\n  \"AuthURL\": \"\",\n  \"TailscaleIPs\": [\n    \"100.64.0.5\",\n    \"fd7a:115c:a1e0::5\"\n  ],\n  \"Self\": {\n    \"ID\": \"n5ExampleCNTRL\",\n    \"NodeID\": 1005,\n    \"PublicKey\": \"nodekey:0505050505050505050505050505050505050505050505050505050505050505\",\n    \"HostName\": \"my-laptop\",\n    \"DNSName\": \"my-laptop.tail0a1b2.ts.net.\",\n    \"OS\": \"linux\",\n    \"UserID\": 42,\n    \"TailscaleIPs\": [\n      \"100.64.0.5\",\n      \"fd7a:115c:a1e0::5\"\n    ],\n    \"AllowedIPs\": [\n      \"100.64.0.5/32\",\n      \"fd7a:115c:a1e0::5/128\"\n    ],\n    \"Addrs\": null,\n    \"CurAddr\": \"\",\n    \"Relay\": \"ams\",\n    \"PeerRelay\": \"\",\n    \"RxBytes\": 0,\n    \"TxBytes\": 0,\n    \"Created\": \"2026-01-02T03:04:05.678901234Z\",\n    \"LastWrite\": \"0001-01-01T00:00:00Z\",\n    \"LastSeen\": \"0001-01-01T00:00:00Z\",\n    \"LastHandshake\": \"0001-01-01T00:00:00Z\",\n    \"Online\": true,\n    \"ExitNode\": false,\n    \"ExitNodeOption\": false,\n    \"Active\": false,\n    \"PeerAPIURL\": [\n      \"http://100.64.0.5:40001\",\n      \"http://[fd7a:115c:a1e0::5]:40001\"\n    ],\n    \"TaildropTarget\": 0,\n    \"NoFileSharingReason\": \"\",\n    \"InNetworkMap\": true,\n    \"InMagicSock\": true,\n    \"InEngine\": false,\n    \"KeyExpiry\": \"2027-06-01T00:00:00Z\",\n    \"Capabilities\": [\n      \"https\",\n      \"funnel\"\n    ],\n    \"CapMap\": {\n      \"https\": null,\n      \"funnel\": null\n    }\n  },\n  \"Health\": [],\n  \"MagicDNSSuffix\": \"tail0a1b2.ts.net\",\n  \"CurrentTailnet\": {\n    \"Name\": \"user@example.com\",\n    \"StableID\": \"TExampleCNTRL\",\n    \"MagicDNSSuffix\": \"tail0a1b2.ts.net\",\n    \"MagicDNSEnabled\": true\n  },\n  \"CertDomains\": null,\n  \"ExtraRecords\": null,\n  \"Peer\": null,\n  \"User\": {\n    \"42\": {\n      \"ID\": 42,\n      \"LoginName\": \"user@example.com\",\n      \"DisplayName\": \"A User\",\n      \"ProfilePicURL\": \"\"\n    }\n  },\n  \"ClientVersion\": null\n}\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

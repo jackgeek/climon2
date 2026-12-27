@@ -6,6 +6,7 @@ use climon2_core::{
     cli::{self, CliArgs},
     config::{ConfigError, ConfigSource, RelayConfig},
     layout::{ExecutableLayout, HomeLayout, VersionBinary},
+    plugin::{PluginName, TransportChoice},
     relay::{self, RelayArgs},
 };
 use std::{
@@ -70,6 +71,56 @@ fn a_host_name_or_a_missing_port_is_no_listen_value() {
     }
 }
 
+/// The arguments of a relay told only to listen on `listen`.
+fn listening(listen: Vec<SocketAddr>) -> RelayArgs {
+    RelayArgs {
+        listen,
+        ..RelayArgs::default()
+    }
+}
+
+/// PLG-02 (Contract): `--transport` chooses this run's transport in place
+/// of the setting, `none` among them, in either form and any order. It is
+/// handed on to the relay executable, and so to an upgrade restart.
+#[test]
+fn plg_02_the_transport_flag_wins_over_the_setting_for_one_run() {
+    let setting = |text: &str| RelayConfig::parse(text.as_bytes()).unwrap().transport;
+    let configured = setting("relay.transport = \"foo\"");
+    let name = |text| TransportChoice::Plugin(PluginName::parse(text).unwrap());
+    assert_eq!(configured, name("foo"));
+    assert_eq!(setting(""), TransportChoice::None, "off until named");
+    assert_eq!(setting("relay.transport = \"none\""), TransportChoice::None);
+    let args = |tail: &[&str]| match parse(&[&["relay"], tail].concat()).unwrap() {
+        CliArgs::Relay(args) => args,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(args(&[]).transport(&configured), name("foo"));
+    assert_eq!(args(&["-t", "bar"]).transport(&configured), name("bar"));
+    let none = args(&["--transport", "none"]);
+    assert_eq!(none.transport(&configured), TransportChoice::None);
+    let both = args(&["-t", "bar", "-l", "127.0.0.1:7222"]);
+    assert_eq!(both.listen, [v4([127, 0, 0, 1], 7222)]);
+    let handed = ["--listen", "127.0.0.1:7222", "--transport", "bar"].map(OsString::from);
+    assert_eq!(both.arguments(), handed);
+    for args in [none, both] {
+        assert_eq!(RelayArgs::parse(args.arguments()).unwrap(), args);
+    }
+}
+
+/// A word that names no plugin is taken, by the setting and the flag alike:
+/// the relay warns of it and starts. A value that is no word is refused.
+#[test]
+fn a_transport_that_names_no_plugin_is_kept_for_the_relay_to_warn_of() {
+    let misnamed = TransportChoice::Misnamed("My Tunnel".to_owned());
+    let config = RelayConfig::parse(b"relay.transport = \"My Tunnel\"").unwrap();
+    assert_eq!(config.transport, misnamed);
+    let flag = RelayArgs::parse(["--transport", "My Tunnel"].map(OsString::from)).unwrap();
+    assert_eq!(flag.transport, Some(misnamed));
+    assert_eq!(RelayArgs::parse(flag.arguments()).unwrap(), flag);
+    let refused = RelayConfig::parse(b"relay.transport = 7").unwrap_err();
+    assert!(refused.to_string().contains("relay.transport"), "{refused}");
+}
+
 /// CM1: `relay` and its shortcut `r` take nothing, or `--listen` and its
 /// value.
 #[test]
@@ -78,24 +129,20 @@ fn relay_and_r_take_no_arguments_or_listen_flags() {
     for name in ["relay", "r"] {
         assert_eq!(
             parse(&[name]).unwrap(),
-            CliArgs::Relay(RelayArgs { listen: vec![] })
+            CliArgs::Relay(RelayArgs::default())
         );
         assert_eq!(
             parse(&[name, "--listen", "0.0.0.0:0"]).unwrap(),
-            CliArgs::Relay(RelayArgs {
-                listen: vec![v4([0, 0, 0, 0], 0)]
-            })
+            CliArgs::Relay(listening(vec![v4([0, 0, 0, 0], 0)]))
         );
         assert_eq!(
             parse(&[name, "--listen", "[::1]:9000"]).unwrap(),
-            CliArgs::Relay(RelayArgs { listen: vec![v6] })
+            CliArgs::Relay(listening(vec![v6]))
         );
         // Repeated, in either form, each address in the order given.
         assert_eq!(
             parse(&[name, "-l", "127.0.0.1:7222", "--listen", "[::1]:9000"]).unwrap(),
-            CliArgs::Relay(RelayArgs {
-                listen: vec![v4([127, 0, 0, 1], 7222), v6]
-            })
+            CliArgs::Relay(listening(vec![v4([127, 0, 0, 1], 7222), v6]))
         );
     }
 }
@@ -119,6 +166,10 @@ fn an_unknown_flag_or_a_malformed_listen_is_a_usage_error() {
         &["--listen", "127.0.0.1:7222", "--listen", "127.0.0.1:7222"],
         &["-l", "[::1]:1", "-l", "127.0.0.1:7223", "-l", "[::1]:1"],
         &["-l", "127.0.0.1:7222", "-l"],
+        &["--transport"],
+        &["--transport=foo"],
+        // One transport given twice.
+        &["--transport", "foo", "--transport", "foo"],
     ] {
         for name in ["relay", "r"] {
             let args = [&[name][..], tail].concat();
@@ -143,21 +194,16 @@ fn a_listen_value_that_is_not_unicode_is_a_usage_error() {
 /// `arguments` writes, `parse` reads back unchanged.
 #[test]
 fn relay_arguments_round_trip_through_the_relay_executable() {
-    assert_eq!(
-        RelayArgs { listen: vec![] }.arguments(),
-        [] as [OsString; 0]
-    );
-    let listening = RelayArgs {
-        listen: vec![
-            SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
-            v4([127, 0, 0, 1], 7222),
-        ],
-    };
+    assert_eq!(RelayArgs::default().arguments(), [] as [OsString; 0]);
+    let listening = listening(vec![
+        SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+        v4([127, 0, 0, 1], 7222),
+    ]);
     assert_eq!(
         listening.arguments(),
         ["--listen", "[::1]:0", "--listen", "127.0.0.1:7222"].map(OsString::from)
     );
-    for args in [RelayArgs { listen: vec![] }, listening] {
+    for args in [RelayArgs::default(), listening] {
         assert_eq!(RelayArgs::parse(args.arguments()).unwrap(), args);
     }
 }
@@ -171,9 +217,7 @@ fn the_flags_override_the_remembered_addresses_which_override_the_default() {
         v4([10, 0, 0, 2], 2),
         SocketAddr::from((Ipv6Addr::LOCALHOST, 2)),
     ];
-    let given = |listen: &Vec<SocketAddr>| RelayArgs {
-        listen: listen.clone(),
-    };
+    let given = |listen: &Vec<SocketAddr>| listening(listen.clone());
     let none = Vec::new();
     assert_eq!(given(&none).listen(None), [v4([127, 0, 0, 1], 7222)]);
     assert_eq!(given(&none).listen(Some(remembered.clone())), remembered);
@@ -314,16 +358,17 @@ fn the_links_folder_is_in_the_climon2_home() {
 }
 
 /// CM1, CM6: help shows the monitor's verbs and the relay command with its
-/// one flag, each after the `--force` every command the home owner check can
+/// flags, each after the `--force` every command the home owner check can
 /// refuse takes (ADR 0014).
 #[test]
-fn help_shows_relay_and_its_flag() {
+fn help_shows_relay_and_its_flags() {
     let relay = cli::help(Some("relay"));
     assert!(
-        relay.starts_with("usage: c2 relay [-f] [-l <ip>:<port>]...\n"),
+        relay.starts_with("usage: c2 relay [-f] [-l <ip>:<port>]... [-t <name>|none]\n"),
         "{relay}"
     );
     assert!(relay.contains("  -l, --listen <ip>:<port>  "), "{relay}");
+    assert!(relay.contains("  -t, --transport <name>|none  "), "{relay}");
     assert!(relay.contains("(can be repeated)"), "{relay}");
     // Only a flag that can be repeated says so.
     let list = cli::help(Some("list"));

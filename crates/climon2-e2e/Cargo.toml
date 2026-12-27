@@ -28,6 +28,9 @@ climon2-monitor = { path = "../climon2-monitor" }
 # Only so that the forker waits out libnotify before it forks, as product
 # forks do (#1802).
 climon2-platform = { path = "../climon2-platform" }
+# The plugin stand-in, installed as a real program in a hub's home (#2399)
+# and for a packaged relay (#2408).
+climon2-plugin-stand-in = { path = "../climon2-plugin-stand-in" }
 # Only so that Cargo builds the second-release fixture's library (#97).
 climon2-second-release = { path = "../climon2-second-release" }
 climon2-test-term = { path = "../climon2-test-term" }

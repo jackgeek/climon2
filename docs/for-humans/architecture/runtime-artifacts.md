@@ -25,6 +25,7 @@ flowchart TB
             daemon["climon2-daemon<br/>session daemon executable"]
             monitor["climon2-monitor<br/>monitor executable; Ratatui TUI"]
             relay["climon2-relay<br/>relay executable; Ratatui TUI; macOS and Linux"]
+            tailscale["climon2-transport-tailscale<br/>transport plugin executable; macOS and Linux start it"]
             library[["libclimon2_client.dylib / .so<br/>Rust cdylib; C ABI bootstrap"]]
         end
         command(["Session command<br/>external executable"])
@@ -46,6 +47,8 @@ flowchart TB
         monitor -->|"monitor pair: pairing and the first monitor link over TCP/IP"| relay
         monitor -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
         monitor -->|"hub monitor: session streams over monitor links, one per remote session's client"| relay
+        monitor -->|"hub monitor: starts the plugin a relay's record names; standard input and output"| tailscale
+        relay -->|"starts the plugin its user names; standard input and output"| tailscale
         web -.->|"hub monitor: monitor link over TCP/IP; planned"| relay
         cli -.->|"web: execs own version; planned"| web
         cli -->|"relay / r: execs own version"| relay
@@ -107,6 +110,7 @@ flowchart TB
             wclient["climon2-client.exe<br/>described above"]
             wmonitor["climon2-monitor.exe<br/>described above"]
             wrelay["climon2-relay.exe<br/>described above"]
+            wtailscale["climon2-transport-tailscale.exe<br/>described above"]
             wlibrary[["climon2_client.dll"]]
             conpty[["conpty.dll"]]
             openconsole["OpenConsole.exe"]
@@ -135,6 +139,7 @@ flowchart TB
 |---|---|
 | `c2.exe` | The frozen launcher, the only command name. Windows cannot replace a process, so it starts the CLI and waits for it. |
 | `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`, `climon2-relay.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--detached`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe`, and for `relay` its own version's `climon2-relay.exe`, and waits for it. The relay does not yet restart itself for an upgrade on Windows (#551). `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
+| `climon2-transport-tailscale.exe` | The same plugin as on Unix. Nothing starts it on Windows yet ([#2441](https://github.com/jackgeek/climon2/issues/2441)). |
 | `climon2_client.dll` | The client library, the Windows build of the Rust cdylib above. It links the C runtime statically, as every Windows build does, imports only Windows system DLLs and exports only its bootstrap symbol. The loader never frees it and refuses it when Windows loaded another file for its path. |
 | `conpty.dll` | Microsoft's pinned ConPTY library, shipped in each version folder. Only the daemon loads it. |
 | `OpenConsole.exe` | The console host that `conpty.dll` starts for each session, from the same pinned package. |
@@ -150,7 +155,8 @@ system's `cmd.exe`, which is not part of the release
 **Current (#319, #329, #327):** the Windows release zip carries `c2.exe`,
 `install.exe` and, in its version folder, `climon2-cli.exe`,
 `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`,
-`climon2-relay.exe` (#548), `climon2_client.dll`, `conpty.dll` and `OpenConsole.exe`.
+`climon2-relay.exe` (#548), `climon2-transport-tailscale.exe` with its metadata
+file (#2416), `climon2_client.dll`, `conpty.dll` and `OpenConsole.exe`.
 `cargo xtask dist` checks that each file is x86-64 code of its kind and that
 none imports the Visual C++ runtime
 ([Windows packaging](../windows/distribution.md#how-it-is-built)). The download
@@ -191,6 +197,15 @@ place of that program and tells the test over a loopback connection how it was
 called and stopped. `climon2-provider-record` runs the real program once and
 writes such a script. A contributor runs it on purpose; no gate does
 ([Recording a provider script](../development.md#recording-a-provider-script)).
+
+**Current (#2396):** `climon2-plugin-stand-in` builds one executable of test
+tooling, never a release payload: the
+[plugin stand-in](../../../GLOSSARY.md#testing). A test copies it into a
+folder under a plugin's file name, `climon2-transport-<name>`, where the code
+under test starts it as it would start any transport plugin. The stand-in
+keeps the plugin contract exactly or with the one defect its test chose, and
+tells the test over a loopback connection how it was started and what it
+heard. It ends when its test does, whatever defect it carries.
 
 **Current (#121):** `climon2-measure` is test tooling, never a release
 payload. `cargo xtask measure` runs it on an exact candidate archive: it
@@ -295,8 +310,31 @@ plugins remain deferred.
 `tailscale`, `devtunnel`, `ngrok` and `ssh`, each a separate executable installed with
 climon2. The program that uses one, a monitor, the web monitor or a relay, starts it as
 its own process and talks to it over standard input and output
-([ADR 0028](../../adr/0028-transport-plugins-are-separate-programs.md)). None is built yet,
-so no diagram here shows them.
+([ADR 0028](../../adr/0028-transport-plugins-are-separate-programs.md)).
+
+**Current (#2416):** the first, `climon2-transport-tailscale`, is installed in
+the version folder with `climon2-transport-tailscale.toml`, the metadata file
+that says what it supports. The other three are not built.
+
+**Current (#2417, #2418):** started beside a hub monitor, this plugin runs the
+user's own `tailscale` program for a moment at a time, to read its version and,
+every 5 seconds, its status. While the machine is signed out it also runs
+`tailscale login`, until the user has signed in or backs out, or the plugin ends.
+It writes no file and listens on no port. In its other roles it says that it
+cannot set up a connection yet, and starts nothing.
+
+**Current (#2396):** the start itself exists on Linux and macOS, in
+`climon2-plugin-host`. A relay uses it (#2408) to run the one plugin its user
+named, and stops it as it ends. A monitor uses it (#2399) for a relay whose
+record names a plugin, though no command writes a plugin into that record yet.
+Each monitor process owns the plugin processes it starts (#2401): one for each
+plugin its relays use, and none shared with another monitor. It stops one that
+no relay uses any more, and all of them when it ends. No web monitor starts a
+plugin yet. On Linux each
+running plugin has one more process beside it: a guard, which the host forks
+without running any program. It holds no file of the host's and does nothing
+until the host is gone, when it ends the plugin's process group
+([starting a plugin](../../../crates/climon2-platform/README.md#starting-a-plugin)).
 
 The monitor retains a `climon2-vt` model per session for disconnected terminal/
 scrollback inspection and reconnects passively without automatic takeover.

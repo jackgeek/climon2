@@ -314,7 +314,11 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
     `{"public_key":<key>,"name":<string>,"paired_at":<seconds>,"last_linked_at":<seconds or null>}`.
   - `relays.json` (`RELAYS_FILE`), a hub monitor's record per relay:
     `{"version":1,"relays":[...]}`, each relay
-    `{"name":<string>,"address":<string>,"relay_public_key":<key>,"public_key":<key>,"private_key":<key>,"paired_at":<seconds>,"last_linked_at":<seconds or null>,"disconnected":<bool>,"forgotten_by_relay":<bool>,"reconnects":<count>}`.
+    `{"name":<string>,"address":<string>,"relay_public_key":<key>,"public_key":<key>,"private_key":<key>,"paired_at":<seconds>,"last_linked_at":<seconds or null>,"disconnected":<bool>,"forgotten_by_relay":<bool>,"reconnects":<count>}`,
+    and `"transport":<plugin name>` when the relay is reached through a
+    transport plugin (#2399). A record without `transport` names none, the
+    field is not written for such a record, and a value that is no plugin
+    name makes the file damaged.
     `public_key` and `private_key` are the home's keypair for that
     pairing, which every monitor of the home dials with (#710).
     `forgotten_by_relay` is true once the relay answered any monitor of the

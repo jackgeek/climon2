@@ -7,7 +7,8 @@
 //! without waiting for it to end, so nothing is dialled with a pairing
 //! the store no longer offers. An edited address withdraws a dial under
 //! way to the old address, which the new one replaces at once, and leaves
-//! an established link alone (#776, item 7).
+//! an established link alone (#776, item 7). An edited transport does the
+//! same (#2399): no established link ends for a plugin.
 use climon2_core::pairing::Relay;
 use climon2_link::HubClose;
 use std::{
@@ -34,16 +35,20 @@ pub(super) enum Withdrawn {
     /// Its record holds another address than the one dialled: its user
     /// edited it (#776, item 7).
     Moved,
+    /// Its record names another transport plugin than the one asked, or
+    /// none: its user edited it (#2399).
+    Rerouted,
 }
 
 /// Why each withdrawal ends a connection, as the log says it, in the
 /// order of [`Withdrawn`]'s variants.
-const WHYS: [&str; 5] = [
+const WHYS: [&str; 6] = [
     crate::redial::FORGOTTEN.why,
     crate::redial::DISCONNECTED.why,
     crate::redial::NOT_PAIRED.why,
     "paired again",
     "address edited",
+    "transport edited",
 ];
 
 /// How a withdrawn connection is left.
@@ -72,7 +77,10 @@ impl Withdrawn {
         if record.disconnected {
             return Some(Self::Disconnected);
         }
-        (record.address != dialled.address).then_some(Self::Moved)
+        if record.address != dialled.address {
+            return Some(Self::Moved);
+        }
+        (record.transport != dialled.transport).then_some(Self::Rerouted)
     }
 
     /// How a connection that is `established`, or not yet, is left for
@@ -80,12 +88,13 @@ impl Withdrawn {
     /// store: the relay closes it as replaced, and says so. It outlives
     /// the forgotten-by-relay mark too: a relay that forgot the home
     /// closes it itself (#782). And it outlives an edit of the address,
-    /// which only a monitor whose link is down dials (#776, item 7).
+    /// which only a monitor whose link is down dials (#776, item 7), and
+    /// an edit of its transport, which only the next pass asks (#2399).
     pub(super) fn leave(self, established: bool) -> Option<Leave> {
         match self {
             Self::Forgotten => Some(Leave::Close(HubClose::Forgotten)),
             Self::Disconnected => Some(Leave::Close(HubClose::Disconnected)),
-            Self::NotPaired | Self::PairedAgain | Self::Moved => {
+            Self::NotPaired | Self::PairedAgain | Self::Moved | Self::Rerouted => {
                 (!established).then_some(Leave::Drop)
             }
         }
@@ -174,6 +183,7 @@ mod tests {
             disconnected: false,
             forgotten_by_relay: false,
             reconnects: 0,
+            transport: None,
         }
     }
 
@@ -181,7 +191,8 @@ mod tests {
     /// forgotten by the relay withdraws the connection, and so does one
     /// paired again with another keypair, whatever else it says; one given
     /// another address withdraws it too, when nothing else does (#776,
-    /// item 7); a record renamed, linked or reconnected withdraws nothing.
+    /// item 7), and after that one that names another transport, or none
+    /// (#2399); a record renamed, linked or reconnected withdraws nothing.
     #[test]
     fn a_forget_a_disconnect_a_mark_and_a_new_pairing_withdraw_a_connection() {
         let dialled = paired(4);
@@ -200,6 +211,19 @@ mod tests {
             ..paired(4)
         };
         assert_eq!(of(&moved), Some(Withdrawn::Moved));
+        let rerouted = Relay {
+            transport: climon2_core::plugin::PluginName::parse("foo"),
+            ..paired(4)
+        };
+        assert_eq!(of(&rerouted), Some(Withdrawn::Rerouted));
+        let unnamed = |record| Withdrawn::of(Some(record), &rerouted);
+        assert_eq!(unnamed(&rerouted), None);
+        assert_eq!(unnamed(&dialled), Some(Withdrawn::Rerouted));
+        let both = Relay {
+            address: "127.0.0.1:10".to_owned(),
+            ..rerouted.clone()
+        };
+        assert_eq!(of(&both), Some(Withdrawn::Moved));
         let disconnected = Relay {
             disconnected: true,
             ..moved
@@ -222,8 +246,8 @@ mod tests {
     /// A forget and a disconnect close with their own Close; a mark that
     /// the relay forgot the home and a new pairing end a dial, with
     /// nothing said, but not an established link, which the relay closes
-    /// itself (#782); and so does an address edit, which leaves the link
-    /// up (#776, item 7).
+    /// itself (#782); and so does an edit of the address or of the
+    /// transport, which leaves the link up (#776, item 7; #2399).
     #[test]
     fn each_withdrawal_leaves_a_dial_and_a_link_its_own_way() {
         let leaves = |withdrawn: Withdrawn| [withdrawn.leave(false), withdrawn.leave(true)];
@@ -234,12 +258,14 @@ mod tests {
         assert_eq!(leaves(Withdrawn::NotPaired), [Some(Leave::Drop), None]);
         assert_eq!(leaves(Withdrawn::PairedAgain), [Some(Leave::Drop), None]);
         assert_eq!(leaves(Withdrawn::Moved), [Some(Leave::Drop), None]);
+        assert_eq!(leaves(Withdrawn::Rerouted), [Some(Leave::Drop), None]);
         let whys = [
             Withdrawn::Forgotten,
             Withdrawn::Disconnected,
             Withdrawn::NotPaired,
             Withdrawn::PairedAgain,
             Withdrawn::Moved,
+            Withdrawn::Rerouted,
         ]
         .map(Withdrawn::why);
         assert_eq!(
@@ -249,7 +275,8 @@ mod tests {
                 "disconnected",
                 "the relay no longer remembers this monitor",
                 "paired again",
-                "address edited"
+                "address edited",
+                "transport edited"
             ]
         );
     }

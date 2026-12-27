@@ -1,0 +1,14 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "The text `tailscale status --json` of 1.104.2 printed on Linux (2026-12-26) when it was pointed at a socket that does not exist, with an invented process ID and path"
+  },
+  "run": [
+    {
+      "stderr": "failed to connect to local tailscaled (which appears to be running as tailscaled, pid 1234). Got error: Failed to connect to local Tailscale daemon for /localapi/v0/status; not running? Error: dial unix /run/tailscale/tailscaled.sock: connect: no such file or directory\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

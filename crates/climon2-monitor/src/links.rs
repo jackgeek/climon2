@@ -467,6 +467,7 @@ fn record(
         disconnected: false,
         forgotten_by_relay: false,
         reconnects: 0,
+        transport: None,
     };
     let paired = Paired {
         name: record.name.clone(),
@@ -828,6 +829,7 @@ mod tests {
             last_linked_at: None,
             disconnected: false,
             reconnects: 0,
+            transport: None,
             forgotten_by_relay: false,
         }
     }

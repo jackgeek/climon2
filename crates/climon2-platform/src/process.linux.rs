@@ -192,6 +192,16 @@ fn boot_seconds() -> io::Result<u64> {
 /// Linux has nothing to wait for before a fork.
 pub(super) fn before_fork() {}
 
+/// Marks every descriptor past stdio close-on-exec, in the forked child,
+/// in one call. Linux std already makes its descriptors close-on-exec
+/// atomically, so a kernel or sandbox without close_range starts the
+/// program as before.
+pub(super) fn close_all_on_exec() {
+    let flags = libc::CLOSE_RANGE_CLOEXEC as libc::c_int;
+    // close_range takes no pointers.
+    unsafe { libc::close_range(3, libc::c_uint::MAX, flags) };
+}
+
 /// The processes of `session` on one terminal or in one process group. Procfs has no
 /// such list, so every entry is visited, but only this session's are read: `getsid` skips
 /// the others, which costs one system call instead of reading and parsing a stat file

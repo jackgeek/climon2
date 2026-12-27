@@ -14,11 +14,13 @@ use crate::{
     redial::{self, Ending, Redial, Tried},
     relayed::Relayed,
     supervisor::backoff,
+    transports::Asking,
 };
 use climon2_core::{
     config::Backoff,
     layout::HomeLayout,
     pairing::{PublicKey as Paired, Relay},
+    plugin::PluginName,
 };
 use climon2_link::{
     Doing, HubClose, HubEnd, Link, Next, Noted, Opening, PublicKey, RelayRecord, Revisions,
@@ -30,7 +32,7 @@ use climon2_platform::{
     link_socket::{self, LinkStream},
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     io,
     sync::{
         Arc,
@@ -48,7 +50,6 @@ mod pass;
 mod rest;
 mod wire;
 
-use pass::candidates;
 use wire::{System, Wire};
 
 /// How long a dial may take to connect (spec #488, Link lifecycle).
@@ -113,6 +114,8 @@ fn start(
         told: Cell::new(None),
         woke: Cell::default(),
         contradicted: Cell::default(),
+        transports: shared.transports.clone(),
+        path: RefCell::default(),
         base: clock.now(),
         clock,
     };
@@ -171,6 +174,12 @@ struct Linking {
     /// the relay forgot the home, by the record, while it is linked
     /// (#782). Logged once for each link.
     contradicted: Cell<bool>,
+    /// The monitor's transport plugins, which it asks by its own number
+    /// where a relay whose record names one can be dialled (#2399).
+    transports: Asking,
+    /// The plugin that holds a path for its relay: the one it last
+    /// asked, until that path is released.
+    path: RefCell<Option<PluginName>>,
     /// The links' clock, and the moment its times count from.
     clock: super::LinkClock,
     base: Instant,
@@ -199,7 +208,8 @@ impl Linking {
     /// while the relay is remembered; while its user has it disconnected,
     /// waits for a reconnect, and while the relay has forgotten this hub
     /// monitor, for a new pairing. While its record is gone from the
-    /// snapshot it waits too: only the roster ends it.
+    /// snapshot it waits too: only the roster ends it. The path a plugin
+    /// held for its relay is released when it ends.
     fn hold(mut self) {
         while !self.over() {
             match self.current() {
@@ -207,6 +217,7 @@ impl Linking {
                 None => self.pause(),
             }
         }
+        self.release();
     }
 
     /// Whether the monitor stops or the roster told this thread to end.
@@ -221,7 +232,10 @@ impl Linking {
 
     /// One turn of holding `relay`'s link: a relay that waits for its
     /// record to change waits a moment, or the relay is dialled, its
-    /// link held, and the next dial waited for. A relay that answers
+    /// link held, and the next dial waited for. A relay whose record names
+    /// a transport plugin is dialled where the plugin says, asked afresh
+    /// at each turn; one that waits needs no path, which is released
+    /// (#2399). A relay that answers
     /// "not paired" is recorded as having forgotten this hub monitor.
     /// One never to be dialled again waits until its record changes or a
     /// Reconnect asks for a dial, unless its record waits for a reconnect
@@ -229,6 +243,7 @@ impl Linking {
     /// next turn reads the record again.
     fn turn(&mut self, relay: &Relay) {
         if super::waits(relay) {
+            self.release();
             self.waiting_for();
             // A reconnect or a new pairing is read from the snapshot next
             // turn.
@@ -239,7 +254,8 @@ impl Linking {
         self.paired_again(relay);
         // A dial or a link the store withdrew is told by the next turn,
         // which reads the record that withdrew it.
-        let Some((ending, up)) = self.pass(relay, candidates(relay)) else {
+        let candidates = self.candidates(relay);
+        let Some((ending, up)) = candidates.and_then(|found| self.pass(relay, found)) else {
             return;
         };
         self.used_up();
@@ -396,6 +412,7 @@ mod tests {
             disconnected,
             forgotten_by_relay,
             reconnects: 0,
+            transport: None,
         }
     }
 
@@ -444,6 +461,8 @@ mod tests {
             told: Cell::new(None),
             woke: Cell::default(),
             contradicted: Cell::default(),
+            transports: Asking::nowhere(),
+            path: RefCell::default(),
             base: clock.now(),
             clock,
             dials: Cell::new(0),

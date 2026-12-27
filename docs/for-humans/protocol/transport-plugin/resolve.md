@@ -1,6 +1,6 @@
 # resolve
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and reads the answer (#2395). No climon2 program starts a plugin yet, so nothing dials a candidate.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and reads the answer (#2395). A hub monitor asks the plugin a relay's record names at every redial pass and dials its candidates (#2399). No command writes a transport into a relay's record yet.**
 
 The host's question to a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) at
@@ -52,6 +52,8 @@ relay's **path**.
   [`release`](release.md) that names it. Every `resolve` for the relay in
   between carries the same handle. After `release` the host never uses that
   handle again.
+- A path is for one stored address. When the user edits the relay's address,
+  the host releases the path before it asks again, under a new handle.
 - A plugin keeps the path up in between, with no further request, while the
   relay is linked too. It may start a path again when the next `resolve` finds
   it down.

@@ -6,7 +6,8 @@ use super::*;
 impl Linking {
     /// One link connection to `relay` over `stream`, driven until it
     /// ends. One the relay answered ends the pass with how it ended and
-    /// how long it was linked; one it did not is a candidate that failed.
+    /// how long it was linked; one it did not is a candidate that failed,
+    /// which leaves its ending when something unproven answered (#2399).
     /// One the store withdrew, with a Close or without, ends the pass with
     /// nothing: the next turn reads the record that withdrew it, and the
     /// "disconnected" and "forgotten" endings are never reported (#775,
@@ -39,11 +40,7 @@ impl Linking {
         let ending = redial::ended(end.opening(), end.link());
         let Some(withdrawn) = withdrawal.get() else {
             let ended = self.ended(relay, &end, linked, &wire, &cause);
-            return if redial::answered(end.opening(), end.link()) {
-                Tried::Break(Some(ended))
-            } else {
-                Tried::Continue(())
-            };
+            return redial::tried(redial::answered(end.opening(), end.link()), ended);
         };
         // A withdrawn connection that ended with no Close was left.
         if ending == redial::LOST {

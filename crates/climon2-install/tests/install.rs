@@ -4,11 +4,13 @@ mod support;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::process::Command;
-use support::{COMPANIONS, LIBRARY, Workspace, script};
+use support::{COMPANIONS, LIBRARY, METADATA, Workspace, script};
 
-/// Every file of a version folder: the executables and the client library.
-const VERSION_FILES: usize = COMPANIONS.len() + 1;
+/// Every file of a version folder: the executables, the client library and the
+/// plugins' metadata files.
+const VERSION_FILES: usize = COMPANIONS.len() + 1 + METADATA.len();
 
 /// Linux must replace a same-version executable without modifying its open inode.
 #[cfg(target_os = "linux")]
@@ -407,6 +409,19 @@ fn interruption_cleans_only_own_staging_and_rerun_recovers() {
     }
 }
 
+/// Moves each plugin's metadata file aside in `packages`, and leaves a link
+/// to it in its place.
+fn links_metadata(packages: &Path) {
+    for (plugin, metadata) in std::iter::zip(["climon2-transport-tailscale"], METADATA) {
+        let (file, moved) = (
+            packages.join(plugin).join(metadata),
+            packages.join(metadata),
+        );
+        fs::rename(&file, &moved).unwrap();
+        std::os::unix::fs::symlink(moved, file).unwrap();
+    }
+}
+
 /// ADR 0004 / #33: packaged consumers reuse sibling binaries, including instrumentation.
 #[test]
 fn sibling_payload_runs_real_installed_launcher_with_literal_arguments() {
@@ -421,6 +436,12 @@ fn sibling_payload_runs_real_installed_launcher_with_literal_arguments() {
         source.join("deps").join(LIBRARY),
     )
     .unwrap();
+    // Cargo builds no metadata file: it is read from the plugin's package.
+    let packages = workspace.root.join("packages");
+    for (plugin, metadata) in std::iter::zip(["climon2-transport-tailscale"], METADATA) {
+        fs::create_dir_all(packages.join(plugin)).unwrap();
+        fs::write(packages.join(plugin).join(metadata), "web = true\n").unwrap();
+    }
     let launcher = std::env::current_exe()
         .unwrap()
         .parent()
@@ -438,14 +459,23 @@ fn sibling_payload_runs_real_installed_launcher_with_literal_arguments() {
         "printf '%s\\000' \"$@\"; printf '%s' \"$CHECK\"; exit 42",
     );
     let destination = workspace.root.join("exe home 雪");
-    for version in ["3.2.1", "4.0.0", "4.0.0"] {
-        let payload = climon2_install::Payload::from_siblings(&source, version).unwrap();
+    for (nth, version) in ["3.2.1", "4.0.0", "4.0.0"].into_iter().enumerate() {
+        if nth == 1 {
+            // A mutation worker's workspace links to what it leaves unchanged.
+            links_metadata(&packages);
+        }
+        let payload = climon2_install::Payload::from_siblings(&source, &packages, version).unwrap();
         assert_eq!(payload.version().to_string(), version);
         climon2_install::install(&payload, &destination).unwrap();
         assert_eq!(
             fs::read(destination.join(version).join(LIBRARY)).unwrap(),
             b"#!/bin/sh\nlibrary 0\n"
         );
+        for metadata in METADATA {
+            let installed = destination.join(version).join(metadata);
+            assert!(fs::symlink_metadata(&installed).unwrap().is_file());
+            assert_eq!(fs::read(installed).unwrap(), b"web = true\n");
+        }
         let output = Command::new(destination.join("c2"))
             .args(["exec", "space 雪", "", "--option"])
             .isolated()
@@ -561,6 +591,44 @@ fn same_version_swap_crash_is_recoverable_without_touching_other_versions() {
     );
 }
 
+/// FP-01, PLG-03: climon2 starts a plugin only from files and a folder that
+/// its user alone may write, so the installer makes them so whatever the
+/// umask is and however the payload was unpacked. The metadata file is not
+/// an executable, and must be a regular file.
+#[test]
+fn plugins_are_installed_as_climon2_wants_them_under_any_umask() {
+    let workspace = Workspace::new();
+    let source = workspace.payload("payload", env!("CARGO_PKG_VERSION"), 0);
+    let version = source.join(env!("CARGO_PKG_VERSION"));
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    for file in COMPANIONS.iter().chain(&METADATA) {
+        let path = version.join(file);
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode(&path) | 0o022)).unwrap();
+    }
+    let destination = workspace.root.join("installed");
+    let installed = Command::new("sh")
+        .args(["-c", "umask 000; exec \"$0\" --dir \"$1\""])
+        .arg(source.join("install"))
+        .arg(&destination)
+        .isolated()
+        .output()
+        .unwrap();
+    assert!(installed.status.success(), "{installed:?}");
+    let folder = destination.join(env!("CARGO_PKG_VERSION"));
+    assert_eq!(mode(&folder), 0o755);
+    for binary in COMPANIONS {
+        assert_eq!(mode(&folder.join(binary)), 0o755, "{binary}");
+    }
+    for metadata in METADATA {
+        assert_eq!(mode(&folder.join(metadata)), 0o644, "{metadata}");
+        let packaged = version.join(metadata);
+        fs::remove_file(&packaged).unwrap();
+        fs::create_dir(&packaged).unwrap();
+        let refused = climon2_install::Payload::from_directory(&source, env!("CARGO_PKG_VERSION"));
+        assert!(refused.is_err());
+    }
+}
+
 /// #24 / #33: malformed or symlinked payload files are rejected before writes.
 #[test]
 fn invalid_payloads_and_version_targets_never_escape_their_layout() {
@@ -583,6 +651,13 @@ fn invalid_payloads_and_version_targets_never_escape_their_layout() {
     fs::set_permissions(&cli, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(climon2_install::Payload::from_directory(&source, "1.2.3").is_err());
     fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+    let metadata = source.join("1.2.3").join(METADATA[0]);
+    let moved = workspace.root.join(METADATA[0]);
+    fs::rename(&metadata, &moved).unwrap();
+    symlink(&moved, &metadata).unwrap();
+    assert!(climon2_install::Payload::from_directory(&source, "1.2.3").is_err());
+    fs::remove_file(&metadata).unwrap();
+    fs::rename(&moved, &metadata).unwrap();
     let payload = climon2_install::Payload::from_directory(&source, "1.2.3").unwrap();
     let destination = workspace.root.join("installed");
     fs::create_dir(&destination).unwrap();

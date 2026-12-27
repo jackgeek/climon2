@@ -1,0 +1,14 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "Invented in the shape of the refusal that `tailscale serve` of 1.104.2 printed on Linux for a user who is not the operator (measured for #934, `Access denied: serve config denied`). No real `tailscale login` was run for it"
+  },
+  "run": [
+    {
+      "stderr": "Access denied: login access denied\n\nUse 'sudo tailscale login'.\nTo not require root, use 'sudo tailscale set --operator=$USER' once.\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

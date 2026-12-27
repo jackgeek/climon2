@@ -30,6 +30,7 @@ to answer a [prompt](show.md#no-deadline).
 |---|---|---|
 | One line, its line feed included | 65,536 [bytes](../TERMS.md#byte) | Protocol violation. |
 | What the host has written and the plugin has [not yet read](README.md#messages-on-the-wire) | 1,048,576 bytes | The host kills the plugin, as one that crashed. |
+| What the host takes from stdout or stderr in one read | 32,768 bytes | The rest stays in the pipe until the host reads again. |
 | An `id` | A signed 64-bit integer | Protocol violation. |
 | `message` of an [error](errors.md#what-the-user-reads) or a `state` | 500 characters | The rest is cut. |
 | [Addresses](state.md#addresses) in one `state` | 4 | The rest are not read. |
