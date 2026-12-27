@@ -35,8 +35,8 @@ use support::{
     Package, detach,
     library::archive,
     looks::{View, hidden},
-    push::{LISTED, ended, pair, steer, steered, told_of, turn_on},
-    web::c2,
+    push::{LISTED, ended, steer, steered, told_of, turn_on},
+    web::{c2, pair},
 };
 
 #[cfg(windows)]

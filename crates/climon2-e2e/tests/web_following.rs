@@ -41,11 +41,11 @@ use support::{
     Package,
     library::archive,
     looks::{View, hidden},
-    push::{LISTED, assert_private, ended, pair, pair_at, private_file, steer, steered},
+    push::{LISTED, assert_private, ended, private_file, steer, steered},
     scene::{Device, PAIRED, Scene},
     scripted,
     view::closed,
-    web::{c2, config, listing, paired, stopped_clock},
+    web::{c2, config, listing, pair, pair_at, paired, stopped_clock},
 };
 
 #[cfg(windows)]

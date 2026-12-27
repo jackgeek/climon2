@@ -1,8 +1,8 @@
 //! Notifications at the Web layer (spec #1300): sessions that do what a test
 //! says, and a web monitor that is told of the push service stand-in.
 //!
-//! What a session runs, how a hub monitor is paired with a relay and how a
-//! browser is paired are Windows' own there: `tests/windows/notifications.rs`.
+//! What a session runs and how a hub monitor is paired with a relay are
+//! Windows' own there: `tests/windows/notifications.rs`.
 #[cfg(windows)]
 use super::notifications::{T0, program};
 #[cfg(unix)]
@@ -19,16 +19,13 @@ use climon2_test_term::{
 use serde_json::{Value, json};
 use std::{ffi::OsString, fs, io::Write as _, path::Path, process::Stdio};
 
-// Not every test file uses all of them.
+// Not every test file uses it.
 #[cfg(windows)]
 #[allow(unused_imports)]
-pub use super::notifications::{linked, pair, pair_at};
+pub use super::notifications::linked;
 #[cfg(unix)]
 #[allow(unused_imports)]
-pub use super::{
-    remote::linked,
-    web::{pair, pair_at},
-};
+pub use super::remote::linked;
 
 /// The setting that lists the host of the stand-in's subscriptions, which
 /// is no known push host: a name reserved for examples.

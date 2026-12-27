@@ -1,30 +1,12 @@
 //! What the scenarios of notifications have of their own on Windows (#1439):
-//! what a session runs, a relay with a paired hub monitor, and how a browser
-//! is paired. Everything else is in `tests/support`, for every platform.
-use super::{
-    Package, found, remote,
-    web::{next, paired},
-};
-use climon2_platform::private;
+//! what a session runs, and a relay with a paired hub monitor. Everything
+//! else is in `tests/support`, for every platform.
+use super::{Package, found, remote};
 use climon2_test_term::{
-    Terminal, blanket,
-    browser_pairing::Browser,
-    browser_signin::{HELLO, Socket},
-    controlled_pwsh, end_process, give_up, invitation, process_command,
-    web::{State, WebMonitor, state_file},
+    Terminal, blanket, controlled_pwsh, end_process, give_up, invitation, process_command,
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    io::Write as _,
-    net::{Ipv4Addr, SocketAddr},
-    path::{Path, PathBuf},
-    process::Stdio,
-    sync::{
-        Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::{fs, io::Write as _, net::SocketAddr, path::Path, process::Stdio};
 
 /// The time every session here reads, which nothing advances, as
 /// `tests/support/remote.rs` has it.
@@ -188,104 +170,4 @@ pub fn linked(names: &[&str]) -> (Package, RelayHome) {
     relays["relays"][0]["name"] = json!(name);
     fs::write(&file, relays.to_string()).expect("name the relay");
     (hub, relay)
-}
-
-/// The browsers at `localhost` that [`pair_at`] wrote into a file of paired
-/// browsers: each can pair the next one.
-static KNOWN: Mutex<Vec<Browser>> = Mutex::new(Vec::new());
-
-/// A browser stand-in with a new key that is paired with `web` under
-/// `name`, at `localhost` on the web monitor's port: see [`pair_at`].
-pub fn pair(package: &Package, web: &WebMonitor, name: &str) -> Browser {
-    let browser = Browser::open(web.addresses()[0]);
-    pair_at(package, &browser, name, &browser.origin());
-    browser
-}
-
-/// Pairs `browser`, which has its page open at the address `used`, under
-/// `name`. Pairing in a Windows console is not what these scenarios show
-/// (#1435), so no console is used:
-///
-/// - The first browser of an address is written into the file of paired
-///   browsers by the test, as a pairing leaves it.
-/// - Each later one is paired for real, by a web view of that first one.
-pub fn pair_at(package: &Package, browser: &Browser, name: &str, used: &str) {
-    let entries = paired(package);
-    let first = entries.iter().find(|entry| entry["address"] == used);
-    let Some(first) = first else {
-        return written(package, entries, browser, (name, used));
-    };
-    let known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let first = known.iter().find(|one| first["key"] == one.key_text());
-    approved(
-        first.expect("the first was written here"),
-        browser,
-        (name, used),
-    );
-}
-
-/// Writes `browser` into the file of paired browsers, after `entries`, which
-/// it holds: paired as the web monitor started, so the pairing has not
-/// ended.
-fn written(package: &Package, mut entries: Vec<Value>, browser: &Browser, at: (&str, &str)) {
-    let home = package.isolation.climon2_home();
-    let state = fs::read_to_string(state_file(&home)).expect("a web monitor runs");
-    let State { port, since, .. } = State::parse(&state).expect("its state");
-    entries.push(json!({
-        "address": at.1, "key": browser.key_text(), "name": at.0,
-        "paired": since, "shown": null, "used": since,
-    }));
-    let folder: PathBuf = home.join("web");
-    let staged = folder.join("browsers.json.staged");
-    let mut file = private::create_private_file(&staged).expect("a private file");
-    let text = json!({ "browsers": entries, "version": 1 });
-    writeln!(file, "{text}").expect("its text");
-    drop(file);
-    fs::rename(&staged, folder.join("browsers.json")).expect("in its place");
-    if at.1.starts_with("http://") {
-        let here = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let same = browser.carried_to_local(here);
-        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-        known.push(same);
-    }
-}
-
-/// The next message that `view` is told of which `holds` holds.
-fn told(view: &mut Socket, holds: impl Fn(&Value) -> bool) -> Value {
-    loop {
-        let message = next(view);
-        if holds(&message) {
-            return message;
-        }
-    }
-}
-
-/// `browser` is paired under `name` at the address `used` by a web view of
-/// `first` that cannot be seen: it starts the pairing, `browser` enters its
-/// code, and it approves the one that has the check number `browser` shows.
-fn approved(first: &Browser, browser: &Browser, (name, used): (&str, &str)) {
-    /// A page of its own for each such web view.
-    static PAGE: AtomicU64 = AtomicU64::new(1);
-    let mut hello: Value = serde_json::from_str(HELLO).expect("JSON");
-    let page = PAGE.fetch_add(1, Ordering::Relaxed);
-    hello["page"] = json!(format!("{:032x}", (0x1439 << 32) | page));
-    hello["report"]["visible"] = json!(false);
-    hello["report"]["focused"] = json!(false);
-    let mut view = first.view_saying(&hello.to_string());
-    let start = json!({ "type": "pairing_start", "id": 1, "address": used });
-    view.say(&start.to_string());
-    let state = |message: &Value, state: &str| message["pairing"]["state"] == state;
-    let shown = told(&mut view, |message| state(message, "code"));
-    let code = shown["pairing"]["code"].as_str().expect("a code");
-    blanket::web::pairing_code(code);
-    assert_eq!(browser.enter(code, name)["result"], "waiting");
-    let check = told(&mut view, |message| state(message, "check"));
-    assert_eq!(check["pairing"]["check_number"], browser.check_number());
-    let approve = json!({ "type": "pairing_approve", "id": 2, "name": name });
-    view.say(&approve.to_string());
-    let done = told(&mut view, |message| {
-        message["type"] == "result" && message["id"] == 2
-    });
-    assert_eq!(done["error"], Value::Null, "{done}");
-    assert_eq!(browser.status(), "paired");
 }

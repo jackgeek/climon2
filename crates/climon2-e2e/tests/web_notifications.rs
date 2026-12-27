@@ -31,12 +31,12 @@ use support::{
     Package,
     library::archive,
     push::{
-        LISTED, assert_private, ended, linked, pair, pair_at, private_file, steer, steered,
-        told_again, told_of, turn_on,
+        LISTED, assert_private, ended, linked, private_file, steer, steered, told_again, told_of,
+        turn_on,
     },
     scripted,
     view::{Page, settled},
-    web::{c2, config, listing, next, paired, stopped_clock},
+    web::{c2, config, listing, next, pair, pair_at, paired, stopped_clock},
 };
 
 #[cfg(windows)]
