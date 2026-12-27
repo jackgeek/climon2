@@ -1811,10 +1811,12 @@ relay can be dialled, and dials there itself (`transports.rs`,
   the host code starts that plugin again after a delay that doubles from 1
   to 60 seconds. Other plugins are not touched. A plugin's prompts are
   answered as ones this monitor cannot show; showing them is #2406.
-- **When the monitor ends.** It tells every plugin to stop, waits up to 5
-  seconds on the links' clock for each to exit, and kills one that has not,
-  with everything it started. So a plugin that ignores its stop holds up
-  the monitor's exit for those 5 seconds, and any other for as long as it
+- **When the monitor ends.** It ends its links first and waits up to 2
+  seconds on the links' clock for them, so that a relay reached through a
+  plugin still hears the link's Close. Only then does it tell every plugin
+  to stop. It waits up to 5 seconds for each to exit, and kills one that has
+  not, with everything it started. So a plugin that ignores its stop holds
+  up the monitor's exit for those 5 seconds, and any other for as long as it
   takes to exit. When the program the library runs in is killed, nothing is
   sent, and what then ends a plugin is the platform's
   ([starting a plugin](../climon2-platform/README.md#starting-a-plugin)).
