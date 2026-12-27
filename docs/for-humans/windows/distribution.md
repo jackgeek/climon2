@@ -87,9 +87,7 @@ README.md
   session daemon.
 - `climon2-transport-tailscale.exe` and `climon2-transport-devtunnel.exe` are
   [transport plugins](../../../GLOSSARY.md#protocol-and-plugin-concepts), and the
-  `.toml` file of the same name says what each supports. climon2 does not start
-  plugins on Windows yet
-  ([#2441](https://github.com/jackgeek/climon2/issues/2441)).
+  `.toml` file of the same name says what each supports.
 - `install.ps1`, the download script, is stamped with the version and
   published beside the zip. The release's one `SHA256SUMS` lists both.
 - `THIRD-PARTY-LICENSES.txt` holds the licences of the

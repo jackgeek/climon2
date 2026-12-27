@@ -145,7 +145,7 @@ flowchart TB
 |---|---|
 | `c2.exe` | The frozen launcher, the only command name. Windows cannot replace a process, so it starts the CLI and waits for it. |
 | `climon2-cli.exe`, `climon2-daemon.exe`, `climon2-client.exe`, `climon2-monitor.exe`, `climon2-relay.exe` | The same roles as on Unix. `climon2-cli.exe` runs `list`, `exec`, `attach` and `kill`; for `exec` without `--detached`, `attach` and `kill` it starts the session version's `climon2-client.exe` and waits for it. For `monitor` it starts its own version's `climon2-monitor.exe`, and for `relay` its own version's `climon2-relay.exe`, and waits for it. The relay does not yet restart itself for an upgrade on Windows (#551). `climon2-daemon.exe` also runs as the short-lived Ctrl+Break helper, which it starts with `--break-console`. |
-| `climon2-transport-tailscale.exe`, `climon2-transport-devtunnel.exe` | The same plugins as on Unix. Nothing starts them on Windows yet ([#2441](https://github.com/jackgeek/climon2/issues/2441)). |
+| `climon2-transport-tailscale.exe`, `climon2-transport-devtunnel.exe` | The same plugins as on Unix. Each runs in a job of its own and in a console with no window. |
 | `climon2_client.dll` | The client library, the Windows build of the Rust cdylib above. It links the C runtime statically, as every Windows build does, imports only Windows system DLLs and exports only its bootstrap symbol. The loader never frees it and refuses it when Windows loaded another file for its path. |
 | `conpty.dll` | Microsoft's pinned ConPTY library, shipped in each version folder. Only the daemon loads it. |
 | `OpenConsole.exe` | The console host that `conpty.dll` starts for each session, from the same pinned package. |

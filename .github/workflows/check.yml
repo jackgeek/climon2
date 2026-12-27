@@ -344,7 +344,7 @@ jobs:
       # all its test programs, so one run shows every failure; a failed step
       # still fails the job (#1103).
       - name: Test the neutral crates
-        run: cargo test --locked -p climon2-core -p climon2-vt -p climon2-config -p climon2-plugin-host --no-fail-fast
+        run: cargo test --locked -p climon2-core -p climon2-vt -p climon2-config --no-fail-fast
       # The harness fetches the pinned ConPTY package itself and verifies it
       # against pins/conpty.txt; the cache only saves the download.
       - uses: actions/cache@v4
@@ -396,10 +396,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-provider-stand-in --no-fail-fast
       # climon2's own transport plugins over pipes, with the stand-in the step
-      # above builds (#2416). No host starts a plugin on Windows yet (#2441).
+      # above builds (#2416).
       - name: Test the first-party transport plugins
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-plugin-base -p climon2-transport-tailscale -p climon2-transport-devtunnel --no-fail-fast
+      # The host that starts plugins as real programs (#2441): the plugin
+      # stand-in, and the plugins and the provider stand-in the two steps
+      # above build. The CLI's tests start the plugin stand-in too.
+      - name: Test the plugin host
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-plugin-stand-in -p climon2-plugin-host --no-fail-fast
       # The PERF-01 harness's own tests, its Windows process sampling among
       # them (#1213); the measurements themselves are the Measure workflow's.
       - name: Test the measurement harness

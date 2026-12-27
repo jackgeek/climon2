@@ -706,8 +706,7 @@ macOS. `tests/plugin_file_windows.rs` holds the Windows refusal.
 
 `plugin_process::start(program, home)` runs a transport plugin's program
 (#2396), once [the plugin file check](#the-plugin-file-check) has passed it.
-A plugin is a third party's program, so the start promises the following on
-Linux and macOS.
+A plugin is a third party's program, so the start promises the following.
 
 - **What is run.** The file at `program`, which must be a full path, with
   the one argument `serve`. No shell is involved and `PATH` is never
@@ -716,36 +715,51 @@ Linux and macOS.
   `start_by_hand` is the same start with no argument, for
   `c2 plugin check` alone (#2435).
 - **What the plugin holds.** Three pipes as its standard input, output and
-  error, and no other descriptor of its host.
+  error, and no other descriptor or handle of its host.
 - **The host never waits.** `send` takes as many bytes as fit now and says
   how many; `output` and `diagnostics` give what is there now, at most
   `MOST_READ` bytes a call. The caller decides how much unsent input it
   keeps.
-- **A group that ends whole.** The plugin runs in a process group of its
-  own. `kill` ends every process of the group, and the plugin itself if it
+- **A group that ends whole.** On Linux and macOS the plugin runs in a
+  process group of its own. `kill` ends every process of the group, and the plugin itself if it
   has left the group, and waits for the plugin; it
   is safe to call again, and after the plugin has exited. Dropping a
   `Process` kills too. `close` closes the plugin's standard input, which a
   plugin must take as a stop. `left_running` counts what the plugin started
   and has left in the group, without the plugin itself or its guard.
+- **A job on Windows.** There the plugin runs in a job object of its own,
+  inside its host's jobs if it has any, and is in it from its creation, so
+  before any code of its own runs. No process in the job can be started
+  outside it. `kill` ends the job, and so everything the plugin started.
+  `output` ends once the plugin's own process has exited and what it had
+  written by then is given, even while a process it started still holds the
+  pipe: the host then ends the job. `left_running` leaves out the system's
+  console host.
+- **A hidden console.** On Windows the plugin has a console of its own with
+  no window, which what it starts shares. It is never the host's, so the
+  plugin has neither the user's keys nor the host's screen. A file Windows
+  cannot run fails the start, and no error box is shown for it.
 - **The host's own end.** On Linux a guard process, forked from the host,
   leads the group and ends it when the host is gone by any means.
   `ENDS_WITH_HOST` says whether the platform does this. It is `false` on
   macOS, where a plugin that ignores its standard input closing outlives a
   host that was killed. The guard needs Linux 5.9: on an older kernel it
   cannot let go of the host's files, so it leaves and the plugin runs as on
-  macOS.
-- **Limits.** A process that a plugin moves into another group or session is
+  macOS. On Windows the system ends the job when the host is gone by any
+  means.
+- **Limits.** On Linux and macOS, a process that a plugin moves into another group or session is
   not ended with it. A plugin that moves itself there ends by a kill, but not
   with a host that is gone. The host must ignore `SIGPIPE`, as every Rust program
-  does, or a write to a plugin that has gone would end it. Windows has no
-  start yet (#2441): `start` fails there as unsupported.
+  does, or a write to a plugin that has gone would end it. On Windows a
+  program that a plugin asks another process to start, such as a service, is
+  not in the job and does not end with it.
 
 `tests/seam_plugin_process.rs` is the neutral contract.
 `tests/plugin_process_unix.rs` covers the start, the pipes and the kill on
 Linux and macOS with small shell scripts as plugins,
 `tests/plugin_process_linux.rs` the guard, with a host that is a process of
-its own, and `tests/plugin_process_windows.rs` the Windows refusal.
+its own, and `tests/plugin_process_windows.rs` the start on Windows, its
+job, handles and console, with that test program itself as the plugin.
 
 ## Windows
 
