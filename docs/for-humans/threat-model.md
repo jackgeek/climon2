@@ -1084,6 +1084,13 @@ users out:
   who connected, so on Windows the directory's descriptor is the only
   barrier, as it is for a session daemon. It is checked when `c2 web` starts
   and when a command connects, not at each connection the web monitor takes.
+- [THR-14](#thr-14)'s one action stops a web monitor that does not answer.
+  Windows does not report which process that is either, so there it is known
+  by the process ID and the creation time in the web monitor's own state
+  file, while the home's lock is held. When these do not agree, nothing is
+  stopped and the command says so. No browser can connect again even then,
+  but a web view that is connected may stay so until the user stops the web
+  monitor.
 - The web monitor binds its two loopback addresses so that no other program
   can listen on them at its port while it runs. When it restarts for an
   upgrade the port never closes, so no other OS user can take it then.

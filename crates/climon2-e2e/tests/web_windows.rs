@@ -3,9 +3,10 @@
 //! real programs, no browser. The scenarios are the Windows form of
 //! WREQ-01, WREQ-01-W, the ways a console stops the web monitor
 //! (WLIFE-02-W, the part with no web view), and that another account of the
-//! machine gets nothing (WREV-07-W, WCMD-07-W; THR-15). Every other scenario
-//! is written once for every platform, in `web.rs`, `web_requests.rs` and
-//! `web_page.rs`.
+//! machine gets nothing (WREV-07-W, WCMD-07-W; THR-15). Ctrl+Break at
+//! `c2 web pair`, which only Windows has, is here too (#1435). Every other
+//! scenario is written once for every platform, in the package's other files
+//! that build on Windows.
 //!
 //! WREV-07-W and WCMD-07-W read each descriptor with the harness's own
 //! reader (`climon2_test_term::web::Kept`), and reach for each file as a
@@ -20,9 +21,9 @@ mod support;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use climon2_platform::{private, runtime::SocketStream};
 use climon2_test_term::{
-    Terminal, as_account,
+    Key, Modifiers, Terminal, as_account,
     browser::{Request, Visitor},
-    browser_pairing::Browser,
+    browser_pairing::{Browser, dialog_reads_keys},
     browser_passkey::Device,
     browser_signin::{NOT_PAIRED, Socket as View},
     give_up, second_account, sign_in,
@@ -40,7 +41,10 @@ use std::{
 };
 use support::{
     Package, scripted,
-    web::{c2, config, next, paired, pairings, quiet, refusal, refused, started, unhurried},
+    web::{
+        c2, config, next, paired, pairings, quiet, refusal, refused, shown_code, started, terminal,
+        unhurried,
+    },
 };
 use windows_sys::Win32::Networking::WinSock::{
     SO_EXCLUSIVEADDRUSE, SO_REUSEADDR, SOCKET, SOL_SOCKET, setsockopt,
@@ -184,6 +188,36 @@ fn wlife_02_w_ctrl_c_and_ctrl_break_stop_c2_web_with_130() {
         assert_eq!(last, Some("c2 web: stopped: Ctrl+C"), "{signal:?}");
         assert_gone(&package, port);
     }
+    package.isolation.assert_clean();
+}
+
+/// Ctrl+Break ends `c2 web pair` with 130 as Ctrl+C does (WCMD-03), while
+/// it waits for a browser and at its dialog, and leaves no code behind: the
+/// code is refused afterwards and nobody is paired.
+#[test]
+fn ctrl_break_ends_c2_web_pair_with_130_and_its_code_with_it() {
+    let package = Package::new();
+    let web = unhurried(&package, "");
+    let browser = Browser::open(web.addresses()[0]);
+    for (cancelled, entered) in [(1, false), (2, true)] {
+        let mut command = terminal(&package, &["web", "pair"]);
+        let code = shown_code(&mut command);
+        if entered {
+            assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
+            dialog_reads_keys(&mut command);
+        }
+        command.press(Key::Break, Modifiers::CTRL).unwrap();
+        assert_eq!(command.wait_exit().unwrap(), 130, "entered: {entered}");
+        give_up::wait_for("the pairing to be cancelled", || {
+            let log = web.log();
+            let ended = log.matches("pairing ended result=\"cancelled\"").count();
+            (ended == cancelled).then_some(())
+        });
+        let refused = json!({ "result": "refused" });
+        assert_eq!(browser.enter(&code, "Phone"), refused);
+    }
+    assert_eq!(paired(&package), Vec::<Value>::new());
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -630,7 +664,7 @@ fn wcmd_07_w_a_changed_runtime_directory_is_refused_and_left_as_it_was() {
     let listener = climon2_platform::runtime::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
     let state = json!({
-        "addresses": [], "pid": std::process::id(), "port": port, "since": 1,
+        "addresses": [], "pid": std::process::id(), "port": port, "since": 1, "started": 1,
         "socket": socket, "version": "1",
     });
     let home = package.isolation.climon2_home();

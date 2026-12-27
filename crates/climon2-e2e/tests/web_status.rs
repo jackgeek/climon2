@@ -13,23 +13,29 @@
 //! and in `web_notifications.rs` (WPUSH-03) with a listed host that is
 //! removed and listed again. Turning a browser's notifications off is
 //! held in `web_following.rs`.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     browser_pairing::Browser,
     push_service::Subscription,
-    web::{WebMonitor, state_file},
+    web::{INTERRUPT, STOP, WebMonitor, state_file},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
-use std::{fs, os::unix::process::ExitStatusExt, process::Output};
+use std::{fs, process::Output};
 use support::{
     Package, scripted,
     web::{c2, listing, next, pair, pair_with, quiet, terminal, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 const LISTED: &str = "https://web.example.com";
 
@@ -225,9 +231,11 @@ fn wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not() {
 
     // A state file that cannot be read says nothing, whoever runs.
     let file = state_file(&home);
+    // Windows gives the test's folder a short name too.
+    let named = file.canonicalize().expect("the state file");
     let damaged = format!(
         "cannot tell whether a web monitor runs: {}: the state file is damaged",
-        file.display()
+        named.display()
     );
     let kept = fs::read_to_string(&file).expect("the state file");
     fs::write(&file, "{").expect("write the state file");
@@ -236,8 +244,7 @@ fn wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not() {
     assert_running(&package, &web, (1, 1), &refused);
 
     // Killed outright, it leaves its state file.
-    web.signal(Signal::SIGKILL);
-    assert_eq!(web.ended().status.signal(), Some(Signal::SIGKILL as i32));
+    web.kill();
     assert_eq!(fs::read_to_string(&file).expect("left behind"), kept);
     assert_not_running(&package);
     let mut reused: Value = serde_json::from_str(&kept).expect("JSON");
@@ -250,7 +257,7 @@ fn wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not() {
     // The next one takes its place, and is gone when it is stopped.
     let web = unhurried(&package, &listing(&[LISTED.to_owned()]));
     assert_running(&package, &web, (0, 1), &[]);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     assert_not_running(&package);
     package.isolation.assert_clean();
 }
@@ -350,12 +357,12 @@ fn wcmd_01_every_verb_and_its_shortcut_exits_0_2_or_125() {
     ] {
         assert_exits(&package, args, 125);
     }
-    assert_eq!(web.stop(Signal::SIGINT).status.code(), Some(130));
+    assert_eq!(web.stop(INTERRUPT).status.code(), Some(130));
 
     // The shortcut runs a web monitor too.
     let web = WebMonitor::start(&package.isolation, &c2(&package, &["w"]))
         .unwrap_or_else(|refused| panic!("c2 w did not start: {refused:?}"));
     assert_exits(&package, &["w", "s"], 0);
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    assert_eq!(web.stopped().status.code(), Some(STOP.1));
     package.isolation.assert_clean();
 }

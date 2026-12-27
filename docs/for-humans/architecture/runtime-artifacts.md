@@ -473,8 +473,9 @@ starts it. It needs no terminal and runs in the foreground until a signal
 stops it. At its start it checks every table of `config.toml`, takes the web
 monitor lock of its climon2 home (`web/web.lock`) and listens on TCP at
 `127.0.0.1` and `::1`, on the port `web.port` sets and on no other address. While it
-runs, `web/state.json` in the home holds its process ID, its port, the
-public addresses it serves, when it started and its version. The `web` folder and both files are readable by
+runs, `web/state.json` in the home holds its process ID and when the system
+created that process, its port, the public addresses it serves, when it
+started and its version. The `web` folder and both files are readable by
 their owner alone, and they are private to climon2: their form can change
 with any version.
 
@@ -535,6 +536,13 @@ each other's change.
 there: only a web monitor that answers, with the process ID and the start
 that the file names, is running. A file that a killed web monitor left
 behind therefore reads as not running. The command changes no file.
+
+**Current (#1435):** `c2 web pair`, `status`, `list`, `edit` and `revoke` do
+on Windows what they do on macOS and Linux. `c2 web revoke --all` may have to
+stop a web monitor that does not answer, and Windows does not say which
+process is at the other end of a socket. There the process is known by
+`web/state.json`: its ID and the time the system created it. A process whose
+creation time is another one is not stopped.
 
 **Current (#1358):** `web/browsers.json` also holds when each browser was
 last used: the last moment that a web view of it was connected. The web

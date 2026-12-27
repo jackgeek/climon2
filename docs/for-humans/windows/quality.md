@@ -169,12 +169,24 @@ page's script runs. The
 ([#1441](https://github.com/jackgeek/climon2/issues/1441)).
 
 What `c2 web` does with no browser is tested in the Test job, against the same
-zip: `web.rs`, `web_requests.rs` and `web_page.rs` of
-`crates/climon2-e2e/tests`, which run on macOS and Linux too, and
-`web_windows.rs`, which holds what is promised on Windows alone.
+zip, by these files of `crates/climon2-e2e/tests`:
 
-Notifications are tested in the same job on a test build, because the zip's
-programs send to real push services only and no test contacts one
+- `web.rs`, `web_requests.rs` and `web_page.rs`: what it serves. They run on
+  macOS and Linux too.
+- `web_windows.rs`: what is promised on Windows alone.
+- `web_signin.rs`, `web_pairing.rs`, `web_pair_from_view.rs`,
+  `web_pairing_code.rs`, `web_passkey_pairing.rs`, `web_passkeys.rs`,
+  `web_status.rs`, `web_pair_address.rs`, `web_list.rs`, `web_revoke.rs` and
+  `web_revoke_all.rs`: pairing, signing in and the commands of `c2 web`
+  ([#1435](https://github.com/jackgeek/climon2/issues/1435)). They run on
+  macOS and Linux too.
+
+Some scenarios of the last group move a clock or have a `c2` state another
+version. The zip's programs have no test hooks, so these scenarios pass there
+without running, and the job runs their files a second time on a test build.
+
+Notifications are tested in the same job on a test build alone, because the
+zip's programs send to real push services only and no test contacts one
 ([#1439](https://github.com/jackgeek/climon2/issues/1439)):
 `web_notifications.rs`, `web_sending.rs`, `web_looking.rs` and
 `web_following.rs`, which run on macOS and Linux too, and

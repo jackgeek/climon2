@@ -5,21 +5,27 @@
 //! event sent there reaches it, the launcher and the CLI and nothing of the
 //! test's. A process sends events to its own console alone, so the test
 //! binary is run once more, as [`console_interrupter!`], to join that
-//! console and send one.
+//! console and send one, or to look at the keys that wait there.
 //!
 //! [`console_interrupter!`]: crate::console_interrupter
 use super::Held;
+use crate::Terminal;
 use std::{
+    collections::BTreeSet,
     ffi::c_void,
+    fs::OpenOptions,
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    os::windows::process::CommandExt as _,
-    process::Command,
+    os::windows::{
+        io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
+        process::CommandExt as _,
+    },
+    process::{Command, ExitStatus},
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR},
+    Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE, INVALID_HANDLE_VALUE, NO_ERROR},
     NetworkManagement::IpHelper::{
         GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP_STATE_LISTEN, MIB_TCP6ROW_OWNER_PID,
         MIB_TCPROW_OWNER_PID, MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
@@ -29,9 +35,14 @@ use windows_sys::Win32::{
     System::{
         Console::{
             AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
-            SetConsoleCtrlHandler,
+            INPUT_RECORD, KEY_EVENT, PeekConsoleInputW, SetConsoleCtrlHandler,
         },
-        Threading::CREATE_NO_WINDOW,
+        Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+        },
+        Threading::{
+            CREATE_NO_WINDOW, OpenThread, ResumeThread, SuspendThread, THREAD_SUSPEND_RESUME,
+        },
     },
 };
 
@@ -49,6 +60,10 @@ pub const INTERRUPT: Signal = Signal::CtrlC;
 /// What stops a web monitor that a test only wants gone, and the status it
 /// then ends with: Windows has no termination signal, and no 143.
 pub const STOP: (Signal, i32) = (Signal::CtrlC, 130);
+
+/// What a user types on an empty line to end a console's input: Ctrl+Z,
+/// and then Enter.
+pub const END_OF_INPUT: &[u8] = b"\x1a\r";
 
 /// Gives `command` a console of its own that is never shown, in which
 /// Ctrl+C is heard.
@@ -72,7 +87,8 @@ pub(super) fn started(child: u32, named: u32) -> bool {
 /// [`console_interrupter!`](crate::console_interrupter) declares.
 const INTERRUPTER: &str = "climon2_console_interrupter";
 
-/// Set in the copy of the test binary that sends an event: `<pid> <event>`.
+/// Set in the copy of the test binary that joins a console: `<pid> event
+/// <event>` or `<pid> holds <keys>`.
 const ASKED: &str = "CLIMON2_TEST_CONSOLE_EVENT_TO";
 
 /// Declares, in a test binary, the copy of it that sends the console of a
@@ -96,42 +112,93 @@ pub(super) fn send(pid: u32, signal: Signal) {
         Signal::CtrlC => CTRL_C_EVENT,
         Signal::CtrlBreak => CTRL_BREAK_EVENT,
     };
-    let sent = Command::new(std::env::current_exe().expect("this test binary"))
+    joining(pid, &format!("event {event}"));
+}
+
+/// Returns once `keys` keys wait unread in the console of `terminal`'s
+/// command.
+pub(super) fn holds(terminal: &Terminal, keys: usize) {
+    joining(terminal.pid(), &format!("holds {keys}"));
+}
+
+/// Runs the copy of the test binary that joins the console of the process
+/// `pid` and does `what` there.
+fn joining(pid: u32, what: &str) {
+    let done = Command::new(std::env::current_exe().expect("this test binary"))
         .args(crate::fixture_args(INTERRUPTER))
-        .env(ASKED, format!("{pid} {event}"))
+        .env(ASKED, format!("{pid} {what}"))
         .output()
         .expect("run the interrupter");
-    let said = String::from_utf8_lossy(&sent.stdout);
+    let said = String::from_utf8_lossy(&done.stdout);
     assert!(
-        sent.status.success() && said.contains("1 passed"),
-        "the interrupter, which console_interrupter! declares: {sent:?}"
+        done.status.success() && said.contains("1 passed"),
+        "the interrupter, which console_interrupter! declares: {done:?}"
     );
 }
 
-/// In the copy that [`send`] starts: joins the console of the process it is
-/// asked for and sends every process there the event, which it ignores
-/// itself.
+/// In the copy that [`joining`] starts: joins the console of the process it
+/// is asked for, and sends every process there the event or waits for the
+/// keys to be there.
 ///
 /// # Panics
 ///
-/// When it cannot join the console or send the event.
+/// When it cannot join the console or do what it is asked.
 pub fn interrupter() {
     let Ok(asked) = std::env::var(ASKED) else {
         return;
     };
-    let (pid, event) = asked.split_once(' ').expect("a process and an event");
+    let asked: Vec<&str> = asked.split(' ').collect();
+    let [pid, what, number] = asked[..] else {
+        panic!("not a process and what to do: {asked:?}");
+    };
     let pid: u32 = pid.parse().expect("a process ID");
-    let event: u32 = event.parse().expect("an event");
-    // Console calls with no pointers but a handler that lives as long as
-    // the process.
+    // A console call with no pointers.
+    unsafe { FreeConsole() };
+    // A process that was just started joins its console a moment later.
+    crate::give_up::wait_for(&format!("process {pid} to have a console"), || {
+        // A console call with no pointers.
+        (unsafe { AttachConsole(pid) } != 0).then_some(())
+    });
+    match what {
+        "event" => interrupt(number.parse().expect("an event")),
+        "holds" => await_keys(number.parse().expect("a number of keys")),
+        other => panic!("nothing is called {other}"),
+    }
+}
+
+/// Waits until `keys` keys that type a character wait in this process's
+/// console, and takes none.
+fn await_keys(keys: usize) {
+    let input = OpenOptions::new().read(true).write(true).open("CONIN$");
+    let input = input.expect("the console's input");
+    crate::give_up::wait_for("the console to hold the keys", || {
+        let mut records = vec![INPUT_RECORD::default(); 256];
+        let mut count = 0;
+        // Room for as many records as the call is told, of which it writes
+        // `count`.
+        let looked = unsafe {
+            PeekConsoleInputW(input.as_raw_handle(), records.as_mut_ptr(), 256, &mut count)
+        };
+        assert_ne!(looked, 0, "{}", io::Error::last_os_error());
+        records.truncate(count as usize);
+        (records.iter().filter(|record| types(record)).count() >= keys).then_some(())
+    });
+}
+
+/// Whether `record` is a key that went down and types a character.
+fn types(record: &INPUT_RECORD) -> bool {
+    // A key record's active member is its key event.
+    u32::from(record.EventType) == KEY_EVENT
+        && unsafe {
+            record.Event.KeyEvent.bKeyDown != 0 && record.Event.KeyEvent.uChar.UnicodeChar != 0
+        }
+}
+
+/// Sends every process of this process's console `event`, which it ignores
+/// itself.
+fn interrupt(event: u32) {
+    // A handler that lives as long as the process.
     unsafe {
-        FreeConsole();
-        assert_ne!(
-            AttachConsole(pid),
-            0,
-            "{pid}: {}",
-            io::Error::last_os_error()
-        );
         assert_ne!(SetConsoleCtrlHandler(Some(ignored), 1), 0);
         assert_ne!(GenerateConsoleCtrlEvent(event, 0), 0);
     }
@@ -154,6 +221,73 @@ unsafe extern "system" fn ignored(_event: u32) -> i32 {
 /// wait for it, then end by themselves.
 pub(super) fn end(pid: u32) {
     crate::end_process(pid);
+}
+
+/// Suspends every thread of the process `pid`, each once, until [`thaw`].
+/// A thread that one of them started meanwhile is found at the next look.
+pub(super) fn freeze(pid: u32) {
+    let mut suspended = BTreeSet::new();
+    loop {
+        let all = threads(pid);
+        assert!(!all.is_empty(), "process {pid} has no threads");
+        let new: Vec<u32> = all.difference(&suspended).copied().collect();
+        if new.is_empty() {
+            return;
+        }
+        for thread in new {
+            // The handle is open with suspend access.
+            on_thread(thread, |handle| unsafe { SuspendThread(handle) });
+            suspended.insert(thread);
+        }
+    }
+}
+
+/// Resumes every thread that [`freeze`] suspended in the process `pid`.
+pub(super) fn thaw(pid: u32) {
+    for thread in threads(pid) {
+        // The handle is open with resume access.
+        on_thread(thread, |handle| unsafe { ResumeThread(handle) });
+    }
+}
+
+/// Does `act` to the thread `thread`, unless it has ended.
+fn on_thread(thread: u32, act: impl FnOnce(HANDLE) -> u32) {
+    let handle = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, thread) };
+    if !handle.is_null() {
+        // A new handle that nothing else owns.
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        act(handle.as_raw_handle());
+    }
+}
+
+/// The threads of the process `pid`.
+fn threads(pid: u32) -> BTreeSet<u32> {
+    let all = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    assert_ne!(all, INVALID_HANDLE_VALUE, "{}", io::Error::last_os_error());
+    // A new handle that nothing else owns.
+    let all = unsafe { OwnedHandle::from_raw_handle(all) };
+    let mut entry = THREADENTRY32 {
+        dwSize: u32::try_from(size_of::<THREADENTRY32>()).expect("its size"),
+        ..THREADENTRY32::default()
+    };
+    let mut threads = BTreeSet::new();
+    // The snapshot is open, and `entry` says its own size.
+    let mut more = unsafe { Thread32First(all.as_raw_handle(), &mut entry) };
+    while more != 0 {
+        if entry.th32OwnerProcessID == pid {
+            threads.insert(entry.th32ThreadID);
+        }
+        more = unsafe { Thread32Next(all.as_raw_handle(), &mut entry) };
+    }
+    threads
+}
+
+pub(super) fn kill(pid: u32) {
+    crate::end_process(pid);
+}
+
+pub(super) fn was_killed(status: ExitStatus) -> bool {
+    status.code() == Some(1)
 }
 
 pub(super) fn listeners(pid: u32) -> Vec<SocketAddr> {

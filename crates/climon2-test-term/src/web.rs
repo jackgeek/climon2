@@ -39,14 +39,14 @@
 //! on Windows an event of the console that the web monitor runs in, which
 //! only a test binary that declares
 //! [`console_interrupter!`](crate::console_interrupter) can send.
-use crate::{Isolation, blanket, give_up, process_command};
+use crate::{Isolation, Terminal, blanket, give_up, process_command};
 use portable_pty::CommandBuilder;
 use std::{
     fs,
     io::{self, Read},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
-    process::{Child, Output, Stdio},
+    process::{Child, ExitStatus, Output, Stdio},
     sync::Mutex,
     thread::{self, JoinHandle},
 };
@@ -82,7 +82,7 @@ pub use native::interrupter;
 pub use printed::{
     ADVICE_LINE, NOTIFICATIONS_LINE, lines, localhost_lines, start_line, start_lines,
 };
-pub use run::{INTERRUPT, STOP, Signal};
+pub use run::{END_OF_INPUT, INTERRUPT, STOP, Signal};
 
 /// How often a start on a free port is tried again when another program
 /// took the port between the harness finding it free and the web monitor
@@ -100,15 +100,18 @@ pub struct State {
     pub since: u64,
     /// Where its command socket is.
     pub socket: PathBuf,
+    /// When its process started, in microseconds since the Unix epoch, as
+    /// its system has it.
+    pub started: u64,
     pub version: String,
 }
 
 impl State {
-    /// The state `text` holds: one JSON object with exactly these six
-    /// members. `None` for anything else.
+    /// The state `text` holds: one JSON object with exactly these
+    /// seven members. `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
         let value: serde_json::Value = serde_json::from_str(text).ok()?;
-        let object = value.as_object().filter(|object| object.len() == 6)?;
+        let object = value.as_object().filter(|object| object.len() == 7)?;
         let addresses = object.get("addresses")?.as_array()?.iter();
         let addresses = addresses.map(|address| Some(address.as_str()?.to_owned()));
         Some(Self {
@@ -117,6 +120,7 @@ impl State {
             port: u16::try_from(object.get("port")?.as_u64()?).ok()?,
             since: object.get("since")?.as_u64()?,
             socket: PathBuf::from(object.get("socket")?.as_str()?),
+            started: object.get("started")?.as_u64()?,
             version: object.get("version")?.as_str()?.to_owned(),
         })
     }
@@ -390,6 +394,35 @@ impl WebMonitor {
         run::send(self.pid(), signal);
     }
 
+    /// Keeps it from doing anything, without ending it, until
+    /// [`Self::thaw`]: its sockets stay open, and nobody gets an answer.
+    /// The blanket checks come first, as before a signal.
+    pub fn freeze(&self) {
+        self.check_contacts();
+        self.check_kept();
+        run::freeze(self.pid());
+    }
+
+    /// Lets it go on after [`Self::freeze`].
+    pub fn thaw(&self) {
+        run::thaw(self.pid());
+    }
+
+    /// Kills it outright, after the same blanket checks: it runs nothing
+    /// more, and leaves what it kept as it was.
+    ///
+    /// # Panics
+    ///
+    /// When it ended in any other way.
+    pub fn kill(self) -> Output {
+        self.check_contacts();
+        self.check_kept();
+        run::kill(self.pid());
+        let ended = self.ended();
+        assert!(was_killed(ended.status), "{ended:?}");
+        ended
+    }
+
     fn process_mut(&mut self) -> &mut Child {
         self.child.get_mut().expect("the web monitor's process")
     }
@@ -561,6 +594,28 @@ pub fn reaches_beyond(pid: u32, ended: impl Fn() -> bool) -> Option<String> {
     })
 }
 
+/// Whether a web monitor that ended with `status` was killed outright, by
+/// [`WebMonitor::kill`] or by `c2 web revoke --all`. On Windows, which has
+/// no signals, a process that is killed ends with the status 1, which
+/// `c2 web` itself never ends with.
+pub fn was_killed(status: ExitStatus) -> bool {
+    run::was_killed(status)
+}
+
+/// Types `keys` at the command in `terminal` while it reads nothing, and
+/// returns once its terminal holds them all. On macOS and Linux it does as
+/// soon as they are sent. On Windows the console is asked: the host passes
+/// keys on in its own time. No key may be one that the terminal acts on
+/// itself, such as Ctrl+C.
+///
+/// # Panics
+///
+/// When the keys cannot be sent, or the command reads them.
+pub fn type_ahead(terminal: &mut Terminal, keys: &str) {
+    terminal.send(keys).expect("type ahead");
+    run::holds(terminal, keys.chars().count());
+}
+
 /// The blanket check of what a web monitor of the climon2 home `home`
 /// printed: neither a secret nor session text that the run used is in it.
 fn check_printed(home: &Path, stdout: &[u8], stderr: &[u8]) {
@@ -596,15 +651,16 @@ mod tests {
     use std::net::TcpStream;
 
     #[test]
-    fn a_state_is_exactly_its_six_members() {
+    fn a_state_is_exactly_its_seven_members() {
         let text = "{\"addresses\":[\"https://web.example.com\"],\"pid\":41873,\"port\":7280,\"since\":1797498720,\
-                    \"socket\":\"/run/user/1000/climon2/web.sock\",\"version\":\"1.2.3\"}\n";
+                    \"socket\":\"/run/user/1000/climon2/web.sock\",\"started\":1797498719250000,\"version\":\"1.2.3\"}\n";
         let state = State {
             addresses: vec!["https://web.example.com".to_owned()],
             pid: 41873,
             port: 7280,
             since: 1_797_498_720,
             socket: PathBuf::from("/run/user/1000/climon2/web.sock"),
+            started: 1_797_498_719_250_000,
             version: "1.2.3".to_owned(),
         };
         assert_eq!(State::parse(text), Some(state));
@@ -612,16 +668,17 @@ mod tests {
             "",
             "{}",
             "[]",
-            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\",\"more\":1}",
-            "{\"addresses\":[],\"pid\":41873,\"port\":65536,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
-            "{\"addresses\":[],\"pid\":\"41873\",\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
-            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":1}",
-            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":7,\"version\":\"1.2.3\"}",
-            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"version\":\"1.2.3\"}",
-            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\"}",
-            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
-            "{\"addresses\":[7],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
-            "{\"addresses\":\"\",\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"started\":5,\"version\":\"1.2.3\",\"more\":1}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":65536,\"since\":1,\"socket\":\"/s\",\"started\":5,\"version\":\"1.2.3\"}",
+            "{\"addresses\":[],\"pid\":\"41873\",\"port\":7280,\"since\":1,\"socket\":\"/s\",\"started\":5,\"version\":\"1.2.3\"}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"started\":5,\"version\":1}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":7,\"started\":5,\"version\":\"1.2.3\"}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"started\":5,\"version\":\"1.2.3\"}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"started\":5}",
+            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"started\":5,\"version\":\"1.2.3\"}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
+            "{\"addresses\":[7],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"started\":5,\"version\":\"1.2.3\"}",
+            "{\"addresses\":\"\",\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"started\":5,\"version\":\"1.2.3\"}",
         ] {
             assert_eq!(State::parse(wrong), None, "{wrong}");
         }

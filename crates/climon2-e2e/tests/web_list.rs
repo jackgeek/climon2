@@ -14,9 +14,13 @@
 //! panel. Nobody turns notifications on here, so they are off in every
 //! list: what the lists say of a browser that has them on is held in
 //! `web_following.rs`.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -25,7 +29,6 @@ use climon2_test_term::{
     browser_signin::{GREETING, PONG_MESSAGE, Socket},
     web::{WebMonitor, lines},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::process::Output;
 use support::{
@@ -34,6 +37,9 @@ use support::{
     scripted,
     web::{c2, pair, paired, quiet, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// The next message of `view`, whatever it is but a `ping` on a release
 /// archive's clock, which is answered as a page does.
@@ -310,7 +316,7 @@ fn wcmd_04_list_and_edit_work_with_the_web_monitor_running_and_stopped() {
 
     // Stopped: both work, and nobody is connected.
     drop(view);
-    monitor.stop(Signal::SIGTERM);
+    monitor.stopped();
     let renamed = printed(&web(&package, &["edit", "-n", "Laptop", &id]));
     assert_eq!(
         renamed,
@@ -362,7 +368,7 @@ fn wcmd_04_list_and_edit_work_with_the_web_monitor_running_and_stopped() {
         .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
     let (_view, first) = opened(&laptop);
     assert_eq!((views(&first, "Laptop"), views(&first, "Pocket")), (1, 0));
-    monitor.stop(Signal::SIGTERM);
+    monitor.stopped();
     package.isolation.assert_clean();
 }
 
@@ -509,7 +515,7 @@ fn wrev_05_a_web_view_and_the_command_list_the_same_browsers_live() {
     assert_eq!(rows[0][3], "-", "{list}");
 
     drop(view);
-    monitor.stop(Signal::SIGTERM);
+    monitor.stopped();
     package.isolation.assert_clean();
 }
 
@@ -585,7 +591,7 @@ fn wrev_06_a_browser_that_connects_is_a_line_a_record_and_no_toast() {
     };
     assert_eq!((of("Phone"), of("Laptop")), (3, 2), "{log}");
     drop(view);
-    let stopped = monitor.stop(Signal::SIGTERM);
+    let stopped = monitor.stopped();
     let printed = lines(&stopped.stdout);
     let connected: Vec<&String> = printed
         .iter()

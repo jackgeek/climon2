@@ -8,7 +8,7 @@
 #![cfg(windows)]
 use climon2_core::session::Input;
 use climon2_platform::{
-    terminal::{self, Bridged, Prompt, RawModeGuard, Signals},
+    terminal::{self, Bridged, LineInput, Prompt, RawModeGuard, Signals, Utf8Output},
     waiting,
 };
 use climon2_test_term::{
@@ -25,7 +25,7 @@ use std::{
 use windows_sys::Win32::System::Console::{
     CTRL_BREAK_EVENT, CTRL_C_EVENT, GenerateConsoleCtrlEvent, GetConsoleCP, GetConsoleMode,
     GetConsoleOutputCP, GetStdHandle, INPUT_RECORD, KEY_EVENT, PeekConsoleInputW, STD_INPUT_HANDLE,
-    STD_OUTPUT_HANDLE, SetConsoleCP, SetConsoleOutputCP,
+    STD_OUTPUT_HANDLE, SetConsoleCP, SetConsoleMode, SetConsoleOutputCP,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
@@ -58,6 +58,9 @@ fn climon2_console_role() {
         "answer" => answer(&report),
         "interrupt" => interrupt(&report),
         "stall" => stall(&report),
+        "discard" => discard(&report),
+        "line" => line(&report),
+        "utf8" => utf8(&report),
         other => panic!("unknown role {other}"),
     };
     std::process::exit(status);
@@ -776,4 +779,154 @@ fn a_hang_up_opening_a_prompt_answers_gone() {
     )
     .unwrap_err();
     assert_eq!(denied.raw_os_error(), Some(5));
+}
+
+/// #1435: what waits in the console when it is discarded never arrives,
+/// and what is typed after it does.
+#[test]
+fn what_was_typed_before_the_input_is_discarded_never_arrives() {
+    let (mut terminal, report) = hosted("discard");
+    report.wait_ready(&terminal);
+    terminal.type_text("early").unwrap();
+    terminal.press(Key::Enter, Modifiers::NONE).unwrap();
+    report.wait_beside("discarded");
+    terminal.type_text("late.").unwrap();
+    assert_eq!(report.read(&terminal), "late.");
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+}
+
+/// Discards the input once an Enter waits in it, then reads the console
+/// raw until a `.` arrives.
+fn discard(report: &Path) -> i32 {
+    let input = terminal::input().unwrap();
+    let _raw = RawModeGuard::new(&input).unwrap();
+    say_ready(report);
+    wait_for("Enter typed before", typed_enter);
+    terminal::discard_input(&input).unwrap();
+    assert_eq!(typed_enter(), None, "it is gone");
+    let mut console = Bridged::new(input).unwrap();
+    fs::write(report.with_extension("discarded"), b"").unwrap();
+    let mut typed = Vec::new();
+    while !typed.ends_with(b".") {
+        typed.extend(read_ready(&mut console));
+    }
+    write_report(report, &String::from_utf8(typed).unwrap());
+    0
+}
+
+/// #1435: the line that answers a question is the one typed after it was
+/// asked, corrected as the console lets a line be, with characters beyond
+/// ASCII whole. It is shown as it is typed and given once, when Enter ends
+/// it. A Ctrl+C before that is an interrupt and ends no line, and Ctrl+Z
+/// ends the input, which reads as the console gone.
+fn a_line_answers(model: HostModel) {
+    let (mut terminal, report) = hosted_by("line", model);
+    report.wait_ready(&terminal);
+    terminal.type_text("early").unwrap();
+    terminal.press(Key::Enter, Modifiers::NONE).unwrap();
+    report.wait_beside("asked");
+    terminal.press(Key::Char('c'), Modifiers::CTRL).unwrap();
+    report.wait_beside("interrupted");
+    terminal.type_text("2x").unwrap();
+    terminal.press(Key::Backspace, Modifiers::NONE).unwrap();
+    terminal.send("é😀".as_bytes()).unwrap();
+    terminal.wait_for_text("2é").unwrap();
+    report.mark("typed");
+    report.wait_beside("unended");
+    terminal.press(Key::Enter, Modifiers::NONE).unwrap();
+    report.wait_beside("again");
+    terminal.press(Key::Char('z'), Modifiers::CTRL).unwrap();
+    terminal.press(Key::Enter, Modifiers::NONE).unwrap();
+    assert_eq!(report.read(&terminal), "2é😀\r\n||");
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+}
+
+#[test]
+fn a_line_answers_under_windows_terminal() {
+    a_line_answers(HostModel::WindowsTerminal);
+}
+
+#[test]
+fn a_line_answers_under_vs_code() {
+    a_line_answers(HostModel::VsCode);
+}
+
+/// Waits for two lines, one after the other, and reports each, with what a
+/// read after the first one gives between them.
+fn line(report: &Path) -> i32 {
+    let signals = Signals::client().unwrap();
+    say_ready(report);
+    wait_for("Enter typed before", typed_enter);
+    let mut first = LineInput::new(terminal::input().unwrap()).unwrap();
+    fs::write(report.with_extension("asked"), b"").unwrap();
+    wait_for("Ctrl+C", || signals.termination_signal());
+    fs::write(report.with_extension("interrupted"), b"").unwrap();
+    wait_beside(report, "typed");
+    let unended = first.read(&mut [0u8; 8]).unwrap_err();
+    assert_eq!(unended.kind(), io::ErrorKind::WouldBlock);
+    let waited = waiting::wait(&mut [first.watch_input()], Duration::ZERO);
+    assert_eq!(waited.unwrap(), 0, "no line came yet");
+    fs::write(report.with_extension("unended"), b"").unwrap();
+    let answer = one_line(&mut first);
+    let after = first.read(&mut [0u8; 8]).unwrap();
+    assert_eq!(after, 0, "it is given once");
+    let mut second = LineInput::new(terminal::input().unwrap()).unwrap();
+    fs::write(report.with_extension("again"), b"").unwrap();
+    let ended = one_line(&mut second);
+    write_report(report, &format!("{answer}||{ended}"));
+    0
+}
+
+/// What the next read of `line` gives, once its wait slot is ready.
+fn one_line(line: &mut LineInput) -> String {
+    let ready = waiting::wait(&mut [line.watch_input()], TIMEOUT).unwrap();
+    assert_eq!(ready, 1, "the line was never signalled");
+    let mut bytes = [0u8; 64];
+    let count = line.read(&mut bytes).unwrap();
+    String::from_utf8(bytes[..count].to_vec()).unwrap()
+}
+
+/// #1435: while the guard lives, UTF-8 text written to a console with
+/// another code page is shown as that text, and a sequence in it is
+/// carried out and not shown. The console's mode and code page are put
+/// back after it, and its input is never changed.
+#[test]
+fn utf8_text_and_sequences_are_shown_while_the_guard_lives() {
+    let (mut terminal, report) = hosted("utf8");
+    let text = report.read(&terminal);
+    let [before, during, after]: [&str; 3] =
+        text.split('|').collect::<Vec<_>>().try_into().unwrap();
+    let (before, during, after) = (state(before), state(during), state(after));
+    assert_eq!(before[1] & VT_PROCESSING, 0, "{text}");
+    assert_eq!(before[2..], [OEM_US, OEM_US], "{text}");
+    assert_eq!(during[0], before[0], "{text}");
+    assert_eq!(during[1], before[1] | VT_PROCESSING, "{text}");
+    assert_eq!(during[2..], [OEM_US, 65001], "{text}");
+    assert_eq!(after, before, "{text}");
+    terminal
+        .wait_for_text("B\u{fc}ro \u{2580}\u{2584} end")
+        .unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+}
+
+/// Starts with another code page and no VT processing, and writes text
+/// with a colour in it while the guard lives.
+fn utf8(report: &Path) -> i32 {
+    oem_code_pages();
+    // SAFETY: the standard output handle.
+    unsafe {
+        let output = GetStdHandle(STD_OUTPUT_HANDLE);
+        SetConsoleMode(output, console_state()[1] & !VT_PROCESSING);
+    }
+    let before = console_state();
+    let mut output = terminal::output().unwrap();
+    let held = Utf8Output::new(&output).unwrap();
+    let during = console_state();
+    output
+        .write_all("B\u{fc}ro \u{1b}[7m\u{2580}\u{2584}\u{1b}[0m end\r\n".as_bytes())
+        .unwrap();
+    drop(held);
+    let after = console_state();
+    write_report(report, &format!("{before:?}|{during:?}|{after:?}"));
+    0
 }

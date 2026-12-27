@@ -9,24 +9,30 @@
 //! Every expectation is written here from that row, resolution #1142
 //! (items 8 to 10) and the QR code standard, never taken from the code
 //! under test.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     Terminal,
     browser_pairing::{Browser, dialog_reads_keys},
     give_up, qr,
-    web::WebMonitor,
+    web::{END_OF_INPUT, WebMonitor, type_ahead},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::fs;
 use support::{
     Package, found,
     web::{c2, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 const ONE: &str = "https://one.example";
 const TWO: &str = "https://two.example";
@@ -181,7 +187,7 @@ fn wcmd_03_pair_draws_a_qr_code_for_the_one_public_address() {
     );
     assert!(!log.contains("pair="), "{log}");
 
-    let stopped = web.stop(Signal::SIGTERM);
+    let stopped = web.stopped();
     let printed = String::from_utf8(stopped.stdout).expect("UTF-8 on stdout");
     assert!(printed.contains("https://web.example.com"), "{printed}");
     assert!(!draws_blocks(&printed), "c2 web drew a QR code:\n{printed}");
@@ -192,10 +198,10 @@ fn wcmd_03_pair_draws_a_qr_code_for_the_one_public_address() {
 /// held still while `ahead` is typed, so the command cannot have asked
 /// yet: what is typed before the question answers nothing.
 fn asked(package: &Package, web: &WebMonitor, ahead: &str) -> Terminal {
-    web.signal(Signal::SIGSTOP);
+    web.freeze();
     let mut command = terminal(package, &["web", "pair"], 30);
-    command.send(ahead).unwrap();
-    web.signal(Signal::SIGCONT);
+    type_ahead(&mut command, ahead);
+    web.thaw();
     command.wait_for_text(QUESTION).unwrap();
     command
 }
@@ -214,7 +220,7 @@ fn wcmd_03_pair_asks_which_of_several_public_addresses() {
     let web = unhurried(&package, &listed(&[ONE, TWO]));
     let browser = Browser::open(web.addresses()[0]);
 
-    let mut command = asked(&package, &web, "1\n");
+    let mut command = asked(&package, &web, "1\r");
     let screen = command.screen();
     let rows: Vec<&str> = screen.lines().map(str::trim_end).collect();
     let question = rows
@@ -230,12 +236,12 @@ fn wcmd_03_pair_asks_which_of_several_public_addresses() {
         ]
     );
     assert_eq!(pairings(&web), 0);
-    command.send("3\n").unwrap();
+    command.send("3\r").unwrap();
     command
         .wait_for_screen(|screen| screen.matches(QUESTION).count() == 2)
         .unwrap();
     assert_eq!(pairings(&web), 0);
-    command.send("2\n").unwrap();
+    command.send("2\r").unwrap();
     let code = shown_code(&mut command);
     let screen = command.screen();
     let open = format!("Or open {TWO} in the browser to pair, and enter the code there.");
@@ -280,15 +286,14 @@ fn wcmd_03_pair_asks_which_of_several_public_addresses() {
     assert_eq!(command.wait_exit().unwrap(), 130);
     assert_given_back(&command);
     let mut command = asked(&package, &web, "");
-    // Ctrl+D on an empty line ends a terminal's input.
-    command.send([4]).unwrap();
+    command.send(END_OF_INPUT).unwrap();
     command
         .wait_for_text("climon2: error: no address was chosen, so no pairing was started")
         .unwrap();
     assert_eq!(command.wait_exit().unwrap(), 125);
     assert_eq!(pairings(&web), 1, "{}", web.log());
     assert_eq!(paired(&package), Vec::<Value>::new());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -332,6 +337,6 @@ fn wcmd_03_address_skips_the_question() {
     let mut command = terminal(&package, &["web", "pair", "-a", &local], 30);
     assert_eq!(command.wait_exit().unwrap(), 2);
     assert_eq!(pairings(&web), 2);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }

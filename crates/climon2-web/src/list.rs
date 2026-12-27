@@ -507,6 +507,7 @@ PASSKEY  ID        ADDED       LAST USED
             pid: std::process::id(),
             port: 7280,
             since: THEN.as_secs(),
+            started: 5,
             socket: folder.path().join("web.sock").to_str().unwrap().to_owned(),
         };
         let _state = crate::state::StateFile::write(folder.path(), &running, &[]).unwrap();

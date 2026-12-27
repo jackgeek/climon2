@@ -23,13 +23,17 @@
 //!
 //! The bridge's threads and the decoding of key records are
 //! `terminal.bridge.windows.rs`; the nested-start prompt is
-//! `terminal.prompt.windows.rs`.
+//! `terminal.prompt.windows.rs`, and the wait for one line
+//! `terminal.line.windows.rs`.
 #[path = "terminal.bridge.windows.rs"]
 mod bridge;
+#[path = "terminal.line.windows.rs"]
+mod line;
 #[path = "terminal.prompt.windows.rs"]
 mod prompt;
 
 pub(super) use bridge::Bridged;
+pub(super) use line::LineInput;
 pub(super) use prompt::Prompt;
 
 use climon2_core::protocol::TerminalSize;
@@ -54,8 +58,8 @@ use windows_sys::{
                 CTRL_BREAK_EVENT, CTRL_C_EVENT, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_ECHO_INPUT,
                 ENABLE_EXTENDED_FLAGS, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT,
                 ENABLE_QUICK_EDIT_MODE, ENABLE_VIRTUAL_TERMINAL_INPUT,
-                ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT, GetConsoleCP,
-                GetConsoleMode, GetConsoleOutputCP, GetConsoleScreenBufferInfo,
+                ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT, FlushConsoleInputBuffer,
+                GetConsoleCP, GetConsoleMode, GetConsoleOutputCP, GetConsoleScreenBufferInfo,
                 GetConsoleSelectionInfo, SetConsoleCP, SetConsoleCtrlHandler, SetConsoleMode,
                 SetConsoleOutputCP,
             },
@@ -354,6 +358,48 @@ unsafe extern "system" fn console_event(event: u32) -> BOOL {
         }
     }
     1
+}
+
+/// Drops every record that waits in the console's input.
+pub(super) fn discard_input(terminal: &File) -> io::Result<()> {
+    // SAFETY: a handle the caller owns.
+    check(unsafe { FlushConsoleInputBuffer(raw(terminal.as_handle())) })
+}
+
+/// The console's output with UTF-8 as its code page and with VT
+/// processing, until it is dropped.
+pub(super) struct Utf8Output {
+    output: File,
+    mode: u32,
+    page: u32,
+}
+
+impl Utf8Output {
+    /// What is changed only in part is put back, by the drop.
+    pub(super) fn new(output: &File) -> io::Result<Self> {
+        let held = Self {
+            mode: mode(output.as_handle())?,
+            output: output.try_clone()?,
+            // SAFETY: no arguments; it only reads the console.
+            page: unsafe { GetConsoleOutputCP() },
+        };
+        set_mode(
+            held.output.as_handle(),
+            held.mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+        )?;
+        // SAFETY: a code page only.
+        check(unsafe { SetConsoleOutputCP(UTF8) })?;
+        Ok(held)
+    }
+}
+
+impl Drop for Utf8Output {
+    /// Best effort: there is no one to report a failure to.
+    fn drop(&mut self) {
+        let _ = set_mode(self.output.as_handle(), self.mode);
+        // SAFETY: a code page only.
+        unsafe { SetConsoleOutputCP(self.page) };
+    }
 }
 
 /// An owned duplicate of the console's output; closing it never closes the

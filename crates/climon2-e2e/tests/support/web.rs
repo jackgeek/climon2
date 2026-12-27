@@ -11,7 +11,7 @@ use climon2_test_term::{
 };
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
-use std::{fs, process::Output};
+use std::{fs, path::Path, process::Output};
 
 /// The installed launcher.
 const LAUNCHER: &str = if cfg!(windows) { "c2.exe" } else { "c2" };
@@ -284,7 +284,7 @@ fn pairing_for(package: &Package, used: &str) -> Terminal {
         (asked || screen.contains("Waiting for the browser...")).then_some(asked)
     });
     if asked.expect("the command asks or shows a code") {
-        command.send("1\n").expect("answer the question");
+        command.send("1\r").expect("answer the question");
     }
     command
 }
@@ -324,6 +324,22 @@ pub fn pair_with(mut command: Terminal, browser: &Browser, name: &str, used: &st
     command.wait_for_text(&paired).expect("paired");
     assert_eq!(command.wait_exit().expect("the command ends"), 0);
     assert_eq!(browser.status(), "paired");
+}
+
+/// Holds that `file`, which `web` keeps, is its user's alone: on macOS and
+/// Linux with the mode 0600, on Windows with the private descriptor.
+///
+/// # Panics
+///
+/// When it is not, or when `web` keeps no such file.
+pub fn assert_owner_only(web: &WebMonitor, file: &Path) {
+    let kept = web.kept();
+    let kept = kept.iter().find(|kept| kept.path == file);
+    let kept = kept.expect("the web monitor keeps the file");
+    #[cfg(unix)]
+    assert_eq!(kept.mode, 0o600, "{kept:?}");
+    #[cfg(windows)]
+    assert_eq!(kept.exposed(), None);
 }
 
 /// The paired browsers the package's home holds in its file: none while

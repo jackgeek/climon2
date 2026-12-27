@@ -374,6 +374,24 @@ impl Write for Bridged {
     }
 }
 
+/// `tcflush` drops the lines typed and the one that has not ended.
+pub(super) fn discard_input(terminal: &File) -> io::Result<()> {
+    crate::syscall::checked(unsafe { libc::tcflush(terminal.as_raw_fd(), libc::TCIFLUSH) })
+        .map(drop)
+}
+
+/// A terminal that is not raw gives whole lines to any reader.
+pub(super) type LineInput = Bridged;
+
+/// A terminal here shows UTF-8 text and carries out sequences as it is.
+pub(super) struct Utf8Output;
+
+impl Utf8Output {
+    pub(super) fn new(_output: &File) -> io::Result<Self> {
+        Ok(Self)
+    }
+}
+
 /// An owned duplicate of stdout; closing it never closes the process's
 /// stdout.
 pub(super) fn output() -> io::Result<File> {
@@ -462,7 +480,7 @@ impl Prompt {
     pub(super) fn new(input: File, output: File) -> io::Result<Self> {
         let signals = PromptSignals::install()?;
         let raw = RawModeGuard::new(&input)?;
-        crate::syscall::checked(unsafe { libc::tcflush(input.as_raw_fd(), libc::TCIFLUSH) })?;
+        discard_input(&input)?;
         Ok(Self {
             raw,
             signals,

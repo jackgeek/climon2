@@ -1,4 +1,4 @@
-//! #1432, #1433: what check.yml proves of the web monitor on Windows. The page built
+//! #1432, #1433, #1435: what check.yml proves of the web monitor on Windows. The page built
 //! there is the page the Page tests test on Linux, byte for byte, and a small
 //! set of those tests runs there, in Chromium, against the packaged programs.
 use super::{job, workflow};
@@ -83,9 +83,30 @@ fn the_windows_page_job_tests_the_exact_windows_zip_in_chromium() {
     );
 }
 
-/// #1433: the Windows Test job builds the web monitor's program, and then runs the
-/// Web layer against the exact zip, with no scenario left to a build of the
-/// workspace but those of notifications.
+/// The step `name` of a job, up to the next one or the comment above it.
+fn step<'a>(job: &'a [&'a str], name: &str) -> &'a [&'a str] {
+    let from = at(job, &format!("- name: {name}"));
+    let rest = &job[from + 1..];
+    let ends = |line: &&str| line.starts_with("      - ") || line.starts_with("      #");
+    let to = rest.iter().position(ends).unwrap_or(rest.len());
+    &rest[..to]
+}
+
+/// The names the Windows Test job's Web layer is asked for, as `cargo test`
+/// takes them.
+fn web_layer(files: &[&str]) -> String {
+    let files: Vec<_> = files.iter().map(|file| format!(" --test {file}")).collect();
+    let files = files.concat();
+    format!("cargo test --locked -p climon2-e2e{files} --no-fail-fast")
+}
+
+/// Names the exact zip that the Windows dist job built, for every command
+/// after it in its step.
+const ZIP: &str = r#"CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")""#;
+
+/// #1433, #1435: the Windows Test job builds the web monitor's program, and
+/// then runs the Web layer against the exact zip: what `c2 web` serves, and
+/// pairing, signing in and its commands.
 #[test]
 fn the_windows_test_job_runs_the_web_layer_against_the_zip() {
     let check = workflow("check.yml");
@@ -96,22 +117,60 @@ fn the_windows_test_job_runs_the_web_layer_against_the_zip() {
             "run: cargo test --locked -p climon2-web --no-run",
             "name: release-dist-windows-x86_64-msvc",
             "- name: Test the packaged web monitor",
-            "cargo test --locked -p climon2-e2e --test web --test web_requests --test web_page --test web_windows --no-fail-fast",
+            "- name: Test pairing and the web commands of the package",
         ],
     );
-    let web = at(&test, "- name: Test the packaged web monitor");
-    let step = &test[web..];
-    let names = at(
-        step,
-        r#"CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")""#,
+    let served = web_layer(&["web", "web_requests", "web_page", "web_windows"]);
+    let commands = web_layer(&[
+        "web_signin",
+        "web_pairing",
+        "web_pair_from_view",
+        "web_pairing_code",
+        "web_passkey_pairing",
+        "web_passkeys",
+        "web_status",
+        "web_pair_address",
+        "web_list",
+        "web_revoke",
+        "web_revoke_all",
+    ]);
+    for (name, line) in [
+        ("Test the packaged web monitor", served),
+        ("Test pairing and the web commands of the package", commands),
+    ] {
+        let step = step(&test, name);
+        in_order(step, &[ZIP, "export CLIMON2_E2E_ARCHIVE", &line]);
+    }
+}
+
+/// #1435: a scenario that needs a test hook passes against the zip without
+/// running, so every file of the Windows Web layer that holds one runs on the
+/// test build too, after the steps that build its programs.
+#[test]
+fn the_windows_test_job_runs_the_scenarios_with_a_hook_on_a_test_build() {
+    let check = workflow("check.yml");
+    let test = job(&check, "windows-test");
+    let name = "Test pairing and revoking on a test build";
+    in_order(
+        &test,
+        &[
+            "cargo test --locked -p climon2-launcher -p climon2-cli --no-fail-fast",
+            &format!("- name: {name}"),
+        ],
     );
-    assert!(
-        names
-            < at(
-                step,
-                "cargo test --locked -p climon2-e2e --test web --test web_requests --test web_page --test web_windows --no-fail-fast"
-            )
-    );
+    let hooked = web_layer(&[
+        "web_signin",
+        "web_pairing",
+        "web_pair_from_view",
+        "web_pairing_code",
+        "web_passkey_pairing",
+        "web_revoke",
+        "web_revoke_all",
+    ]);
+    let step = step(&test, name);
+    at(step, &format!("run: {hooked}"));
+    let archive = |line: &&str| line.contains("CLIMON2_E2E_ARCHIVE");
+    assert!(!step.iter().any(archive), "{step:#?}");
 }
 
 /// #1439: the Windows Test job runs the scenarios of notifications on the test
