@@ -6,6 +6,7 @@ import { Violations } from "../src/violations";
 import type { Wire } from "../src/connection";
 import { ShellActivity } from "./activity";
 import { mouseSwipe } from "./mouse-swipe";
+import { Shell, help } from "./shell";
 
 declare const FIXTURE: any;
 const { setup, preferences, bindings, row } = FIXTURE;
@@ -35,7 +36,7 @@ const opening = "Editing parser.rs...\r\n";
 const sessions = [
   { id: "1", name: "Build logs", colour: "cyan", text: "$ cargo build\r\n   Compiling parser-playground\r\n   Finished dev profile\r\n\r\nBuild successful.\r\n", draft: "" },
   { id: "2", name: "Coding assistant", colour: "magenta", text: opening, draft: "" },
-  { id: "3", name: "Shell", colour: "green", text: "Simulated shell · parser-playground\r\nTry ls, echo or sleep 3 && echo Done!\r\n$ ", draft: "" },
+  { id: "3", name: "Shell", colour: "green", text: help + "\r\n$ ", draft: "" },
 ];
 const [logs, assistant, shell] = sessions;
 let current = logs;
@@ -45,7 +46,15 @@ const acknowledged = new Set<typeof current>();
 let acknowledge = false;
 let viewed = false;
 let work: number | undefined;
-let sleep: number | undefined;
+const program = new Shell(text => {
+  if (shell.draft) shell.text = (shell.text + text).slice(-32000);
+  else append(shell, text);
+}, () => {
+  // A delayed response belongs before any line already being typed.
+  if (current === shell && shell.draft) show();
+  list();
+});
+parent.document.getElementById("shell-help")!.textContent = help;
 let restoration = 0;
 let required = 0;
 let ready = false;
@@ -84,7 +93,8 @@ function bytes(text: string) {
 }
 function status() {
   parent.document.getElementById("state")!.textContent =
-    `${current.name} · ${ready ? "ready" : "drawing"} / Assistant: ${phase}${pending.has(assistant) ? " · needs attention" : ""} / Shell: ${sessionStatus(shell).status}${sleep ? " · sleeping" : ""}`;
+    `${current.name} · ${ready ? "ready" : "drawing"} / Assistant: ${phase}${pending.has(assistant) ? " · needs attention" : ""} / Shell: ${sessionStatus(shell).status}${program.busy ? " · busy" : ""}`;
+  parent.document.getElementById("interrupt")!.hidden = !program.busy;
   parent.document.getElementById("skip")!.toggleAttribute("disabled", phase !== "idle" && phase !== "editing");
 }
 function sessionStatus(s: typeof current) {
@@ -175,37 +185,32 @@ function answer(line: string) {
     "My simulated brain knows: fix the parser, review my code, tell me a joke.") + "\r\n> ");
   list();
 }
-function run(commands: string[]) {
-  sleep = undefined;
-  while (commands.length) {
-    const command = commands.shift()!.trim();
-    if (command === "ls") append(shell, "README.md\r\nsrc/\r\ntests/\r\npackage.json\r\n");
-    else if (command === "help") append(shell, "ls, echo TEXT, sleep 0-60, &&, Ctrl+C\r\n");
-    else if (/^echo( |$)/.test(command)) append(shell, command.slice(5) + "\r\n");
-    else if (/^sleep \d+$/.test(command) && Number(command.slice(6)) <= 60) {
-      sleep = window.setTimeout(() => run(commands), Number(command.slice(6)) * 1000);
-      list();
-      return;
-    } else {
-      append(shell, "Command not supported. Try help.\r\n");
-      break;
-    }
-  }
-  append(shell, "$ ");
+function interrupt() {
+  program.interrupt();
+  shell.text = (shell.text + shell.draft).slice(-32000);
+  shell.draft = "";
+  append(shell, "^C\r\n$ ");
   list();
 }
 function input(text: string) {
-  if (current === logs || text.startsWith("\x1b")) return;
+  const recall = current === shell && /^\x1b[\[O][AB]$/.test(text);
+  if (current === logs || (text.startsWith("\x1b") && !recall)) return;
   const wasRunning = activity.running;
   if (current === shell) activity.input();
   acknowledge = false;
   if (pending.delete(current) || acknowledged.delete(current) || wasRunning !== activity.running) list();
+  if (recall) {
+    shell.draft = program.recall(shell.draft, text.endsWith("A") ? -1 : 1);
+    show();
+    return;
+  }
   for (const key of text) {
     if (key === "\x03") {
+      if (current === shell) { interrupt(); continue; }
       current.draft = "";
-      if (current === assistant) { clearTimeout(work); phase = "idle"; }
-      else { clearTimeout(sleep); sleep = undefined; }
-      append(current, "^C\r\n" + (current === shell ? "$ " : "> "));
+      clearTimeout(work);
+      phase = "idle";
+      append(current, "^C\r\n> ");
       list();
     } else if (key === "\r" || key === "\n") {
       const line = current.draft;
@@ -214,12 +219,11 @@ function input(text: string) {
       current.text = (current.text + line + "\r\n").slice(-32000);
       bytes("\r\n");
       if (current === assistant) answer(line);
-      else if (sleep) append(shell, "Command running — interrupt first\r\n");
-      else run(line.split("&&"));
+      else program.submit(line);
     } else if (key === "\x7f" && current.draft) {
       current.draft = [...current.draft].slice(0,-1).join("");
       bytes("\b \b");
-    } else if (!/[\x00-\x1f\x7f-\x9f]/.test(key) && current.draft.length < 4096) {
+    } else if ((key === "\t" || !/[\x00-\x1f\x7f-\x9f]/.test(key)) && current.draft.length < 4096) {
       current.draft += key;
       bytes(key);
     }
@@ -280,6 +284,13 @@ say(preferences);
 setInterval(() => say({type:"ping"}), 5000);
 (window as any).demo = {
   select,
+  interrupt() {
+    if (!program.busy) return;
+    activity.input();
+    pending.delete(shell);
+    acknowledged.delete(shell);
+    interrupt();
+  },
   guide() {
     clearTimeout(work);
     pending.delete(assistant);

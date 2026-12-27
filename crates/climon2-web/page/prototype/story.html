@@ -10,6 +10,7 @@ main { display:flex; align-items:center; justify-content:center; gap:4vw; paddin
 aside { max-width:330px }
 h1 { font-size:clamp(26px,3.2vw,44px); line-height:1.12; margin:.4em 0 }
 p,summary { color:#bbc6d7 }
+#shell-help { white-space:pre-line }
 small,code,output { color:#84e4c6 }
 button { font:inherit; padding:10px 14px; border:1px solid #455773; border-radius:10px; background:#233149; color:inherit; margin:3px 0; cursor:pointer }
 button.primary { background:#84e4c6; color:#102121; font-weight:650 }
@@ -42,7 +43,9 @@ section { height:75dvh }
 <p id="hint">Open the preview, then type <code>y</code> or <code>n</code> and press Enter in the terminal.</p>
 <button id="layout">Wide view</button>
 <button id="restart">Restart demo</button>
+<button id="interrupt" hidden>Interrupt Shell</button>
 <output id="state">Loading monitor...</output>
+<details><summary>Shell help</summary><p id="shell-help"></p></details>
 <details><summary>Things to try</summary>
 <p>Use Sessions and commands or the sidebar to switch. Ask Coding assistant to <code>fix the parser</code>, <code>review my code</code> or <code>tell me a joke</code>.</p>
 <p>In Shell try <code>sleep 3 &amp;&amp; echo Done!</code>. Switch to Build logs while it runs. After about ten seconds of quiet following the output, Shell asks for attention. Ctrl+C cancels work.</p>
@@ -72,6 +75,7 @@ button("layout").onclick = () => {
   frame.scrollIntoView({block:"nearest"});
 };
 button("restart").onclick = () => location.reload();
+button("interrupt").onclick = () => demo().interrupt();
 button("try").disabled = button("skip").disabled = true;
 window.ready = () => { button("try").disabled = button("skip").disabled = false };
 button("try").onclick = () => {
