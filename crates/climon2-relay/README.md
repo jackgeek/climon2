@@ -20,7 +20,8 @@ the screen counts them without telling one from another (#713). When the current
 changes it restarts itself into it in the same terminal (#509). Its screen
 is the dashboard, with panes for sessions, remembered hub monitors and
 events, and boxes to pair, forget and stop (#510). All of it runs within
-`relay.limits` (#514).
+`relay.limits` (#514). One transport plugin its user named can make it
+reachable from elsewhere (#2408).
 
 ## What it does
 
@@ -34,6 +35,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   log. An upgrade restart is handed its listeners and does not read it. A listen
   value is an IP literal and a port; a host name or a missing port is a usage
   error. Port 0 lets the system pick, and the screen shows the port bound.
+  `--transport <name>|none` names the transport plugin for this run, in place
+  of the `relay.transport` setting, and is never written (#2408). An upgrade
+  restart hands both flags on.
 - **Start.** In order, before the terminal changes: a usage error exits 2
   without touching the climon2 home. Then the relay opens its general log
   (`logs/general/relay-*.log`), needs a terminal, refuses to start inside a
@@ -86,7 +90,8 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   relay machine's local time, with the date once it is from an earlier
   day; every event line is an INFO record in the relay's log too, whose
   time stays UTC (#515). The key bar is `p Pair  f Forget  s Stop`, with
-  `c Cut the link` while linked and `a Accept links` in its place on hold.
+  `c Cut the link` while linked, `a Accept links` in its place on hold and
+  `i Sign in` while the transport plugin has a prompt waiting.
 - **Records** (#515; resolution #479, R1-R18). Beside the event lines,
   the relay's general log records its start (release, address bound,
   link revisions, the effective `relay.limits` and the release constants,
@@ -152,6 +157,53 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   links, chosen with the arrows; Enter asks whether the user is sure, says
   what forgetting does, and has Cancel chosen. Stop asks the same way, only
   while a hub monitor is linked; with nobody linked it stops at once.
+- **Transport plugin** (#2408, `transport.rs`). At most one
+  [transport plugin](../../GLOSSARY.md#protocol-and-plugin-concepts), for
+  every hub home. It starts once every listener is bound, through
+  `climon2-plugin-host`, and is told the port they got and its own options
+  file, and nothing of a link: no key, PIN, name or session. With several
+  listen addresses it gets the port of the first that is loopback or
+  unspecified, else of the first. The relay's loop gives it a turn on each
+  pass, which never waits for it, on the clock the long timers run on.
+  - **Shown.** While it is up with an address, the detail row of a relay that
+    listens or pairs has `foo relay.example:7222` before the count of hub
+    monitors, and the pair box an `Address … (a hint)` line for each address,
+    then `Transport foo` if the plugin's `hello` reply has a hub end.
+    Otherwise every detail row ends in ` · transport foo: <state>`. The status
+    bar never changes for it. Each change is one event line, with the reason
+    in the host's words. Changes that come fast are told slowly, ten at once
+    and then one in five seconds, and always the newest.
+  - **Failing.** A name with no usable plugin, or a word that can name none,
+    is the event line `warning: transport foo not loaded: <why>` and a
+    warning in the log. The relay goes on, as it does whatever the plugin
+    does later.
+  - **Ending.** When the relay stops or restarts, its links close first, so
+    that one through the transport still hears why, and then the plugin is
+    stopped, for at most the contract's five seconds. The restarted relay
+    starts it again.
+  - **Prompts** (#2409, `prompt.rs`). A prompt of the plugin's waits, with
+    no deadline: one event line, `transport foo: it asks for you: press i to
+    sign in`, and `i Sign in` in the key bar while it waits. The line holds
+    nothing of the prompt and counts among the slowly told changes. `i` opens
+    the box ` transport foo `, which begins with the host's line `From the
+    transport plugin foo, not from climon2:`, then has the plugin's words as
+    plain text, a message's address on rows of its own and `Code <code>`.
+    Words that do not fit are scrolled with the up and down arrows under that
+    line; a terminal with no room for the line and one row of them shows none
+    of the prompt and takes only Escape. Enter dismisses a message or sends
+    an answer of at most 4,096 characters, and Escape answers `cancelled`.
+    Pasted text is marked by the terminal (bracketed paste) and is only ever
+    text, without its control characters: on the dashboard it does nothing.
+    An answer shows as it is typed, or as one `•` for each character when the
+    question is hidden. The host's `Entry` holds it, as it does for `c2 monitor
+    pair`, until it is handed to the plugin that asked or dropped, and what the screen is drawn from never has a hidden
+    one. While the box is open it takes every key. The keys that came in the
+    same read as the one that opened or closed it do nothing. When the plugin
+    withdraws a prompt or goes, a message's box closes; a question's stays,
+    emptied, until Enter or Escape, so that what its user is typing does not
+    work the dashboard. The relay goes on serving under an open box, and a
+    signal or an upgrade restart does not wait for it. While the pair box is
+    open `i` does nothing, as every key but its own.
 - **Pairing.** `p` mints a link invitation (5 minutes, 3 attempts); minting
   again revokes the last one. Each failed attempt is an event line with its
   source address, marked unauthenticated, and the attempts left; a bare
@@ -373,16 +425,18 @@ the listener (`link_socket::firewall_may_block`).
 | `host` | The terminal while the relay owns it: raw mode, the alternate screen, signals, input and why the relay stopped. |
 | `screen` | What the screen shows, drawn with Ratatui: the status bar, its detail and the key bar. |
 | `panes` | The dashboard's three panes: sessions, remembered hub monitors and events. |
-| `boxes` | The pair, forget and stop boxes over the panes. |
+| `transport` | The transport plugin the relay owns: started, turned and ended, and what the dashboard shows and tells of it. |
+| `prompt` | The transport plugin's prompt while its user has it open: what each stroke does to it and the rows of its box. |
+| `boxes` | The pair, forget and stop boxes over the panes, and the drawing of the prompt's. |
 | `dashboard` | Pure: what each key does, given the box open and what the screen shows. |
 | `moments` | Spans of time, as the screen gives them, and days in UTC, as `climon2-core`'s `calendar` works them out; and event lines' local stamps. |
-| `keys` | The relay's keys: one letter per action, and Escape, Enter and the arrows. |
+| `keys` | The terminal's reads as strokes, typed or pasted, and the relay's keys among them: one letter per action, and Escape, Enter and the arrows. |
 
 ## Rules
 
 The architecture guard (`xtask/tests/architecture.rs`) allows the relay only
-`climon2-core`, `climon2-platform`, `climon2-link`, `climon2-discovery` and
-`climon2-embed` among workspace crates, so it never
+`climon2-core`, `climon2-platform`, `climon2-link`, `climon2-discovery`,
+`climon2-embed` and `climon2-plugin-host` among workspace crates, so it never
 depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
 (rule 4).
 
@@ -393,8 +447,13 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   the dashboard and its boxes unlinked, failed pairing attempts, a pairing
   listed and forgotten by a stand-in hub monitor, and that nothing but its
   screen controls it.
-- Unit tests in `start.rs`, `host.rs`, `keys.rs`, `screen.rs`, `panes.rs`,
-  `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `run.rs`,
+- `tests/transport.rs` runs it with the
+  [plugin stand-in](../climon2-plugin-stand-in/README.md) as its transport
+  plugin, on a clock that stands still (Linux and macOS). The packaged relay
+  with a hub monitor linked and an upgrade is in
+  `climon2-e2e/tests/relay_transport.rs`.
+- Unit tests in `transport.rs`, `start.rs`, `host.rs`, `keys.rs`, `screen.rs`, `panes.rs`,
+  `prompt.rs`, `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `run.rs`,
   `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs`, `stop.rs`,
   `authority.rs`, `upgrade.rs` and `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
   code with the relay over loopback, feeds each link's discovery to check
@@ -458,3 +517,16 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | STO-09 Relay (#787): a refused link-up write keeps the link, with one event line and one warning; a refused write while pairing fails the pairing | `links::tests::refused::sto_09_a_refused_link_up_write_keeps_the_link_and_is_logged`, `links::tests::refused::sto_09_a_refused_write_while_pairing_fails_the_pairing` (unit) |
 | STO-07 Relay: a paired hub monitor is listed, then forgotten once the user is sure | `sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure` |
 | WLNK-05 Relay: the screen warns of the firewall only for a listener off loopback | `screen::tests::wlnk_05_a_listener_the_firewall_may_block_is_warned_of`, `climon2-platform`'s `link_socket::windows::tests::wlnk_05_only_a_listener_off_loopback_may_be_blocked` (unit, Windows) |
+
+## Relay-layer scenarios of transport plugins
+
+The Relay layer of the scenarios in
+[the transport plugin acceptance criteria](../../docs/for-humans/behaviour/transport-plugin/acceptance.md),
+in `tests/transport.rs` unless the row says otherwise.
+
+| Scenario | Named test |
+|---|---|
+| TLK-12 Relay: the plugin gets the port bound, chosen or any; its address is in the detail row, the events pane and the pair box; `Transport <name>` only with a hub end; the status bar unchanged; it stops with the relay | `tlk_12_the_relays_transport_gets_its_port_and_shows_where_it_is_reached`, `tlk_12_whatever_becomes_of_the_transport_the_relay_listens_on`, `tlk_12_the_plugins_options_go_to_it_and_nowhere_else` |
+| TLK-12: an upgrade starts it again with the relay; TLK-13, the relay end: a transport address is given beside the listen address, and a crash costs no link | `climon2-e2e/tests/relay_transport.rs`: `tlk_13_a_link_outlives_the_relays_transport_and_an_upgrade_starts_it_again` |
+| PRM-03 Relay, the dashboard's half: a prompt is an event line and a key and opens nothing by itself; its box, climon2's line first; Enter and Escape; a withdrawn prompt; a hidden answer drawn, logged and kept nowhere (with PRM-06); an open box holds nothing up. The half without a terminal is open: the relay does not start without one (RLY-01) | `prm_03_a_prompt_waits_behind_its_key_and_opens_as_inert_text`, `prm_03_a_hidden_answer_goes_to_its_plugin_and_is_seen_nowhere`, `prm_03_escape_cancels_and_a_withdrawn_question_takes_no_answer`, `prm_03_an_open_box_holds_up_neither_a_restart_nor_a_stop` |
+| PLG-02 Relay: off until named, the flag winning for one run, `--transport none`, and a name that cannot be used a warning | `plg_02_the_flag_wins_over_the_setting_for_one_run`, `plg_02_a_transport_that_cannot_be_used_is_a_warning` |

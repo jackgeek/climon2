@@ -4,6 +4,11 @@
 //! with stdin a pipe; nothing here needs a relay or a terminal.
 #![cfg(unix)]
 
+#[path = "support/give_up.rs"]
+mod give_up;
+#[path = "pair/transport.rs"]
+mod transport;
+
 use std::{
     io::Write,
     net::TcpListener,

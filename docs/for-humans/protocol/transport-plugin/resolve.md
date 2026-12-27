@@ -1,6 +1,6 @@
 # resolve
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and reads the answer (#2395). No climon2 program starts a plugin yet, so nothing dials a candidate.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and reads the answer (#2395). A hub monitor asks the plugin a relay's record names at every redial pass and dials its candidates (#2399). `c2 monitor pair --transport` asks the plugin the user names, for the one pairing, and writes its name into the relay's record (#2402).**
 
 The host's question to a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) at
@@ -29,7 +29,7 @@ order.
 |---|---|---|---|
 | `relay` | String | Yes | The relay's handle: 16 lower-case hexadecimal digits today. Compare it whole and read nothing into it. |
 | `address` | String | Yes | The relay's address as the [hub monitor](../../../../GLOSSARY.md#monitor-links) has it stored, unchanged: a host and port such as `my-pc:7420`, a [transport address](../../../../GLOSSARY.md#protocol-and-plugin-concepts), or whatever form the plugin's own guide asks its user to type, such as `me@buildbox:7222`. |
-| `label` | String | Yes | The user's name for the relay. It is for messages to the user. It can change between two requests and is not unique to one relay over time. |
+| `label` | String | Yes | The user's name for the relay, or its `address` while it has no name yet, as when it is first paired with. It is for messages to the user. It can change between two requests and is not unique to one relay over time. |
 
 ```json
 {"jsonrpc":"2.0","id":3,"method":"resolve","params":{"relay":"5f0c9a3e71d2b846","address":"tunnel-7f3a.euw","label":"build box"}}
@@ -52,6 +52,8 @@ relay's **path**.
   [`release`](release.md) that names it. Every `resolve` for the relay in
   between carries the same handle. After `release` the host never uses that
   handle again.
+- A path is for one stored address. When the user edits the relay's address,
+  the host releases the path before it asks again, under a new handle.
 - A plugin keeps the path up in between, with no further request, while the
   relay is linked too. It may start a path again when the next `resolve` finds
   it down.

@@ -412,6 +412,7 @@ mod tests {
             disconnected: false,
             forgotten_by_relay: false,
             reconnects: 0,
+            transport: None,
         }
     }
 

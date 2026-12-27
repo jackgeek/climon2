@@ -37,6 +37,7 @@ how many hub monitors it remembers. The keys are single letters:
 | `c` | Cut the link and hold, while a hub monitor is linked |
 | `a` | Accept links again, while on hold |
 | `f` | Forget a hub monitor |
+| `i` | Sign in: show what the relay's [transport plugin](#sign-in-to-the-plugins-service) asks you, while it asks something |
 | `s` | Stop the relay |
 
 Stopping a relay closes its links and lets go of the sessions it was showing,
@@ -77,6 +78,91 @@ you gave and does not remember them. The events pane on its screen and its log
 say so, with the reason. The next relay that can read the file uses the
 remembered addresses again.
 
+### Reach it through a transport plugin
+
+A [transport plugin](commands.md#transport-plugins) is an optional program
+that makes the relay reachable from another network, through a service such as
+a tunnel. The relay uses none until you name one. To use one every time, name
+it in the [`relay.transport`](configuration.md) setting:
+
+```sh
+c2 config set relay.transport mytunnel
+```
+
+To use another for one run, or none, give `--transport` (`-t`), which wins over
+the setting and changes nothing you saved:
+
+```sh
+c2 relay --transport none
+```
+
+The relay starts the plugin once it is listening, tells it the port, and stops
+it when it stops itself. The plugin never replaces the addresses given with
+`--listen`; they work as before. It is not told a PIN or a key, and the link's
+encryption is climon2's own, so neither the plugin nor its service can read
+what a link carries. The relay reads the setting and the plugin's
+[options](commands.md#transport-plugins) when it starts, so restart it after
+changing either.
+
+While the plugin is up, the line under the status bar shows the address it
+gives the relay, as in `127.0.0.1:7222 · mytunnel relay.example:7222 · 2 hub
+monitors remembered`. Until then, or when something goes wrong, that line ends
+with the plugin's state:
+
+| State | Meaning |
+| --- | --- |
+| `starting` | It has started, and its transport is not up yet. |
+| `sign-in needed` | Its service wants you to sign in. See [Sign in to the plugin's service](#sign-in-to-the-plugins-service). |
+| `retrying` | It hit a problem and tries again by itself. |
+| `failed` | It cannot go on until you change something. |
+| `restarting` | It ended unexpectedly, and the relay starts it again after a short wait. |
+| `not loaded` | It cannot be used, and is not tried again until the relay starts again. |
+
+The events pane says why, as in `warning: transport mytunnel not loaded: not
+installed`. Whatever happens to the plugin, the relay runs on, and no link is
+closed for it, though a link that came through its service can lose its
+connection. On Windows climon2 starts no plugin yet, so one is always `not
+loaded` there.
+
+#### Sign in to the plugin's service
+
+A plugin can ask you something, such as to sign in to its service. The relay
+never opens the question by itself: the events pane says `transport mytunnel:
+it asks for you: press i to sign in`, and the key bar gains `i Sign in`. The
+question waits as long as you like. Press `i` when you are ready. If the box
+with a PIN is open, close it first.
+
+```text
+┌ transport mytunnel ───────────────────────────────────┐
+│ From the transport plugin mytunnel, not from climon2: │
+│ Paste the token from your account page.               │
+│                                                       │
+│ > ••••••••▏                                           │
+│                                                       │
+│ Enter Send  Esc Cancel                                │
+└───────────────────────────────────────────────────────┘
+```
+
+The first line is climon2's and is always there. The words under it are the
+plugin's: climon2 shows them as plain text and does not vouch for them. An
+address is for you to open yourself, since climon2 opens nothing. A long
+address goes on over several rows; widen the terminal to see it on one.
+
+- **Enter** sends your answer, or dismisses a message that needs none.
+- **Esc** tells the plugin that you backed out. What it does next is up to it.
+- **The up and down arrows** scroll a question that is longer than the box.
+
+You can type or paste an answer. When the plugin asks for it to be hidden, the
+box shows one dot for each character. climon2 passes your answer to the plugin
+that asked, and does not keep it or write it to a file or a log. What the
+plugin does with it is up to the plugin.
+
+The relay goes on working while the box is open, but its other keys do not
+act until you close it. If the plugin stops asking while you answer, the box
+says so and what you typed is gone.
+
+### Other things to know
+
 The relay checks the climon2 home as the other commands do, so it takes
 `--force` (`-f`) too (see
 [`--force` and the home owner](#--force-and-the-home-owner)).
@@ -100,6 +186,11 @@ PIN 1234-5678
 Address 10.0.0.7:7222 (a hint)
 Expires in 4m 58s · 3 attempts left
 ```
+
+A relay that is up through a [transport
+plugin](#reach-it-through-a-transport-plugin) shows an `Address` line for each
+address the plugin gives too. A `Transport` line names the plugin when the hub
+monitor's machine can use the same one to reach this relay.
 
 The PIN works once, for five minutes, and survives two wrong tries: the third
 failed try uses it up. Press `p` again for a new one, or Esc to cancel it. On the
@@ -141,6 +232,56 @@ home is linked with it: use Del in the [links dialog](#the-links-dialog) or
 [`c2 monitor forget`](#the-c2-monitor-commands). A forget made while linked
 tells the relay to forget your home too. Otherwise the relay's user can remove
 the older entry afterwards: press `f` on the relay and forget it there.
+
+### Pair through a transport plugin
+
+When the relay is on another network, a [transport
+plugin](commands.md#transport-plugins) on the hub monitor's machine can find
+the way to it. Name the plugin as you pair, and give the address the relay
+shows for it, which only the plugin may understand:
+
+```sh
+c2 monitor pair buildbox.tailnet.example --transport tailscale
+```
+
+`-t` is short for `--transport`. The command asks for the PIN first. Then it
+starts the plugin, asks it where the relay can be reached, pairs there, and
+stops the plugin. Your address and the plugin's name are remembered, so every
+monitor of your home reaches this relay through the plugin from then on.
+Pairing again by the relay's name uses the same plugin; `--transport none`
+goes back to dialling the address itself.
+
+If the plugin's service needs you to sign in, its question appears in the same
+terminal:
+
+```text
+From the transport plugin mytunnel, not from climon2:
+  Sign in to use the tunnel.
+  Open  https://tunnel.example/activate
+  Code  ABCD-1234
+Enter Done  Esc Cancel
+```
+
+The first line is climon2's; the indented text is the plugin's. Enter sends
+your answer or closes a message, Esc cancels the question, and Ctrl+C stops the
+command without pairing. An answer the plugin wants hidden shows as dots. What
+you type before a question appears is not taken as its answer. Without a
+terminal, for example in a script, no question can be asked: pair in a terminal
+once to sign in. A running monitor cannot show a plugin's questions yet either.
+
+A plugin that cannot be used is only a warning:
+
+```text
+climon2: warning: transport mytunnel not loaded: not installed
+```
+
+The command then dials the address itself. If only the plugin can use that
+address, the command says so and exits 125. climon2 waits 30 seconds for a
+plugin that is not ready, not counting the time a question is open. On Windows
+climon2 starts no plugin yet, so one is always `not loaded` there.
+
+A PIN is tried on one machine only. If pairing starts at one of the plugin's
+addresses and fails there, the command stops, and you run it again.
 
 ## What the monitor shows
 
@@ -257,7 +398,7 @@ one-letter shortcut.
 
 | Command | Shortcut | What it does |
 | --- | --- | --- |
-| `c2 monitor pair <host:port> [--name <name>]` | `c2 m p [-n <name>]` | Pair with a relay |
+| `c2 monitor pair <host:port> [--name <name>] [--transport <name>\|none]` | `c2 m p [-n <name>] [-t <name>\|none]` | Pair with a relay |
 | `c2 monitor pair <relay>` | `c2 m p` | Pair again with a remembered relay |
 | `c2 monitor list [--json]` | `c2 m l [-j]` | List remembered relays |
 | `c2 monitor edit <relay> [--name <name>] [--address <host:port>]` | `c2 m e [-n <name>] [-a <host:port>]` | Rename or move a relay |

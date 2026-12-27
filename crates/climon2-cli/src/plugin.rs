@@ -13,9 +13,10 @@ use climon2_core::{
     config::ConfigSource,
     exit::CLIMON2_ERROR,
     layout::HomeLayout,
+    pairing::{self, Pairings, Relay},
     plugin::{PluginKind, PluginName},
 };
-use climon2_platform::home;
+use climon2_platform::{home, key_storage::KeyStore};
 use climon2_plugin_host::{
     Found, Listed, Metadata, NeverRun, NotLoaded, Origin, Places, Role, Uses,
 };
@@ -37,12 +38,30 @@ pub fn run(asked: &PluginArgs) -> Result<u32, Error> {
 
 fn list(as_json: bool) -> Result<u32, Error> {
     let home = home::named()?;
-    let config = ConfigSource::read(&home).and_then(|source| source.table());
-    let uses = Uses::of_config(&config.map_err(|error| Error::new(CLIMON2_ERROR, error))?);
+    let uses = uses(&home)?;
     let listed = places(&home)?.list()?;
     let rows: Vec<Row> = listed.into_iter().map(|row| Row::of(row, &uses)).collect();
     print!("{}", [table, as_objects][usize::from(as_json)](&rows));
     Ok(0)
+}
+
+/// What names each plugin: the settings of `config.toml` and the records
+/// of the relays the home's hub monitors remember.
+fn uses(home: &HomeLayout) -> Result<Uses, Error> {
+    let config = ConfigSource::read(home).and_then(|source| source.table());
+    let uses = Uses::of_config(&config.map_err(|error| Error::new(CLIMON2_ERROR, error))?);
+    Ok(uses.and_relays(relays(home)?.records()))
+}
+
+/// The relays the home's hub monitors remember, whose records may each
+/// name a plugin (#2399): none, and no `links/` folder made, in a home that
+/// never paired.
+fn relays(home: &HomeLayout) -> Result<Pairings<Relay>, Error> {
+    if !home.links().exists() {
+        return Ok(Pairings::default());
+    }
+    let read = KeyStore::open(&home.links()).and_then(|store| pairing::load_relays(&store));
+    read.map_err(|error| Error::new(CLIMON2_ERROR, error))
 }
 
 /// Where the running climon2's plugins are.
@@ -110,7 +129,7 @@ impl Row {
             origin(self.from).to_owned(),
             or_dash(roles.map(|role| role_text(role).to_owned()).collect()),
             self.check.clone(),
-            or_dash(self.used_by.clone()),
+            or_dash(self.used_by.iter().map(|by| escaped(by)).collect()),
             ["-", "yes"][usize::from(self.options_file)].to_owned(),
         ]
     }

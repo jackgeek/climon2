@@ -7,9 +7,14 @@
 //! (P20, ST15). A remembered relay is named by its exact name or by the
 //! start of its key fingerprint (CM8).
 
+mod errand;
 mod name;
+mod plan;
 
-use crate::{Clock, Greeting};
+pub use errand::{Console, Hosting, Look};
+pub use plan::{Planned, pair_at, plan};
+
+use crate::Greeting;
 use climon2_core::{
     layout::HomeLayout,
     pairing::{self, Pairings, PrivateKey, PublicKey as StoredKey, Relay},
@@ -24,11 +29,8 @@ use climon2_platform::{
     link_socket::{self, LinkStream},
     randomness,
 };
-use std::{
-    fmt, io,
-    path::Path,
-    time::{Duration, UNIX_EPOCH},
-};
+use plan::Remembered;
+use std::{fmt, io, path::Path, time::Duration};
 
 /// The PIN a user types for a relay's link invitation.
 pub use climon2_link::Pin;
@@ -54,6 +56,11 @@ pub enum Unpaired {
     Unreachable(String, io::Error),
     /// The relay at the address, as typed, did not pair (P25).
     Refused(String, Refusal),
+    /// The command's terminal cannot be listened to (#2402).
+    Terminal(io::Error),
+    /// It was stopped, as by Ctrl+C, and the command exits with this status
+    /// (#2402).
+    Stopped(u32),
 }
 
 /// How a relay that answered did not pair.
@@ -75,12 +82,23 @@ pub enum Refusal {
 impl fmt::Display for Unpaired {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Store(error) => write!(formatter, "{error}"),
-            Self::Named(unnamed) => write!(formatter, "{unnamed}"),
+            Self::Store(error) | Self::Terminal(error) => write!(formatter, "{error}"),
             Self::Unreachable(address, error) => {
                 write!(formatter, "cannot reach the relay at {address}: {error}")
             }
             Self::Refused(address, refusal) => formatter.write_str(&refusal.text(address)),
+            Self::Named(_) | Self::Stopped(_) => formatter.write_str(&self.undialled()),
+        }
+    }
+}
+
+impl Unpaired {
+    /// What the user is told of a pairing the user's own words or a stop
+    /// ended.
+    fn undialled(&self) -> String {
+        match self {
+            Self::Named(unnamed) => unnamed.to_string(),
+            _ => "it was stopped".to_owned(),
         }
     }
 }
@@ -164,90 +182,6 @@ impl fmt::Display for Unnamed {
     }
 }
 
-/// Pairs with the relay `relay` names, by the `pin` of its link invitation:
-/// a remembered relay, to pair again at its remembered address (CM13), or
-/// else a host and a port as the user typed them. A `name` another relay
-/// has or that is empty, and a store already full unless pairing again,
-/// fail before anything is dialled (CM11). The hub monitor makes a fresh
-/// keypair for this pairing, runs the pairing, then dials the first
-/// pinned-key link and closes it as "hub monitor disconnected". Only then
-/// does it record the relay in `home`'s `relays.json`, connected: replacing
-/// the record of a relay it already knew (CM14), and remembering it as
-/// `name`, else under the user's name for it, else under the name it
-/// suggested, with the first free suffix if another relay has that (CM12).
-/// `greeting` is what its Hello states: an ordinary Hello, with this
-/// process's own monitor instance ID. The record is dated by `clock`'s
-/// date: a consumer gives the system's clock.
-/// The result is logged, with the relay's name and fingerprint when it
-/// paired (R14); the PIN never is.
-pub fn pair(
-    home: &HomeLayout,
-    relay: &str,
-    name: Option<&str>,
-    pin: Pin,
-    greeting: Greeting,
-    clock: &dyn Clock,
-) -> Result<Paired, Unpaired> {
-    let paired = paired(home, relay, name, pin, (greeting, clock));
-    match &paired {
-        Ok(paired) => tracing::info!(
-            relay = paired.name,
-            fingerprint = paired.fingerprint,
-            named = relay,
-            "relay paired"
-        ),
-        Err(unpaired) => tracing::info!(named = relay, %unpaired, "relay not paired"),
-    }
-    paired
-}
-
-fn paired(
-    home: &HomeLayout,
-    relay: &str,
-    name: Option<&str>,
-    pin: Pin,
-    meeting: (Greeting, &dyn Clock),
-) -> Result<Paired, Unpaired> {
-    let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
-    let (target, name) = targeted(&store, relay, name)?;
-    paired_at(&store, &target.address, name.as_deref(), pin, meeting)
-}
-
-/// Pairs with the relay at `address`, as the user typed it or a remembered
-/// relay's, by the `pin` of its link invitation, as [`pair`] does with no
-/// name; a store already full fails before anything is dialled. The
-/// record is dated by the system's clock.
-pub fn pair_at(
-    home: &HomeLayout,
-    address: &str,
-    pin: Pin,
-    greeting: Greeting,
-) -> Result<Paired, Unpaired> {
-    let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
-    let (target, _) = targeted(&store, address, None)?;
-    paired_at(
-        &store,
-        &target.address,
-        None,
-        pin,
-        (greeting, &crate::System),
-    )
-}
-
-/// Pairs with the relay at `address`, then records it in `store` as
-/// `name` or as [`record`] names it, dated by `clock`.
-fn paired_at(
-    store: &KeyStore,
-    address: &str,
-    name: Option<&str>,
-    pin: Pin,
-    (greeting, clock): (Greeting, &dyn Clock),
-) -> Result<Paired, Unpaired> {
-    let met = meet(address, pin, greeting)?;
-    let now = clock.wall().duration_since(UNIX_EPOCH).unwrap_or_default();
-    remember(store, address, (name, now.as_secs()), met).map_err(Unpaired::Store)
-}
-
 /// The record of the remembered relay with key `relay` in `home`, if it is
 /// remembered.
 pub fn remembered(home: &HomeLayout, relay: &PublicKey) -> io::Result<Option<Relay>> {
@@ -274,7 +208,7 @@ fn targeted(
 /// again with, if it does.
 struct Target {
     address: String,
-    again: Option<StoredKey>,
+    again: Option<Relay>,
 }
 
 impl Target {
@@ -294,7 +228,8 @@ impl Target {
     /// unless it is not usable or is another relay's.
     fn named(&self, relays: &[Relay], name: &str) -> Result<String, Unchanged> {
         let name = name::usable(name)?;
-        let other = |relay: &&Relay| Some(relay.relay_public_key) != self.again;
+        let again = self.again.as_ref().map(|again| again.relay_public_key);
+        let other = |relay: &&Relay| Some(relay.relay_public_key) != again;
         if relays.iter().filter(other).any(|relay| relay.name == name) {
             return Err(Unchanged::Taken(name));
         }
@@ -309,7 +244,7 @@ fn target(relays: &[Relay], relay: &str) -> Result<Target, Unnamed> {
     match one(relays, relay) {
         Ok(again) => Ok(Target {
             address: again.address.clone(),
-            again: Some(again.relay_public_key),
+            again: Some(again.clone()),
         }),
         Err(Unnamed::None(_)) => Ok(Target {
             address: relay.to_owned(),
@@ -401,8 +336,15 @@ struct Met {
     private: PrivateKey,
 }
 
+/// Why no relay was met at one address.
+struct Missed {
+    why: Unpaired,
+    /// Whether a pairing run began there, which spends the PIN.
+    spent: bool,
+}
+
 /// Pairs with the relay at `address`, then links with it once.
-fn meet(address: &str, pin: Pin, greeting: Greeting) -> Result<Met, Unpaired> {
+fn meet(address: &str, pin: Pin, greeting: Greeting) -> Result<Met, Missed> {
     let (own, private) = fresh_key();
     let name = own_name();
     let introduction =
@@ -414,7 +356,7 @@ fn meet(address: &str, pin: Pin, greeting: Greeting) -> Result<Met, Unpaired> {
     let relay_key = PublicKey::from_bytes(*relay.key());
     let hello = greeting.hello(&name);
     let dialling = HubEnd::dialling(Revisions::published(), own.clone(), relay_key, hello);
-    first_link(address, dialling)?;
+    first_link(address, dialling).map_err(|why| Missed { why, spent: true })?;
     Ok(Met {
         relay,
         own,
@@ -422,29 +364,22 @@ fn meet(address: &str, pin: Pin, greeting: Greeting) -> Result<Met, Unpaired> {
     })
 }
 
-/// Records the relay `met` at `address`, connected and linked `now`, in
-/// seconds since the Unix epoch, in the relays `store` keeps, as `name` or
-/// as [`record`] names it.
-fn remember(
-    store: &KeyStore,
-    address: &str,
-    named: (Option<&str>, u64),
-    met: Met,
-) -> io::Result<Paired> {
-    change_relays(store, |relays| record(relays, address, named, met))
+/// Records the relay `met` in the relays `store` keeps, as `remembered` or
+/// [`record`] says.
+fn remember(store: &KeyStore, remembered: &Remembered<'_>, met: Met) -> io::Result<Paired> {
+    change_relays(store, |relays| record(relays, remembered, met))
 }
 
-/// Records the relay `met` at `address` in `relays`, and says so: as
-/// `name` when given, else under the user's name for it when it is already
-/// remembered, else under the name it suggested, made usable, with the first
-/// free suffix when another relay has that (CM12); paired and linked
-/// `now`.
+/// Records the relay `met` in `relays`, connected, paired and linked now,
+/// and says so: under the name given, else under the user's name for it
+/// when it is already remembered, else under the name it suggested, made
+/// usable, with the first free suffix when another relay has that (CM12).
 fn record(
     relays: &mut Pairings<Relay>,
-    address: &str,
-    (name, now): (Option<&str>, u64),
+    remembered: &Remembered<'_>,
     met: Met,
 ) -> io::Result<Paired> {
+    let now = remembered.now;
     let relay_key = PublicKey::from_bytes(*met.relay.key());
     let suggested = name::suggested(met.relay.name());
     let before = find(relays.records(), &relay_key);
@@ -452,13 +387,15 @@ fn record(
     // When the home last linked never moves backwards (spec #705, M4).
     let linked = before.and_then(|known| known.last_linked_at).max(Some(now));
     let known = found.is_some();
-    let name = name
+    let transport = remembered.transport(before);
+    let name = remembered
+        .name
         .map(str::to_owned)
         .or(found)
         .unwrap_or_else(|| name::free(relays.records(), &suggested));
     let record = Relay {
         name,
-        address: address.to_owned(),
+        address: remembered.address.to_owned(),
         relay_public_key: StoredKey::new(*relay_key.as_bytes()),
         public_key: StoredKey::new(*met.own.public().as_bytes()),
         private_key: met.private,
@@ -467,6 +404,7 @@ fn record(
         disconnected: false,
         forgotten_by_relay: false,
         reconnects: 0,
+        transport,
     };
     let paired = Paired {
         name: record.name.clone(),
@@ -729,11 +667,13 @@ fn own_name() -> String {
 
 /// Runs the pairing connection to its end, and gives the relay's
 /// introduction when it paired.
-fn run_pairing(address: &str, mut end: HubEnd) -> Result<Introduction, Unpaired> {
-    let mut wire = dial(address)?;
+fn run_pairing(address: &str, mut end: HubEnd) -> Result<Introduction, Missed> {
+    let mut wire = dial(address).map_err(|why| Missed { why, spent: false })?;
     drive(&mut end, &mut wire, &mut System, |_| Ok(Next::Wait)).expect("nothing refuses a step");
-    outcome(end.opening(), end.pairing())
-        .map_err(|refusal| Unpaired::Refused(address.to_owned(), refusal))
+    outcome(end.opening(), end.pairing()).map_err(|refusal| Missed {
+        why: Unpaired::Refused(address.to_owned(), refusal),
+        spent: matches!(end.opening(), Opening::Opened(_)),
+    })
 }
 
 /// What a pairing connection that ended with `opening` and `pairing` gave.
@@ -828,6 +768,7 @@ mod tests {
             last_linked_at: None,
             disconnected: false,
             reconnects: 0,
+            transport: None,
             forgotten_by_relay: false,
         }
     }

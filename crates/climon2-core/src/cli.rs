@@ -18,7 +18,7 @@ mod help;
 
 use flags::{
     CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, NOTE,
-    Reach, SESSION_NAME,
+    RELAY_TRANSPORT, Reach, SESSION_NAME,
 };
 pub use help::{Problem, Usage, help};
 
@@ -324,7 +324,7 @@ static SUBCOMMANDS: [Subcommand; 9] = [
             shortcut: "r",
             operands: "",
             summary: "Run a relay that monitors on other machines can link to",
-            flags: &[FORCE, LISTEN],
+            flags: &[FORCE, LISTEN, RELAY_TRANSPORT],
         },
         parse: |arguments| Ok(CliArgs::Relay(RelayArgs::parse(arguments)?)),
         forcible: true,

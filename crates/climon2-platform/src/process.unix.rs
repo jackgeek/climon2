@@ -5,7 +5,9 @@
 //! - `pub` items are the exception module: exact wait status, signalling a
 //!   process group, a terminal by its device, the terminal session's leave
 //!   policy, and the step before a fork.
-//! - `pub(crate)` items are for this crate's other Unix platform files.
+//! - `pub(crate)` items are for this crate's other Unix platform files:
+//!   among them how a forked child keeps its descriptors from the program
+//!   it execs.
 //! - `pub(super)` items are the bodies of the neutral interface that Linux
 //!   and macOS share; each hands them on as `os::…`.
 //!
@@ -83,6 +85,13 @@ fn searchable(path: &Path) -> io::Result<()> {
 /// otherwise run half-initialised; on Linux there is nothing to wait for.
 pub fn before_fork() {
     os::before_fork();
+}
+
+/// Marks every descriptor of this process past stdio close-on-exec. It is
+/// called in a forked child, before its exec, so that the program started
+/// inherits none of them: it makes only async-signal-safe calls.
+pub(crate) fn close_all_on_exec() {
+    os::close_all_on_exec();
 }
 
 pub fn wait(pid: u32) -> io::Result<ExitStatus> {

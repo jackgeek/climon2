@@ -38,8 +38,10 @@ fn around(command: &str, flag: &flags::Flag) -> (&'static [&'static str], &'stat
         ("attach" | "kill", _) => (&[], &["01234567"]),
         ("monitor" | "plugin", "--json") => (&["list"], &[]),
         ("monitor", "--name") => (&["pair"], &["box", "relay"]),
+        ("monitor", "--transport") => (&["pair"], &["foo", "relay"]),
         ("monitor", "--address") => (&["edit"], &["box:1", "relay"]),
         ("relay", "--listen") => (&[], &["127.0.0.1:7222"]),
+        ("relay", "--transport") => (&[], &["foo"]),
         _ => (&[], &[]),
     }
 }

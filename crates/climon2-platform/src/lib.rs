@@ -23,6 +23,7 @@ pub mod owner;
 pub mod patience;
 pub mod peer;
 pub mod plugin_file;
+pub mod plugin_process;
 pub mod presentation;
 pub mod private;
 pub mod process;

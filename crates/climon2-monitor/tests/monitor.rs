@@ -72,6 +72,7 @@ fn started_with(root: &Path, config: &str) -> io::Result<Monitor> {
     let executable = ExecutableHome::new(&executables).unwrap();
     let log = climon2_platform::logging::LogFile::monitor(root).unwrap();
     Monitor::start(Inputs {
+        transports: climon2_monitor::Transports::installed(&executables, &home),
         home,
         load: load::loader(executable),
         config: MonitorConfig::parse(config.as_bytes()).unwrap(),

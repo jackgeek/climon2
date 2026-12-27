@@ -531,8 +531,10 @@ impl Retaking {
         let executables = ExecutableHome::new(&hub.executable_home()).unwrap();
         let recorded = Recorded::default();
         let writer = CappedWriter::new(recorded.clone());
+        let home = HomeLayout::at(&hub.isolation.climon2_home()).unwrap();
         let mut monitor = Monitor::start(Inputs {
-            home: HomeLayout::at(&hub.isolation.climon2_home()).unwrap(),
+            transports: climon2_monitor::Transports::installed(&hub.executable_home(), &home),
+            home,
             load: load::loader(executables),
             config: MonitorConfig::parse(b"").unwrap(),
             own: None,

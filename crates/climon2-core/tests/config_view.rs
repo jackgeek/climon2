@@ -200,7 +200,7 @@ fn effective(text: &str) -> Value {
     report["scrollback"] = serde_json::to_value(exec.scrollback).unwrap();
     report["runtime"] = serde_json::to_value(&exec.runtime).unwrap();
     report["tui"] = serde_json::to_value(monitor.tui()).unwrap();
-    report["relay"] = json!({ "limits": relay.limits });
+    report["relay"] = json!({ "limits": relay.limits, "transport": relay.transport.as_str() });
     report
 }
 

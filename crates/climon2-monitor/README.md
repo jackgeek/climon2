@@ -1697,15 +1697,21 @@ silence threshold, both fixed by link revision 1, and redials by itself
   10-second connect timeout stays behind it.
 - **The pass** (`redial.rs`, `remote/hold/pass.rs`; #2398, resolution
   #901). One redial attempt for one relay is a pass over an ordered list of
-  candidates, the addresses the relay may be reached at: today always the
-  stored address alone. They are dialled one at a time, never raced, each
-  with the connect bound and the opening and handshake deadlines to
-  itself. A candidate that does not connect, or whose link fails before it
-  is established, moves the pass to the next; a link that was established,
-  a relay that refuses, or one sharing no link revision ends it at once,
-  as does the store withdrawing the dial or the monitor stopping. A pass
-  that runs out of candidates is one failed dial, so the backoff below
-  counts passes. The log's count of dials counts candidates.
+  candidates, the addresses the relay may be reached at: the stored
+  address alone, unless the relay's record names a transport plugin
+  ([below](#candidates-from-a-transport-plugin-2399)). They are dialled one
+  at a time, never raced, each with the connect bound and the opening and
+  handshake deadlines to itself. A candidate that does not connect, or
+  whose link fails before it is established, moves the pass to the next. A
+  link that was established ends the pass at once, and so does what the
+  relay itself says once the handshake has proven it is the paired relay,
+  such as busy or on hold, the store withdrawing the dial, and the monitor
+  stopping. A reply that the two share no link revision comes before the
+  handshake, so it proves nothing about who sent it: the pass goes on to
+  the candidates left, and ends as incompatible only when none of them
+  links. With one candidate that is what it always did. A pass that runs
+  out of candidates is one failed dial, so the backoff below counts
+  passes. The log's count of dials counts candidates.
 - **When to dial again** (`redial.rs`, pure). After link lost, relay
   stopping, relay restarting for an upgrade, superseded or any failed dial,
   the `monitor.limits.retry` backoff: the delay doubles from `initial_ms`
@@ -1754,6 +1760,121 @@ silence threshold, both fixed by link revision 1, and redials by itself
   log every thread's default, process-wide (`logging.rs`), so a record
   whose callsite is first met on a thread that set no log of its own is
   still written.
+
+### Candidates from a transport plugin (#2399)
+
+A [transport plugin](../../GLOSSARY.md#protocol-and-plugin-concepts) is an
+optional program that knows how to reach a machine over one provider's
+network. A relay's record in the link store may name one, in its optional
+field `transport`, which `c2 monitor pair --transport` writes
+([below](#pairing-through-a-transport-plugin-2402)). For such a relay the monitor asks the plugin, at the start of every pass, where the
+relay can be dialled, and dials there itself (`transports.rs`,
+`remote/hold/pass.rs`; resolution #901).
+
+- **What is dialled.** With candidates from the plugin the pass dials
+  those alone, in the plugin's order. With none, because the plugin gave
+  none, answered with an error, did not answer within 30 seconds, is not
+  loaded or has crashed, the pass dials the stored address if that is a
+  host and a port. A stored address that only the plugin understands is
+  never dialled: such a pass has no candidate and is one failed dial.
+- **Nothing is kept.** The plugin is asked afresh at every pass. No
+  candidate is reused, and none is written to the link store: the stored
+  address stays what the user gave.
+- **What the plugin is told.** The stored address, the user's name for
+  the relay and a handle drawn at random, with its own options file at its
+  start. It is never given a key, a PIN, an invitation or anything a link
+  carries, and it decides only where the monitor dials. Who the link is
+  with is decided by the handshake against the key pinned at pairing,
+  whatever address was dialled: a candidate that leads to another machine
+  links nothing.
+- **Nothing waits on a plugin.** One thread owns the monitor's plugins
+  and runs the host code of `climon2-plugin-host`, which never blocks on a
+  plugin's pipes. A relay's link thread asks it over a channel and waits
+  for the answer, as it waits for a connect: it leaves the wait when the
+  monitor stops or the store withdraws the relay. The consumer's thread
+  and the other relays' passes never wait. Every deadline of a plugin runs
+  on the links' clock, and on a clock that stands still the log says
+  `test hook: resolve wait kept at N ms` while a question is open.
+- **Which plugins run (#2401).** Each monitor owns the processes it starts:
+  one for each plugin name, however many of its relays name it. Another
+  monitor of the same home has its own, and neither knows of the other's.
+  A plugin is started when the first pass of a relay that names it begins,
+  and is stopped once no relay of the monitor uses it: each was
+  disconnected, forgotten or moved to another transport. If a relay comes
+  to want it while it still stops, the new process starts only after the
+  old one has ended. A plugin that no relay's record names is never
+  started.
+- **A plugin that fails.** One whose files fail the check is not started,
+  which the log says as a warning, `transport plugin not loaded` with the
+  plugin's name and the reason. It is checked again when another relay
+  comes to want it. A crash is logged as `transport plugin crashed`, and
+  the host code starts that plugin again after a delay that doubles from 1
+  to 60 seconds. Other plugins are not touched. A plugin's prompts are
+  answered as ones this monitor cannot show; showing them is #2406.
+- **When the monitor ends.** It ends its links first and waits up to 2
+  seconds on the links' clock for them, so that a relay reached through a
+  plugin still hears the link's Close. Only then does it tell every plugin
+  to stop. It waits up to 5 seconds for each to exit, and kills one that has
+  not, with everything it started. So a plugin that ignores its stop holds
+  up the monitor's exit for those 5 seconds, and any other for as long as it
+  takes to exit. When the program the library runs in is killed, nothing is
+  sent, and what then ends a plugin is the platform's
+  ([starting a plugin](../climon2-platform/README.md#starting-a-plugin)).
+- **When its thread wakes.** It waits until the soonest moment one of its
+  plugins needs a turn (`Plugin::next_turn`): every 10 milliseconds while a
+  plugin's process runs, since nothing wakes it when a plugin writes, the
+  end of the delay while a restart waits, and only for a link thread's
+  request when none runs. On a clock that stands still the log says `test
+  hook: plugin wait kept at N ms` while a plugin needs a turn and no
+  question is open.
+- **The path is released** when the user disconnects or forgets the
+  relay, when its record comes to name another plugin or none, and when
+  the link thread ends. It is held through the waits between passes and
+  while linked. An edited address begins a new path at the same process. An established link is never ended for a plugin:
+  not when it crashes, reports a failure or breaks the contract, and not
+  when the record's transport is edited, which takes effect at the next
+  pass.
+
+`Inputs::transports` says which plugins a monitor may run:
+`Transports::installed` for the plugins of a version folder and a climon2
+home, as the terminal interface passes. `tests/transport.rs` proves the
+above at the library's interface with plugins in memory and no process, and
+the e2e suite `tests/transport_candidates.rs` with the packaged monitor, a
+packaged relay and the plugin stand-in as a real program.
+
+### Pairing through a transport plugin (#2402)
+
+`links::plan` reads what a pairing needs before anything is dialled: the
+address, the relay's record if it has one, and the plugin to use. That is the
+one the caller chose, else the record's. `Planned::pair` dials the address
+itself. `Planned::pair_through` starts the plugin, asks it for candidates,
+pairs at one of them and stops the plugin before it returns, however the
+pairing went. `links/plan.rs` decides and `links/errand.rs` runs the plugin.
+
+- **Its prompts** go to the caller's `Console`: what was typed, what to draw,
+  and what stops the command. `plain_prompt` draws a prompt as plain lines
+  under climon2's own heading, and holds no terminal, so another command can
+  use it. Input that was waiting when a prompt opens is dropped. A caller
+  that cannot prompt has every prompt answered `unsupported`.
+- **How long it waits.** A plugin that is not ready is asked again when it
+  says it is ready or up, or when a prompt ends, for 30 seconds from the
+  first question or the last prompt's end. An open prompt has no deadline.
+  A prompt the user cancelled ends the waiting.
+- **What it dials.** The candidates in the plugin's order and nothing else.
+  Without one it writes a warning and dials the address the user gave, if
+  that is a host and a port. Once a pairing run began with a relay, its
+  failure ends the pairing, so that a PIN is tried on one relay only.
+- **What it keeps.** The address as given and the plugin's name, also when
+  the plugin could not be loaded. A candidate is never stored.
+- **A stop**, such as Ctrl+C, stops the plugin, stores nothing and returns
+  `Unpaired::Stopped` with the exit status.
+
+| Scenario | Test |
+| --- | --- |
+| TLK-11 (Contract): a plugin started for one dial prompts, is dialled through and is stopped, a deaf one killed | the `tlk_11_` tests of `tests/pair/through.rs` |
+| PRM-04, PRM-06 for `c2 monitor pair` (Contract): Enter, Escape, a stop, a withdrawn prompt, typing ahead, no terminal; a hidden answer only to the plugin | the `prm_04_` and `prm_06_` tests of `tests/pair/through.rs` |
+| PLG-05 (Contract): a plugin that cannot load or crashes is a warning, and nothing replaces it | the `plg_05_` tests of `tests/pair/through.rs` |
+| TLK-11, PRM-04, PLG-05 (Pair): the same with packaged programs, for each reason a file or program can give without a deadline | `climon2-e2e/tests/pair_transport.rs` |
 
 `tests/redial.rs` proves every wait exactly on a hand-moved clock, and
 `tests/streams.rs` a dropped link's rows; the Pair layer is in

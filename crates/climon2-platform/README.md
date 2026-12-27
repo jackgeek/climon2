@@ -702,6 +702,48 @@ that every run reads the facts afresh. `tests/plugin_file_unix.rs`
 makes the mode, directory and symbolic-link cases on real files on Linux and
 macOS. `tests/plugin_file_windows.rs` holds the Windows refusal.
 
+## Starting a plugin
+
+`plugin_process::start(program, home)` runs a transport plugin's program
+(#2396), once [the plugin file check](#the-plugin-file-check) has passed it.
+A plugin is a third party's program, so the start promises the following on
+Linux and macOS.
+
+- **What is run.** The file at `program`, which must be a full path, with
+  the one argument `serve`. No shell is involved and `PATH` is never
+  searched. The environment is the host's own, with nothing added or
+  removed, and `home` is the working directory.
+- **What the plugin holds.** Three pipes as its standard input, output and
+  error, and no other descriptor of its host.
+- **The host never waits.** `send` takes as many bytes as fit now and says
+  how many; `output` and `diagnostics` give what is there now, at most
+  `MOST_READ` bytes a call. The caller decides how much unsent input it
+  keeps.
+- **A group that ends whole.** The plugin runs in a process group of its
+  own. `kill` ends every process of the group, and the plugin itself if it
+  has left the group, and waits for the plugin; it
+  is safe to call again, and after the plugin has exited. Dropping a
+  `Process` kills too. `close` closes the plugin's standard input, which a
+  plugin must take as a stop.
+- **The host's own end.** On Linux a guard process, forked from the host,
+  leads the group and ends it when the host is gone by any means.
+  `ENDS_WITH_HOST` says whether the platform does this. It is `false` on
+  macOS, where a plugin that ignores its standard input closing outlives a
+  host that was killed. The guard needs Linux 5.9: on an older kernel it
+  cannot let go of the host's files, so it leaves and the plugin runs as on
+  macOS.
+- **Limits.** A process that a plugin moves into another group or session is
+  not ended with it. A plugin that moves itself there ends by a kill, but not
+  with a host that is gone. The host must ignore `SIGPIPE`, as every Rust program
+  does, or a write to a plugin that has gone would end it. Windows has no
+  start yet (#2441): `start` fails there as unsupported.
+
+`tests/seam_plugin_process.rs` is the neutral contract.
+`tests/plugin_process_unix.rs` covers the start, the pipes and the kill on
+Linux and macOS with small shell scripts as plugins,
+`tests/plugin_process_linux.rs` the guard, with a host that is a process of
+its own, and `tests/plugin_process_windows.rs` the Windows refusal.
+
 ## Windows
 
 Platform files, named `.windows.rs`, give the Windows bodies (#316; ADR 0003, "Windows

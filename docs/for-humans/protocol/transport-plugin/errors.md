@@ -1,6 +1,6 @@
 # Errors
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads and sends every code and has every sentence below (#2391 to #2394). No climon2 program shows one for a running plugin yet; `c2 plugin list` shows those of a plugin's files.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads and sends every code and has every sentence below (#2391 to #2394). The relay shows them for its plugin (#2408), and `c2 plugin list` shows those of a plugin's files.**
 
 How the host and a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) report

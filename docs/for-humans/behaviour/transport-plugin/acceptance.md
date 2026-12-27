@@ -459,25 +459,53 @@ run. Struck through are those that exist:
   ~~supplied file facts~~ (#2389) ~~and a launcher that hands the host
   stand-ins in place of processes, with a standard error and a closable
   standard input~~ (#2393), all in the tests of `climon2-plugin-host`;
+- a relay that runs without a terminal, for that half of PRM-03. A relay
+  refuses to start without one (RLY-01 of the
+  [monitor link acceptance criteria](../monitor-link/acceptance.md)), so
+  nothing can reach that half and it is open. The half on the dashboard is
+  built (#2409);
 - the plugin stand-in: ~~its exact form in memory, with the defects of
   WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
-  harness), ~~those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), ~~and
-  its prompts, for PRM-01, PRM-06 and HST-05~~ (#2394), and a program with one
-  build per defect of the hostile catalogue and of KIT-01, which does not
-  exist yet;
+  harness), ~~those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), ~~its
+  prompts, for PRM-01, PRM-06 and HST-05~~ (#2394), ~~and a program, with
+  the defects of WIRE-11, WIRE-13, WIRE-15 and HST-04 and the blanket
+  checks~~ (#2396, in the test-only
+  [`climon2-plugin-stand-in`](../../../../crates/climon2-plugin-stand-in/README.md)).
+  The program's defects for the rest of the hostile catalogue and for KIT-01
+  do not exist yet;
 - ~~the provider stand-in, its script format, and the command that records a
   script from a real provider program~~ (#2415, in the test-only
   [`climon2-provider-stand-in`](../../../../crates/climon2-provider-stand-in/README.md));
-- a clock input for each first-party plugin's own timers, and the test-build
-  clock hook for Plugin-layer waits over 15 seconds;
+- ~~a first-party plugin's running of its provider's program on a supplied
+  clock, for the TS, DT, NG and SSH rows~~ (#2417, in
+  [`climon2-plugin-base`](../../../../crates/climon2-plugin-base/README.md)),
+  ~~and its prompts, for TS-04, FP-07 and the sign-in rows of DT, NG and
+  SSH~~ (#2418, in the same crate);
+- ~~a clock input for each first-party plugin's own timers~~ (#2416, in
+  [`climon2-plugin-base`](../../../../crates/climon2-plugin-base/README.md)), and the test-build
+  clock hook for Plugin-layer waits over 15 seconds. The Plugin-layer tests
+  of `climon2-plugin-host` need no hook: the test supplies the host's time
+  itself (#2396). ~~A monitor that starts plugins needs one~~: its plugins'
+  deadlines run on the hook clock of its links (#2399),
+  ~~and the relay's plugin on the relay's clock hook, `CLIMON2_RELAY_CLOCK`~~
+  (#2408);
+- ~~the Host layer for the hub monitor: plugins in memory handed to the
+  monitor library, on the links' clock the test moves~~ (#2399, in the
+  tests of `climon2-monitor`), and ~~the plugin stand-in installed in a
+  packaged hub's home for the Pair layer~~ (#2399, in `climon2-e2e`). Those
+  scenarios write a relay's transport into the link store themselves; the
+  ones of `c2 monitor pair --transport` (#2402) let the command write it;
+- ~~two monitors of one home at the Host layer, each with plugins in memory of
+  its own, one of which can ignore its `stop`~~ (#2401, in the tests of
+  `climon2-monitor`);
 - ~~the protocol transcripts~~ (#2397), and the replay of the Python example
   plugin against them;
 - a way for the Windows gate, which runs as a service, to start a process as
   its second account (WPLG-12). The attempts made for
   [Test on Windows how a script interpreter starts as a transport plugin](https://github.com/jackgeek/climon2/issues/980)
   failed, so this is unproven;
-- the extension of the `cargo metadata` workspace test for the plugin crates
-  (FP-09);
+- ~~the extension of the `cargo metadata` workspace test for the plugin crates~~
+  (FP-09; #2416);
 - stand-ins for an SSH agent and for each operating system's credential
   store (SSH-05, WPLG-09).
 

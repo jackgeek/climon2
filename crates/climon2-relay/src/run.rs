@@ -8,21 +8,25 @@ use crate::{
     dashboard::{self, Act, Change, Context, Invite, Over},
     desk::Desk,
     host::{Ending, Event, Host},
-    keys::{self, Key},
-    links, screen, start,
+    keys::{Key, Stroke, Typing},
+    links,
+    prompt::Opened,
+    screen, start,
+    transport::Transport,
     upgrade::{Restart, Upgrade},
 };
 use climon2_core::{
     cli::{Usage, UsageError},
     diagnostics::{Dated, subscriber_dated},
     pairing::HubMonitor,
+    protocol::TerminalSize,
     relay::RelayArgs,
 };
 use climon2_link::{PublicKey, Revisions};
 use climon2_platform::{
     clock, descriptor_limit, handover::Handover, home, link_socket, logging::LogFile,
 };
-use std::{ffi::OsString, io, net::SocketAddr, path::Path, process::Command};
+use std::{ffi::OsString, io, net::SocketAddr, path::Path, process::Command, time::Duration};
 
 /// Runs a relay until it is stopped. Arguments exclude argv[0]: the CLI
 /// passes on what `c2 relay` was given. Returns the exit status of a clean
@@ -89,12 +93,16 @@ fn relay(arguments: RelayArgs, home: &Path, capped: &dyn Fn() -> bool) -> io::Re
 /// it. A restart for an upgrade returns only if it fails, or if a
 /// termination signal came while it closed the links.
 fn serve(startup: start::Startup, capped: &dyn Fn() -> bool) -> io::Result<Ending> {
-    let serving = startup.serve();
+    let mut serving = startup.serve();
     let (mut host, size) = Host::enter()?;
     let mut relay = Relay {
         addresses: serving.addresses.clone(),
         desk: Desk::new(serving.links.invitations().clone()),
         links: &serving.links,
+        transport: &mut serving.transport,
+        opened: None,
+        typing: Typing::default(),
+        size,
         over: Over::Nothing,
         upgrade: Upgrade::watching(serving.executables.as_ref()),
         log: Log::new(capped),
@@ -123,7 +131,10 @@ fn ended(
     release: impl FnOnce() -> Option<Ending>,
 ) -> io::Result<Ending> {
     match outcome {
-        Outcome::Ended(ending) => Ok(ending),
+        Outcome::Ended(ending) => {
+            serving.stop();
+            Ok(ending)
+        }
         Outcome::Restart(restart) => restarted(serving, release, restart),
     }
 }
@@ -176,6 +187,15 @@ struct Relay<'a> {
     addresses: Vec<SocketAddr>,
     desk: Desk,
     links: &'a dyn Control,
+    /// The plugin that makes the relay reachable from elsewhere (#2408).
+    transport: &'a mut Transport,
+    /// The box of the plugin's prompt, once its user has opened it (#2409).
+    /// While it is open it takes every key.
+    opened: Option<Opened>,
+    /// What the terminal's reads make of the user's typing.
+    typing: Typing,
+    /// The terminal's size, which the prompt's box is laid out for.
+    size: TerminalSize,
     /// The box open over the panes, besides the pair box.
     over: Over,
     upgrade: Upgrade,
@@ -261,6 +281,8 @@ impl Relay<'_> {
             invitation: self.desk.shown(links::now()),
             links: self.links.shown(),
             remembered: self.links.remembered(),
+            transport: self.transport.shown(),
+            prompt: self.opened.as_ref().map(|open| open.shown(self.size)),
             over: self.over.clone(),
             wall: crate::wire::wall().as_secs(),
             upgrade: self.upgrade.shown(),
@@ -268,6 +290,24 @@ impl Relay<'_> {
                 .addresses
                 .iter()
                 .any(|address| link_socket::firewall_may_block(*address)),
+        }
+    }
+
+    /// Gives the plugin its turn at the time `now`, and tells a change of
+    /// it as an event line.
+    fn turn_transport(&mut self, now: Duration) {
+        if let Some(line) = self.transport.turn(now) {
+            self.links.note(&line);
+        }
+        self.settle();
+    }
+
+    /// Closes the prompt's box, or empties it, when its plugin no longer
+    /// has that prompt open.
+    fn settle(&mut self) {
+        if let Some(open) = self.opened.take() {
+            let waiting = self.transport.prompt().map(|prompt| prompt.number());
+            self.opened = open.still(waiting);
         }
     }
 
@@ -297,6 +337,7 @@ fn step(
     shown: &mut screen::View,
 ) -> io::Result<Option<Outcome>> {
     let event = host.next()?;
+    relay.turn_transport(links::long());
     let ended = act(event, screen, relay, shown)?.map(Outcome::Ended);
     let ending = ended.or_else(|| relay.due().map(Outcome::Restart));
     let view = relay.view();
@@ -317,7 +358,10 @@ fn act(
 ) -> io::Result<Option<Ending>> {
     match event {
         Event::End(ending) => Ok(Some(ending)),
-        Event::Resize(size) => screen.redraw(size, shown).map(|()| None),
+        Event::Resize(size) => {
+            relay.size = size;
+            screen.redraw(size, shown).map(|()| None)
+        }
         Event::Input(input) => Ok(typed(input, relay)),
         Event::Idle => Ok(None),
     }
@@ -325,10 +369,34 @@ fn act(
 
 /// Acts on every key in `input`, one read from the terminal, in turn, each
 /// against what the ones before it left, until one ends the relay (#1825).
+/// One that opens the box of the plugin's prompt, or closes it, is the last
+/// of its read to act: what was typed before the box could be read is no
+/// answer to it, and what was meant for it is no key of the dashboard's.
 fn typed(input: &[u8], relay: &mut Relay) -> Option<Ending> {
-    keys::actions(input)
-        .into_iter()
-        .find_map(|key| pressed(key, relay))
+    let strokes = relay.typing.read(input);
+    let open = relay.opened.is_some();
+    for stroke in &strokes {
+        let ending = struck(stroke, relay);
+        if ending.is_some() || relay.opened.is_some() != open {
+            return ending;
+        }
+    }
+    None
+}
+
+/// What one stroke does: it is the open prompt's, or a key of the
+/// dashboard's.
+fn struck(stroke: &Stroke, relay: &mut Relay) -> Option<Ending> {
+    let Some(open) = &mut relay.opened else {
+        return pressed(stroke.key()?, relay);
+    };
+    if let Some(replied) = open.take(stroke, relay.size) {
+        relay.opened = None;
+        if let Some((prompt, reply)) = replied {
+            relay.transport.answer(prompt, reply);
+        }
+    }
+    None
 }
 
 /// What a key does on the dashboard, as [`dashboard::press`] decides it
@@ -361,9 +429,16 @@ impl Relay<'_> {
             Act::Invitation(invite) => self.invite(invite),
             Act::Links(change) => self.change(change),
             Act::Stop => return Some(Ending::Stopped),
-            Act::Nothing => {}
+            act => self.open(&act),
         }
         None
+    }
+
+    /// Opens the prompt that waits, if one does and `act` asks for it.
+    fn open(&mut self, act: &Act) {
+        if *act == Act::SignIn {
+            self.opened = self.transport.prompt().map(Opened::new);
+        }
     }
 
     /// Mints an invitation, which no attempt has failed yet, or cancels it.
@@ -468,6 +543,10 @@ mod tests {
             addresses: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 7222))],
             desk: Desk::new(Invitations::new(introduction)),
             links,
+            transport: Box::leak(Box::new(Transport::None)),
+            opened: None,
+            typing: Typing::default(),
+            size: TerminalSize { cols: 80, rows: 24 },
             over: Over::Nothing,
             upgrade: Upgrade::watching(None),
             log: Log::new(&|| false),
@@ -491,6 +570,36 @@ mod tests {
         assert_eq!(
             links.asked(),
             ["the relay's log reached its 8 MiB cap: nothing more is written to it"]
+        );
+    }
+
+    /// PLG-02 (Relay): a word that names no plugin is a warning on the
+    /// dashboard, told once, and the relay goes on. Without a transport
+    /// nothing is told or shown.
+    #[test]
+    fn plg_02_a_transport_that_names_no_plugin_is_warned_of_once() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
+        relay.turn_transport(Duration::ZERO);
+        assert_eq!(links.asked(), Vec::<String>::new());
+        assert_eq!(relay.view().transport, None);
+        *relay.transport = Transport::start(
+            climon2_core::plugin::TransportChoice::parse("My Tunnel"),
+            Path::new("."),
+            &climon2_core::layout::HomeLayout::at(temp_home().path()).unwrap(),
+            &relay.addresses,
+            Duration::ZERO,
+        );
+        relay.turn_transport(Duration::ZERO);
+        relay.turn_transport(Duration::ZERO);
+        assert_eq!(
+            links.asked(),
+            ["warning: transport \"My Tunnel\" not loaded: not a plugin name"]
+        );
+        let shown = relay.view().transport.unwrap();
+        assert_eq!(
+            shown.waiting().unwrap(),
+            "transport \"My Tunnel\": not loaded"
         );
     }
 
@@ -638,6 +747,7 @@ mod tests {
     fn serving(climon2_home: &TempHome) -> start::Serving {
         let arguments = RelayArgs {
             listen: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
+            transport: None,
         };
         let startup = start::Startup::in_home(arguments, climon2_home.path(), &[]).unwrap();
         startup.serve()

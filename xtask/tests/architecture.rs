@@ -6,6 +6,10 @@ use std::{
     process::Command,
 };
 
+#[path = "support/architecture_plugins.rs"]
+mod plugins;
+use plugins::PLUGIN_BASE;
+
 const PACKAGES: &[&str] = &[
     "climon2-launcher",
     "climon2-core",
@@ -24,6 +28,7 @@ const PACKAGES: &[&str] = &[
     "climon2-vt",
     "climon2-link",
     "climon2-link-peers",
+    "climon2-plugin-stand-in",
     "climon2-provider-stand-in",
     "climon2-test-term",
     "climon2-test-net",
@@ -33,6 +38,8 @@ const PACKAGES: &[&str] = &[
     "climon2-second-release",
     "climon2-measure",
     "xtask",
+    "climon2-plugin-base",
+    "climon2-transport-tailscale",
 ];
 /// The second-release fixture is built as its own version, the release
 /// identity it describes (owner decision on #97, 2026-11-15; ADR 0004).
@@ -100,6 +107,7 @@ fn is_test_only(name: &str) -> bool {
             | "climon2-test-net"
             | "climon2-test-home"
             | "climon2-link-peers"
+            | "climon2-plugin-stand-in"
             | "climon2-provider-stand-in"
             | "climon2-fixtures"
             | "climon2-e2e"
@@ -157,6 +165,9 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
             "climon2-plugin-host",
         ],
         "climon2-monitor-tui" => &["climon2-core", "climon2-platform", "climon2-monitor"],
+        // FP-09: climon2's own plugins reach nothing of climon2 but the
+        // public contract; `plugin_violations` has the whole rule.
+        "climon2-transport-tailscale" => &[PLUGIN_BASE],
         _ => &[],
     }
 }
@@ -262,6 +273,7 @@ fn shipped_targets_have_the_agreed_names_and_libraries() {
         ("climon2-install", "climon2-install"),
         ("climon2-monitor-tui", "climon2-monitor"),
         ("climon2-relay", "climon2-relay"),
+        ("climon2-transport-tailscale", "climon2-transport-tailscale"),
     ] {
         let package = metadata.packages.iter().find(|p| p.name == name).unwrap();
         let binaries: Vec<_> = package
@@ -405,6 +417,20 @@ fn dependency_guard_rejects_forbidden_edges() {
         // #550: the relay's Windows tests reach the link code only through
         // the link peers.
         ("climon2-cli", "climon2-link", Some("dev"), Some(".")),
+        // FP-09: neither side of the plugin contract links the other.
+        ("climon2-plugin-base", "climon2-core", None, Some(".")),
+        (
+            "climon2-transport-tailscale",
+            "climon2-core",
+            None,
+            Some("."),
+        ),
+        (
+            "climon2-plugin-host",
+            "climon2-plugin-base",
+            None,
+            Some("."),
+        ),
     ] {
         package.name = from.to_owned();
         package.dependencies = vec![Dependency {
@@ -464,6 +490,7 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
         ("climon2-cli", "climon2-link-peers", Some("dev")),
         ("climon2-e2e", "climon2-link-peers", Some("dev")),
         ("climon2-link-peers", "climon2-link", None),
+        ("climon2-transport-tailscale", "climon2-plugin-base", None),
     ] {
         package.name = from.to_owned();
         package.dependencies = vec![Dependency {
