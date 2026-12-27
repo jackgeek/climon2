@@ -5,6 +5,9 @@
 /** How far across a finger goes at least, in CSS pixels. */
 export const LEAST = 48;
 
+/** How far from where it touched a finger may slip in a tap, in CSS pixels. */
+export const SLIP = 15;
+
 export class Swipe {
   /** The one finger on the strip, and where it touched. */
   private from: { id: number; x: number; y: number } | undefined;
@@ -15,6 +18,12 @@ export class Swipe {
   /** Finger `id` touched the strip. One that is not the `first` on the page makes it no swipe. */
   touches(id: number, x: number, y: number, first: boolean): void {
     this.from = first ? { id, x, y } : undefined;
+  }
+
+  /** Whether the finger, which is at this place now, may still be tapping. */
+  slips(x: number, y: number): boolean {
+    const { from } = this;
+    return from !== undefined && Math.hypot(x - from.x, y - from.y) <= SLIP;
   }
 
   /** Finger `id` left the page at a place of its own. Whether that was a swipe. */

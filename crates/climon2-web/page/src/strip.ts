@@ -25,11 +25,14 @@ export class Strip {
     );
     // Chromium takes a quick swipe for the start of a scroll of its own, and
     // then no tap that follows within a second or so for a click. The page
-    // takes the finger's way itself. Two fingers are the browser's.
+    // takes the finger's way itself. Two fingers are the browser's. So is one
+    // that only slips: an iPhone takes no tap for a click once the page took
+    // any of its way, and a button of the strip did nothing then (#2582).
     host.addEventListener(
       "touchmove",
       (event) => {
-        if (event.touches.length === 1 && event.cancelable) {
+        const [finger, second] = event.touches;
+        if (finger && !second && event.cancelable && !swipe.slips(finger.clientX, finger.clientY)) {
           event.preventDefault();
         }
       },

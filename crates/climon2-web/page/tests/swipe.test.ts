@@ -1,7 +1,7 @@
 // WUI-04 of the web monitor acceptance documents in the page's logic: when a
 // finger along the strip is a swipe, and which way it goes.
 import { expect, test } from "bun:test";
-import { LEAST, Swipe } from "../src/swipe";
+import { LEAST, SLIP, Swipe } from "../src/swipe";
 
 /** What the swipes of a strip came to. */
 function strip() {
@@ -37,6 +37,21 @@ test("a tap, a short drag and one that goes up or down are no swipe", () => {
   expect(draws(-100, -50)).toEqual([1]);
   expect(draws(-100, 51)).toEqual([]);
   expect(draws(100, -51)).toEqual([]);
+});
+
+test("#2582: a finger that goes no further than a tap slips may still be tapping", () => {
+  const { swipe } = strip();
+  expect(swipe.slips(200, 500)).toBe(false);
+  swipe.touches(1, 200, 500, true);
+  expect(swipe.slips(200, 500)).toBe(true);
+  expect(swipe.slips(200 + SLIP, 500)).toBe(true);
+  expect(swipe.slips(200, 500 - SLIP)).toBe(true);
+  expect(swipe.slips(200 - SLIP - 1, 500)).toBe(false);
+  expect(swipe.slips(200, 500 + SLIP + 1)).toBe(false);
+  // Neither way alone is too far, and both together are.
+  expect(swipe.slips(200 + 12, 500 + 12)).toBe(false);
+  swipe.lifts(1, 200, 500);
+  expect(swipe.slips(200, 500)).toBe(false);
 });
 
 test("two fingers, another finger and a touch that was taken are no swipe", () => {

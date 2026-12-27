@@ -362,6 +362,31 @@ test("WUI-04: a swipe along the strip goes to the next or the previous session",
   await expect(page.locator(SHEET)).toBeHidden();
 });
 
+// An iPhone clicks nothing once the page took any of the finger's way, and
+// Playwright's WebKit has no such rule. So this asks what the page takes.
+test("#2582: a finger that slips on a button of the strip stays the browser's to tap with, and one that goes on is the page's @all", async ({ page, web }) => {
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha", "beta")), selection("alpha")]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  await resizeWindow(page, PHONE.width, PHONE.height);
+  const taken = await page.locator("#strip-keyboard").evaluate((button) => {
+    const { x, y } = button.getBoundingClientRect();
+    const at = (type: string, across: number) =>
+      new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 7, clientX: x - across, clientY: y });
+    // Not every browser lets a page make a touch of its own.
+    const moves = (...ways: number[]) => {
+      const event = new Event("touchmove", { bubbles: true, cancelable: true });
+      const touches = ways.map((across) => ({ clientX: x - across, clientY: y }));
+      Object.defineProperty(event, "touches", { value: touches });
+      return !button.dispatchEvent(event);
+    };
+    button.dispatchEvent(at("pointerdown", 0));
+    const all = [moves(1), moves(6), moves(40), moves(40, 0)];
+    button.dispatchEvent(at("pointerup", 40));
+    return all;
+  });
+  expect(taken).toEqual([false, false, true, false]);
+});
+
 test("WUI-04: a session is searched for and chosen in the sheet, and swiped to", async ({ page, web, clocks, used }) => {
   const other = await Program.start(web, "Other", used);
   await other.writes("other");
