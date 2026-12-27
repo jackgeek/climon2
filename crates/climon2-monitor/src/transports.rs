@@ -20,8 +20,8 @@
 use crate::remote::LinkClock;
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use climon2_plugin_host::{
-    Event, HostPort, Launch, Places, Plugin, Programs, RelayNumber, Serving, Snapshot, Standing,
-    State,
+    Candidates, Event, HostPort, Launch, Places, Plugin, Programs, RelayNumber, Serving, Snapshot,
+    Standing, State, Unresolved,
 };
 use std::{
     collections::BTreeMap,
@@ -506,20 +506,29 @@ fn nothing(question: &Question) -> bool {
 /// the log goes there.
 fn heard(name: &PluginName, event: Event, open: &mut Vec<Question>) {
     match event {
-        Event::Resolved { relay, answer } => {
-            let waited = |question: &Question| (&question.plugin, question.relay) == (name, relay);
-            let Some(index) = open.iter().position(waited) else {
-                return;
-            };
-            if let Err(why) = &answer {
-                tracing::debug!(plugin = %name, ?why, "transport plugin gave no candidates");
-            }
-            let candidates = answer.map(|found| found.addresses).unwrap_or_default();
-            let _ = open.remove(index).answer.send(candidates);
-        }
+        Event::Resolved { relay, answer } => resolved(name, relay, answer, open),
         Event::Diagnostic(line) => tracing::debug!(plugin = %name, line, "transport plugin"),
         _ => {}
     }
+}
+
+/// The `answer` of the plugin `name` about `relay` goes to the question in
+/// `open` that waited for it, if one still does.
+fn resolved(
+    name: &PluginName,
+    relay: RelayNumber,
+    answer: Result<Candidates, Unresolved>,
+    open: &mut Vec<Question>,
+) {
+    let waited = |question: &Question| (&question.plugin, question.relay) == (name, relay);
+    let Some(index) = open.iter().position(waited) else {
+        return;
+    };
+    if let Err(why) = &answer {
+        tracing::debug!(plugin = %name, ?why, "transport plugin gave no candidates");
+    }
+    let candidates = answer.map(|found| found.addresses).unwrap_or_default();
+    let _ = open.remove(index).answer.send(candidates);
 }
 
 /// Says in the log that the plugin `name`, which `stood` otherwise, now
@@ -576,6 +585,33 @@ mod tests {
             self.waits.lock().unwrap().push(left);
             Duration::from_millis(1)
         }
+    }
+
+    /// An answer about a relay that no question waits for any more is
+    /// dropped: the question open for another relay stays open, and is
+    /// answered by its own.
+    #[test]
+    fn a_late_answer_answers_no_other_question() {
+        let foo = PluginName::parse("foo").unwrap();
+        let (answer, candidates) = mpsc::channel();
+        let mut open = vec![Question {
+            plugin: foo.clone(),
+            relay: 8,
+            address: "desk:7420".to_owned(),
+            label: "desk".to_owned(),
+            put: true,
+            answer,
+        }];
+        let late = |relay| Event::Resolved {
+            relay,
+            answer: Err(Unresolved::Late),
+        };
+        heard(&foo, late(7), &mut open);
+        assert_eq!(open.len(), 1);
+        assert!(candidates.try_recv().is_err());
+        heard(&foo, late(8), &mut open);
+        assert!(open.is_empty());
+        assert_eq!(candidates.try_recv(), Ok(Vec::new()));
     }
 
     /// #2401: the plugins' thread waits as long as its plugins let it: 10
