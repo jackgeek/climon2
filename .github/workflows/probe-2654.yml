@@ -1,0 +1,40 @@
+name: Probe 2654
+on:
+  push:
+    branches: [probe/2654-idle]
+permissions:
+  contents: read
+jobs:
+  loaded:
+    name: idle tests, before and after, loaded
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: rustup show active-toolchain
+      - run: bash tools/apt-install.sh clang shellcheck vim less
+      - uses: ./.github/actions/controlled-bash
+        timeout-minutes: 15
+      - name: Sixteen copies at once, before the fix and after it
+        run: |
+          run() {
+            cargo test --locked -p climon2-daemon --test lifecycle --no-run
+            failed=0
+            for round in 1 2 3; do
+              pids=()
+              for n in $(seq 16); do
+                cargo test --locked -p climon2-daemon --test lifecycle -- revision1::idle >"$1-$round-$n.log" 2>&1 &
+                pids+=($!)
+              done
+              for pid in "${pids[@]}"; do wait "$pid" || failed=$((failed + 1)); done
+            done
+            echo "== $1: $failed of 48 copies failed"
+            cat "$1"-*.log | grep -E "^test .*FAILED" | sort | uniq -c || true
+          }
+          git checkout -q a24df3b5b -- crates
+          run before
+          git checkout -q HEAD -- crates
+          run after
+          [ "$failed" = 0 ]
