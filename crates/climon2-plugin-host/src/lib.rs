@@ -24,6 +24,7 @@
 mod address;
 mod declared;
 mod diagnostics;
+mod entry;
 mod envelope;
 mod file_check;
 mod hello;
@@ -45,6 +46,7 @@ mod uses;
 pub use address::{Address, HostPort, TransportAddress, WebAddress};
 pub use declared::Declared;
 pub use diagnostics::{LONGEST_DIAGNOSTIC, MOST_DIAGNOSTICS};
+pub use entry::Entry;
 pub use envelope::{Code, Fault, Id};
 pub use hello::{Started, Unloaded};
 pub use host::{

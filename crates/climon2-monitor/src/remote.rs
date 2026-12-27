@@ -583,6 +583,7 @@ fn named(relay: &Relay) -> (PublicKey, String) {
 }
 
 mod hold;
+pub(crate) use hold::dialled;
 
 #[cfg(test)]
 mod tests {

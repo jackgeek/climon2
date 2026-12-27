@@ -326,7 +326,9 @@ cannot set up a connection yet, and starts nothing.
 **Current (#2396):** the start itself exists on Linux and macOS, in
 `climon2-plugin-host`. A relay uses it (#2408) to run the one plugin its user
 named, and stops it as it ends. A monitor uses it (#2399) for a relay whose
-record names a plugin, though no command writes a plugin into that record yet.
+record names a plugin, which `c2 monitor pair --transport` writes there. That
+command (#2402) starts the plugin too, for its own pairing alone, and stops it
+before it exits.
 Each monitor process owns the plugin processes it starts (#2401): one for each
 plugin its relays use, and none shared with another monitor. It stops one that
 no relay uses any more, and all of them when it ends. No web monitor starts a

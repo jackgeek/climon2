@@ -1,6 +1,6 @@
 # show
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code holds the prompt and answers it (#2394). A relay shows a prompt on its screen once its user asks for it (#2409). A hub monitor draws none yet and answers every prompt with `unsupported` (#2399).**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code holds the prompt and answers it (#2394). `c2 monitor pair` draws a prompt in its own terminal (#2402). A relay shows one on its screen once its user asks for it (#2409). A running hub monitor draws none yet and answers every prompt with `unsupported` (#2399).**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)
 asks its host to show the user a message, such as the address at which to sign

@@ -383,7 +383,7 @@ fn help_shows_relay_and_its_flags() {
     );
     for line in [
         "  pair, p        Pair with a relay",
-        "[-n <name>] <host:port>|<relay>",
+        "[-n <name>] [-t <name>|none] <host:port>|<relay>",
         "[-n <name>] [-a <host:port>] <relay>",
     ] {
         assert!(monitor.contains(line), "{line}\n{monitor}");

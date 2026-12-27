@@ -4,9 +4,9 @@
 //! and not climon2's, and draws those words as plain text. What is typed
 //! into a hidden question shows as one dot for each character.
 //!
-//! An answer is a secret, hidden or not. It is held here while it is typed,
-//! handed to the plugin that asked and dropped: [`Opened`] has no debug
-//! print, and [`Shown`], which the screen is drawn from, has none of a
+//! An answer is a secret, hidden or not. The host's plugin code holds it
+//! while it is typed ([`Entry`]); it is handed to the plugin that asked and
+//! dropped. [`Opened`] has no debug print, and [`Shown`], which the screen is drawn from, has none of a
 //! hidden answer and prints nothing of any.
 //!
 //! The box shows the whole of a prompt or none of it: what does not fit is
@@ -17,7 +17,7 @@ use crate::{
     keys::{Key, Stroke},
 };
 use climon2_core::protocol::TerminalSize;
-use climon2_plugin_host::{Answer, LONGEST_ANSWER, Prompt, PromptKind, PromptNumber, Reply};
+use climon2_plugin_host::{Entry, Prompt, PromptKind, PromptNumber, Reply};
 use std::fmt;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -29,7 +29,6 @@ const CELLS_TAKEN: u16 = 4;
 /// What stands before an answer, and where the next character goes.
 const BEFORE: &str = "> ";
 const CURSOR: char = '▏';
-const DOT: char = '•';
 
 /// The box while it is open.
 pub(crate) enum Opened {
@@ -45,7 +44,7 @@ pub(crate) enum Opened {
 /// The prompt in the box and what its user has done with it so far.
 pub(crate) struct Waiting {
     prompt: Prompt,
-    typed: String,
+    entry: Entry,
     /// The first row of the plugin's words shown.
     top: usize,
 }
@@ -87,8 +86,8 @@ impl Laid {
 impl Opened {
     pub(crate) fn new(prompt: Prompt) -> Self {
         Self::Waits(Box::new(Waiting {
+            entry: Entry::new(&prompt),
             prompt,
-            typed: String::new(),
             top: 0,
         }))
     }
@@ -142,17 +141,14 @@ fn too_small() -> Vec<String> {
 }
 
 impl Waiting {
-    /// Whether what is typed is hidden, for a question; none for a message.
-    fn hidden(&self) -> Option<bool> {
-        match self.prompt.kind() {
-            PromptKind::Ask { hidden } => Some(*hidden),
-            PromptKind::Show { .. } => None,
-        }
+    /// Whether it wants an answer, and not only to be read.
+    fn asks(&self) -> bool {
+        matches!(self.prompt.kind(), PromptKind::Ask { .. })
     }
 
     fn withdrawn(&self) -> Option<Opened> {
         let plugin = self.prompt.plugin().to_string();
-        self.hidden().map(|_| Opened::Withdrawn { plugin })
+        self.asks().then_some(Opened::Withdrawn { plugin })
     }
 
     /// Escape always backs out. Nothing else is taken while the box has no
@@ -163,25 +159,20 @@ impl Waiting {
         }
         let last = self.laid(size)?.last();
         if *stroke == Stroke::Key(Key::Enter) {
-            return self.reply().map(|reply| (self.prompt.number(), reply));
+            return self
+                .entry
+                .entered()
+                .map(|reply| (self.prompt.number(), reply));
         }
         self.edit(stroke, last);
         None
     }
 
-    /// What Enter answers: nothing yet while the answer is too long.
-    fn reply(&self) -> Option<Reply> {
-        match self.hidden() {
-            Some(_) => Answer::line(&self.typed).map(Reply::Line),
-            None => Some(Reply::Dismissed),
-        }
-    }
-
     fn edit(&mut self, stroke: &Stroke, last: usize) {
         match stroke {
-            Stroke::Typed(character) => self.typed(character.encode_utf8(&mut [0; 4])),
-            Stroke::Pasted(text) => self.typed(text),
-            Stroke::Key(Key::Backspace) => drop(self.typed.pop()),
+            Stroke::Typed(character) => self.entry.text(character.encode_utf8(&mut [0; 4])),
+            Stroke::Pasted(text) => self.entry.text(text),
+            Stroke::Key(Key::Backspace) => self.entry.erase(),
             Stroke::Key(key) => self.scroll(*key, last),
         }
     }
@@ -193,15 +184,6 @@ impl Waiting {
             Key::Up => self.top = top.saturating_sub(1),
             Key::Down => self.top = (top + 1).min(last),
             _ => {}
-        }
-    }
-
-    /// Adds `text` to the answer of a question, up to one character more
-    /// than an answer may have: that one says it is too long.
-    fn typed(&mut self, text: &str) {
-        if self.hidden().is_some() {
-            let room = (LONGEST_ANSWER + 1).saturating_sub(self.typed.chars().count());
-            self.typed.extend(text.chars().take(room));
         }
     }
 
@@ -231,33 +213,18 @@ impl Waiting {
     /// The rows under the plugin's words: the answer so far, and the keys.
     fn foot(&self, cells: usize, scrolls: bool) -> Vec<String> {
         let scroll = ["", "↑/↓ Scroll  "][usize::from(scrolls)];
-        match self.hidden() {
-            None => vec![String::new(), format!("{scroll}Enter Dismiss  Esc Cancel")],
-            Some(hidden) => vec![
-                String::new(),
-                self.answer(hidden, cells),
-                self.too_long(),
-                format!("{scroll}Enter Send  Esc Cancel"),
-            ],
+        if self.asks() {
+            let answer = self.answer(cells);
+            let keys = format!("{scroll}Enter Send  Esc Cancel");
+            return vec![String::new(), answer, String::new(), keys];
         }
+        vec![String::new(), format!("{scroll}Enter Dismiss  Esc Cancel")]
     }
 
-    /// The end of the answer that fits, a dot for each character of a
-    /// hidden one.
-    fn answer(&self, hidden: bool, cells: usize) -> String {
-        let shown = if hidden {
-            self.typed.chars().map(|_| DOT).collect()
-        } else {
-            self.typed.clone()
-        };
+    /// The end of the answer that fits, as it may be drawn.
+    fn answer(&self, cells: usize) -> String {
         let room = cells.saturating_sub(BEFORE.width() + 1);
-        format!("{BEFORE}{}{CURSOR}", ending(&shown, room))
-    }
-
-    fn too_long(&self) -> String {
-        let long = self.typed.chars().count() > LONGEST_ANSWER;
-        let said = long.then(|| format!("An answer has at most {LONGEST_ANSWER} characters"));
-        said.unwrap_or_default()
+        format!("{BEFORE}{}{CURSOR}", ending(&self.entry.shown(), room))
     }
 
     fn lines(&self, size: TerminalSize) -> Vec<String> {
@@ -464,24 +431,6 @@ mod tests {
         assert_eq!(ending("a漢字", 3), "字");
         assert_eq!(ending("a漢字", 5), "a漢字");
         assert_eq!(ending("字", 1), "");
-    }
-
-    /// An answer may have 4,096 characters. One more is said to be too long,
-    /// and Enter sends nothing until it is taken off.
-    #[test]
-    fn an_answer_that_is_too_long_is_not_sent() {
-        let mut open = ask("Your token?", true);
-        paste(&mut open, &"x".repeat(LONGEST_ANSWER));
-        assert_eq!(lines(&open, TALL)[4], "");
-        paste(&mut open, "yyy");
-        assert_eq!(
-            lines(&open, TALL)[4],
-            "An answer has at most 4096 characters"
-        );
-        assert!(press(&mut open, Key::Enter, TALL).is_none());
-        press(&mut open, Key::Backspace, TALL);
-        assert_eq!(lines(&open, TALL)[4], "");
-        assert!(press(&mut open, Key::Enter, TALL).is_some());
     }
 
     /// PRM-03: Escape answers `cancelled`, whichever kind waits.

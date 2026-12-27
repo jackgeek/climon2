@@ -17,7 +17,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 /// When it contributed none, the stored address, if it is a host and a
 /// port to dial as it is; an address only a plugin can use is never
 /// dialled (#901, items 1 to 3).
-fn dialled(stored: &str, contributed: &[HostPort]) -> Vec<String> {
+pub(crate) fn dialled(stored: &str, contributed: &[HostPort]) -> Vec<String> {
     if contributed.is_empty() {
         let dialable = HostPort::typed(stored).map(|_| stored.to_owned());
         return dialable.into_iter().collect();

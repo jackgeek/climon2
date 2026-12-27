@@ -195,8 +195,8 @@ reachable from elsewhere (#2408).
     Pasted text is marked by the terminal (bracketed paste) and is only ever
     text, without its control characters: on the dashboard it does nothing.
     An answer shows as it is typed, or as one `•` for each character when the
-    question is hidden. It is held only in the box, handed to the plugin that
-    asked and dropped, and what the screen is drawn from never has a hidden
+    question is hidden. The host's `Entry` holds it, as it does for `c2 monitor
+    pair`, until it is handed to the plugin that asked or dropped, and what the screen is drawn from never has a hidden
     one. While the box is open it takes every key. The keys that came in the
     same read as the one that opened or closed it do nothing. When the plugin
     withdraws a prompt or goes, a message's box closes; a question's stays,

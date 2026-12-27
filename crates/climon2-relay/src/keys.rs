@@ -2,6 +2,7 @@
 //! the keys that work its boxes: Escape, Enter and the arrows. The box of a
 //! transport plugin's question takes the same reads as text (#2409).
 use crate::authority::State;
+use climon2_core::utf8::whole_characters;
 
 /// What a key asks of the relay.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -204,13 +205,7 @@ fn ending(text: &[u8]) -> usize {
 /// How many bytes at the end of `text` are a character without its last
 /// bytes.
 fn unfinished(text: &[u8]) -> usize {
-    let begun = |count: &usize| {
-        let end = &text[text.len() - count..];
-        std::str::from_utf8(end)
-            .is_err_and(|error| error.valid_up_to() == 0 && error.error_len().is_none())
-    };
-    let most = text.len().min(LONGEST_CHARACTER - 1);
-    (1..=most).find(begun).unwrap_or_default()
+    text.len() - whole_characters(text)
 }
 
 /// The key an Escape begins, given the bytes `after` it, and the bytes

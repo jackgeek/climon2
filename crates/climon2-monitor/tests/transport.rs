@@ -12,6 +12,7 @@
 mod common;
 #[path = "transport/owner.rs"]
 mod owner;
+#[allow(dead_code, reason = "the pairing suite uses the rest (#2402)")]
 #[path = "transport/plugins.rs"]
 mod plugins;
 
