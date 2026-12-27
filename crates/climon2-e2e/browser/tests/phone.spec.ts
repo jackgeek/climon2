@@ -14,6 +14,11 @@ import { Program } from "../program";
 import { REST, noticed, resizeWindow } from "../room";
 import { shown } from "../shown";
 
+declare global {
+  /** What got the keyboard focus, in order, from when the test began to look. */
+  var went: string[];
+}
+
 /** `web.wide_from_px` where nobody set it. */
 const WIDE_FROM = 700;
 /** The shorter side of the smallest screen that is a tablet's. */
@@ -284,6 +289,18 @@ for (const up of [false, true]) {
     await expect(page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
     await page.keyboard.type("again");
     await program.gets("typedagain");
+    // It does while the session has the keyboard focus and the keyboard was
+    // put away: an iPhone brings it up only for a field that comes from
+    // another one (#2582).
+    await page.evaluate(() => {
+      globalThis.went = [];
+      document.addEventListener("focusin", ({ target }) => went.push((target as Element).className));
+    });
+    await touch.taps(await middle(page, "#strip-keyboard"));
+    expect(await page.evaluate(() => went)).toEqual(["between", "xterm-helper-textarea"]);
+    await expect(page.locator(".between")).toHaveCount(0);
+    await page.keyboard.type("!");
+    await program.gets("typedagain!");
   });
 }
 
@@ -535,7 +552,7 @@ for (const [layout, window, bar, id] of [
   test(`#2386: ☰ is at the left of the title bar, wherever the key row was moved, in the ${layout} layout @all`, async ({ page, web }) => {
     await device(page);
     await resizeWindow(page, window.width, window.height);
-    const names = "Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix F1 F2 F3 F4 F5 F6 F7 F8 F9".split(" ");
+    const names = "Esc Tab Ctrl Alt Shift Enter Left Down Up Right PageUp PageDown Home End Delete prefix F1 F2 F3 F4 F5 F6 F7 F8 F9".split(" ");
     await fed(page, web, [{ ...PREFERENCES, key_row: [...names, "web.settings"] }, sessions(titled("alpha")), selection("alpha")]);
     await expect(page.locator("#load-screen")).toBeHidden();
     // It is there once: in the bar, and not in the row too.

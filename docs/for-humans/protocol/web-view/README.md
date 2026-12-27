@@ -183,7 +183,8 @@ itself, in the browser's session storage, which belongs to that one tab. The
 marker holds the session reference of the session that the page showed last, or
 nothing, and nothing else. The next page deletes it as it reads it. It then says
 [`hello`](#hello) as a page that connected again `itself`, with that session,
-so it takes the session from nobody. A page that has to pair first, or that its
+so the web monitor takes the session from nobody for it. A page that its user
+sees may then ask for control as any other does. A page that has to pair first, or that its
 user reloads, says that its `user` opened it. A page counts as just reloaded until the
 web monitor sends it a challenge or answers its `POST` with status 200. Where
 the browser keeps no session storage, the page does not reload itself and

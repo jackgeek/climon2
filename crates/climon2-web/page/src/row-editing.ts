@@ -11,7 +11,7 @@ const SETTINGS = "web.settings";
 
 /** The key row of a user who has not changed it. */
 export const DEFAULT_ROW: readonly string[] = [
-  ...["Esc", "Tab", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right"],
+  ...["Esc", "Tab", "Ctrl", "Alt", "Shift", "Enter", "Left", "Down", "Up", "Right"],
   ...["PageUp", "PageDown", "Home", "End", "Delete", "prefix"],
   ...["web.compose", "web.copy", "web.font_smaller", "web.font_larger"],
   ...["web.full_screen", SETTINGS],

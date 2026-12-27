@@ -20,12 +20,13 @@ pub const VERSION: i64 = 1;
 const SETTINGS: &str = "web.settings";
 
 /// The key row of a user who has not changed it.
-const DEFAULT_ROW: [&str; 21] = [
+const DEFAULT_ROW: [&str; 22] = [
     "Esc",
     "Tab",
     "Ctrl",
     "Alt",
     "Shift",
+    "Enter",
     "Left",
     "Down",
     "Up",
@@ -201,6 +202,6 @@ mod tests {
         assert_eq!(key_row(DEFAULT_ROW), DEFAULT_ROW);
         let all: Vec<_> = key_row_names().collect();
         assert_eq!(key_row(all.iter().copied()), all);
-        assert_eq!(all.len(), 38);
+        assert_eq!(all.len(), 39);
     }
 }

@@ -877,7 +877,7 @@ What it promises:
   At most 16 web views are waited for; past that the oldest wait ends early.
 - A session that comes back to a web view is taken from nobody. While
   another client controls it, the web view stays on the take control screen
-  until its user takes control. A choice by hand always takes the session.
+  until its user takes control or comes back to the page. A choice by hand always takes the session.
 - For a session whose daemon does not offer `yield-v1`, the web monitor
   keeps control when its web view leaves it, as every monitor does.
 - A page that its user opens or reloads goes to the session that its paired
@@ -891,7 +891,13 @@ What it promises:
   the log has a record, which does not name the session.
 - The web monitor gives such a page its session from another web view and from
   no other client (`src/library/opening.rs`, `Choice::Reopen` of the monitor
-  library). From any other client the page takes it: see the next item.
+  library). From any other client the page takes it, as the next item says.
+  With no session remembered, or one that has ended or is not listed, it has
+  none and is told no error. The page then shows the sessions list: the
+  sidebar, or the list over the session where no sidebar shows, which
+  closes when a session arrives. The session then has the keyboard, but not
+  on a touch device. A page that connected by itself, or from a
+  notification, does not go to that session.
 - **A user who comes to the page has its session with no question**
   ([#2578](https://github.com/jackgeek/climon2/issues/2578)). There is only
   ever one user. When they open the page, come back to it, or it reloads
@@ -899,12 +905,6 @@ What it promises:
   asks for control as Take control does, once (`Arrival` in
   `page/src/take.ts`). It does not when the session is taken from a page that
   is there, nor when a page that was seen all along connects again.
-  With no session remembered, or one that has ended or is not listed, it has
-  none and is told no error. The page then shows the sessions list: the
-  sidebar, or the list over the session where no sidebar shows, which
-  closes when a session arrives. The session then has the keyboard, but not
-  on a touch device. A page that connected by itself, or from a
-  notification, does not go to that session.
 - A page that connects again by itself has the session back that it had, and
   takes it from nobody
   ([A page has its session back](#a-page-has-its-session-back)).
@@ -2906,7 +2906,10 @@ What it promises:
   opening or closing the sheet and choosing a session leave the keyboard
   focus on something that takes no text, also in the sidebar of the wide
   layout, as on a tablet. A tap on the session, on a field or on the strip's
-  keyboard button brings the keyboard up. On any other device
+  keyboard button brings the keyboard up. The button gives the focus to
+  another field first: an iPhone shows no keyboard for one that gets it
+  straight back ([#2582](https://github.com/jackgeek/climon2/issues/2582)).
+  On any other device
   the search has the keyboard at once, and the session has it again when the
   sheet closes.
 - **A row says what is wrong with its session.** In the sessions list what is
@@ -4724,8 +4727,9 @@ first `selection` names the session and nothing flashes on the way.
 
 What it promises:
 
-- A page that connects by itself takes a session from nobody. Neither does
-  one that is seen again or brought to the front.
+- A page that connects by itself, and that its user saw all along, takes a
+  session from nobody. One that is hidden and seen again
+  [takes its session, once](#showing-a-session).
 - A hidden page stays connected and keeps its session while its browser lets
   it answer. A phone may stop a hidden page; its connection is then lost as
   any other is.

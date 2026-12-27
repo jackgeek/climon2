@@ -169,7 +169,9 @@ test("WTERM-09: it is said over whatever stands in the session's place, and not 
     older_omitted: false,
   });
   const HERE = "This session is not controlled here.";
-  await fed(page, web, [PREFERENCES, sessions([row("1", { title: "vim" })]), selection("placeholder", "not_controlling", HERE)]);
+  // The page had the session, and another took it: it does not take it back by itself (WSEL-03).
+  const told = [selection("live", "controlling", null), selection("placeholder", "not_controlling", HERE)];
+  await fed(page, web, [PREFERENCES, sessions([row("1", { title: "vim" })]), ...told]);
   await expect(page.locator("#load-screen")).toBeHidden();
   await expect(says(page)).toBeHidden();
   const take = page.getByRole("button", { name: "Take control" });

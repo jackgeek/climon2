@@ -256,7 +256,8 @@ test("WSEL-10: each state shows its agreed words and controls in the phone layou
 test("WSEL-10: in every state the keyboard reaches the session list and the state's own button, and types into no session @all", async ({ page, web }) => {
   for (const size of [WIDE, PHONE]) {
     await page.setViewportSize(size);
-    await fed(page, web, [...STATES[0].told, PREFERENCES]);
+    // A user who comes to the page has the session at once (WSEL-03): the page takes no other by itself.
+    await fed(page, web, [listed, selection("live", "controlling"), ...STATES[0].told, PREFERENCES]);
     for (const state of STATES) {
       const { name, told, buttons = [] } = state;
       await tell(page, told);
