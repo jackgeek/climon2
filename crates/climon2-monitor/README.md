@@ -2039,8 +2039,9 @@ per home holds its links (the storage resolution of #407, items 13-15).
   holding 64 relays, unless pairing again with one of them, fail before
   anything is dialled. With no `--name`, a suggested name that is not usable
   becomes `relay`, and one another relay has gets the first free suffix
-  (`-2`, `-3`, shortened to stay within 64 bytes), and `Paired::suggested`
-  is the one it could not have.
+  (`-2`, `-3`, shortened to stay within 64 bytes). So does a `--name` that
+  another relay took while the pairing went on. `Paired::taken` is the name
+  it could not have.
 - **One writer.** Every change to `relays.json`, from any thread of any
   process of the home, holds the lock on `links/relays.lock`
   (`home_lock::wait`), so none loses another's change. A change that

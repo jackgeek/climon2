@@ -20,9 +20,10 @@ use std::time::Instant;
 /// A relay this hub monitor has just paired with, as its user sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paired {
-    /// The name it is remembered by: the user's name for a relay already
-    /// remembered, and otherwise the one it suggested, with the first free
-    /// suffix when another relay has that name (CM12).
+    /// The name it is remembered by: the one given for it, or else the
+    /// user's name for a relay already remembered, or else the one it
+    /// suggested; with the first free suffix when another relay has that
+    /// name (CM12).
     pub name: String,
     /// The relay's key fingerprint, to compare with the relay's screen.
     pub fingerprint: String,
@@ -31,6 +32,8 @@ pub struct Paired {
     /// The name the relay suggested, as it may be shown, or `relay` when
     /// no relay can have that one (#1199).
     pub suggested: String,
+    /// The name it was to have and another relay has.
+    pub taken: Option<String>,
     /// Whether the relay was already remembered: this pairing replaced its
     /// record.
     pub known: bool,
@@ -321,6 +324,7 @@ mod tests {
             fingerprint: relay.fingerprint(),
             relay,
             suggested: "buildbox".to_owned(),
+            taken: Some("buildbox".to_owned()),
             known: false,
         };
         assert_eq!(
