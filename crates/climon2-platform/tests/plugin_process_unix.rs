@@ -182,24 +182,29 @@ fn standard_error_is_a_pipe_of_its_own() {
 }
 
 /// However much a plugin has written, one look gives no more than the
-/// bound, and the looks together give all of it.
+/// bound, and the looks together give all of it. Both streams are looked
+/// at in turn, as each gets more than a pipe holds and the plugin waits
+/// while either is full.
 #[test]
 fn one_look_gives_at_most_the_bound() {
     let folder = Folder::new();
     let source = folder.path().join("much");
     fs::write(&source, vec![b'x'; 5 * MOST_READ / 2]).unwrap();
     let mut process = folder.start("cat much; cat much >&2");
-    let mut looks = Vec::new();
-    let all = climon2_fixtures::poll_for(|| match process.output() {
-        Output::Bytes(bytes) => {
-            looks.push(bytes.len());
-            None
+    let mut looks = [Vec::new(), Vec::new()];
+    let all = climon2_fixtures::poll_for(|| {
+        let streams = [process.output(), process.diagnostics()];
+        for (looks, seen) in looks.iter_mut().zip(&streams) {
+            if let Output::Bytes(bytes) = seen {
+                looks.push(bytes.len());
+            }
         }
-        Output::Nothing => None,
-        Output::Closed => Some(()),
+        (streams == [Output::Closed, Output::Closed]).then_some(())
     });
-    all.expect("the plugin's output stayed open");
+    all.expect("a stream of the plugin's stayed open");
     assert_eq!(MOST_READ, 32_768);
-    assert!(looks.iter().all(|&look| look <= MOST_READ), "{looks:?}");
-    assert_eq!(looks.iter().sum::<usize>(), 5 * MOST_READ / 2);
+    for looks in looks {
+        assert!(looks.iter().all(|&look| look <= MOST_READ), "{looks:?}");
+        assert_eq!(looks.iter().sum::<usize>(), 5 * MOST_READ / 2);
+    }
 }
