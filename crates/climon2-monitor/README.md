@@ -1917,9 +1917,9 @@ pairs at one of them and stops the plugin before it returns, however the
 pairing went. `links/plan.rs` decides and `links/errand.rs` runs the plugin.
 
 - **Its prompts** go to the caller's `Console`: what was typed, what to draw,
-  and what stops the command. `plain_prompt` draws a prompt as plain lines
-  under climon2's own heading, and holds no terminal, so another command can
-  use it. Input that was waiting when a prompt opens is dropped. A caller
+  and what stops the command. `PlainPrompt` of `climon2-plugin-host` draws a
+  prompt as plain lines under climon2's own heading, and holds no terminal;
+  `c2 plugin check --live` draws its own with it (#2436). Input that was waiting when a prompt opens is dropped. A caller
   that cannot prompt has every prompt answered `unsupported`.
 - **How long it waits.** A plugin that is not ready is asked again when it
   says it is ready or up, or when a prompt ends, for 30 seconds from the

@@ -36,7 +36,6 @@ pub mod links;
 pub mod listing;
 mod machine;
 mod monitor;
-pub mod plain_prompt;
 mod pressure;
 mod reacquire;
 mod redial;

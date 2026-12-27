@@ -15,14 +15,14 @@ use super::{
     plan::Planned,
     warned::{self, Empty},
 };
-use crate::{
-    Clock, Greeting, System,
-    plain_prompt::{LINE, PlainPrompt, Typed},
-};
+use crate::{Clock, Greeting, System};
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
+/// What a look at the terminal found.
+pub use climon2_platform::command_terminal::Look;
 use climon2_plugin_host::{
-    Candidates, Event, HostPort, Launch, Places, Plugin, Programs, RESOLVE_WITHIN, RelayNumber,
-    Reply, Report, Serving, Snapshot, Standing, TURN_EVERY, Unresolved,
+    Candidates, Event, HostPort, LINE, Launch, Places, PlainPrompt, Plugin, Programs,
+    RESOLVE_WITHIN, RelayNumber, Reply, Report, Serving, Snapshot, Standing, TURN_EVERY, Typed,
+    Unresolved,
 };
 use std::{
     path::Path,
@@ -50,16 +50,6 @@ pub trait Console {
     /// Gives the terminal back, for good, and writes the warning `warning`
     /// on a line of its own: the plugin that might prompt has ended.
     fn warn(&mut self, warning: &str);
-}
-
-/// What a look at the terminal found.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Look {
-    /// These bytes as they were read, and none when nothing was typed.
-    Typed(Vec<u8>),
-    /// The command is to stop and exit with this status: Ctrl+C, a signal
-    /// that ends it, or its terminal gone.
-    Stop(u32),
 }
 
 /// The plugins a command may start, where they are found, and the options
