@@ -11,7 +11,7 @@ import { opensCopy, snaps } from "./copying";
 import { BINDINGS, PREFERENCES, SETUP, asked, fed, relay, row, sessions, tell } from "./fed";
 import type { Clocks } from "./harness";
 import { ASK_EVERY, approve, checkNumber, enterCode, shownCode, signedIn } from "./pairing";
-import { middle } from "./phone";
+import { middle, onScreenKeyboard } from "./phone";
 import { REST, resizeWindow } from "./room";
 import type { WebMonitor } from "./web-monitor";
 
@@ -367,8 +367,16 @@ async function view(visit: Visit): Promise<void> {
     // A tablet whose window is that small has the phone layout.
     return;
   }
-  // Room for a row and a half, or two.
   const { width, height } = device.use.viewport as { width: number; height: number };
+  if (device.touch) {
+    // What Safari leaves on an iPhone on its side.
+    await onScreenKeyboard(page, height - 94);
+    await expect(page.locator("#strip")).toBeHidden();
+    await look("an on-screen keyboard that leaves room for the key row alone");
+    await onScreenKeyboard(page, 0);
+    await expect(page.locator("#strip")).toBeVisible();
+  }
+  // Room for a row and a half, or two.
   const room = await page.locator("#terminal").evaluate((terminal) => terminal.clientHeight);
   await resizeWindow(page, width, height - room + 30);
   await page.clock.runFor(REST);

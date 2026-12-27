@@ -29,6 +29,13 @@
   display: none;
 }
 
+/* What the page says has no session to lie over, and lies above the row. */
+.phone.low #said {
+  grid-area: 3 / 1 / 4 / -1;
+  align-self: start;
+  margin: 0;
+}
+
 /* The strip: what it says is at its top, and under that is a band of the
    session's colour. What is pressed is as high as the two, for a thumb. Two
    fingers on it are the browser's, as on the session. */

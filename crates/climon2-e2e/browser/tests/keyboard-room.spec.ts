@@ -204,3 +204,12 @@ test("WUI-04: the strip that gives way costs the session no size, and the sheets
   await page.keyboard.type("typed");
   await program.gets("typed");
 });
+
+test("WUI-04: what the page says is above the key row while the keyboard leaves no room for the session @all", async ({ page, web }) => {
+  await opened(page, web);
+  await tell(page, [{ type: "notice", text: "A notice" }]);
+  await leaves(page, SAFARI[0]);
+  const said = (await place(page, "#said")) as { top: number; height: number };
+  expect(said.top).toBeGreaterThanOrEqual(0);
+  expect(said.top + said.height).toBeLessThanOrEqual(SAFARI[0] - ROW);
+});
