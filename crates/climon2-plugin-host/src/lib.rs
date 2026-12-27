@@ -25,6 +25,7 @@ mod address;
 mod declared;
 mod diagnostics;
 mod envelope;
+mod facts;
 mod file_check;
 mod hello;
 mod host;
@@ -46,6 +47,7 @@ pub use address::{Address, HostPort, TransportAddress, WebAddress};
 pub use declared::Declared;
 pub use diagnostics::{LONGEST_DIAGNOSTIC, MOST_DIAGNOSTICS};
 pub use envelope::{Code, Fault, Id};
+pub use facts::{Facts, LONGEST_PROVIDER, Reach, Reads};
 pub use hello::{Started, Unloaded};
 pub use host::{
     Answer, LONGEST_ANSWER, LONGEST_PROMPT_CODE, LONGEST_PROMPT_TEXT, LONGEST_PROMPT_URL, Prompt,

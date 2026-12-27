@@ -103,4 +103,51 @@ impl Options {
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.0.get(key)
     }
+
+    /// Whether the user wrote `true` for `key`, and nothing else that could
+    /// be taken for it: a flag that opens a transport wider is off by any
+    /// other reading.
+    pub fn is_on(&self, key: &str) -> bool {
+        self.get(key) == Some(&Value::Bool(true))
+    }
+
+    /// The port the user wrote for `key`, if they wrote one.
+    pub fn port(&self, key: &str) -> Option<u16> {
+        is_port(self.get(key)?.as_u64()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Whatever `written` holds, judged or not, only `true` is on.
+    #[test]
+    fn a_flag_is_on_for_true_alone() {
+        for (written, on) in [
+            (json!({"open": true}), true),
+            (json!({"open": false}), false),
+            (json!({"open": "true"}), false),
+            (json!({"open": 1}), false),
+            (json!({"open": null}), false),
+            (json!({"opened": true}), false),
+            (json!({}), false),
+        ] {
+            let Value::Object(options) = written.clone() else {
+                panic!("{written}");
+            };
+            assert_eq!(Options(options).is_on("open"), on, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_port_is_what_the_user_wrote_if_they_did() {
+        let Value::Object(options) = json!({"port": 8443, "none": 0, "word": "8443"}) else {
+            panic!("no object");
+        };
+        let options = Options(options);
+        let ports = ["port", "none", "word", "absent"].map(|key| options.port(key));
+        assert_eq!(ports, [Some(8443), None, None, None]);
+    }
 }

@@ -7,7 +7,7 @@ host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"port":8080,"optio
 plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
 plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"starting"}}
 plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"sign-in-needed"}}
-plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"origin":"https://my-pc.tail1234.ts.net"}]}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"origin":"https://my-pc.tail1234.ts.net","reads":"devices","reach":"gated"}]}}
 plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"retrying","code":"provider-error","message":"service returned 503"}}
 plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"failed","code":"provider-error","message":"the account is closed"}}
 host does stop

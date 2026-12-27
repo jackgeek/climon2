@@ -57,10 +57,46 @@ pub enum State {
     UpAt {
         addresses: Vec<Candidate>,
     },
+    /// Up in the web role, with where a browser reaches the web monitor.
+    #[serde(rename = "up")]
+    UpOn {
+        addresses: Vec<WebAddress>,
+    },
     /// Not up, and the plugin goes on trying.
     Retrying(Trouble),
     /// Not up, and the plugin has given up.
     Failed(Trouble),
+}
+
+/// Where a browser reaches the web monitor, with the two facts about it that
+/// the user is told. Neither has a default: each plugin says what is so.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct WebAddress {
+    /// `https://`, a host's name and an optional port, and nothing more.
+    pub origin: String,
+    #[serde(flatten)]
+    pub reads: Reads,
+    pub reach: Reach,
+}
+
+/// Who can read what is sent through an address.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "reads", content = "provider", rename_all = "kebab-case")]
+pub enum Reads {
+    /// The user's own devices only.
+    Devices,
+    /// The provider of this name, which can change it too.
+    Provider(String),
+}
+
+/// Who can reach an address.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Reach {
+    /// Those the provider lets in, as the user told it to.
+    Gated,
+    /// Anyone who knows the address.
+    Open,
 }
 
 /// The id of a request the host waits for an answer to.

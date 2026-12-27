@@ -85,8 +85,15 @@ characters; the base does not cut or check it.
 
 `State::Up` is for a hub end, which reports no address. A relay end says
 `State::UpAt`, with each host and port where a hub monitor can dial the relay
-as it is. A transport address and the web role's `origin` have no form yet: the
-tickets that need them add it.
+as it is. The web role says `State::UpOn`, with each `WebAddress`: its
+`origin`, and the two facts `reads` and `reach`
+([`state`](../../docs/for-humans/protocol/transport-plugin/state.md#the-two-facts-of-a-web-address)).
+Neither fact has a default, so a plugin cannot leave one out; say what is in
+force, not what an option asked for. A transport address has no form yet: the
+ticket that needs it adds it.
+
+`Options::is_on` reads a flag that opens a transport wider: it is on for a
+written `true` and for nothing else. `Options::port` reads a port.
 
 ## Running the provider's program
 
