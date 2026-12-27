@@ -40,10 +40,13 @@ copy's one OSC 52 write, with a notice to check a write over 600,000 bytes
 (`src/clipboard.rs`, #476, ADR 0023), the exit status,
 and the fail-stop when the library's verdict demands it.
 
-It depends on `climon2-core`, `climon2-platform` and `climon2-monitor`. It
+It depends on `climon2-core`, `climon2-platform`, `climon2-monitor` and
+`climon2-tui-look`, which draws its dialogs, buttons, highlight and theme
+(#2333). It
 reaches each session's terminal model only through the read-only views the
 library re-exports; only its tests build models of their own, through a `dev`
-dependency on `climon2-vt`. Ratatui is a dependency of this crate alone.
+dependency on `climon2-vt`. Ratatui is a dependency
+of this crate, `climon2-tui-look` and `climon2-relay` only.
 
 How the monitor behaves, which module of which crate holds each part, and the
 tests that prove each scenario are in the

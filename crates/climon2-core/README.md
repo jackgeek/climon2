@@ -10,6 +10,13 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
 - `SessionId`, `VersionName`, `Timestamp`: `FromStr` and validated Serde strings;
   canonical lowercase hyphenated GUID, SemVer path component, and RFC 3339 UTC
   with exactly three fractional digits. `ContractError` reports invalid input.
+- `state::SessionState`: the closed state value a status label shows, `ST-01`
+  to `ST-20` of docs/for-humans/behaviour/session-status.md, with its text and
+  letter; the monitor library re-exports it. It is not the hello reply's
+  `hello::SessionState`. The `test-fixtures` feature adds `state::labels`, the
+  table other crates' tests check a label against.
+- `fit::{truncate,clip}`: text cut to the display cells it has, whole when it
+  fits, else ending in `…`, never through a wide character.
 - `protocol`: the frozen hello of ADR 0001, the only exchange that crosses
   releases, kept apart from daemon wire revision 1 (`wire`). The
   version-private post-hello message set it once held is retired (#104).
