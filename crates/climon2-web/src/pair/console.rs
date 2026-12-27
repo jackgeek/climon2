@@ -13,14 +13,16 @@
 //! ends, however it ends: by a step of the dialogue, by a failure, by a
 //! signal, which is only recorded and then ends the command in order, or
 //! by a panic, which unwinds through this value. What was typed or
-//! clicked before the dialog is drawn is read and dropped just before.
+//! clicked before the dialog is drawn is dropped just before, by the
+//! terminal and not by reading it, so none of it arrives later.
 use super::{
     Input, Lines, Place,
     approval::{Frame, Size},
 };
+use crate::run;
 use climon2_platform::{
     runtime::SocketStream,
-    terminal::{self, Bridged, RawModeGuard, ScreenOutput, Signals},
+    terminal::{self, Bridged, LineInput, RawModeGuard, ScreenOutput, Signals, Utf8Output},
     waiting::{self, Interest, Watch},
 };
 use serde_json::Value;
@@ -49,7 +51,8 @@ const MOUSE_OFF: &str = "\u{1b}[?1006l\u{1b}[?1000l";
 /// The terminal while the approval dialog is open.
 struct Dialog {
     _raw: RawModeGuard,
-    input: Bridged,
+    /// Its input, once what was typed before the dialog is dropped.
+    input: Option<Bridged>,
     /// Whether the terminal reports clicks.
     mouse: bool,
 }
@@ -59,7 +62,7 @@ impl Dialog {
     /// terminal that is gone has left.
     fn read(&mut self) -> Option<Input> {
         let mut buffer = [u8::default(); READ_BYTES];
-        let read = self.input.read(&mut buffer);
+        let read = self.input.as_mut()?.read(&mut buffer);
         typed(read, &buffer)
     }
 }
@@ -89,12 +92,15 @@ pub(super) struct Console {
     queued: VecDeque<Input>,
     signals: Signals,
     output: ScreenOutput,
+    /// Has the terminal show the names and the QR code as they are
+    /// written, until the command ends.
+    _utf8: Utf8Output,
     /// The terminal, to ask its size of.
     sized: File,
     dialog: Option<Dialog>,
     /// The terminal's input while a question waits for the line that
     /// answers it.
-    asked: Option<Bridged>,
+    asked: Option<LineInput>,
 }
 
 /// Whether a read that failed with `error` only has nothing to take for
@@ -116,13 +122,15 @@ impl Console {
     /// `stream`. From here on a signal that would stop the command is
     /// recorded and ends it in order.
     pub(super) fn open(stream: SocketStream) -> io::Result<Self> {
+        let sized = terminal::output()?;
         Ok(Self {
             stream,
             lines: Lines::default(),
             queued: VecDeque::new(),
             signals: Signals::client()?,
             output: terminal::screen_output()?,
-            sized: terminal::output()?,
+            _utf8: Utf8Output::new(&sized)?,
+            sized,
             dialog: None,
             asked: None,
         })
@@ -139,9 +147,10 @@ impl Console {
     /// came.
     fn wait(&mut self) -> io::Result<()> {
         let mut watches = vec![Watch::new(&self.stream, Interest::Read)];
-        let dialog = self.dialog.as_ref().map(|dialog| &dialog.input);
-        let typing = dialog.or(self.asked.as_ref());
-        watches.extend(typing.map(Bridged::watch_input));
+        let dialog = self.dialog.as_ref();
+        let dialog = dialog.and_then(|dialog| dialog.input.as_ref());
+        let line = self.asked.as_ref().map(LineInput::watch_input);
+        watches.extend(dialog.map(Bridged::watch_input).or(line));
         waited(waiting::wait(&mut watches, TICK))?;
         let told = watches[0].ready();
         let typed = watches.get(1).is_some_and(Watch::ready);
@@ -189,7 +198,9 @@ impl Console {
     /// signal that ends the command, else a new size of the terminal.
     fn pending(&mut self) -> Option<Input> {
         let queued = self.queued.pop_front();
-        let stopped = || self.signals.termination_signal().map(Input::Stopped);
+        let signals = &self.signals;
+        let stopped = || run::stopping(signals.termination_signal(), signals.take_break());
+        let stopped = || stopped().map(Input::Stopped);
         let queued = queued.or_else(stopped);
         queued.or_else(|| self.signals.take_resize().then_some(Input::Resized))
     }
@@ -200,26 +211,24 @@ impl Console {
         self.show(&frame.text)
     }
 
-    /// Makes the terminal raw and shows its other screen.
-    fn open_dialog(&mut self) -> io::Result<()> {
+    /// Makes the terminal raw, shows its other screen, reports clicks when
+    /// `clickable`, and drops what was typed or clicked until then. From
+    /// here on what the user types is the dialog's.
+    fn open_dialog(&mut self, clickable: bool) -> io::Result<()> {
         let input = terminal::input()?;
-        let raw = RawModeGuard::new(&input)?;
         self.dialog = Some(Dialog {
-            _raw: raw,
-            input: Bridged::new(input)?,
+            _raw: RawModeGuard::new(&input)?,
+            input: None,
             mouse: false,
         });
-        self.show(OPEN)
-    }
-
-    /// Reads and drops what the terminal holds: what was typed before the
-    /// dialog is drawn.
-    fn drop_typed_ahead(&mut self) {
-        let Some(dialog) = &mut self.dialog else {
-            return;
-        };
-        let mut buffer = [u8::default(); READ_BYTES];
-        while given(dialog.input.read(&mut buffer), &buffer).is_some() {}
+        self.show(OPEN)?;
+        self.report_clicks(clickable)?;
+        terminal::discard_input(&input)?;
+        let bridged = Bridged::new(input)?;
+        if let Some(dialog) = &mut self.dialog {
+            dialog.input = Some(bridged);
+        }
+        Ok(())
     }
 
     /// Turns the reports of clicks on or off, when they are not already
@@ -266,13 +275,10 @@ impl Place for Console {
     }
 
     /// Shows the question `text`, and from then on reads the terminal
-    /// for the line that answers it. The lines typed before the question
-    /// are read and dropped first.
+    /// for the line that answers it. What was typed before the question is
+    /// dropped first.
     fn ask(&mut self, text: &str) -> io::Result<()> {
-        let mut input = Bridged::new(terminal::input()?)?;
-        let mut buffer = [u8::default(); READ_BYTES];
-        while given(input.read(&mut buffer), &buffer).is_some() {}
-        self.asked = Some(input);
+        self.asked = Some(LineInput::new(terminal::input()?)?);
         self.show(text)
     }
 
@@ -286,12 +292,9 @@ impl Place for Console {
     /// then is dropped just before it is drawn, so that every key pressed
     /// at the dialog the user sees counts (#2543).
     fn draw(&mut self, frame: &Frame) -> io::Result<()> {
-        if self.dialog.is_some() {
-            return self.shown(frame);
+        if self.dialog.is_none() {
+            self.open_dialog(frame.clickable)?;
         }
-        self.open_dialog()?;
-        self.report_clicks(frame.clickable)?;
-        self.drop_typed_ahead();
         self.shown(frame)
     }
 

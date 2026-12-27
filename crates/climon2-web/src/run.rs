@@ -194,11 +194,11 @@ impl Begun<'_> {
 /// The signal number of an interrupt, which Ctrl+C sends.
 const INTERRUPT: u32 = 2;
 
-/// What stops the web monitor, if anything came: the `signal` that was
-/// heard, or a Ctrl+Break, which only a Windows console has and which
-/// stops the web monitor as Ctrl+C does (ADR 0025, decision 7). A signal
-/// comes first.
-fn stopping(signal: Option<u32>, broke: bool) -> Option<u32> {
+/// What stops the web monitor or a command that waits on its terminal, if
+/// anything came: the `signal` that was heard, or a Ctrl+Break, which only
+/// a Windows console has and which stops them as Ctrl+C does (ADR 0025,
+/// decision 7). A signal comes first.
+pub(crate) fn stopping(signal: Option<u32>, broke: bool) -> Option<u32> {
     signal.or(broke.then_some(INTERRUPT))
 }
 

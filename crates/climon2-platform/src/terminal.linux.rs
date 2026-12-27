@@ -1,7 +1,8 @@
 //! What Linux needs before a terminal is let go: nothing (#1120).
 pub(super) use super::unix::{
-    Bridged, LONE_ESCAPE, Prompt, RawModeGuard, STOPPING_SIGNALS, ScreenOutput, Signals,
-    end_on_interrupt, hung_up, input, output, require_ttys, size, takes_output,
+    Bridged, LONE_ESCAPE, LineInput, Prompt, RawModeGuard, STOPPING_SIGNALS, ScreenOutput, Signals,
+    Utf8Output, discard_input, end_on_interrupt, hung_up, input, output, require_ttys, size,
+    takes_output,
 };
 use std::os::fd::BorrowedFd;
 
