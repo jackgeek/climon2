@@ -8,7 +8,10 @@
 //! not a group, and follows the thread that started the plugin, not the
 //! host's process.
 pub(super) use super::unix::{Process, start};
-use crate::{process::unix::before_fork, syscall::checked};
+use crate::{
+    process::unix::{before_fork, wait},
+    syscall::checked,
+};
 use std::{
     io::{self, PipeWriter},
     os::fd::AsRawFd,
@@ -57,11 +60,8 @@ impl Guard {
 
     /// Waits for the guard, which has been told to end, to be gone.
     pub(super) fn reap(&mut self) {
-        let mut status = 0;
-        // waitpid writes one int to the pointer.
-        while unsafe { libc::waitpid(self.pid, &raw mut status, 0) } == -1
-            && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
-        {}
+        // How it ended says nothing: an error is a guard already gone.
+        let _ = wait(self.pid.cast_unsigned());
     }
 }
 
@@ -81,16 +81,19 @@ fn watch(gone: libc::c_int) -> ! {
         // Past stdio, so that the descriptors below it are a range even
         // in a host that has closed its own standard streams.
         let gone = libc::fcntl(gone, libc::F_DUPFD, 3);
-        if libc::close_range(0, gone.cast_unsigned() - 1, 0) == -1
-            || libc::close_range(gone.cast_unsigned() + 1, libc::c_uint::MAX, 0) == -1
-        {
-            libc::_exit(1);
+        let below = checked(libc::close_range(0, gone.cast_unsigned() - 1, 0));
+        let above = checked(libc::close_range(
+            gone.cast_unsigned() + 1,
+            libc::c_uint::MAX,
+            0,
+        ));
+        if below.and(above).is_ok() {
+            let mut byte = u8::default();
+            // The host never writes: the read ends when the pipe closes. No
+            // signal can interrupt it but the kill that ends the guard.
+            libc::read(gone, (&raw mut byte).cast(), 1);
+            libc::kill(-libc::getpid(), libc::SIGKILL);
         }
-        let mut byte = 0_u8;
-        // The host never writes: the read ends when the pipe closes. No
-        // signal can interrupt it but the kill that ends the guard.
-        libc::read(gone, (&raw mut byte).cast(), 1);
-        libc::kill(-libc::getpid(), libc::SIGKILL);
-        libc::_exit(0)
+        libc::_exit(libc::EXIT_FAILURE)
     }
 }

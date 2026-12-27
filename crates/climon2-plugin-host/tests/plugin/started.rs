@@ -2,9 +2,11 @@
 //! every value its user wrote reaches it in a message body.
 use crate::support::{LOADED, Scenario};
 use climon2_core::plugin::PluginName;
-use climon2_plugin_host::{Pipes, Places, Programs, Read, Role, Serving};
-use climon2_plugin_stand_in::{Behaviour, wait_for};
-use std::{collections::BTreeMap, fs};
+use climon2_plugin_host::{
+    Files, Launch, MOST_UNWRITTEN, Pipes, Places, Programs, Read, Role, Serving,
+};
+use climon2_plugin_stand_in::{Behaviour, EVERYTHING, wait_for};
+use std::{collections::BTreeMap, fs, io::ErrorKind};
 
 /// Characters a shell would act on, were there one.
 const SHELL: &str = "$(touch made) `touch made` ; touch made | & > made < ' \" \\ * ~ $HOME";
@@ -55,6 +57,21 @@ fn plg_06_every_variable_value_arrives_in_a_message_body() {
     scenario.finish(&mut plugin);
     let made = [scenario.home(), scenario.plugins()].map(|folder| folder.join("made"));
     assert!(made.iter().all(|file| !file.exists()));
+}
+
+/// What a plugin has not taken yet is kept to the last byte of the bound,
+/// and one byte more is refused whole.
+#[test]
+fn a_program_is_owed_at_most_the_bound() {
+    let scenario = Scenario::new();
+    let files = Files {
+        executable: scenario.install(EVERYTHING),
+        metadata: scenario.metadata(),
+    };
+    let mut program = Programs::new(&scenario.layout()).launch(&files).unwrap();
+    let error = program.write(&vec![b'x'; MOST_UNWRITTEN + 1]).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::WouldBlock);
+    program.write(&vec![b'x'; MOST_UNWRITTEN]).unwrap();
 }
 
 /// `text` as a TOML basic string.

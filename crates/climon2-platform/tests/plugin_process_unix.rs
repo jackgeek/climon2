@@ -240,4 +240,6 @@ fn what_a_plugin_left_running_is_counted() {
     let gone = climon2_fixtures::poll_for(|| process.send(b"x").is_err().then_some(()));
     gone.expect("the input is closed");
     assert_eq!(process.left_running().unwrap(), 2);
+    process.kill();
+    assert_eq!(process.left_running().unwrap(), 0);
 }
