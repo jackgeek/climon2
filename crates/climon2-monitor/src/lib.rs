@@ -12,6 +12,11 @@
 //! never reads or writes the process's terminal, and takes the time, the
 //! client library loader and the climon2 home as inputs.
 
+/// The test support that unit tests share with the tests beside the crate
+/// names it from outside.
+#[cfg(test)]
+extern crate self as climon2_monitor;
+
 mod action;
 pub mod annotations;
 mod attention;
@@ -30,6 +35,7 @@ pub mod links;
 pub mod listing;
 mod machine;
 mod monitor;
+pub mod plain_prompt;
 mod pressure;
 mod reacquire;
 mod redial;
@@ -50,6 +56,8 @@ mod subject;
 mod supervisor;
 mod terminal;
 pub mod toast;
+mod transport_line;
+mod transports;
 mod unconfirmed;
 
 pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste, Toasting};
@@ -57,6 +65,8 @@ pub use attention::NO_ATTENTION;
 /// A one-line diagnostic for a consumer to print with the climon2 error
 /// code.
 pub use climon2_core::failure::Failure as Error;
+/// What a [`TransportView`] is made of.
+pub use climon2_core::{monitor_status::Through, plugin::Condition};
 /// The client library loader a monitor is given.
 pub use climon2_embed::load;
 /// A relay's public key, by which a consumer names it, and the PIN of a
@@ -81,6 +91,8 @@ pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};
 pub use state::SessionState;
 pub use terminal::{Authority, Control, Restoration, Unrestored};
+pub use transport_line::TransportView;
+pub use transports::Transports;
 
 /// The integration tests' give-up code, for the unit tests' waits: the one
 /// place they touch real time (`xtask/tests/test_timing.rs`).

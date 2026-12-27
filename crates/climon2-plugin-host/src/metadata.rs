@@ -31,6 +31,7 @@ impl Role {
 pub struct Metadata {
     roles: BTreeSet<Role>,
     options: Vec<Declared>,
+    ill_formed: Vec<String>,
 }
 
 /// The file's known keys; serde ignores the rest.
@@ -56,6 +57,13 @@ impl Metadata {
         &self.options
     }
 
+    /// The option tables that are not in the contract's form, each by its
+    /// key, safe to show. They keep no plugin from loading; they are for
+    /// its author (#2435).
+    pub fn ill_formed_options(&self) -> &[String] {
+        &self.ill_formed
+    }
+
     /// Whether the plugin may be started for `role`.
     pub fn serves(&self, role: Role) -> Result<(), NotLoaded> {
         let served = self.roles.contains(&role);
@@ -77,6 +85,7 @@ impl Metadata {
         let ends = raw.link.iter().filter_map(|end| end_named(end));
         Some(Self {
             roles: web.into_iter().chain(ends).collect(),
+            ill_formed: declared::ill_formed(raw.options.as_ref()),
             options: declared::read(raw.options),
         })
     }

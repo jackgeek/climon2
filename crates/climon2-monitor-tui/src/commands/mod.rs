@@ -26,13 +26,15 @@ pub(crate) fn list(json: bool) -> Result<u32, Error> {
     Ok(0)
 }
 
-/// The columns of the table (#793; resolution #779, item 4).
-const HEADERS: [&str; 7] = [
+/// The columns of the table (#793; resolution #779, item 4), TRANSPORT
+/// after ADDRESS (#2404; #938, item 44).
+const HEADERS: [&str; 8] = [
     "NAME",
     "MONITOR",
     "STATE",
     "VERSION",
     "ADDRESS",
+    "TRANSPORT",
     "LAST LINKED",
     "FINGERPRINT",
 ];
@@ -43,7 +45,7 @@ fn table(listed: &[Listed]) -> String {
     if listed.is_empty() {
         return "No relays are remembered.\n".to_owned();
     }
-    let rows: Vec<[String; 7]> = listed.iter().flat_map(rows).collect();
+    let rows: Vec<[String; 8]> = listed.iter().flat_map(rows).collect();
     let mut widths = HEADERS.map(str::width);
     for row in &rows {
         for (width, cell) in widths.iter_mut().zip(row) {
@@ -56,8 +58,8 @@ fn table(listed: &[Listed]) -> String {
 
 /// A relay's rows: one for each running monitor, by process ID, or one
 /// with `-` under MONITOR when the store marks it or no monitor runs. Each
-/// repeats the relay's name, address, last link and fingerprint.
-fn rows(listed: &Listed) -> Vec<[String; 7]> {
+/// repeats the relay's name, address, transport, last link and fingerprint.
+fn rows(listed: &Listed) -> Vec<[String; 8]> {
     if listed.monitors.is_empty() {
         return vec![cells(listed, None, &listed.state, &None)];
     }
@@ -75,7 +77,7 @@ fn cells(
     process: Option<String>,
     state: &Option<String>,
     version: &Option<String>,
-) -> [String; 7] {
+) -> [String; 8] {
     let known = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
     [
         listed.name.clone(),
@@ -83,6 +85,7 @@ fn cells(
         known(state),
         known(version),
         listed.address.clone(),
+        known(&listed.transport),
         listed
             .last_linked_at
             .map_or_else(|| "never".to_owned(), calendar::date),
@@ -91,7 +94,7 @@ fn cells(
 }
 
 /// One line of the table: each cell padded to its column but the last.
-fn line(cells: &[String; 7], widths: &[usize; 7]) -> String {
+fn line(cells: &[String; 8], widths: &[usize; 8]) -> String {
     let mut line = String::new();
     for (cell, width) in cells.iter().zip(widths) {
         line.push_str(cell);
@@ -115,6 +118,7 @@ fn as_json(listed: &[Listed]) -> String {
                 "state": listed.state,
                 "version": null,
                 "address": listed.address,
+                "transport": listed.transport,
                 "last_linked_at": listed.last_linked_at,
                 "fingerprint": listed.fingerprint,
                 "paired_at": listed.paired_at,
@@ -134,6 +138,9 @@ fn monitor_json(monitored: &Monitored) -> serde_json::Value {
         "state": monitored.state,
         "version": monitored.version,
         "why": monitored.why,
+        "transport_state": monitored.transport_state,
+        "transport_why": monitored.transport_why,
+        "linked_through": monitored.linked_through,
     })
 }
 
@@ -186,6 +193,7 @@ mod tests {
             name: name.to_owned(),
             state: state.map(str::to_owned),
             address: "buildbox.lan:7222".to_owned(),
+            transport: Some("foo".to_owned()).filter(|_| name == "buildbox"),
             last_linked_at: Some(NOON).filter(|_| name != "yak"),
             fingerprint: PRINT.to_owned(),
             paired_at: NOON - 86_400,
@@ -204,12 +212,13 @@ mod tests {
             why: state
                 .filter(|state| *state != "Linked")
                 .map(str::to_lowercase),
+            ..Monitored::default()
         }
     }
 
-    /// CMD-04 (#779, items 1 to 4): one row for each running monitor of a
-    /// relay, by process ID, each repeating the relay's name, address, last
-    /// link and fingerprint; one row with `-` under MONITOR for a relay the
+    /// CMD-04 (#779, items 1 to 4) and TLK-14 (D44): one row for each running monitor of a
+    /// relay, by process ID, each repeating the relay's name, address,
+    /// transport, last link and fingerprint; one row with `-` under MONITOR for a relay the
     /// store marks or no monitor shows; each column as wide as its widest
     /// cell and two spaces apart, `-` for what is not known and `never`
     /// for a relay that never linked.
@@ -231,12 +240,12 @@ mod tests {
         assert_eq!(
             table,
             format!(
-                "NAME          MONITOR  STATE       VERSION  ADDRESS            LAST LINKED  FINGERPRINT\n\
-                 buildbox      812      Linked      1.2.3    buildbox.lan:7222  2026-11-28   {PRINT}\n\
-                 buildbox      4031     Relay full  -        buildbox.lan:7222  2026-11-28   {PRINT}\n\
-                 buildbox      -        -           -        buildbox.lan:7222  2026-11-28   {PRINT}\n\
-                 yak           -        -           -        buildbox.lan:7222  never        {PRINT}\n\
-                 örnsköldsvik  -        Pair again  -        buildbox.lan:7222  2026-11-28   {PRINT}\n"
+                "NAME          MONITOR  STATE       VERSION  ADDRESS            TRANSPORT  LAST LINKED  FINGERPRINT\n\
+                 buildbox      812      Linked      1.2.3    buildbox.lan:7222  foo        2026-11-28   {PRINT}\n\
+                 buildbox      4031     Relay full  -        buildbox.lan:7222  foo        2026-11-28   {PRINT}\n\
+                 buildbox      -        -           -        buildbox.lan:7222  foo        2026-11-28   {PRINT}\n\
+                 yak           -        -           -        buildbox.lan:7222  -          never        {PRINT}\n\
+                 örnsköldsvik  -        Pair again  -        buildbox.lan:7222  -          2026-11-28   {PRINT}\n"
             )
         );
     }
@@ -247,7 +256,7 @@ mod tests {
         assert_eq!(as_json(&[]), "[]\n");
     }
 
-    /// CMD-04 (#779, item 4): JSON keeps each relay's store fields, its
+    /// CMD-04 (#779, item 4) and TLK-14 (D45): JSON keeps each relay's store fields, its
     /// state, release and why carrying only what the store says, and adds
     /// a `monitors` array; `null` for what is not known.
     #[test]
@@ -256,7 +265,12 @@ mod tests {
             listed(
                 "buildbox",
                 None,
-                vec![monitored(Some(812), Some("Link lost"), None)],
+                vec![Monitored {
+                    transport_state: Some("Retrying".to_owned()),
+                    transport_why: Some("not ready yet".to_owned()),
+                    linked_through: Some("the stored address".to_owned()),
+                    ..monitored(Some(812), Some("Link lost"), None)
+                }],
             ),
             listed("laptop", Some("Disconnected"), Vec::new()),
         ]);
@@ -273,6 +287,7 @@ mod tests {
                     "state": null,
                     "version": null,
                     "address": "buildbox.lan:7222",
+                    "transport": "foo",
                     "last_linked_at": NOON,
                     "fingerprint": PRINT,
                     "paired_at": NOON - 86_400,
@@ -283,6 +298,9 @@ mod tests {
                         "state": "Link lost",
                         "version": null,
                         "why": "link lost",
+                        "transport_state": "Retrying",
+                        "transport_why": "not ready yet",
+                        "linked_through": "the stored address",
                     }],
                 },
                 {
@@ -290,6 +308,7 @@ mod tests {
                     "state": "Disconnected",
                     "version": null,
                     "address": "buildbox.lan:7222",
+                    "transport": null,
                     "last_linked_at": NOON,
                     "fingerprint": PRINT,
                     "paired_at": NOON - 86_400,

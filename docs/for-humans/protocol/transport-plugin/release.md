@@ -1,6 +1,6 @@
 # release
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it (#2395). No climon2 program starts a plugin yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it (#2395). A hub monitor starts the plugin a relay's record names (#2399).**
 
 The host tells a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) at
@@ -20,7 +20,8 @@ which.
 A `resolve` for the relay may still be open. The host then ignores its answer,
 and the plugin need not send one.
 
-A host that stops the whole plugin does not send `release` first. When it is
+When that was the last relay to use the plugin, [`stop`](stop.md) may follow at
+once. A host that ends does not send `release` for each path first. When it is
 told to stop, or its stdin closes, a plugin takes down every path.
 
 ## Fields

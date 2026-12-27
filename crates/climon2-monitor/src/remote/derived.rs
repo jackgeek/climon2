@@ -63,7 +63,7 @@ fn readable(report: Option<&Typed>) -> Option<Option<Report>> {
 /// says.
 fn release(standing: Standing, report: Option<&Typed>) -> Option<String> {
     match (standing, report) {
-        (Standing::Linked, Some(Typed::Linked { release })) => Some(release.clone()),
+        (Standing::Linked, Some(Typed::Linked { release, .. })) => Some(release.clone()),
         _ => None,
     }
 }
@@ -123,6 +123,7 @@ mod tests {
             disconnected,
             forgotten_by_relay,
             reconnects: 0,
+            transport: None,
         }
     }
 
@@ -150,6 +151,7 @@ mod tests {
         let connected = relay(false, false);
         let linked = Typed::Linked {
             release: "1.2.3".to_owned(),
+            through: None,
         };
         let cases = [
             (None, shows("Dialling", None, None)),
@@ -202,6 +204,7 @@ mod tests {
     fn the_record_wins_over_the_report() {
         let linked = Typed::Linked {
             release: "1.2.3".to_owned(),
+            through: None,
         };
         assert_eq!(
             derived(&relay(true, false), Some(&linked)),

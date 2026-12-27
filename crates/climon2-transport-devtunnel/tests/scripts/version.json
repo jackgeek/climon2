@@ -1,0 +1,32 @@
+{
+  "program": "devtunnel",
+  "source": {
+    "recorded": {
+      "version": "1.0.2214",
+      "platform": "linux-x86_64",
+      "arguments": [
+        "--version"
+      ]
+    }
+  },
+  "run": [
+    {
+      "stdout": "Tunnel CLI version: 1.0.2214+1f0bfebb14\n"
+    },
+    {
+      "stdout": "\n"
+    },
+    {
+      "stdout": "Tunnel service URI        : https://global.rel.tunnels.api.visualstudio.com/\n"
+    },
+    {
+      "stdout": "Tunnel service version    : 1.0.2227.10925 (2aad21c7b4; 2026-12-14 23:13:39Z)\n"
+    },
+    {
+      "stdout": "Tunnel service cluster    : eun1\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

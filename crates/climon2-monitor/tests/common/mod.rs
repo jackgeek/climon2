@@ -839,6 +839,7 @@ pub fn record(relay: &TestRelay, name: &str) -> (Relay, StaticKey) {
         disconnected: false,
         forgotten_by_relay: false,
         reconnects: 0,
+        transport: None,
     };
     (relay, own)
 }
@@ -995,6 +996,11 @@ impl climon2_monitor::Clock for Manual {
             kept.push((what, at));
         }
     }
+
+    /// Only the test moves it, so a wait reads it again soon.
+    fn look(&self, left: Duration) -> Duration {
+        left.min(Duration::from_millis(10))
+    }
 }
 
 /// Steps `monitor` until its link to `relay` is `state`.
@@ -1072,11 +1078,26 @@ pub struct Clocks {
 /// logging what `filter` lets through.
 pub fn started_clocked(root: &Path, config: &str, clocks: Clocks, filter: &str) -> Monitor {
     let home = HomeLayout::at(root).unwrap();
+    let transports = climon2_monitor::Transports::installed(&root.join("executables"), &home);
+    started_reaching(root, config, clocks, filter, transports)
+}
+
+/// [`started_clocked`], the monitor reaching the relays whose records name
+/// a transport plugin through `transports`.
+pub fn started_reaching(
+    root: &Path,
+    config: &str,
+    clocks: Clocks,
+    filter: &str,
+    transports: climon2_monitor::Transports,
+) -> Monitor {
+    let home = HomeLayout::at(root).unwrap();
     let executables = root.join("executables");
     fs::create_dir_all(&executables).unwrap();
     let executable = ExecutableHome::new(&executables).unwrap();
     let log = climon2_platform::logging::LogFile::monitor(root).unwrap();
     Monitor::start(Inputs {
+        transports,
         home,
         load: load::loader(executable),
         config: MonitorConfig::parse(config.as_bytes()).unwrap(),
