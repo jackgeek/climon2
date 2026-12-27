@@ -121,6 +121,41 @@ pub const RELAY_TRANSPORT: Flag = Flag {
     repeatable: false,
     help: "Use this transport plugin, or none, for this run, in place of the relay.transport setting",
 };
+/// `monitor pair`'s `--transport`.
+pub const PAIR_TRANSPORT: Flag = Flag {
+    help: "Reach the relay through this transport plugin, or none, from now on",
+    ..RELAY_TRANSPORT
+};
+/// `plugin check`'s.
+pub const NO_DEADLINES: Flag = Flag {
+    long: "--no-deadlines",
+    short: 'n',
+    value: None,
+    repeatable: false,
+    help: "Wait for a late answer instead of failing it, however long it takes",
+};
+/// `plugin check`'s.
+pub const LIVE: Flag = Flag {
+    long: "--live",
+    short: 'l',
+    value: None,
+    repeatable: false,
+    help: "Then start it with your options and its real provider, and show what it does until Ctrl+C",
+};
+/// `plugin check --live`'s.
+pub const ROLE: Flag = Flag {
+    long: "--role",
+    short: 'r',
+    value: Some("web|relay|hub"),
+    repeatable: false,
+    help: "With --live, what to run the plugin as; by default the first of these it supports, or hub with --address",
+};
+/// `plugin check --live`'s `--address`.
+pub const RESOLVED: Flag = Flag {
+    help: "With --live as the hub end, the relay's address to ask the plugin about",
+    value: Some("<address>"),
+    ..ADDRESS
+};
 pub const HELP: Flag = Flag {
     long: "--help",
     short: 'h',

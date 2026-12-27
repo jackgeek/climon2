@@ -1,6 +1,6 @@
-//! How a run is ended on Linux and macOS: the signal its transport chose,
-//! and 3 seconds later on the plugin's clock a kill.
-#![cfg(unix)]
+//! How a run is ended: by the signal its transport chose, which on Windows
+//! is Ctrl+Break whatever it chose, and 3 seconds later on the plugin's clock
+//! by a kill.
 mod runner;
 
 use climon2_provider_stand_in::{Call, End, Signal};
@@ -8,12 +8,26 @@ use runner::{Started, started};
 use serde_json::json;
 use std::time::Duration;
 
+/// What asks a program to end for each choice, named as [`runner`] does.
+const ASKED: [(&str, Signal); 2] = if cfg!(windows) {
+    [
+        ("interrupt", Signal::CtrlBreak),
+        ("terminate", Signal::CtrlBreak),
+    ]
+} else {
+    [
+        ("interrupt", Signal::SigInt),
+        ("terminate", Signal::SigTerm),
+    ]
+};
+
 const GRACE: Duration = Duration::from_secs(3);
 const MILLISECOND: Duration = Duration::from_millis(1);
 
 /// A program that ignores being asked to end and goes on with its run.
 fn stubborn() -> Started {
-    let signals = json!({"SIGINT": {"then": "goes-on"}, "SIGTERM": {"then": "goes-on"}});
+    let ignored = json!({"then": "goes-on"});
+    let signals = json!({"SIGINT": ignored, "SIGTERM": ignored, "CTRL_BREAK": ignored});
     let run = json!([{"wait": "asked"}, {"stdout": "still here\n"}, {"wait": "alive"}]);
     started(run, json!("stays"), signals)
 }
@@ -27,10 +41,7 @@ fn is_alive(call: &Call) {
 
 #[test]
 fn a_run_is_ended_by_the_signal_chosen_and_nothing_more_is_told_of_it() {
-    for (label, signal) in [
-        ("interrupt", Signal::SigInt),
-        ("terminate", Signal::SigTerm),
-    ] {
+    for (label, signal) in ASKED {
         let name = serde_json::to_value(signal).unwrap();
         let closing = json!({"run": [{"stdout": "closing\n"}], "then": {"exit": 0}});
         let signals = json!({ name.as_str().unwrap(): closing });
@@ -52,10 +63,11 @@ fn a_run_is_ended_by_the_signal_chosen_and_nothing_more_is_told_of_it() {
 #[test]
 fn a_run_that_ignores_the_signal_is_killed_3_seconds_later() {
     let mut started = stubborn();
-    started.run("a", "http", "interrupt");
+    let [(label, signal), _] = ASKED;
+    started.run("a", "http", label);
     let call = started.provider.wait_for_call(&[], 1);
     started.release("a");
-    call.wait_for_signal(Signal::SigInt);
+    call.wait_for_signal(signal);
     started.served.advance(GRACE - MILLISECOND);
     is_alive(&call);
     started.served.advance(MILLISECOND);
@@ -68,10 +80,11 @@ fn a_run_that_ignores_the_signal_is_killed_3_seconds_later() {
 #[test]
 fn a_run_that_ignores_the_signal_at_stop_is_killed_3_seconds_later() {
     let mut started = stubborn();
-    started.run("a", "http", "terminate");
+    let [_, (label, signal)] = ASKED;
+    started.run("a", "http", label);
     let call = started.provider.wait_for_call(&[], 1);
     started.served.notify("stop", json!({}));
-    call.wait_for_signal(Signal::SigTerm);
+    call.wait_for_signal(signal);
     started.served.pass(GRACE - MILLISECOND);
     is_alive(&call);
     started.served.pass(MILLISECOND);

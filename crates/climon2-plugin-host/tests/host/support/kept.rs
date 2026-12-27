@@ -17,7 +17,7 @@ struct Launches {
     next: VecDeque<StandIn>,
     started: Vec<Rc<RefCell<StandIn>>>,
     files: Vec<Files>,
-    fails: Option<io::ErrorKind>,
+    fails: bool,
 }
 
 /// Starts stand-ins in place of processes, and records each start.
@@ -29,8 +29,8 @@ impl Launch for Launcher {
 
     fn launch(&mut self, files: &Files) -> io::Result<Memory> {
         let mut launches = self.0.borrow_mut();
-        if let Some(kind) = launches.fails {
-            return Err(kind.into());
+        if launches.fails {
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
         let plugin = launches.next.pop_front().unwrap_or_else(StandIn::exact);
         let plugin = Rc::new(RefCell::new(plugin));
@@ -43,12 +43,7 @@ impl Launch for Launcher {
 impl Launcher {
     /// Makes every start from now fail in the operating system.
     pub fn fail(&self) {
-        self.fail_as(io::ErrorKind::PermissionDenied);
-    }
-
-    /// Makes every start from now fail with an error of `kind`.
-    pub fn fail_as(&self, kind: io::ErrorKind) {
-        self.0.borrow_mut().fails = Some(kind);
+        self.0.borrow_mut().fails = true;
     }
 }
 

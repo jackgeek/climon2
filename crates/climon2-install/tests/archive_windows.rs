@@ -219,6 +219,13 @@ fn the_archive_installs_and_its_launcher_runs_the_cli() {
         format!("climon2 {}\n", release.version)
     );
     assert_eq!(succeeded(&c2(&["list"])), "No climon2 sessions running.\n");
+    // Its own plugins pass their check as they were installed (#2440).
+    let plugins = succeeded(&c2(&["plugin", "list"]));
+    for name in ["tailscale", "devtunnel"] {
+        let row = plugins.lines().find(|line| line.starts_with(name));
+        let row = row.unwrap_or_else(|| panic!("{plugins}"));
+        assert!(row.contains("  ok  "), "{plugins}");
+    }
 }
 
 #[test]

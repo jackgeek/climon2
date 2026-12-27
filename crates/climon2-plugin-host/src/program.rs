@@ -28,17 +28,23 @@ impl Programs {
     }
 }
 
+impl Programs {
+    /// Runs the plugin whose checked files are `files` as someone who runs
+    /// it by hand would: with no argument, so not as a plugin. Only
+    /// `c2 plugin check` does this (#2435); `cargo test -p xtask --test
+    /// architecture` keeps the hosts from it.
+    pub fn by_hand(&self, files: &Files) -> io::Result<Program> {
+        plugin_process::start_by_hand(&files.executable, &self.home).map(Program::of)
+    }
+}
+
 impl Launch for Programs {
     type Pipes = Program;
 
     /// Runs the file the check before this start examined, as it is named
     /// in `files`: nothing is resolved again here.
     fn launch(&mut self, files: &Files) -> io::Result<Program> {
-        let process = plugin_process::start(&files.executable, &self.home)?;
-        Ok(Program {
-            process,
-            unsent: Vec::new(),
-        })
+        plugin_process::start(&files.executable, &self.home).map(Program::of)
     }
 }
 
@@ -51,6 +57,19 @@ pub struct Program {
 }
 
 impl Program {
+    fn of(process: Process) -> Self {
+        Self {
+            process,
+            unsent: Vec::new(),
+        }
+    }
+
+    /// How many processes the plugin started still run, beside the plugin
+    /// itself (#2435). One it moved out of its process group is not seen.
+    pub fn left_running(&self) -> io::Result<usize> {
+        self.process.left_running()
+    }
+
     /// Hands the plugin as much of what is unsent as it takes now.
     fn hand_over(&mut self) -> io::Result<()> {
         let taken = self.process.send(&self.unsent)?;

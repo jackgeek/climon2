@@ -107,7 +107,10 @@ enum Event {
     Closed,
     NotText,
     Marked(String),
-    #[cfg_attr(windows, allow(dead_code, reason = "Ctrl+Break comes with WPLG-07"))]
+    #[cfg_attr(
+        windows,
+        allow(dead_code, reason = "a run is interrupted on Unix alone")
+    )]
     Interrupted,
 }
 
@@ -189,7 +192,7 @@ impl Recording {
         self.steps().push(step.clone());
         match step {
             Step::Stdout(text) => print!("{text}"),
-            Step::Stderr(text) | Step::Wait(text) => eprint!("{text}"),
+            Step::Stderr(text) | Step::Wait(text) | Step::Starts(text) => eprint!("{text}"),
         }
         let _ = io::stdout().flush();
     }

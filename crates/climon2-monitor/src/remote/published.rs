@@ -2,9 +2,12 @@
 //! spec #705 as amended on 2026-12-08; resolution #780): its process ID
 //! and instance ID, and each relay's link thread's last report, typed, in
 //! the store's order. A relay with no report yet is absent. The file says
-//! nothing the store says, and nothing of the store's health.
+//! nothing the store says, and nothing of the store's health. Beside the
+//! relays it gives the state of each transport plugin the monitor needs, and
+//! why (#2404).
 //!
-//! The monitor rewrites the file on every change, and otherwise every
+//! The monitor rewrites the file on every change of a relay's report, within
+//! [`TRANSPORTS_APART`] of a change of a plugin's alone, and otherwise every
 //! [`BEAT`] on the links' clock, through the same write: the file's
 //! modification time tells `c2 monitor list` that the monitor still
 //! answers. A file that can't be started or written costs nothing else:
@@ -12,14 +15,20 @@
 //! line once it writes again. A monitor whose home has no `links/` folder
 //! writes nothing and makes no folder.
 use super::{Known, Remote, Report};
-use crate::{down::Label, redial::Pace, status::Own};
-use climon2_core::monitor_status::{self, Behind, Header, RelayReport, Report as Typed, Retry};
-use climon2_core::pairing::PublicKey as StoredKey;
+use crate::{down::Label, redial::Pace, status::Own, transports::Stood};
+use climon2_core::monitor_status::{
+    self, Behind, Header, RelayReport, Report as Typed, Retry, Status, TransportReport,
+};
+use climon2_core::{pairing::PublicKey as StoredKey, plugin::PluginName};
 use std::{io, path::Path, time::Duration, time::Instant};
 
 /// How long the monitor goes, with nothing changed, before it writes its
 /// status file again.
 pub(crate) const BEAT: Duration = Duration::from_secs(5);
+
+/// How long after a write a change of a transport plugin's state alone
+/// waits to be written: a plugin may change it as often as it likes.
+const TRANSPORTS_APART: Duration = Duration::from_secs(1);
 
 /// This monitor's status file, as far as it has one, and what it last
 /// tried to write there.
@@ -27,18 +36,19 @@ pub(crate) const BEAT: Duration = Duration::from_secs(5);
 pub(super) struct Published {
     /// Started at the first write that finds the home's `links/` folder.
     own: Option<Own>,
-    /// The reports last tried, and when on the links' clock.
-    tried: Option<(Vec<RelayReport>, Instant)>,
+    /// What was last tried, and when on the links' clock.
+    tried: Option<(Status, Instant)>,
     /// Whether the last write failed.
     failing: bool,
 }
 
 impl Published {
-    /// Whether `reports` are to be written at `now`: they changed since
-    /// the last try, or a beat has passed since.
-    fn due(&self, reports: &[RelayReport], now: Instant) -> bool {
+    /// Whether `status` is to be written at `now`: a relay's report changed
+    /// since the last try, or as long has passed since as [`apart`] says.
+    fn due(&self, status: &Status, now: Instant) -> bool {
         self.tried.as_ref().is_none_or(|(tried, at)| {
-            tried.as_slice() != reports || now.saturating_duration_since(*at) >= BEAT
+            let since = now.saturating_duration_since(*at);
+            tried.relays != status.relays || since >= apart(tried, status)
         })
     }
 
@@ -75,23 +85,33 @@ impl Published {
     }
 }
 
+/// How long after the write of `tried` the file is written as `status`,
+/// whose relays' reports are the same.
+fn apart(tried: &Status, status: &Status) -> Duration {
+    if tried.transports == status.transports {
+        BEAT
+    } else {
+        TRANSPORTS_APART
+    }
+}
+
 impl Remote {
     /// Writes this monitor's status file when its reports changed since
     /// the last write, or a beat has passed.
     pub(crate) fn publish(&mut self) {
-        let reports = self.reported();
         let now = self.clock.now();
-        if !self.published.due(&reports, now) {
-            return;
-        }
         let header = Header {
             process: std::process::id(),
             instance: self.shared.dialling.greeting.instance(),
         };
-        let status = monitor_status::Status {
+        let status = Status {
             header,
-            relays: reports,
+            relays: self.reported(),
+            transports: self.transports(),
         };
+        if !self.published.due(&status, now) {
+            return;
+        }
         let contents = monitor_status::encode(&status);
         let links = self.home.links();
         let published = &mut self.published;
@@ -99,7 +119,18 @@ impl Remote {
             let written = published.write(&links, &status.header, &contents);
             published.logged(written);
         });
-        self.published.tried = Some((status.relays, now));
+        self.published.tried = Some((status, now));
+    }
+
+    /// How each transport plugin the monitor needs stands, by name.
+    fn transports(&self) -> Vec<TransportReport> {
+        let stands = self.standings.latest().into_iter();
+        let report = |(name, stood): (PluginName, Stood)| TransportReport {
+            name,
+            state: Some(stood.condition),
+            why: stood.why,
+        };
+        stands.map(report).collect()
     }
 
     /// Each remembered relay's link thread's last report, in the store's
@@ -124,6 +155,7 @@ fn typed(known: &Known, report: Report) -> Typed {
         Report::Dialling => Typed::Dialling,
         Report::Linked => Typed::Linked {
             release: known.release.clone().unwrap_or_default(),
+            through: known.linked_through().cloned(),
         },
         Report::Down { ending, next } => Typed::Down {
             cause: ending.cause,
@@ -158,7 +190,10 @@ mod tests {
     use super::super::tests::{Still, holding};
     use super::*;
     use crate::{down, redial};
-    use climon2_core::monitor_status::{Cause, Read, Status};
+    use climon2_core::{
+        monitor_status::{Cause, Read},
+        plugin::Condition,
+    };
     use climon2_link::PublicKey;
     use std::{fs, path::PathBuf, sync::Arc};
 
@@ -172,6 +207,8 @@ mod tests {
             disconnected: false,
             forgotten_by_relay: false,
             release: release.map(str::to_owned),
+            transport: None,
+            reached: None,
         }
     }
 
@@ -258,7 +295,8 @@ mod tests {
                 entry(
                     3,
                     Typed::Linked {
-                        release: "1.2.3".to_owned()
+                        release: "1.2.3".to_owned(),
+                        through: None,
                     }
                 ),
                 entry(4, downed(Cause::LinkLost, Retry::Backoff, None)),
@@ -318,6 +356,53 @@ mod tests {
         remote.publish();
         assert!(path.exists(), "a change");
         assert_eq!(read(&remote).relays, [entry(1, Typed::Dialling)]);
+    }
+
+    /// #2404: a plugin's state is written with its name and why, and a
+    /// change of it alone a second after the last write and not before,
+    /// however often the plugin changes it; a relay's report is written
+    /// at once, with the plugins as they stand then.
+    #[test]
+    fn a_plugins_state_alone_is_written_once_a_second() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut remote, clock) = remote(directory.path());
+        fs::create_dir(remote.home.links()).unwrap();
+        remote.relays.push(known(1, None));
+        let foo = PluginName::parse("foo").unwrap();
+        let stands = |remote: &mut Remote, condition, why: Option<&str>| {
+            let why = why.map(str::to_owned);
+            let prompt = None;
+            let stood = Stood {
+                condition,
+                why,
+                prompt,
+            };
+            remote.standings.turn(|| [(foo.clone(), stood)].into());
+            remote.publish();
+        };
+        let written = |remote: &Remote| {
+            let transports = read(remote).transports.into_iter();
+            let shown = |each: TransportReport| (each.name.to_string(), each.state, each.why);
+            transports.map(shown).collect::<Vec<_>>()
+        };
+        let foo_is = |condition, why: Option<&str>| {
+            let why = why.map(str::to_owned);
+            vec![("foo".to_owned(), Some(condition), why)]
+        };
+        stands(&mut remote, Condition::Starting, None);
+        assert_eq!(written(&remote), foo_is(Condition::Starting, None));
+
+        clock.advance(TRANSPORTS_APART - Duration::from_millis(1));
+        stands(&mut remote, Condition::Up, None);
+        assert_eq!(written(&remote), foo_is(Condition::Starting, None));
+        clock.advance(Duration::from_millis(1));
+        stands(&mut remote, Condition::Failed, Some("why"));
+        assert_eq!(written(&remote), foo_is(Condition::Failed, Some("why")));
+
+        let key = PublicKey::from_bytes([1; 32]);
+        remote.reports.insert(key, Report::Dialling);
+        stands(&mut remote, Condition::Up, None);
+        assert_eq!(written(&remote), foo_is(Condition::Up, None));
     }
 
     /// #792: a monitor whose status folder can't be made runs on, logs

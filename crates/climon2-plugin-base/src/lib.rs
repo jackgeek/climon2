@@ -34,7 +34,7 @@ mod session;
 
 pub use clock::{Clock, System};
 pub use finder::{Finder, Found, Program};
-pub use message::{Candidate, Code, Host, RequestId, State, Trouble};
+pub use message::{Candidate, Code, Host, Reach, Reads, RequestId, State, Trouble, WebAddress};
 pub use options::{Fixed, Kind, Opt, Options, Shown};
 pub use plugin::{End, Plugin, Serving};
 pub use prompt::{Address, Passcode, Prompt, Reply, Show, Typed, Typing};

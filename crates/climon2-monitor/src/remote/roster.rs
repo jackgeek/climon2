@@ -8,7 +8,10 @@
 //! at once (#775, item 4); and it alone starts and ends link threads, from
 //! those looks (#785).
 use super::{Known, Remote, Standing};
-use crate::relays::{self, RelayView};
+use crate::{
+    links::Edits,
+    relays::{self, RelayView},
+};
 use climon2_core::pairing::Relay;
 use climon2_link::PublicKey;
 use std::io;
@@ -22,21 +25,18 @@ impl Remote {
     pub(crate) fn listed(&self) -> Vec<RelayView> {
         let now = self.clock.now();
         let standing = |known: &Known| self.standing(&known.key).unwrap_or(Standing::Dialling);
+        let stands = self.standings.latest();
         let listed = self.relays.iter();
         listed
-            .map(|known| relays::view(known, standing(known), now))
+            .map(|known| relays::view(known, standing(known), (now, &stands)))
             .collect()
     }
 
-    /// Changes the name, the address or both of the remembered relay with
-    /// key `relay` in the store, and asks for a look; or why not.
-    pub(crate) fn edit(
-        &mut self,
-        relay: &PublicKey,
-        name: Option<&str>,
-        address: Option<&str>,
-    ) -> Result<(), String> {
-        store::edit(&self.home, relay, name, address)?;
+    /// Makes `edits` to the remembered relay with key `relay` in the store,
+    /// and asks for a look: the machine column names it anew from that. Or
+    /// why not.
+    pub(crate) fn edit(&mut self, relay: &PublicKey, edits: &Edits) -> Result<(), String> {
+        store::edit(&self.home, relay, edits)?;
         self.look();
         Ok(())
     }
@@ -84,12 +84,13 @@ impl Remote {
     }
 
     /// Knows the relay `record` names as it says, keeping the release it
-    /// last named; a relay not yet known is listed last.
+    /// last named and how its link was made; a relay not yet known is listed last.
     pub(super) fn know(&mut self, record: &Relay) {
         let mut known = Known::of(record);
         match self.known_mut(&known.key) {
             Some(before) => {
                 known.release = before.release.take();
+                known.reached = before.reached.take();
                 *before = known;
             }
             None => self.relays.push(known),
@@ -147,10 +148,9 @@ mod store {
     pub(super) fn edit(
         home: &HomeLayout,
         relay: &PublicKey,
-        name: Option<&str>,
-        address: Option<&str>,
+        edits: &links::Edits,
     ) -> Result<Relay, String> {
-        links::edit(home, relay, name, address).map_err(|unchanged| unchanged.to_string())
+        links::edit(home, relay, edits).map_err(|unchanged| unchanged.to_string())
     }
 
     pub(super) fn disconnect(
@@ -225,6 +225,7 @@ mod tests {
         let linked = |release: &str| Heard::Linked {
             relay: key,
             release: release.to_owned(),
+            reached: None,
         };
         report.send((old, linked("0.1.0"))).unwrap();
         report.send((new, linked("0.2.0"))).unwrap();

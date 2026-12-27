@@ -10,6 +10,8 @@ use crate::{
     registry::literal,
     remote::{Known, Standing},
     state::SessionState,
+    transport_line::{self, TransportView},
+    transports::Stands,
 };
 use climon2_core::calendar;
 use climon2_link::PublicKey;
@@ -18,9 +20,10 @@ use std::time::Instant;
 /// A relay this hub monitor has just paired with, as its user sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paired {
-    /// The name it is remembered by: the user's name for a relay already
-    /// remembered, and otherwise the one it suggested, with the first free
-    /// suffix when another relay has that name (CM12).
+    /// The name it is remembered by: the one given for it, or else the
+    /// user's name for a relay already remembered, or else the one it
+    /// suggested; with the first free suffix when another relay has that
+    /// name (CM12).
     pub name: String,
     /// The relay's key fingerprint, to compare with the relay's screen.
     pub fingerprint: String,
@@ -29,6 +32,8 @@ pub struct Paired {
     /// The name the relay suggested, as it may be shown, or `relay` when
     /// no relay can have that one (#1199).
     pub suggested: String,
+    /// The name it was to have and another relay has.
+    pub taken: Option<String>,
     /// Whether the relay was already remembered: this pairing replaced its
     /// record.
     pub known: bool,
@@ -52,8 +57,9 @@ pub struct RelayView {
     pub relay: PublicKey,
     pub name: String,
     /// `Linked`, `Link lost`, `On hold`, `Relay full`, `Upgrade`,
-    /// `Disconnected` or `Pair again`; `Dialling` until the first dial since the monitor
-    /// started or its user acted says how it went.
+    /// `Disconnected`, `Pair again` or `No transport`; `Dialling` until the
+    /// first dial since the monitor started or its user acted says how it
+    /// went.
     pub state: &'static str,
     /// The state `state` shows (#848), which its STATE column is drawn in:
     /// none while `Linked`, which takes the default colours.
@@ -68,6 +74,8 @@ pub struct RelayView {
     pub paired: String,
     /// While its link is down: why, and what happens next.
     pub down: Option<String>,
+    /// Its transport plugin, when its record names one (#2404).
+    pub transport: Option<TransportView>,
     pub offers: Offers,
 }
 
@@ -82,16 +90,27 @@ pub struct Offers {
     /// Its relay forgot this hub monitor: only pairing again with a new
     /// PIN links it.
     pub pair_again: bool,
+    /// Its transport plugin asks its user something, which
+    /// [`Monitor::prompt`](crate::Monitor::prompt) gives.
+    pub answer: bool,
 }
 
 const LINKED: &str = "Linked";
 
 /// How the links dialog lists `known`, its link standing as `standing`
-/// says at `now` on the links' clock.
-pub(crate) fn view(known: &Known, standing: Standing, now: Instant) -> RelayView {
+/// says at `now` on the links' clock, and the monitor's transport plugins
+/// as `stands` does.
+pub(crate) fn view(
+    known: &Known,
+    standing: Standing,
+    (now, stands): (Instant, &Stands),
+) -> RelayView {
     let name = literal(&known.name);
     let down = match standing {
-        Standing::Down { ending, next } => Some(crate::down::reason(&name, ending, next, now)),
+        Standing::Down { ending, next } => {
+            let why = transport_line::known_down(known, ending, stands);
+            Some(crate::down::reason(&name, (ending, &why), next, now))
+        }
         _ => None,
     };
     RelayView {
@@ -106,7 +125,8 @@ pub(crate) fn view(known: &Known, standing: Standing, now: Instant) -> RelayView
         fingerprint: known.key.fingerprint(),
         paired: calendar::date(known.paired_at),
         down,
-        offers: offers(known, standing),
+        transport: transport_line::view(known, standing, stands),
+        offers: offers(known, standing, stands),
         name,
     }
 }
@@ -122,22 +142,31 @@ fn value(standing: Standing) -> Option<SessionState> {
     match standing {
         Standing::Dialling => Some(SessionState::Dialling),
         Standing::Linked => None,
-        Standing::Down { ending, .. } if ending == redial::NOT_PAIRED => {
-            Some(SessionState::PairAgain)
-        }
-        Standing::Down { ending, .. } => Some(ending.label.state()),
+        Standing::Down { ending, .. } => Some(downed(ending)),
+    }
+}
+
+/// The state of a relay whose link is down after `ending`: the label its
+/// rows show, but for the two endings only a relay's own state names.
+fn downed(ending: redial::Ending) -> SessionState {
+    match ending {
+        redial::NOT_PAIRED => SessionState::PairAgain,
+        redial::NO_TRANSPORT => SessionState::NoTransport,
+        _ => ending.label.state(),
     }
 }
 
 /// Which link actions apply to `known`, its link standing as `standing`
-/// says.
-fn offers(known: &Known, standing: Standing) -> Offers {
+/// says and the monitor's transport plugins as `stands` does.
+fn offers(known: &Known, standing: Standing, stands: &Stands) -> Offers {
     let pair_again = value(standing) == Some(SessionState::PairAgain);
     let waiting = matches!(standing, Standing::Down { next: Some(_), .. });
+    let stood = known.transport.as_ref().and_then(|name| stands.get(name));
     Offers {
         disconnect: !pair_again && !known.disconnected,
         reconnect: !pair_again && (known.disconnected || waiting),
         pair_again,
+        answer: stood.is_some_and(|stood| stood.prompt.is_some()),
     }
 }
 
@@ -157,6 +186,8 @@ mod tests {
             disconnected: false,
             forgotten_by_relay: false,
             release: Some("0.4.2".to_owned()),
+            transport: None,
+            reached: None,
         }
     }
 
@@ -170,7 +201,7 @@ mod tests {
     fn a_relay_is_listed_with_its_record_and_its_link() {
         let now = climon2_platform::clock::epoch();
         let mut known = known();
-        let linked = view(&known, Standing::Linked, now);
+        let linked = view(&known, Standing::Linked, (now, &Stands::new()));
         assert_eq!(
             linked,
             RelayView {
@@ -184,10 +215,12 @@ mod tests {
                 fingerprint: known.key.fingerprint(),
                 paired: "2026-11-28".to_owned(),
                 down: None,
+                transport: None,
                 offers: Offers {
                     disconnect: true,
                     reconnect: false,
                     pair_again: false,
+                    answer: false,
                 },
             }
         );
@@ -196,7 +229,7 @@ mod tests {
         let lost = view(
             &known,
             down(redial::LOST, Some(now + Duration::from_secs(3))),
-            now,
+            (now, &Stands::new()),
         );
         assert_eq!(lost.last_linked, "2026-11-29");
         assert_eq!(lost.address, "host\\n:1");
@@ -206,7 +239,7 @@ mod tests {
         );
     }
 
-    /// #474, item 2, and spec #705, A4: the seven states, and Dialling
+    /// #474, item 2, and spec #705, A4: the eight states, and Dialling
     /// until a dial says how it went.
     #[test]
     fn each_standing_shows_its_state() {
@@ -247,6 +280,11 @@ mod tests {
                 Some(SessionState::Upgrade),
             ),
             (
+                down(redial::NO_TRANSPORT, None),
+                "No transport",
+                Some(SessionState::NoTransport),
+            ),
+            (
                 down(redial::FORGOTTEN, None),
                 "Disconnected",
                 Some(SessionState::LinkDisconnected),
@@ -273,7 +311,9 @@ mod tests {
                 disconnect,
                 reconnect,
                 pair_again,
-            } = offers(known, standing);
+                answer,
+            } = offers(known, standing, &Stands::new());
+            assert!(!answer, "no plugin asks");
             (disconnect, reconnect, pair_again)
         };
         assert_eq!(offered(&known, Standing::Dialling), (true, false, false));
@@ -281,6 +321,11 @@ mod tests {
         assert_eq!(
             offered(&known, down(redial::LOST, soon)),
             (true, true, false)
+        );
+        assert_eq!(
+            offered(&known, down(redial::NO_TRANSPORT, soon)),
+            (true, true, false),
+            "reconnecting looks for the plugin at once"
         );
         assert_eq!(
             offered(&known, down(redial::LOST, None)),
@@ -308,6 +353,7 @@ mod tests {
             fingerprint: relay.fingerprint(),
             relay,
             suggested: "buildbox".to_owned(),
+            taken: Some("buildbox".to_owned()),
             known: false,
         };
         assert_eq!(

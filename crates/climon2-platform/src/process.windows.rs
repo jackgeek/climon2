@@ -3,20 +3,16 @@
 //! `GetProcessTimes`, in epoch microseconds as the frozen `daemon_start_time`
 //! (ADR 0005). Only "no such process" or an exited process proves it gone;
 //! any other failure to look is an error, never evidence of death.
+use crate::windows::{exited, open};
 use climon2_core::metadata::{LinuxProcessIdentity, SessionMetadata};
 use std::{
     io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, OwnedHandle},
 };
 use windows_sys::Win32::{
-    Foundation::{
-        ERROR_INVALID_PARAMETER, ERROR_TOO_MANY_OPEN_FILES, FALSE, FILETIME, WAIT_OBJECT_0,
-    },
+    Foundation::{ERROR_TOO_MANY_OPEN_FILES, FALSE, FILETIME},
     Networking::WinSock::WSAEMFILE,
-    System::Threading::{
-        GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_SYNCHRONIZE, TerminateProcess, WaitForSingleObject,
-    },
+    System::Threading::{GetCurrentProcess, GetProcessTimes, TerminateProcess},
 };
 
 /// The most handles one process can hold: the kernel's per-process handle
@@ -52,34 +48,6 @@ pub(super) fn start_time(pid: u32) -> io::Result<Option<u64>> {
         return Ok(None);
     }
     created(&process).map(Some)
-}
-
-/// Only "no such process" (`ERROR_INVALID_PARAMETER`) means there is none.
-fn open(pid: u32) -> io::Result<Option<OwnedHandle>> {
-    // Opening a process by PID has no memory-safety preconditions.
-    let handle = unsafe {
-        OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-            FALSE,
-            pid,
-        )
-    };
-    if handle.is_null() {
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
-            return Ok(None);
-        }
-        return Err(error);
-    }
-    // OpenProcess returned a new handle this call owns.
-    Ok(Some(unsafe { OwnedHandle::from_raw_handle(handle) }))
-}
-
-/// A process object outlives its process while anyone holds a handle to it.
-fn exited(process: &OwnedHandle) -> bool {
-    // The handle is open with SYNCHRONIZE; a zero timeout only looks. Spelled
-    // `0u32`: a 1 ms timeout gives the same answer, an equivalent mutant.
-    unsafe { WaitForSingleObject(process.as_raw_handle(), 0u32) == WAIT_OBJECT_0 }
 }
 
 fn created(process: &OwnedHandle) -> io::Result<u64> {

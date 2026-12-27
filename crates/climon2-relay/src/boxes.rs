@@ -55,9 +55,17 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     }
 }
 
-/// The title and lines of the box open in `view`, if one is: the box the
-/// user opened, otherwise the pair box while an invitation is live.
+/// The title and lines of the box open in `view`, if one is: the transport
+/// plugin's prompt (`prompt.rs`), the box the user opened, otherwise the pair
+/// box while an invitation is live.
 fn opened(view: &View) -> Option<(String, Vec<String>)> {
+    let prompt = view.prompt.as_ref();
+    let prompt = prompt.map(|open| (open.title.clone(), open.lines.clone()));
+    prompt.or_else(|| relays_own(view))
+}
+
+/// The box open in `view` that asks or shows something of the relay's own.
+fn relays_own(view: &View) -> Option<(String, Vec<String>)> {
     match &view.over {
         Over::Nothing => view
             .invitation
@@ -215,6 +223,7 @@ mod tests {
                 },
             ],
             transport: None,
+            prompt: None,
             over: Over::Nothing,
             wall: NOON,
             upgrade: None,

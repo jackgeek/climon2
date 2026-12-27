@@ -1,6 +1,6 @@
 # Starting and stopping
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code restarts and stops a plugin and reads its stderr (#2393), and starts the real process on Linux and macOS (#2396). Starting it on Windows is [#2441](https://github.com/jackgeek/climon2/issues/2441). A hub monitor starts the plugin a relay's record names (#2399) and stops it once no relay uses it (#2401), and a relay starts the one its user names (#2408); no web monitor starts one yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code restarts and stops a plugin and reads its stderr (#2393), and starts the real process on Linux and macOS (#2396) and on Windows (#2441). A hub monitor starts the plugin a relay's record names (#2399) and stops it once no relay uses it (#2401), and a relay starts the one its user names (#2408); no web monitor starts one yet. `c2 monitor pair` starts one for a single pairing (#2402), and `c2 plugin check` an installed one to test it (#2435).**
 
 The life of one
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)
@@ -23,6 +23,8 @@ and then runs the plugin's program directly, with no shell.
 | [Standard streams](../TERMS.md#standard-streams) | Messages on stdin and stdout, diagnostics on stderr. Each is a pipe. |
 | Other open files | None. A plugin inherits nothing else the host has open. |
 | Process group | On Linux and macOS, one of its own. |
+| Job | On Windows, a [job object](https://learn.microsoft.com/windows/win32/procthread/job-objects) of its own. Nothing the plugin starts can leave it. |
+| Console | On Windows, one of its own with no window. What the plugin starts shares it, unless the plugin asks for another. |
 
 Everything that varies, such as the role, the port and the options, arrives in
 a [message](README.md#contents).
@@ -133,7 +135,8 @@ time, with no notice.
 Everything a plugin started ends with it. On Linux and macOS the host kills the
 plugin's process group, so a plugin leaves the programs it starts in that
 group: one it moves to another group or session is not ended. On Windows the
-host ends the job the plugin runs in.
+host ends the job the plugin runs in, as soon as the plugin's own process has
+exited.
 
 A host can itself be killed, and then sends nothing. The plugin's stdin closes
 all the same, and the plugin must take everything down. For a plugin that does

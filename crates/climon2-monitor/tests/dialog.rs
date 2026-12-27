@@ -94,7 +94,9 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
             fingerprint: relay.identity.public().fingerprint(),
             paired: "1970-01-01".to_owned(),
             down: None,
+            transport: None,
             offers: Offers {
+                answer: false,
                 disconnect: true,
                 reconnect: false,
                 pair_again: false,
@@ -127,6 +129,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     assert_eq!(
         disconnected.offers,
         Offers {
+            answer: false,
             disconnect: false,
             reconnect: true,
             pair_again: false,
@@ -157,6 +160,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     assert_eq!(
         again.offers,
         Offers {
+            answer: false,
             disconnect: false,
             reconnect: false,
             pair_again: true,
@@ -198,10 +202,10 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
     let rename = |name: &str| {
         Linking::Relay(
             key,
-            Change::Edit {
+            Change::Edit(climon2_monitor::links::Edits {
                 name: Some(name.to_owned()),
-                address: None,
-            },
+                ..Default::default()
+            }),
         )
     };
     let taken = ask(&mut monitor, rename("yak"));
@@ -227,10 +231,10 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
         &mut monitor,
         Linking::Relay(
             key,
-            Change::Edit {
-                name: None,
+            Change::Edit(climon2_monitor::links::Edits {
                 address: Some(address.clone()),
-            },
+                ..Default::default()
+            }),
         ),
     );
     assert_eq!(edited, [Event::Link(LinkNews::Changed)]);
@@ -412,6 +416,7 @@ fn pair_04_a_dialog_pairing_reports_an_unreachable_relay() {
     let pair = || Linking::Pair {
         address: address.clone(),
         pin: pin.clone(),
+        transport: None,
     };
     assert!(
         ask(&mut monitor, pair()).is_empty(),
@@ -518,8 +523,13 @@ fn log_06_each_change_the_dialog_makes_is_recorded() {
     let mut monitor = started(&root);
     tracing::dispatcher::with_default(&dispatch, || {
         apart();
-        links::edit(&home, &key, Some("yak"), None).unwrap_err();
-        links::edit(&home, &key, Some("pi"), Some("10.0.0.5:7222")).unwrap();
+        let edit = |name: &str, address: Option<&str>| links::Edits {
+            name: Some(name.to_owned()),
+            address: address.map(str::to_owned),
+            transport: None,
+        };
+        links::edit(&home, &key, &edit("yak", None)).unwrap_err();
+        links::edit(&home, &key, &edit("pi", Some("10.0.0.5:7222"))).unwrap();
         links::disconnect(&home, &key, true).unwrap();
         links::disconnect(&home, &key, false).unwrap();
         links::forget_relay(&home, &key).unwrap();
@@ -528,7 +538,14 @@ fn log_06_each_change_the_dialog_makes_is_recorded() {
         let nothing = Refusing::bind();
         let address = nothing.address().to_string();
         let pin = climon2_monitor::Pin::parse("1357-2468").unwrap();
-        ask(&mut monitor, Linking::Pair { address, pin });
+        ask(
+            &mut monitor,
+            Linking::Pair {
+                address,
+                pin,
+                transport: None,
+            },
+        );
         give_up::wait_for("link news", || {
             let events = monitor.step(&Clock, &Fake);
             events

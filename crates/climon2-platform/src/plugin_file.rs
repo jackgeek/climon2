@@ -3,6 +3,7 @@
 //! installed. A host makes it before every start of a plugin, and a list
 //! of plugins makes it too.
 //!
+//! Each platform's form can be made anywhere, over facts a test supplies.
 //! The Unix form is here, over file facts a [`Source`] gives:
 //! `plugin_file.unix.rs` reads them from the file system, and a test
 //! supplies its own through [`Check::unix`]. Each of the two files is
@@ -24,9 +25,14 @@
 //! program by the path that was checked, not from a file it holds open.
 //! It reads and never repairs.
 //!
-//! Windows has no form yet (#2440): there every plugin that is installed is
-//! refused with [`Unchecked::NoForm`].
+//! The Windows form (#2440) is in `plugin_file.access.rs`. It follows no
+//! link: a file, or the folder it is in, that is one is refused. The two
+//! files and their folder must be owned by the user, Administrators, SYSTEM
+//! or TrustedInstaller, and let nobody else do more than read and execute
+//! them. A refusal carries the path at fault and the account. Everything
+//! said above of what the check does not cover holds there too.
 use std::{
+    borrow::Cow,
     fmt, io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -58,13 +64,16 @@ impl From<File> for Part {
 }
 
 /// Why a plugin's files fail the check.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Refusal {
     Missing(File),
     /// Not a regular file, or an executable its user may not run.
     NotRegular(File),
     /// Someone other than the user and root could change the part.
     Replaceable(Part, How),
+    /// On Windows, a file or folder is a link, or someone other than the
+    /// user and those Windows trusts could change it.
+    Exposed(Exposed),
     /// Nothing was found wrong, because not everything was examined.
     Unchecked(Unchecked),
 }
@@ -83,8 +92,6 @@ pub enum How {
 pub enum Unchecked {
     /// A file or a folder could not be examined.
     Unreadable,
-    /// This platform has no form of the check yet, so no plugin passes.
-    NoForm,
 }
 
 /// What is at a path.
@@ -126,20 +133,32 @@ pub struct Checked {
     pub metadata: PathBuf,
 }
 
-/// A plugin file check: this platform's own, or the Unix form over
-/// supplied facts.
+/// A plugin file check: this platform's own, or either form over supplied
+/// facts.
 #[derive(Clone, Debug)]
-pub struct Check(Option<Arc<dyn Source>>);
+pub struct Check(Form);
+
+#[derive(Clone, Debug)]
+enum Form {
+    Real,
+    Unix(Arc<dyn Source>),
+    Windows(Arc<dyn AccessSource>),
+}
 
 impl Check {
     /// This platform's check of the real files.
     pub fn real() -> Self {
-        Self(None)
+        Self(Form::Real)
     }
 
     /// The Unix form over the facts `source` gives, on any platform.
     pub fn unix(source: impl Source + 'static) -> Self {
-        Self(Some(Arc::new(source)))
+        Self(Form::Unix(Arc::new(source)))
+    }
+
+    /// The Windows form over the facts `source` gives, on any platform.
+    pub fn windows(source: impl AccessSource + 'static) -> Self {
+        Self(Form::Windows(Arc::new(source)))
     }
 
     /// Checks the plugin whose files are `executable` and `metadata`,
@@ -147,8 +166,26 @@ impl Check {
     /// call reads the facts afresh.
     pub fn run(&self, executable: &Path, metadata: &Path) -> Result<Checked, Refusal> {
         match &self.0 {
-            None => os::check(executable, metadata),
-            Some(source) => unix_form(source.as_ref(), executable, metadata),
+            Form::Real => os::check(executable, metadata),
+            Form::Unix(source) => unix_form(source.as_ref(), executable, metadata),
+            Form::Windows(source) => access::check(source.as_ref(), executable, metadata),
+        }
+    }
+
+    /// `file_name`, found in a folder, as the name a plugin's files are
+    /// looked up by: in lower case on Windows, where the file system ignores
+    /// case, and as it is elsewhere. Only the letters `A` to `Z` change, so
+    /// no other character ever becomes one of a plugin's name.
+    pub fn looked_up_as<'a>(&self, file_name: &'a str) -> Cow<'a, str> {
+        let ignores_case = match &self.0 {
+            Form::Real => os::IGNORES_CASE,
+            Form::Unix(_) => false,
+            Form::Windows(_) => true,
+        };
+        if ignores_case {
+            file_name.to_ascii_lowercase().into()
+        } else {
+            file_name.into()
         }
     }
 }
@@ -264,6 +301,15 @@ fn kept(source: &dyn Source, facts: Facts, part: Part) -> Result<(), Refusal> {
     }
     Ok(())
 }
+
+#[path = "plugin_file.access.rs"]
+mod access;
+pub use access::{AccessFacts, AccessSource, Exposed, Exposure, Grant, Sid};
+
+// Neutral, so every platform builds, tests and mutates its rules.
+#[allow(dead_code, reason = "Only plugin_file.windows.rs has a list to read.")]
+#[path = "plugin_file.access_list.rs"]
+mod access_list;
 
 #[cfg(unix)]
 #[path = "plugin_file.unix.rs"]

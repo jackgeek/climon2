@@ -6,7 +6,8 @@
 //! `hello` (#2391), then `start` and the plugin's `state` notices (#2392),
 //! and at the hub end `resolve`, `release` and `ready` (#2395). It holds the
 //! one prompt a plugin has open, `show` or `ask`, until its user replies or
-//! the plugin withdraws it with `prompt-done` (#2394). It stops a plugin,
+//! the plugin withdraws it with `prompt-done` (#2394), and lays out the box
+//! a screen draws it in ([`PromptBox`], #2406). It stops a plugin,
 //! kills one that breaks the contract and restarts one that crashed
 //! (#2393). The plugin's program is run as a process of the host's (#2396).
 //! It creates nothing and prints nothing.
@@ -21,10 +22,18 @@
 //! untrusted: it is cut into bounded lines by [`Lines`] and checked before
 //! it is used, and its addresses are kept only in the shapes of
 //! [`Address`].
+// The unit tests share their prompts with other crates' tests, which name
+// this crate.
+#[cfg(test)]
+extern crate self as climon2_plugin_host;
+
 mod address;
+mod condition;
 mod declared;
 mod diagnostics;
+mod entry;
 mod envelope;
+mod facts;
 mod file_check;
 mod hello;
 mod host;
@@ -34,7 +43,9 @@ mod options;
 mod pipes;
 mod places;
 mod plain;
+mod plain_prompt;
 mod program;
+mod prompt_box;
 mod report;
 mod restart;
 mod sentence;
@@ -42,10 +53,17 @@ mod start;
 mod toml_file;
 mod uses;
 
+/// The prompts the host's code makes for every surface's tests.
+#[cfg(test)]
+#[path = "../tests/checks/prompted.rs"]
+mod prompted;
+
 pub use address::{Address, HostPort, TransportAddress, WebAddress};
 pub use declared::Declared;
 pub use diagnostics::{LONGEST_DIAGNOSTIC, MOST_DIAGNOSTICS};
+pub use entry::Entry;
 pub use envelope::{Code, Fault, Id};
+pub use facts::{Facts, LONGEST_PROVIDER, Reach, Reads};
 pub use hello::{Started, Unloaded};
 pub use host::{
     Answer, LONGEST_ANSWER, LONGEST_PROMPT_CODE, LONGEST_PROMPT_TEXT, LONGEST_PROMPT_URL, Prompt,
@@ -58,7 +76,9 @@ pub use metadata::{Metadata, Role};
 pub use options::{Options, Snapshot};
 pub use pipes::{MOST_UNWRITTEN, Pipes, Read};
 pub use places::{Files, Found, Listed, NeverRun, Origin, Places};
+pub use plain_prompt::{LINE, PlainPrompt, Typed};
 pub use program::{Program, Programs};
+pub use prompt_box::{PromptBox, Replied, Room, Stroke};
 pub use report::{MOST_ADDRESSES, Report, Up};
 pub use restart::{
     Crash, FIRST_DELAY, LONGEST_DELAY, Launch, Plugin, STEADY_AFTER, Standing, TURN_EVERY, Talking,
@@ -68,7 +88,9 @@ pub use start::{AtStart, Serving};
 pub use uses::Uses;
 
 /// The platform seam's plugin file check and what it refuses a plugin for.
-pub use climon2_platform::plugin_file::{Check, Checked, File, How, Part, Refusal, Unchecked};
+pub use climon2_platform::plugin_file::{
+    Check, Checked, Exposed, Exposure, File, How, Part, Refusal, Unchecked,
+};
 
 use climon2_core::plugin::PluginName;
 
@@ -96,9 +118,6 @@ pub enum NotLoaded {
     /// It was started and broke the contract before it acknowledged
     /// `start`, so it was killed.
     BrokeContract(Violation),
-    /// This platform has no way to start a plugin yet (#2441), so it was
-    /// not started.
-    NoStart,
 }
 
 /// Why a started plugin was stopped at the first exchange (#905, item 11).
@@ -160,20 +179,11 @@ impl NotLoaded {
     fn kept_from_start(&self) -> String {
         let sentence = match self {
             Self::BadOptions(name) => return Code::BadOptions.sentence(name),
-            Self::Files(refusal) => file_check::sentence(*refusal),
+            Self::Files(refusal) => return file_check::sentence(refusal),
             Self::Lacks(role) => role.lacking(),
-            other => other.unusable(),
+            _ => "its metadata file cannot be read",
         };
         sentence.to_owned()
-    }
-
-    /// The sentence for a plugin that nothing of its own files or options
-    /// can be done with: its metadata file, or this platform.
-    fn unusable(&self) -> &'static str {
-        match self {
-            Self::NoStart => "it cannot be started on Windows yet",
-            _ => "its metadata file cannot be read",
-        }
     }
 }
 

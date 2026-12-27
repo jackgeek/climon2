@@ -301,8 +301,4 @@ fn places_check_real_files_unless_told_otherwise() {
     let places = Places::new(&installed.version(), &home);
     let loaded = places.load(&name("x"), Role::Web);
     assert_eq!(loaded, Err(NotLoaded::NOT_INSTALLED));
-    assert_eq!(
-        NotLoaded::from(Refusal::Unchecked(Unchecked::NoForm)).to_string(),
-        "its files cannot be checked on Windows yet"
-    );
 }

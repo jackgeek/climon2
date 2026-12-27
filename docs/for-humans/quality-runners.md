@@ -230,7 +230,7 @@ and more:
 | Tier | Runs | Which runs get it |
 | --- | --- | --- |
 | `smoke` | Release artifact (on Windows the Dist job: the archive, and on macOS the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive) | A pull request into `main` whose change does not affect the system |
-| `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher, the installer and `climon2-plugin-base`) and Scenarios (the system's platform scenarios against that archive: on macOS Apple's vim and `less` in a session, on Windows the console, shell, relay and hub monitor scenarios only Windows has); on Windows also the installer's archive tests when packaging changed | A pull request whose change affects the system, as `tools/affected.py` decides |
+| `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher, the installer and `climon2-plugin-base`; on macOS also the tests of the first-party transport plugins and `climon2-plugin-host`, [described below](#the-transport-plugins-on-macos)) and Scenarios (the system's platform scenarios against that archive: on macOS Apple's vim and `less` in a session, on Windows the console, shell, relay and hub monitor scenarios only Windows has); on Windows also the installer's archive tests when packaging changed | A pull request whose change affects the system, as `tools/affected.py` decides |
 | `full` | Also the full test suite on the system, on Windows with the [Test hooks job](windows/quality.md#pull-request-jobs) beside it, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release; and a pull request into `main` that changes a test file only this system compiles, when no `platform` job runs it ([One system's test files](#one-systems-test-files)) |
 | `off` | Nothing on the system | On macOS, every pull request into a feature branch, and a push to a feature branch that does not affect macOS; on Windows, a pull request into a feature branch whose change does not affect Windows, and every push to a feature branch |
 
@@ -250,6 +250,24 @@ decisions on [#1662](https://github.com/jackgeek/climon2/issues/1662) and
 [#1663](https://github.com/jackgeek/climon2/issues/1663), 2026-12-21). The
 repository variables `CLIMON2_MACOS_TESTS` and `CLIMON2_WINDOWS_TESTS`, which
 once turned each system's tests on and off, are retired.
+
+### The transport plugins on macOS
+
+A [transport plugin](../../GLOSSARY.md#protocol-and-plugin-concepts) is a
+separate program that climon2 starts. macOS's Platform job tests the plugins
+climon2 ships and `climon2-plugin-host`, the code that starts them
+([#2539](https://github.com/jackgeek/climon2/issues/2539)). It names the
+plugin packages by the pattern `climon2-transport-*`, so a new one is tested
+with no edit. Cargo builds the plugins, and the stand-in programs their tests
+use, before the first test.
+
+macOS needs this evidence of its own because it does not end a plugin whose
+host was killed: the plugin must end itself when its standard input closes
+([ADR 0028](../adr/0028-transport-plugins-are-separate-programs.md)).
+
+The macOS mutation gate does not use these tests. A change to a plugin or to
+the plugin host alone does not count as affecting macOS, so its pull request
+does not run this job; the full run on `main` tests it there.
 
 ### One system's test files
 

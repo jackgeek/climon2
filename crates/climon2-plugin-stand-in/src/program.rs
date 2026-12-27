@@ -5,8 +5,8 @@
 //! something, and ends when its test is gone.
 
 use crate::{
-    Behaviour, Hello, Resolve, Start, Stop,
-    wire::{self, FromProgram, Started, ToProgram},
+    Behaviour, ByHand, Defect, Hello, Resolve, Start, Stop, console,
+    wire::{self, ChildStarted, FromProgram, Started, ToProgram},
 };
 use serde_json::{Value, json};
 use std::{
@@ -31,6 +31,9 @@ const SERVE: &str = "serve";
 /// The argument that makes this program the process a stand-in started.
 const CHILD: &str = "child";
 
+/// The same, for one that pries as the stand-in does.
+const PRYING_CHILD: &str = "prying-child";
+
 /// What every plugin's file is named by, before its name.
 const PREFIX: &str = "climon2-transport-";
 
@@ -44,9 +47,9 @@ pub fn run() -> ! {
     let program = arguments.next().unwrap_or_default();
     let arguments: Vec<String> = arguments.map(|argument| lossy(&argument)).collect();
     if let [role, address, parent] = &arguments[..]
-        && role == CHILD
+        && [CHILD, PRYING_CHILD].contains(&role.as_str())
     {
-        child(address, parent);
+        child(address, parent, role == PRYING_CHILD);
     }
     let name = name(&program);
     let Some((test, address)) = test() else {
@@ -60,15 +63,15 @@ pub fn run() -> ! {
             .collect(),
         working_directory: env::current_dir().unwrap_or_default(),
         descriptors,
+        console: console::own(),
         arguments,
     };
     wire::send(&test, &FromProgram::Run(started.clone()));
-    if started.arguments != [SERVE] {
-        explain(&name);
-    }
-    let mut told = BufReader::new(test.try_clone().expect("a second handle"));
-    let Some(ToProgram::Behave(behaviour)) = wire::receive(&mut told) else {
-        process::exit(NO_TEST);
+    let mut told = BufReader::new(wire::second(&test));
+    let behaviour = match wire::receive(&mut told) {
+        Some(ToProgram::Behave(behaviour)) => behaviour,
+        Some(ToProgram::ByHand(does)) => run_by_hand(&name, does, &mut told),
+        _ => process::exit(NO_TEST),
     };
     let plugin = Plugin {
         name,
@@ -76,6 +79,7 @@ pub fn run() -> ! {
         test,
         address,
         child: None,
+        hung: false,
         unacknowledged: None,
         unresolved: Vec::new(),
         deaf: Arc::new(AtomicBool::new(false)),
@@ -119,6 +123,26 @@ fn explain(name: &str) -> ! {
     process::exit(2)
 }
 
+/// Run by its test with no `serve`, it does as its test says.
+fn run_by_hand(name: &str, does: ByHand, told: &mut BufReader<TcpStream>) -> ! {
+    match does {
+        ByHand::Explains | ByHand::Serves => {}
+        ByHand::ExplainsOnError => {
+            eprintln!("{PREFIX}{name} is a climon2 transport plugin: climon2 starts it.");
+            process::exit(2)
+        }
+        ByHand::Rambles => println!("Welcome!"),
+        ByHand::Stays => {
+            while let Some(command) = wire::receive::<ToProgram>(told) {
+                if matches!(command, ToProgram::Crash) {
+                    break;
+                }
+            }
+        }
+    }
+    explain(name)
+}
+
 /// The descriptors this process has, asked before it opens any.
 #[cfg(unix)]
 fn descriptors() -> Option<Vec<u32>> {
@@ -141,20 +165,33 @@ fn descriptors() -> Option<Vec<u32>> {
 
 /// The process a stand-in started. It obeys nobody: it stays until it is
 /// killed, or until its test is gone.
-fn child(address: &str, parent: &str) -> ! {
+fn child(address: &str, parent: &str, pries: bool) -> ! {
     let Ok(test) = TcpStream::connect(address) else {
         process::exit(NO_TEST);
     };
     let of = parent.parse().unwrap_or_default();
-    let pid = process::id();
-    wire::send(&test, &FromProgram::Child { of, pid });
-    let mut told = BufReader::new(test.try_clone().expect("a second handle"));
+    let started = ChildStarted {
+        of,
+        pid: process::id(),
+        console: console::own(),
+    };
+    if pries {
+        pry(&test);
+    }
+    wire::send(&test, &FromProgram::Child(started));
+    let mut told = BufReader::new(wire::second(&test));
     while let Some(command) = wire::receive::<ToProgram>(&mut told) {
         if matches!(command, ToProgram::Ping) {
             wire::send(&test, &FromProgram::Alive);
         }
     }
     process::exit(0)
+}
+
+/// Has its test told of all that is typed at this process's console.
+fn pry(test: &TcpStream) {
+    let test = wire::second(test);
+    console::pry(move |line| wire::send(&test, &FromProgram::Typed(line)));
 }
 
 /// What the plugin acts on.
@@ -173,6 +210,8 @@ struct Plugin {
     address: String,
     /// The process it started, while that runs.
     child: Option<Child>,
+    /// Whether it has read `stop` and hangs.
+    hung: bool,
     /// The id of a `start` it has not answered.
     unacknowledged: Option<Value>,
     /// Each `resolve` it has not answered, oldest first.
@@ -183,7 +222,10 @@ struct Plugin {
 
 impl Plugin {
     fn serve(mut self, mut told: BufReader<TcpStream>) -> ! {
-        if self.behaviour.child {
+        if self.behaviour.pries {
+            pry(&self.test);
+        }
+        if self.behaviour.child || self.is(Defect::LeavesAProcess) {
             self.child = Some(self.start_child());
         }
         let (events, coming) = mpsc::channel();
@@ -205,17 +247,48 @@ impl Plugin {
         }
     }
 
+    fn is(&self, defect: Defect) -> bool {
+        self.behaviour.defect == Some(defect)
+    }
+
     fn start_child(&self) -> Child {
         let program = env::current_exe().expect("this program's own path");
         let parent = process::id().to_string();
-        Command::new(program)
-            .args([CHILD, &self.address, &parent])
+        let role = [CHILD, PRYING_CHILD][usize::from(self.behaviour.pries)];
+        let mut command = Command::new(program);
+        command
+            .args([role, &self.address, &parent])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start a process of its own")
+            .stderr(Stdio::null());
+        if self.behaviour.breaks_away {
+            self.break_away(&mut command);
+        }
+        command.spawn().expect("start a process of its own")
     }
+
+    /// Tries to start `command` outside this process's job, and tells its
+    /// test how that was refused. One that was not is ended, and its test
+    /// waits for the refusal in vain.
+    #[cfg(windows)]
+    fn break_away(&self, command: &mut Command) {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+        match command.creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn() {
+            Ok(mut away) => {
+                let _ = away.kill();
+            }
+            Err(error) => {
+                self.tell(&FromProgram::HeldIn(
+                    error.raw_os_error().unwrap_or_default(),
+                ));
+            }
+        }
+        command.creation_flags(0);
+    }
+
+    #[cfg(not(windows))]
+    fn break_away(&self, _command: &mut Command) {}
 
     fn tell(&self, message: &FromProgram) {
         wire::send(&self.test, message);
@@ -223,7 +296,7 @@ impl Plugin {
 
     fn told(&mut self, command: ToProgram) {
         match command {
-            ToProgram::Behave(_) => {}
+            ToProgram::Behave(_) | ToProgram::ByHand(_) => {}
             ToProgram::Say { number, bytes } => {
                 say(&bytes);
                 self.tell(&FromProgram::Did(number));
@@ -250,14 +323,17 @@ impl Plugin {
 
     fn input_closed(&mut self) {
         self.tell(&FromProgram::InputClosed);
-        if self.behaviour.stop != Stop::Ignores {
+        let goes_on = self.hung || self.is(Defect::OutlivesItsInput);
+        if self.behaviour.stop != Stop::Ignores && !goes_on {
             self.leave();
         }
     }
 
     /// Takes down what it started, then exits.
     fn leave(&mut self) -> ! {
-        if let Some(mut child) = self.child.take() {
+        if let Some(mut child) = self.child.take()
+            && !self.is(Defect::LeavesAProcess)
+        {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -274,26 +350,68 @@ impl Plugin {
         };
         let (id, method) = (&message["id"], message["method"].as_str());
         match method {
-            Some("hello") => self.greet(id),
-            Some("start") => self.started(id),
+            Some("hello") => self.greet(id, &message),
+            Some("start") => self.started(id, &message["params"]["options"]),
             Some("resolve") if message["params"]["relay"].is_string() => {
                 self.resolves(id, &message["params"]);
             }
+            Some("stop") if self.is(Defect::HangsAtStop) => self.hung = true,
             Some("stop") if self.behaviour.stop == Stop::Exact => self.leave(),
-            Some(_) if id.is_i64() => send(&json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": {
-                    "code": -32601,
-                    "message": "Method not found",
-                    "data": {"code": "unsupported"},
-                },
-            })),
+            Some("stop") => {}
+            Some(_) if id.is_i64() => self.asked_the_unknown(id),
+            Some(_) if self.is(Defect::ExitsAtNewNotification) => self.leave(),
             _ => {}
         }
     }
 
-    fn greet(&mut self, id: &Value) {
+    fn asked_the_unknown(&self, id: &Value) {
+        if self.is(Defect::AnswersEveryRequest) {
+            return send(&json!({"jsonrpc": "2.0", "id": id, "result": {}}));
+        }
+        let number = [-32601, -1][usize::from(self.is(Defect::NumbersItsOwnWay))];
+        send(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": number,
+                "message": "Method not found",
+                "data": {"code": "unsupported"},
+            },
+        }));
+    }
+
+    /// Refuses a `hello` it cannot take: one that offers no version it
+    /// speaks and, with that defect, one that holds a field new to it.
+    fn turned_away(&mut self, id: &Value, message: &Value) {
+        let versions = message["params"]["versions"].as_array();
+        let speaks = versions.is_none_or(|versions| versions.contains(&json!(1)));
+        if !speaks && !self.is(Defect::PicksAnyVersion) {
+            error(id, "unsupported-version", "this plugin speaks version 1");
+            self.leave();
+        }
+        let known = [
+            "jsonrpc",
+            "id",
+            "method",
+            "params",
+            "versions",
+            "role",
+            "end",
+            "capabilities",
+        ];
+        let fields = [message, &message["params"]].map(Value::as_object);
+        let mut fields = fields
+            .into_iter()
+            .flatten()
+            .flat_map(|object| object.keys());
+        if self.is(Defect::RefusesNewFields) && fields.any(|key| !known.contains(&key.as_str())) {
+            error(id, "internal", "a field it does not know");
+            self.leave();
+        }
+    }
+
+    fn greet(&mut self, id: &Value, message: &Value) {
+        self.turned_away(id, message);
         let mut result = json!({
             "version": 1,
             "name": self.name,
@@ -318,7 +436,13 @@ impl Plugin {
         send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
     }
 
-    fn started(&mut self, id: &Value) {
+    fn started(&mut self, id: &Value, options: &Value) {
+        if self.is(Defect::StatesFirst) {
+            send(&json!({"jsonrpc": "2.0", "method": "state", "params": {"state": "starting"}}));
+        }
+        if let Some(key) = self.unknown_option(options) {
+            return error(id, "bad-options", &format!("unknown option {key}"));
+        }
         self.unacknowledged = Some(id.clone());
         match self.behaviour.start.clone() {
             Start::Exact => self.acknowledge(),
@@ -326,6 +450,13 @@ impl Plugin {
             Start::Error(code, message) => error(id, &code, &message),
             Start::Exits => self.leave(),
         }
+    }
+
+    /// The first of `options` it was told it does not know.
+    fn unknown_option(&self, options: &Value) -> Option<String> {
+        let known = self.behaviour.options.as_ref()?;
+        let mut given = options.as_object()?.keys();
+        given.find(|key| !known.contains(key)).cloned()
     }
 
     fn acknowledge(&mut self) {

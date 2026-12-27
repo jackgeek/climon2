@@ -11,6 +11,7 @@ climon2-platform = { path = "../climon2-platform" }
 serde.workspace = true
 serde_json.workspace = true
 toml = "1.2.3"
+unicode-width = "0.2.3"
 
 [dev-dependencies]
 # The plugin stand-in the Plugin layer starts as a real program (#2396).
@@ -21,6 +22,17 @@ climon2-plugin-stand-in = { path = "../climon2-plugin-stand-in" }
 # executables are found beside this build too, and are no dependency.
 climon2-provider-stand-in = { path = "../climon2-provider-stand-in" }
 tempfile = "3.27.0"
+
+# What the Plugin layer looks at from outside a plugin's process on Windows
+# (#2441).
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [lints]
 workspace = true

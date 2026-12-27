@@ -17,8 +17,8 @@ pub mod flags;
 mod help;
 
 use flags::{
-    CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, NOTE,
-    RELAY_TRANSPORT, Reach, SESSION_NAME,
+    CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, LIVE, NESTED,
+    NO_DEADLINES, NOTE, RELAY_TRANSPORT, RESOLVED, ROLE, Reach, SESSION_NAME,
 };
 pub use help::{Problem, Usage, help};
 
@@ -65,8 +65,8 @@ pub enum CliArgs {
         path: String,
         change: Change,
     },
-    /// `plugin`: what is asked of the plugins there are. It starts none of
-    /// them and creates nothing.
+    /// `plugin`: what is asked of the plugins there are. Only `check` starts
+    /// one, and none creates anything.
     Plugin(PluginArgs),
     /// A command the home owner check can refuse, given `--force` as its first
     /// argument: a home another host owns, or whose owner record cannot be read,
@@ -86,6 +86,26 @@ pub enum PluginArgs {
     /// for that plugin, commented (#2390). The two words are as typed; the
     /// command says which one names nothing.
     Options { kind: String, name: String },
+    /// `plugin check <kind> <name>`: plays the host against that plugin and
+    /// reports how it keeps the contract (#2435). The only verb that starts
+    /// a plugin. `deadlines` is false with `--no-deadlines`.
+    Check {
+        kind: String,
+        name: String,
+        deadlines: bool,
+        /// `--live`: what to do once that report is made (#2436).
+        live: Option<LiveArgs>,
+    },
+}
+
+/// `plugin check --live`: starts the plugin for good, with its user's
+/// options and its real provider. Both words are as typed.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LiveArgs {
+    /// `--role`: what to run it as.
+    pub role: Option<String>,
+    /// `--address`: what to ask it about at the hub end.
+    pub address: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -368,7 +388,7 @@ static SUBCOMMANDS: [Subcommand; 9] = [
         parse: |arguments| Ok(CliArgs::Plugin(parse_plugin(arguments)?)),
         forcible: false,
         reach: Reach::Anywhere,
-        verbs: || vec![&PLUGIN_LIST, &PLUGIN_OPTIONS],
+        verbs: || vec![&PLUGIN_LIST, &PLUGIN_OPTIONS, &PLUGIN_CHECK],
     },
 ];
 
@@ -386,6 +406,14 @@ static PLUGIN_OPTIONS: Syntax = Syntax {
     operands: "transport <name>",
     summary: "Print an options file for a plugin, every option commented out",
     flags: &[],
+};
+
+static PLUGIN_CHECK: Syntax = Syntax {
+    name: "check",
+    shortcut: "c",
+    operands: "transport <name>",
+    summary: "Run a plugin and report whether it keeps climon2's contract",
+    flags: &[NO_DEADLINES, LIVE, ROLE, RESOLVED],
 };
 
 /// `config set`: the only command, with `config unset`, that writes
@@ -651,29 +679,82 @@ fn config_path(operands: &[OsString]) -> Result<Option<String>, UsageError> {
     }
 }
 
-/// `plugin` takes the verb `list` or `options`, and then what that takes.
+/// `plugin` takes the verb `list`, `options` or `check`, and then what that takes.
 fn parse_plugin(arguments: Vec<OsString>) -> Result<PluginArgs, UsageError> {
     let (verb, rest) = arguments.split_first().ok_or(UsageError)?;
-    let is = |syntax: &Syntax| verb == syntax.name || verb == syntax.shortcut;
-    if is(&PLUGIN_LIST) {
-        json_only(rest).map(|json| PluginArgs::List { json })
-    } else if is(&PLUGIN_OPTIONS) {
-        plugin_options(rest)
-    } else {
-        Err(UsageError)
-    }
+    let verbs: [(&Syntax, ParsePlugin); 3] = [
+        (&PLUGIN_LIST, plugin_list),
+        (&PLUGIN_OPTIONS, plugin_options),
+        (&PLUGIN_CHECK, plugin_check),
+    ];
+    let named = |(syntax, _): &&(&Syntax, _)| verb == syntax.name || verb == syntax.shortcut;
+    let (_, parse) = verbs.iter().find(named).ok_or(UsageError)?;
+    parse(rest)
 }
 
-/// `plugin options` takes exactly a kind and a name, neither of them a
-/// flag, which [`flags::expand`] has made long.
+type ParsePlugin = fn(&[OsString]) -> Result<PluginArgs, UsageError>;
+
+fn plugin_list(arguments: &[OsString]) -> Result<PluginArgs, UsageError> {
+    json_only(arguments).map(|json| PluginArgs::List { json })
+}
+
 fn plugin_options(operands: &[OsString]) -> Result<PluginArgs, UsageError> {
+    plugin_named(operands).map(|(kind, name)| PluginArgs::Options { kind, name })
+}
+
+/// `plugin check` takes its flags each once and anywhere, beside its kind
+/// and name. `--role` and `--address` say more of `--live`, and are nothing
+/// without it.
+fn plugin_check(arguments: &[OsString]) -> Result<PluginArgs, UsageError> {
+    let mut operands = arguments.to_vec();
+    let live = live_args(&mut operands)?;
+    let deadlines = !taken(&mut operands, &NO_DEADLINES);
+    let (kind, name) = plugin_named(&operands)?;
+    Ok(PluginArgs::Check {
+        kind,
+        name,
+        deadlines,
+        live,
+    })
+}
+
+/// Takes `--live` and what says more of it out of `operands`.
+fn live_args(operands: &mut Vec<OsString>) -> Result<Option<LiveArgs>, UsageError> {
+    let more = LiveArgs {
+        role: taken_value(operands, &ROLE)?,
+        address: taken_value(operands, &RESOLVED)?,
+    };
+    let live = taken(operands, &LIVE);
+    if !live && more != LiveArgs::default() {
+        return Err(UsageError);
+    }
+    Ok(live.then_some(more))
+}
+
+/// Takes `flag` out of `operands`, once. Says whether it was there.
+fn taken(operands: &mut Vec<OsString>, flag: &Flag) -> bool {
+    let given = operands.iter().position(|word| word == flag.long);
+    given.map(|index| operands.remove(index)).is_some()
+}
+
+/// Takes `flag` and the value after it out of `operands`, once. Gives the
+/// value, if the flag was there.
+fn taken_value(operands: &mut Vec<OsString>, flag: &Flag) -> Result<Option<String>, UsageError> {
+    let Some(index) = operands.iter().position(|word| word == flag.long) else {
+        return Ok(None);
+    };
+    let mut both = operands.drain(index..operands.len().min(index + 2));
+    let value = both.nth(1).and_then(|word| word.into_string().ok());
+    value.map(Some).ok_or(UsageError)
+}
+
+/// Exactly a kind and a name, neither of them a flag, which
+/// [`flags::expand`] has made long.
+fn plugin_named(operands: &[OsString]) -> Result<(String, String), UsageError> {
     let words: Option<Vec<&str>> = operands.iter().map(|word| word.to_str()).collect();
     match words.as_deref() {
         Some([kind, name]) if ![kind, name].iter().any(|word| word.starts_with("--")) => {
-            Ok(PluginArgs::Options {
-                kind: (*kind).to_owned(),
-                name: (*name).to_owned(),
-            })
+            Ok(((*kind).to_owned(), (*name).to_owned()))
         }
         _ => Err(UsageError),
     }

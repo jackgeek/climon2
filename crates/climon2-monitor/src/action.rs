@@ -3,7 +3,10 @@
 //! keeps the rules that belong to no device. The set has no wildcard
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
-use crate::{SessionState, annotations::Change as Annotation, machine::SessionAt, toast::Kind};
+use crate::{
+    SessionState, annotations::Change as Annotation, links::Edits, machine::SessionAt, toast::Kind,
+};
+use climon2_core::plugin::PluginName;
 use climon2_link::{Pin, PublicKey};
 
 /// One action, by what it acts on: which row is chosen, what drives the
@@ -141,7 +144,14 @@ pub enum Linking {
     /// (#474, items 6 and 10): a new relay, or again with one remembered
     /// there. The pairing runs off the consumer's thread, and its outcome
     /// arrives as an event of a later step. One pairing runs at a time.
-    Pair { address: String, pin: Pin },
+    /// With a `transport` it is dialled where this monitor's own process of
+    /// that plugin says, and the relay is reached through the plugin from
+    /// then on; with none it is dialled at `address` alone (#2405).
+    Pair {
+        address: String,
+        pin: Pin,
+        transport: Option<PluginName>,
+    },
     /// Changes the remembered relay with this key.
     Relay(PublicKey, Change),
 }
@@ -149,12 +159,10 @@ pub enum Linking {
 /// A change to a remembered relay.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Change {
-    /// Its name, address or both, with no PIN (#474, items 9 and 11): a
-    /// name another relay has is refused.
-    Edit {
-        name: Option<String>,
-        address: Option<String>,
-    },
+    /// Its name, its address and its transport plugin, each if given, with
+    /// no PIN (#474, items 9 and 11; #2405): a name another relay has is
+    /// refused.
+    Edit(Edits),
     /// Disconnect: its link closes, and it is not dialled again until it
     /// is reconnected, across restarts (#474, item 12).
     Disconnect,

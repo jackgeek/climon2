@@ -174,6 +174,7 @@ mod tests {
             },
             remembered,
             transport: None,
+            prompt: None,
             over: Over::Nothing,
             wall: NOON,
             upgrade: None,

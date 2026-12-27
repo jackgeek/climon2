@@ -34,7 +34,7 @@ assert_eq!(serve.wait_for_end(), End::Killed);
 - **A call that nothing answers** exits with 125, and every later wait of the
   test fails at once, naming its arguments.
 - **The record.** `provider.calls()` gives every call in order. Each has its
-  `arguments()`, any `environment(name)`, its `signals()` and its `end()`:
+  `arguments()`, its `pid()`, any `environment(name)`, its `signals()` and its `end()`:
   `Exited`, `Signalled`, `OutputClosed`, `Killed` or `Refused`. All but
   `Killed` are in the record before the process is gone.
 - **Before a kill, wait for the signal.** A program killed the moment after a
@@ -76,9 +76,9 @@ build. `cargo test --workspace` builds it; for one package, run
 |---|---|
 | `program` | `tailscale`, `devtunnel`, `ngrok` or `ssh`. |
 | `source` | Where the script comes from: `recorded`, with the program's version, the platform and the arguments of the run, or `{ "by-hand": "<where its texts were measured>" }`. A script without one is refused. |
-| `run` | The steps, in order. `stdout` and `stderr` write exactly their text, line ending included. `wait` holds the run until the test releases that name, which stands once in a script. |
+| `run` | The steps, in order. `stdout` and `stderr` write exactly their text, line ending included. `starts` starts the stand-in once more, as a program that starts another does: its text is the one argument of that call, which is recorded and answered like any other and can outlive this one. `wait` holds the run until the test releases that name, which stands once in a script. |
 | `then` | `{ "exit": <0 to 255> }`, or `"stays"` for a program that runs until it is stopped. |
-| `signals` | What SIGHUP, SIGINT or SIGTERM does: an optional `run`, then `{ "exit": <code> }`, `"dies"` (the signal ends it) or `"goes-on"` (it ignores the signal). A signal that is not named ends the program. |
+| `signals` | What SIGHUP, SIGINT or SIGTERM does, or on Windows `CTRL_BREAK`: an optional `run`, then `{ "exit": <code> }`, `"dies"` (the signal ends it) or `"goes-on"` (it ignores the signal). A signal that is not named ends the program. |
 
 `climon2-provider-record` records a script from the real program:
 [Recording a provider script](../../docs/for-humans/development.md#recording-a-provider-script).
@@ -88,5 +88,7 @@ both.
 ## Windows
 
 Playing, the arguments, the environment, waits and kills work the same way.
-A script with `signals` is refused there until WPLG-07 brings Ctrl+Break, and
-the recording command records only a run that ends by itself.
+The only signal is Ctrl+Break, `CTRL_BREAK` in a script and
+`Signal::CtrlBreak` in a test; the names of the Unix signals may stand in the
+same script and never come. The recording command records only a run that ends
+by itself there.

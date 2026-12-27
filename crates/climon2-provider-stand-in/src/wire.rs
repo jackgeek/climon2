@@ -25,6 +25,7 @@ pub enum FromProgram {
 /// How the program was called.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Called {
+    pub pid: u32,
     pub arguments: Vec<String>,
     pub environment: BTreeMap<String, String>,
 }

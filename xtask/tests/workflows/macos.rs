@@ -109,7 +109,8 @@ fn the_platform_and_scenarios_jobs_run_only_when_the_change_affects_macos() {
 /// The Platform job runs the whole platform package with no list of test
 /// files, the launcher's and the installer's tests, and those of the plugin
 /// base with the stand-in they start, and lints the
-/// macOS-only code no Linux run compiles.
+/// macOS-only code no Linux run compiles. It then tests the plugin host and
+/// every first-party transport plugin (#2539).
 #[test]
 fn the_platform_job_tests_the_platform_package_the_launcher_and_the_installer() {
     let check = workflow("check.yml");
@@ -123,6 +124,7 @@ fn the_platform_job_tests_the_platform_package_the_launcher_and_the_installer() 
         [
             "clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --all-targets -- -D warnings",
             "test --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --no-fail-fast",
+            "test --locked -p climon2-plugin-host -p climon2-plugin-stand-in -p climon2-provider-stand-in -p 'climon2-transport-*' --no-fail-fast",
         ]
     );
 }

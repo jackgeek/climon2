@@ -1,13 +1,13 @@
 //! The provider's programs a plugin runs: the loop starts them, hears what
 //! they print and how they end, and ends them. A transport only asks
 //! ([`Host::run`](crate::Host::run)) and is told.
-use crate::{Event, process, serve::Happens};
+use crate::{Event, process::Process, serve::Happens};
 use std::{
     collections::BTreeMap,
-    io::{self, BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader, PipeReader, Read},
     iter,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::Command,
     sync::mpsc::SyncSender,
     thread,
     time::Duration,
@@ -24,14 +24,18 @@ const LONGEST_LINE: u64 = 65_536;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Run(pub(crate) u64);
 
-/// How a program is asked to end, before it is killed. On Windows it is
-/// killed at once (#2443).
+/// How a program is asked to end, before it is killed 3 seconds later.
+/// Windows has no signals: there Ctrl+Break asks it, sent to the program and
+/// what it started and to nothing else.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stopping {
     /// SIGINT, as Ctrl+C at a terminal.
     Interrupt,
     /// SIGTERM.
     Terminate,
+    /// SIGTERM, and on Windows a kill at once: for a program that leaves
+    /// nothing behind however it ends.
+    AtOnce,
 }
 
 /// Where a program printed a line.
@@ -78,7 +82,7 @@ pub(crate) struct Runs {
 }
 
 struct Kept {
-    child: Child,
+    process: Process,
     stopping: Stopping,
     /// How many of its streams may still say something.
     open: u8,
@@ -110,28 +114,10 @@ impl Runs {
         }
     }
 
-    fn start(&mut self, run: Run, mut command: Command, stopping: Stopping) -> io::Result<()> {
-        if !Path::new(command.get_program()).is_absolute() {
-            // A bare name would be looked for where the system pleases.
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let mut child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let output = child.stdout.take().expect("a piped standard output");
-        let errors = child.stderr.take().expect("a piped standard error");
-        let kept = Kept {
-            child,
-            stopping,
-            open: 2,
-            end: None,
-            dismissed: false,
-            kill_at: None,
-        };
+    fn start(&mut self, run: Run, command: Command, stopping: Stopping) -> io::Result<()> {
+        let (kept, output, errors) = Kept::start(command, stopping)?;
         // A failure drops the run, which kills it.
-        let watch = process::Watch::over(&kept.child)?;
+        let watch = kept.process.watch()?;
         self.read(run, Stream::Output, output);
         self.read(run, Stream::Errors, errors);
         let happens = self.happens.clone();
@@ -163,7 +149,7 @@ impl Runs {
         };
         kept.dismissed = true;
         if kept.end.is_none() {
-            let asked = process::ask(&kept.child, kept.stopping);
+            let asked = kept.process.ask(kept.stopping);
             kept.kill_at = Some(if asked { now + GRACE } else { now });
         }
         self.settle(run);
@@ -193,8 +179,7 @@ impl Runs {
         for kept in self.kept.values_mut() {
             if kept.kill_at.is_some_and(|due| due <= now) {
                 kept.kill_at = None;
-                // One that is gone already needs no kill.
-                let _ = kept.child.kill();
+                kept.process.kill();
             }
         }
     }
@@ -224,6 +209,26 @@ impl Runs {
 }
 
 impl Kept {
+    /// Starts the program, and gives the ends its output and its errors are
+    /// read from.
+    fn start(command: Command, stopping: Stopping) -> io::Result<(Self, PipeReader, PipeReader)> {
+        if !Path::new(command.get_program()).is_absolute() {
+            // A bare name would be looked for where the system pleases.
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let (output, its_output) = io::pipe()?;
+        let (errors, its_errors) = io::pipe()?;
+        let kept = Self {
+            process: Process::start(command, its_output, its_errors)?,
+            stopping,
+            open: 2,
+            end: None,
+            dismissed: false,
+            kill_at: None,
+        };
+        Ok((kept, output, errors))
+    }
+
     /// How it ended, once its program is gone and either all it printed is
     /// told or nobody wants it.
     fn over(&self) -> Option<RunEnd> {
@@ -233,8 +238,7 @@ impl Kept {
     /// Waits for the program, which is gone, so this takes no time.
     fn reap(&mut self) {
         self.kill_at = None;
-        let code = self.child.wait().ok().and_then(|status| status.code());
-        self.end = Some(RunEnd::Exited(code));
+        self.end = Some(RunEnd::Exited(self.process.reap()));
     }
 }
 
@@ -242,8 +246,8 @@ impl Kept {
 /// transport panics.
 impl Drop for Kept {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.process.kill();
+        self.process.reap();
     }
 }
 
