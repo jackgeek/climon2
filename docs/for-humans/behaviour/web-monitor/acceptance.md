@@ -161,7 +161,7 @@ check must find it, and pass only when the scenario's ending fails.
 |---|---|
 | Every pull request that needs the checks, x86-64 GNU/Linux | Contract, Web, and Page in all three browsers |
 | A push to `main`, in the macOS full test job; never a pull request | Contract and Web |
-| A push to `main`, in the Windows full test job; never a pull request | Contract and Web, with each [Windows form](#windows) in its scenario's place |
+| A push to `main`, in the Windows full test job; never a pull request | Web, with each [Windows form](#windows) in its scenario's place |
 | The Windows Page job | A small set of the Page layer, in Chromium, which [Windows](#windows) names |
 | Release qualification | Everything, on Linux and on both macOS architectures at Web, with the `Page, all` rows against the release's own files. On Windows, what the two Windows jobs run |
 
@@ -271,8 +271,11 @@ serves its page there
 after Linux and macOS, and the web monitor is released only once it passes on
 Windows too.
 
-Every Contract and Web scenario also runs on Windows, in the Windows full
-test job. Five have a [Windows form](README.md#shared-terms), each in the same
+Every Web scenario also runs on Windows, in the Windows full test job. The
+Contract tests of the web monitor's own code do not: that code is the same on
+every system, and the Windows code beneath it has tests of its own there
+([ADR 0026](../../../adr/0026-platform-files-are-tested-on-their-own-operating-system.md)).
+Five scenarios have a [Windows form](README.md#shared-terms), each in the same
 table as its scenario. A scenario later found unable to hold on Windows gets
 a form with its reason, agreed with the developer, and is never skipped
 silently.
