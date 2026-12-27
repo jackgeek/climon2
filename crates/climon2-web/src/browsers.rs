@@ -29,7 +29,7 @@
 //! monitor does ([`pair`], [`used`]) waits as a turn may. What a command
 //! does too ([`end`], [`remove`], [`rename`]) waits as its caller says.
 use crate::{json, key::PublicKey, lock, pairing::Browser, state, supplied::Supplied};
-use climon2_platform::private;
+use climon2_platform::{home_lock, private};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -79,6 +79,13 @@ impl Life {
 /// changed under it too ([`crate::push`]).
 pub(crate) fn lock(folder: &Path) -> std::path::PathBuf {
     folder.join(LOCK)
+}
+
+/// That lock of `folder`, waited for as `waits` says. Nothing is made in a
+/// folder that others than its user can reach: it is refused by its name.
+fn locked(folder: &Path, waits: &mut dyn FnMut() -> bool) -> io::Result<home_lock::Held> {
+    private::require_private_directory(folder)?;
+    lock::had(&lock(folder), waits)
 }
 
 /// A paired browser, as the file holds it.
@@ -216,16 +223,13 @@ fn text(browsers: &[Paired]) -> String {
 /// browsers that `change` is given are those its result replaces. The file
 /// is written only when they are others than before: whole under a new
 /// name, owner-only, and renamed into place, so it is never seen half
-/// written. Nothing is made in a folder that others than its user can
-/// reach. A lock that somebody holds is waited for as `waits` says
-/// ([`lock::had`]), and nothing is read or changed without it.
+/// written. Nothing is read or changed without the lock ([`locked`]).
 fn changed<T>(
     folder: &Path,
     waits: &mut dyn FnMut() -> bool,
     change: impl FnOnce(&mut Vec<Paired>) -> T,
 ) -> io::Result<T> {
-    private::require_private_directory(folder)?;
-    let _alone = lock::had(&lock(folder), waits)?;
+    let _alone = locked(folder, waits)?;
     let were = read(folder)?;
     let mut browsers = were.clone();
     let made = change(&mut browsers);

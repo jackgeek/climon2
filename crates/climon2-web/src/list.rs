@@ -175,8 +175,7 @@ fn connected(reply: Reply) -> Result<Option<Vec<Value>>, Error> {
     match reply {
         Reply::NoneRuns => Ok(None),
         Reply::Said(answer) => rows(&answer).map(Some),
-        Reply::Silent => Err(failure(UNANSWERED)),
-        Reply::Refused(why) => Err(failure(why)),
+        Reply::Silent(why) => Err(failure(why.as_deref().unwrap_or(UNANSWERED))),
         Reply::Other(version) => Err(other(&version, "who is connected")),
     }
 }

@@ -330,8 +330,7 @@ fn answered(reply: Reply) -> Result<Option<Status>, Error> {
             let status = Status::said(&answer);
             status.map(Some).ok_or_else(|| failure(UNANSWERED))
         }
-        Reply::Silent => Err(failure(UNANSWERED)),
-        Reply::Refused(why) => Err(failure(why)),
+        Reply::Silent(why) => Err(failure(why.as_deref().unwrap_or(UNANSWERED))),
         Reply::Other(version) => Err(other(&version, "how it stands")),
     }
 }

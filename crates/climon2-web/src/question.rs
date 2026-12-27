@@ -73,7 +73,7 @@ pub(crate) const STATUS: Question = Question {
 pub(crate) fn read_again(folder: &Path, clock: &mut dyn Clock) -> bool {
     match put(folder, REREAD, clock) {
         Reply::NoneRuns | Reply::Said(_) => true,
-        Reply::Silent | Reply::Refused(_) | Reply::Other(_) => false,
+        Reply::Silent(_) | Reply::Other(_) => false,
     }
 }
 
@@ -83,7 +83,7 @@ pub(crate) fn read_again(folder: &Path, clock: &mut dyn Clock) -> bool {
 pub(crate) fn confirmed(folder: &Path, clock: &mut dyn Clock, until: Duration) -> bool {
     match put_until(folder, REREAD, clock, Some(until)) {
         Reply::Said(_) => true,
-        Reply::NoneRuns | Reply::Silent | Reply::Refused(_) | Reply::Other(_) => false,
+        Reply::NoneRuns | Reply::Silent(_) | Reply::Other(_) => false,
     }
 }
 
@@ -113,11 +113,10 @@ pub(crate) enum Reply {
     NoneRuns,
     /// The web monitor's answer.
     Said(Value),
-    /// A web monitor may run, and gave no answer.
-    Silent,
-    /// A web monitor may run, and was not asked: its state file or its
-    /// socket could not be used, for the reason held here.
-    Refused(String),
+    /// A web monitor may run, and gave no answer. It was not asked when a
+    /// reason is held here: why its state file or its socket could not be
+    /// used.
+    Silent(Option<String>),
     /// A web monitor of another build runs, and gave no answer: the
     /// version it says it is.
     Other(String),
@@ -141,7 +140,7 @@ fn put_until(
     match state::found(folder) {
         Ok(None) => Reply::NoneRuns,
         Ok(Some(found)) => ask(&found, question, clock, until),
-        Err(error) => Reply::Refused(state::unreadable(folder, &error)),
+        Err(error) => Reply::Silent(Some(state::unreadable(folder, &error))),
     }
 }
 
@@ -156,7 +155,7 @@ pub(crate) fn ask(
 ) -> Reply {
     match found.connect() {
         // A failure on the way is no answer.
-        Ok(stream) => asked(stream, question, clock, until).unwrap_or(Reply::Silent),
+        Ok(stream) => asked(stream, question, clock, until).unwrap_or(Reply::Silent(None)),
         Err(error) => nobody(&error),
     }
 }
@@ -168,7 +167,7 @@ fn nobody(error: &io::Error) -> Reply {
     if connection::nobody_listening(error) {
         Reply::NoneRuns
     } else {
-        Reply::Refused(state::unreached(error))
+        Reply::Silent(Some(state::unreached(error)))
     }
 }
 
@@ -223,7 +222,7 @@ impl Hearing {
     /// What no answer comes to: a web monitor of another build, when its
     /// opening said so, and one that is silent otherwise.
     fn unanswered(&self) -> Reply {
-        self.other.clone().map_or(Reply::Silent, Reply::Other)
+        self.other.clone().map_or(Reply::Silent(None), Reply::Other)
     }
 
     /// What one message of the web monitor says of the question: its
@@ -360,16 +359,22 @@ mod tests {
         let done = serde_json::from_str(DONE).unwrap();
         assert_eq!(reread.takes(&told(DONE)), Some(Reply::Said(done)));
         assert_eq!(reread.takes(&told(own())), None);
-        assert_eq!(reread.takes(&told("{\"type\":7}")), Some(Reply::Silent));
-        assert_eq!(reread.takes(&told("{}")), Some(Reply::Silent));
+        assert_eq!(
+            reread.takes(&told("{\"type\":7}")),
+            Some(Reply::Silent(None))
+        );
+        assert_eq!(reread.takes(&told("{}")), Some(Reply::Silent(None)));
         let asked = "{\"type\":\"reread\"}";
-        assert_eq!(reread.takes(&told(asked)), Some(Reply::Silent));
-        assert_eq!(reread.takes(&Input::Lost), Some(Reply::Silent));
+        assert_eq!(reread.takes(&told(asked)), Some(Reply::Silent(None)));
+        assert_eq!(reread.takes(&Input::Lost), Some(Reply::Silent(None)));
         let list = "{\"type\":\"list\",\"browsers\":[]}";
-        assert_eq!(reread.takes(&told(list)), Some(Reply::Silent));
+        assert_eq!(reread.takes(&told(list)), Some(Reply::Silent(None)));
         let said = Reply::Said(serde_json::from_str(list).unwrap());
         assert_eq!(hearing("list").takes(&told(list)), Some(said));
-        assert_eq!(hearing("list").takes(&told(DONE)), Some(Reply::Silent));
+        assert_eq!(
+            hearing("list").takes(&told(DONE)),
+            Some(Reply::Silent(None))
+        );
     }
 
     /// W, Opening: a web monitor whose opening states another build is
@@ -389,7 +394,7 @@ mod tests {
         assert_eq!(list.takes(&told(answer)), Some(said));
         // Its own build's opening after it takes the name back.
         assert_eq!(list.takes(&told(own())), None);
-        assert_eq!(list.unanswered(), Reply::Silent);
+        assert_eq!(list.unanswered(), Reply::Silent(None));
         let unnamed = "{\"type\":\"hello\",\"build\":\"0123456789abcdef\"}";
         assert_eq!(list.takes(&told(unnamed)), None);
         assert_eq!(list.unanswered(), Reply::Other(String::new()));
@@ -470,7 +475,7 @@ mod tests {
 
         let mut clock = Stepping::by(SECOND);
         let web = monitor(&folder, Box::leak(Box::new([own()])));
-        assert_eq!(put(folder.path(), LIST, &mut clock), Reply::Silent);
+        assert_eq!(put(folder.path(), LIST, &mut clock), Reply::Silent(None));
         // The start, and one reading for each second up to the fifth.
         assert_eq!((clock.read, clock.ended), (6, 4));
         web.asked();
@@ -496,7 +501,7 @@ mod tests {
         );
         assert_eq!(
             put(folder.path(), LIST, &mut still),
-            Reply::Refused(damaged)
+            Reply::Silent(Some(damaged))
         );
         assert!(!read_again(folder.path(), &mut still));
     }
@@ -527,7 +532,7 @@ mod tests {
         );
         for question in [LIST, STATUS, REREAD] {
             let reply = put(folder.path(), question, &mut still);
-            assert_eq!(reply, Reply::Refused(why.clone()));
+            assert_eq!(reply, Reply::Silent(Some(why.clone())));
         }
         assert!(!read_again(folder.path(), &mut still));
         assert!(!confirmed(folder.path(), &mut still, SECOND));
