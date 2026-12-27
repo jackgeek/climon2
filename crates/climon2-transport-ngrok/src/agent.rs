@@ -40,6 +40,18 @@ enum At {
     Done,
 }
 
+impl At {
+    /// When it wants a turn, but for the finder's own times.
+    fn wakes(&self) -> Option<Duration> {
+        match self {
+            Self::Trying(attempt) => Some(attempt.wakes()),
+            Self::Waiting { look, again } => Some(*look.min(again)),
+            Self::Saving(question) => Some(question.wakes()),
+            Self::Finding | Self::Done => None,
+        }
+    }
+}
+
 pub struct Agent {
     finder: Finder,
     /// The program, once it is found.
@@ -72,60 +84,55 @@ impl Agent {
             self.find(now, host);
         } else if let Some(token) = self.sign_in.turn(event, host) {
             self.save(now, token, host);
+        } else if let At::Finding = self.at {
+            let found = self.finder.turn(now, event, host);
+            self.looked(now, found, host);
         } else {
             self.go_on(now, event, host);
         }
     }
 
     pub fn wakes(&self) -> Option<Duration> {
-        match &self.at {
-            At::Finding => self.finder.wakes(),
-            At::Trying(attempt) => Some(attempt.wakes()),
-            At::Waiting { look, again } => Some(*look.min(again)),
-            At::Saving(question) => Some(question.wakes()),
-            At::Done => None,
+        if let At::Finding = self.at {
+            self.finder.wakes()
+        } else {
+            self.at.wakes()
         }
     }
 
     fn go_on(&mut self, now: Duration, event: &Event, host: &mut Host) {
         match &mut self.at {
-            At::Finding => {
-                if let Some(found) = self.finder.turn(now, event, host) {
-                    self.found(now, found, host);
-                }
-            }
             At::Trying(attempt) => {
-                if let Some(outcome) = attempt.turn(now, event, host) {
-                    self.tried(now, outcome, host);
-                }
+                let outcome = attempt.turn(now, event, host);
+                self.tried(now, outcome, host);
             }
             At::Waiting { look, again } => {
                 let (look, again) = (*look, *again);
                 self.wait(now, look, again, host);
             }
             At::Saving(question) => {
-                if let Some(answer) = question.turn(now, event, host) {
-                    self.saved(now, answer.succeeded(), host);
-                }
+                let answer = question.turn(now, event, host);
+                self.saved(now, answer.map(|answer| answer.succeeded()), host);
             }
-            At::Done => {}
+            At::Finding | At::Done => {}
         }
     }
 
     fn find(&mut self, now: Duration, host: &mut Host) {
         self.at = At::Finding;
-        if let Some(found) = self.finder.look(now, host) {
-            self.found(now, found, host);
-        }
+        let found = self.finder.look(now, host);
+        self.looked(now, found, host);
     }
 
-    fn found(&mut self, now: Duration, found: Found, host: &mut Host) {
+    /// Takes in what a look for the program gave, if it is over.
+    fn looked(&mut self, now: Duration, found: Option<Found>, host: &mut Host) {
         match found {
-            Found::Program(program) => {
+            None => {}
+            Some(Found::Program(program)) => {
                 self.program = program;
                 self.start(now, host);
             }
-            Found::Missing(trouble) => self.tell(State::Retrying(trouble), host),
+            Some(Found::Missing(trouble)) => self.tell(State::Retrying(trouble), host),
         }
     }
 
@@ -142,18 +149,27 @@ impl Agent {
         }
     }
 
-    fn tried(&mut self, now: Duration, outcome: Outcome, host: &mut Host) {
+    /// Takes in how a start came out, if it has.
+    fn tried(&mut self, now: Duration, outcome: Option<Outcome>, host: &mut Host) {
+        if let Some(outcome) = outcome {
+            self.came_out(now, outcome, host);
+        }
+    }
+
+    fn came_out(&mut self, now: Duration, outcome: Outcome, host: &mut Host) {
         match outcome {
-            Outcome::SignedIn => {
-                self.at = At::Done;
-                self.sign_in.over(host);
-                let not_yet = Trouble::new(Code::Unsupported, NOT_YET);
-                self.tell(State::Failed(not_yet), host);
-            }
+            Outcome::SignedIn => self.signed_in(host),
             Outcome::Refused(wrong) => self.refused(now, wrong, host),
             Outcome::Failed(trouble) => self.failed(now, trouble, host),
             Outcome::Gone => self.find(now, host),
         }
+    }
+
+    fn signed_in(&mut self, host: &mut Host) {
+        self.at = At::Done;
+        self.sign_in.over(host);
+        let not_yet = Trouble::new(Code::Unsupported, NOT_YET);
+        self.tell(State::Failed(not_yet), host);
     }
 
     fn refused(&mut self, now: Duration, wrong: Wrong, host: &mut Host) {
@@ -197,13 +213,18 @@ impl Agent {
         self.at = At::Saving(token.save(&self.program, now, host));
     }
 
-    fn saved(&mut self, now: Duration, saved: bool, host: &mut Host) {
-        if saved {
-            self.sign_in.saved();
-            self.start(now, host);
-        } else {
-            self.sign_in.unsaved(host);
-            self.rest(now);
+    /// Takes in whether ngrok saved the authtoken, if that is known.
+    fn saved(&mut self, now: Duration, saved: Option<bool>, host: &mut Host) {
+        match saved {
+            None => {}
+            Some(true) => {
+                self.sign_in.saved();
+                self.start(now, host);
+            }
+            Some(false) => {
+                self.sign_in.unsaved(host);
+                self.rest(now);
+            }
         }
     }
 

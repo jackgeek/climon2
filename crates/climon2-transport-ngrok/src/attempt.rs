@@ -94,7 +94,10 @@ impl Attempt {
         if line["msg"] == SESSION {
             return Some(Outcome::SignedIn);
         }
-        let error = line["err"].as_str()?;
+        self.went_wrong(line["err"].as_str()?)
+    }
+
+    fn went_wrong(&mut self, error: &str) -> Option<Outcome> {
         let code = code(error)?;
         if let Some(wrong) = Wrong::by(code) {
             return Some(Outcome::Refused(wrong));
