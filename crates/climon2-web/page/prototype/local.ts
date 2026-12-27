@@ -7,6 +7,7 @@ import type { Wire } from "../src/connection";
 import { ShellActivity } from "./activity";
 import { mouseSwipe } from "./mouse-swipe";
 import { Shell, help } from "./shell";
+import { previewKeyboard } from "./keyboard";
 
 declare const FIXTURE: any;
 const { setup, preferences, bindings, row } = FIXTURE;
@@ -284,6 +285,7 @@ say(preferences);
 setInterval(() => say({type:"ping"}), 5000);
 (window as any).demo = {
   select,
+  hideKeyboard: previewKeyboard(),
   interrupt() {
     if (!program.busy) return;
     activity.input();

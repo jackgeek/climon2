@@ -17,8 +17,17 @@ button.primary { background:#84e4c6; color:#102121; font-weight:650 }
 button:disabled { opacity:.5 }
 :focus-visible { outline:3px solid #f7cb72; outline-offset:3px }
 output { display:block; margin:1em 0; font-size:14px }
-section { position:relative; width:min(390px,100%); height:clamp(510px,88dvh,844px); border:5px solid #354156; border-radius:22px; overflow:hidden; background:#14161b }
+section { position:relative; display:grid; grid-template-rows:minmax(0,1fr) auto; width:min(390px,100%); height:clamp(510px,88dvh,844px); border:5px solid #354156; border-radius:22px; overflow:hidden; background:#14161b }
 iframe { width:100%; height:100%; border:none; display:block }
+#keyboard { padding:6px 3px 10px; background:#292d36; user-select:none; touch-action:manipulation }
+#keyboard div { display:flex; justify-content:center; gap:4px; margin:5px 0 }
+#keyboard button { flex:1; min-width:0; max-width:10%; height:42px; margin:0; padding:0; background:#515764; border:0; border-radius:6px; font-size:18px; box-shadow:0 2px #14161b; cursor:pointer }
+#keyboard .action { flex:1.6; max-width:none; font-size:14px; background:#373d49 }
+#keyboard .space { flex:4 }
+#keyboard .enter { background:#84e4c6; color:#102121 }
+#keyboard button:active,#keyboard [aria-pressed=true] { background:white; color:#10151e }
+#keyboard button:focus-visible { outline-offset:-2px }
+[hidden] { display:none !important }
 main.wide { flex-direction:column; gap:12px }
 .wide aside { max-width:1100px; width:100% }
 .wide section { width:min(100%,1200px); overflow:auto; border-radius:10px }
@@ -34,26 +43,28 @@ section { height:75dvh }
 </style>
 <main>
 <aside>
-<small>climon2 / PROOF OF CONCEPT</small>
+<small>climon2 / DEMO</small>
 <h1>Away from your desk?</h1>
-<p>Can you answer your coding assistant from your phone, then pick up in the wide view?</p>
-<p>Real monitor UI. Simulated sessions and commands. Nothing connects to your machines.</p>
+<p>Answer your coding assistant by phone.</p>
+<small>Real UI. Simulated sessions and commands.</small>
+<div>
 <button class="primary" id="try">Try it</button>
 <button id="skip">Skip to explore</button>
-<p id="hint">Open the preview, then type <code>y</code> or <code>n</code> and press Enter in the terminal.</p>
+</div>
+<p id="hint"></p>
 <button id="layout">Wide view</button>
 <button id="restart">Restart demo</button>
 <button id="interrupt" hidden>Interrupt Shell</button>
-<output id="state">Loading monitor...</output>
+<details><summary>Session status</summary><output id="state">Loading...</output></details>
 <details><summary>Shell help</summary><p id="shell-help"></p></details>
 <details><summary>Things to try</summary>
-<p>Use Sessions and commands or the sidebar to switch. Ask Coding assistant to <code>fix the parser</code>, <code>review my code</code> or <code>tell me a joke</code>.</p>
-<p>In Shell try <code>sleep 3 &amp;&amp; echo Done!</code>. Switch to Build logs while it runs. After about ten seconds of quiet following the output, Shell asks for attention. Ctrl+C cancels work.</p>
-<p>Local prototype only. Settings, administration and advanced terminal features are not simulated.</p>
+<p>Assistant: <code>fix the parser</code>, <code>review my code</code>, <code>tell me a joke</code>.</p>
+<p>Shell: <code>sleep 3 &amp;&amp; echo Done!</code>. Switch away and wait for attention.</p>
 </details>
 </aside>
 <section>
 <iframe title="climon2 web monitor" allow="publickey-credentials-get 'none'; publickey-credentials-create 'none'"></iframe>
+<div id="keyboard" role="group" aria-label="Simulated keyboard" hidden></div>
 <article hidden>
 <h2>Notification preview</h2>
 <p>With notifications enabled, climon2 can notify you when the web monitor is in the background. This demo shows a preview only.</p>
@@ -70,6 +81,7 @@ const preview = document.querySelector("article");
 const hint = button("hint");
 const demo = () => frame.contentWindow.demo;
 button("layout").onclick = () => {
+  demo()?.hideKeyboard();
   const wide = document.querySelector("main").classList.toggle("wide");
   button("layout").textContent = wide ? "Phone view" : "Wide view";
   frame.scrollIntoView({block:"nearest"});
@@ -79,6 +91,8 @@ button("interrupt").onclick = () => demo().interrupt();
 button("try").disabled = button("skip").disabled = true;
 window.ready = () => { button("try").disabled = button("skip").disabled = false };
 button("try").onclick = () => {
+  demo().hideKeyboard();
+  hint.textContent = "";
   button("open").hidden = button("dismiss").hidden = false;
   button("back").hidden = true;
   button("skip").hidden = true;
@@ -99,7 +113,7 @@ button("open").onclick = () => {
   restore();
   demo().select("2");
   frame.contentDocument.querySelector(".xterm-helper-textarea")?.focus();
-  hint.textContent = "Attention clears when you open the session. The question stays. Type y or n and press Enter.";
+  hint.textContent = "Type y or n, then Enter.";
 };
 button("dismiss").onclick = () => {
   button("open").hidden = button("dismiss").hidden = true;
@@ -109,13 +123,13 @@ button("dismiss").onclick = () => {
 button("back").onclick = () => {
   restore();
   demo().select("1");
-  hint.textContent = "Choose Coding assistant from the sessions list. It still needs attention.";
+  hint.textContent = "Select Coding assistant.";
   frame.focus();
 };
 button("skip").onclick = () => {
   restore();
   demo().explore();
-  hint.textContent = "Use Sessions and commands or the sidebar to switch. Try Shell, then request attention.";
+  hint.textContent = "Switch sessions from the menu.";
 };
 frame.srcdoc = PRODUCT_DOCUMENT;
 </script>
