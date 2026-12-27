@@ -1,6 +1,8 @@
 // What the browser says of the window that the page is in: its size, whether
-// it can be seen, and what an on-screen keyboard leaves of it (uncovered.ts).
-import { uncovered, yields } from "./uncovered";
+// it can be seen, and what an on-screen keyboard leaves of it (uncovered.ts,
+// turned.ts).
+import { Turned, onHomeScreen } from "./turned";
+import { type Uncovered, uncovered, yields } from "./uncovered";
 
 /** What the page does as its window changes. */
 export type Changes = {
@@ -12,6 +14,20 @@ export type Changes = {
   draws(): void;
 };
 
+/** What is known of the keyboard of an iPhone whose Home Screen has this page. */
+const turned = new Turned();
+
+/** What an on-screen keyboard leaves of the page, as far as this browser says it. */
+function room(viewport: VisualViewport): Uncovered | undefined {
+  const { clientHeight: whole, clientWidth: wide } = document.documentElement;
+  const { standalone } = navigator as { standalone?: boolean };
+  if (!onHomeScreen(standalone, screen)) {
+    return uncovered(viewport, whole);
+  }
+  const typing = document.activeElement?.matches("input, textarea") === true;
+  return turned.leaves(viewport, { whole, wide, typing });
+}
+
 /**
  * Keeps the view above an on-screen keyboard, and has the strip give way to
  * the key row where that leaves too little for both (phone.css). Returns
@@ -19,8 +35,7 @@ export type Changes = {
  */
 export function fits(): boolean {
   const { style, classList } = document.getElementById("view") as HTMLElement;
-  const whole = document.documentElement.clientHeight;
-  const above = window.visualViewport && uncovered(window.visualViewport, whole);
+  const above = window.visualViewport && room(window.visualViewport);
   style.maxHeight = above ? `${above.height}px` : "";
   style.translate = above ? `0 ${above.top}px` : "";
   // How high each is by itself, with the strip in its place and however low the row is now.
@@ -46,6 +61,15 @@ export function hears({ arranges, sizes, draws }: Changes, queries: MediaQueryLi
       draws();
     }
   };
+  // What is covered may be said before the turn is, and not again after it.
+  window.addEventListener(
+    "orientationchange",
+    () => {
+      turned.turns();
+      moves();
+    },
+    { signal },
+  );
   window.visualViewport?.addEventListener("resize", moves, { signal });
   window.visualViewport?.addEventListener("scroll", moves, { signal });
 }
