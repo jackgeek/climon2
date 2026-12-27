@@ -720,9 +720,9 @@ pub(crate) mod tests {
         drop(alone);
 
         let pairings = std::fs::read(folder.join("browsers.json")).unwrap();
-        std::fs::write(folder.join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.join("browsers.json"), "{");
         assert!(changed(&store, &mut || false, forgets).is_err());
-        std::fs::write(folder.join("browsers.json"), pairings).unwrap();
+        crate::key_files::owner_only_file_anew(folder.join("browsers.json"), pairings);
         assert_eq!(on_disk(&store), before);
 
         store.store(FILE, b"{").unwrap();

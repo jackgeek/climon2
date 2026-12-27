@@ -390,7 +390,7 @@ pub(crate) mod tests {
     fn wrev_07_what_the_file_of_paired_browsers_holds_signs_nobody_in() {
         use crate::browsers;
         use climon2_test_term::sign_in::posed_from_file;
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mine = paired_at(HERE, "Mine");
         let stored = [mine.clone(), paired_at(ELSEWHERE, "Away")]
             .into_iter()

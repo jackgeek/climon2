@@ -10,7 +10,7 @@
 //! it as a setting.
 use crate::json;
 use climon2_core::config::web::Origin;
-use climon2_platform::{home_lock, private};
+use climon2_platform::{home_lock, private, runtime::SocketStream};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -21,7 +21,7 @@ use std::{
 /// The lock's file in the home's `web` folder.
 pub(crate) const LOCK: &str = "web.lock";
 /// The state file beside it.
-pub(crate) const STATE: &str = "state.json";
+const STATE: &str = "state.json";
 /// Where a new state file is written before it takes the state file's name.
 const FRESH: &str = "state.json.new";
 
@@ -83,12 +83,28 @@ pub(crate) struct Found {
     pub(crate) addresses: Vec<Origin>,
 }
 
+impl Found {
+    /// A connection to its command socket, whose other end is not yet
+    /// known to be this user's. The folder that holds the socket has to be
+    /// this user's alone, as the web monitor found it when it started: one
+    /// that is not is refused by its name, left as it is, and nothing is
+    /// connected to. On Windows, which reports nobody at the other end,
+    /// that folder is all there is to go by (ADR 0025, decision 4).
+    pub(crate) fn connect(&self) -> io::Result<SocketStream> {
+        let folder = self.socket.parent();
+        folder.map_or(Ok(()), private::require_private_directory)?;
+        SocketStream::connect(&self.socket)
+    }
+}
+
 /// What the state file of the `web` folder `folder` says, and none when
 /// there is no such file: no web monitor runs, or one was never started. A
 /// file that is there and is not a state file is a failure. The file is
-/// opened only when it is a plain file, never through a link.
+/// opened only when it is a plain file, never through a link, and it and
+/// its folder are its user's alone: whoever could change it could send a
+/// command elsewhere.
 pub(crate) fn found(folder: &Path) -> io::Result<Option<Found>> {
-    let mut file = match private::open_plain_file(&folder.join(STATE)) {
+    let mut file = match private::open_private_file(&folder.join(STATE)) {
         Ok(file) => file.take(STATE_MOST),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -97,6 +113,22 @@ pub(crate) fn found(folder: &Path) -> io::Result<Option<Found>> {
     file.read_to_string(&mut text)?;
     let unreadable = || io::Error::new(io::ErrorKind::InvalidData, "the state file is damaged");
     read(&text).map(Some).ok_or_else(unreadable)
+}
+
+/// What a command says when the state file of the `web` folder `folder`
+/// cannot be read, for `error`.
+pub(crate) fn unreadable(folder: &Path, error: &io::Error) -> String {
+    let file = folder.join(STATE);
+    format!(
+        "cannot tell whether a web monitor runs: {}: {error}",
+        file.display()
+    )
+}
+
+/// What a command says when the command socket that the state file names
+/// cannot be connected to, for `error`, though a web monitor may run.
+pub(crate) fn unreached(error: &io::Error) -> String {
+    format!("cannot reach the web monitor: {error}")
 }
 
 /// What the state file's `text` names.
@@ -233,10 +265,10 @@ pub(crate) fn holder(folder: &Path) -> io::Result<Option<String>> {
 }
 
 /// The note in the lock file `lock`, which is opened only when it is a
-/// plain file.
+/// plain file that is its user's alone, in a folder that is.
 fn noted(lock: &Path) -> io::Result<String> {
     let mut note = String::new();
-    let file = private::open_plain_file(lock)?;
+    let file = private::open_private_file(lock)?;
     file.take(NOTE_MOST).read_to_string(&mut note)?;
     Ok(note)
 }
@@ -303,7 +335,7 @@ mod tests {
     /// addresses in it, in their order, and nothing once it is gone.
     #[test]
     fn the_state_file_is_owner_only_and_goes_with_the_web_monitor() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let path = folder.path().join("state.json");
         let state = StateFile::write(folder.path(), &running(), &served()).unwrap();
         let text = fs::read_to_string(&path).unwrap();
@@ -347,7 +379,7 @@ mod tests {
     /// is no plain file.
     #[test]
     fn a_state_file_that_is_no_state_file_is_a_failure() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let path = folder.path().join("state.json");
         for damaged in [
             "",
@@ -370,13 +402,13 @@ mod tests {
             "{\"pid\":1,\"since\":5,\"port\":7280,\"socket\":\"//climon2/run/web.sock\",\
              \"addresses\":[\"https://a.example\",\"http://localhost:7280\"]}",
         ] {
-            fs::write(&path, damaged).unwrap();
+            crate::key_files::owner_only_file_anew(&path, damaged);
             let failed = found(folder.path()).unwrap_err();
             assert_eq!(failed.kind(), io::ErrorKind::InvalidData, "{damaged}");
             assert_eq!(failed.to_string(), "the state file is damaged");
         }
         let later = "{\"pid\":1,\"since\":5,\"port\":1,\"socket\":\"//climon2/run/s\",\"addresses\":[],\"later\":true}";
-        fs::write(&path, later).unwrap();
+        crate::key_files::owner_only_file_anew(&path, later);
         let named = found(folder.path()).unwrap().unwrap();
         assert_eq!(
             (named.port, named.socket),
@@ -391,7 +423,7 @@ mod tests {
     /// one, is replaced, whatever its permissions were.
     #[test]
     fn a_state_file_left_behind_is_replaced() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         for left in ["state.json", "state.json.new"] {
             let path = folder.path().join(left);
             key_files::hand_made_file(&path, b"left behind");
@@ -407,7 +439,7 @@ mod tests {
     /// one that cannot be cleared away.
     #[test]
     fn a_state_file_that_cannot_be_written_is_a_failure() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let missing = folder.path().join("no such folder");
         let failed = StateFile::write(&missing, &running(), &[]).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::NotFound);
@@ -436,12 +468,12 @@ mod tests {
     /// that is gone left in it, have none.
     #[test]
     fn a_web_monitor_runs_while_its_lock_is_held() {
-        let parent = tempfile::tempdir().unwrap();
+        let parent = crate::key_files::private_tempdir();
         let folder = parent.path().join("web");
         assert_eq!(holder(&folder).unwrap(), None, "no folder");
         private::private_directory(&folder).unwrap();
         assert_eq!(holder(&folder).unwrap(), None, "no lock");
-        fs::write(folder.join(LOCK), running().note()).unwrap();
+        crate::key_files::owner_only_file_anew(folder.join(LOCK), running().note());
         assert_eq!(holder(&folder).unwrap(), None, "nobody holds it");
 
         let home_lock::Taken::Held(mut held) = home_lock::take(&folder.join(LOCK)).unwrap() else {
@@ -476,5 +508,59 @@ mod tests {
         ] {
             assert_eq!(noted_pid(other), None, "{other:?}");
         }
+    }
+
+    /// The state file and the lock's note, each read by its own reader:
+    /// what it says when it refuses.
+    fn read_by(name: &str, folder: &Path) -> Result<(), String> {
+        let read = if name == STATE {
+            found(folder).map(drop)
+        } else {
+            noted(&folder.join(name)).map(drop)
+        };
+        read.map_err(|error| error.to_string())
+    }
+
+    /// WREV-07: a state file, and a lock with its note, whose access was
+    /// changed is refused by its name and left as it is, however it was
+    /// changed.
+    #[test]
+    fn wrev_07_a_state_file_or_a_lock_whose_access_was_changed_is_refused() {
+        for name in [STATE, LOCK] {
+            for (change, expose) in key_files::exposures() {
+                let folder = key_files::private_tempdir();
+                let path = folder.path().join(name);
+                key_files::owner_only_file(&path, running().text(&[]).as_bytes());
+                assert_eq!(read_by(name, folder.path()), Ok(()), "{name}");
+                expose(&path);
+                let exposed = key_files::access(&path);
+
+                let refused = format!("{} is not private to its user", path.display());
+                assert_eq!(read_by(name, folder.path()), Err(refused), "{change}");
+                assert_eq!(key_files::access(&path), exposed, "{change}");
+            }
+        }
+    }
+
+    /// WREV-07: neither is read in a folder whose access was changed. The
+    /// folder is named and left as it is.
+    #[test]
+    fn wrev_07_nothing_is_read_in_a_folder_whose_access_was_changed() {
+        let folder = key_files::private_tempdir();
+        for name in [STATE, LOCK] {
+            let text = running().text(&[]);
+            key_files::owner_only_file(&folder.path().join(name), text.as_bytes());
+        }
+        key_files::expose_folder(folder.path());
+        let exposed = key_files::access(folder.path());
+        let refused = format!(
+            "unsafe runtime directory {}: {}",
+            folder.path().display(),
+            key_files::LOOSE
+        );
+        for name in [STATE, LOCK] {
+            assert_eq!(read_by(name, folder.path()), Err(refused.clone()), "{name}");
+        }
+        assert_eq!(key_files::access(folder.path()), exposed);
     }
 }

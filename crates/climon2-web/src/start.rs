@@ -1008,11 +1008,15 @@ pub(crate) mod tests {
             plugins: &NoPlugins,
             handed: None,
         };
+        let exposed = key_files::access(&chosen);
         let next = given.serves_next(home.path(), &[]).unwrap_err();
-        assert_eq!(
-            next.to_string(),
-            refusal(start(home.path(), &any_port, NOW))
-        );
+        let refused = refusal(start(home.path(), &any_port, NOW));
+        assert_eq!(next.to_string(), refused);
+        // WCMD-07: it is named, left as it is, and nothing is made in it.
+        assert!(refused.contains(chosen.to_str().unwrap()), "{refused}");
+        assert!(refused.contains(key_files::LOOSE), "{refused}");
+        assert_eq!(key_files::access(&chosen), exposed);
+        assert_eq!(fs::read_dir(&chosen).unwrap().count(), 0);
     }
 
     /// The transport is started only once the web monitor holds its port:
@@ -1147,8 +1151,12 @@ pub(crate) mod tests {
         let web = home.path().join("web");
         key_files::owner_only_folder(&web);
         key_files::expose_folder(&web);
+        let exposed = key_files::access(&web);
         let refused = refusal(start(home.path(), &any_port, NOW));
         assert!(refused.contains("unsafe"), "{refused}");
+        // WREV-07: it is named, and left as it is.
+        assert!(refused.contains(web.to_str().unwrap()), "{refused}");
+        assert_eq!(key_files::access(&web), exposed);
         assert!(!web.join("web.lock").exists());
     }
 }

@@ -384,7 +384,7 @@ pub(crate) mod tests {
     }
 
     fn home() -> Home {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let passkeys = Passkeys::of(&folder.path().join("web"), counted);
         Home { folder, passkeys }
     }

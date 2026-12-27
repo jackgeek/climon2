@@ -347,9 +347,9 @@ mod tests {
         refused(home.subscribers.mute(&id));
         drop(alone);
         let pairings = fs::read(home.web.join("browsers.json")).unwrap();
-        fs::write(home.web.join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(home.web.join("browsers.json"), "{");
         refused(home.subscribers.mute(&id));
-        fs::write(home.web.join("browsers.json"), pairings).unwrap();
+        crate::key_files::owner_only_file_anew(home.web.join("browsers.json"), pairings);
         assert!(home.untold());
         assert_eq!(home.file().unwrap().as_array().unwrap().len(), 2);
         refused(Subscribers::none("off").mute(&id));
@@ -546,7 +546,7 @@ mod tests {
         assert!(alone(&home).is_some());
 
         let mut home = subscribed();
-        fs::write(home.web.join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(home.web.join("browsers.json"), "{");
         home.subscribers.warns(LIFE, at(27 * DAY));
         assert!(home.untold(), "who is paired is not known");
     }

@@ -193,7 +193,7 @@ mod tests {
     /// A folder whose file holds the pairings of "Phone" and "Laptop",
     /// and those pairings.
     fn folder() -> (tempfile::TempDir, [Paired; 2]) {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let paired =
             [(BASE_POINT, "Phone"), (DOUBLED, "Laptop")].map(|(key, name)| browser(key, name));
         for browser in &paired {

@@ -73,7 +73,7 @@ fn ready(folder: &Path, named: Option<&Origin>) -> Result<(SocketStream, choice:
 /// mean that none runs.
 fn connected(folder: &Path) -> Result<(SocketStream, state::Found), Error> {
     let found = state::found(folder)?.ok_or_else(|| failure(NO_WEB_MONITOR))?;
-    let stream = SocketStream::connect(&found.socket).map_err(|error| unreached(&error))?;
+    let stream = found.connect().map_err(|error| unreached(&error))?;
     peer::authenticate(&stream).map_err(|error| foreign(&error))?;
     Ok((stream, found))
 }
@@ -83,7 +83,7 @@ fn unreached(error: &io::Error) -> Error {
     if connection::nobody_listening(error) {
         failure(NO_WEB_MONITOR)
     } else {
-        failure(format!("cannot reach the web monitor: {error}"))
+        failure(state::unreached(error))
     }
 }
 
@@ -474,7 +474,7 @@ mod tests {
             125,
             "no web monitor is running; start one with c2 web".to_owned(),
         );
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         assert_eq!(refused(folder.path()), none);
         let state = |socket: &Path| {
             let text = format!(
@@ -482,7 +482,7 @@ mod tests {
                  \"since\":1,\"socket\":{:?},\"version\":\"1\"}}\n",
                 socket.to_str().unwrap()
             );
-            std::fs::write(folder.path().join("state.json"), text).unwrap();
+            crate::key_files::owner_only_file_anew(folder.path().join("state.json"), text);
         };
         state(&folder.path().join("missing.sock"));
         assert_eq!(refused(folder.path()), none);
@@ -502,7 +502,20 @@ mod tests {
             reason.starts_with("cannot reach the web monitor: "),
             "{reason}"
         );
-        std::fs::write(folder.path().join("state.json"), "{").unwrap();
+        // A socket in a folder others can reach is not connected to.
+        let runtime = crate::key_files::private_tempdir();
+        let socket = runtime.path().join("web.sock");
+        let _control = crate::control::Control::listen(&socket).unwrap();
+        state(&socket);
+        connected(folder.path()).expect("a web monitor runs");
+        crate::key_files::expose_folder(runtime.path());
+        let unsafe_folder = format!(
+            "cannot reach the web monitor: unsafe runtime directory {}: {}",
+            runtime.path().display(),
+            crate::key_files::LOOSE
+        );
+        assert_eq!(refused(folder.path()), (125, unsafe_folder));
+        crate::key_files::owner_only_file_anew(folder.path().join("state.json"), "{");
         assert_eq!(
             refused(folder.path()),
             (125, "the state file is damaged".to_owned())

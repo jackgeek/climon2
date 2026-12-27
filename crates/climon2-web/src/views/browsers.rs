@@ -297,7 +297,7 @@ mod tests {
         );
         assert!(!hall.revoking.renamed, "nothing to take");
 
-        fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(hall.home.path().join("browsers.json"), "{");
         let result = renames(&mut hall, (0, 7), &mut asking, [ID_OF_DOUBLED, "Desk"]);
         let damaged = "browsers.json is damaged: no browser was added or removed";
         assert_eq!(result, refused(7, "unavailable", Some(damaged)));

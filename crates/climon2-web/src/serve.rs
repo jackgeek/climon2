@@ -578,7 +578,7 @@ pub(crate) mod tests {
 
     impl Place {
         pub(crate) fn new() -> Self {
-            let folder = tempfile::tempdir().unwrap();
+            let folder = crate::key_files::private_tempdir();
             let control = Control::listen(&folder.path().join("web.sock")).unwrap();
             let config = climon2_core::config::web::WebConfig::parse(b"").unwrap();
             Self {
@@ -1627,7 +1627,7 @@ pub(crate) mod tests {
             ..START
         };
         assert_eq!(told(later), facts.message(0, Some(0), none()));
-        std::fs::write(folder.join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.join("browsers.json"), "{");
         assert_eq!(told(START), facts.message(0, None, none()));
     }
 

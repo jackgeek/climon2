@@ -74,7 +74,7 @@ fn identified(folder: &Path, note: &str) -> Option<Known> {
 /// read of it does not wait.
 fn reached(folder: &Path) -> Option<SocketStream> {
     let found = state::found(folder).ok().flatten()?;
-    let held = SocketStream::connect(&found.socket).ok()?;
+    let held = found.connect().ok()?;
     peer::authenticate(&held).ok()?;
     held.set_nonblocking(true).ok()?;
     Some(held)
@@ -200,7 +200,7 @@ mod tests {
         assert!(!web.runs(), "its end is gone");
         assert!(known(folder.path(), &own).is_none(), "nobody listens");
         drop(state);
-        std::fs::write(folder.path().join("state.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("state.json"), "{");
         assert!(known(folder.path(), &own).is_none(), "a damaged state file");
     }
 

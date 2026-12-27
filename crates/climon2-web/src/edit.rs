@@ -350,7 +350,7 @@ mod tests {
         assert_eq!(names(&folder)[1], kept);
 
         let no_name = "a name needs at least one character that can be shown";
-        fs::write(folder.path().join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("browsers.json"), "{");
         for nothing in ["", " ", "\u{7}\n"] {
             let ended = run(&folder, "Phone", nothing, &mut clock);
             assert_eq!(ended, (Err(no_name.to_owned()), String::new()));

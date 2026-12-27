@@ -42,9 +42,9 @@ pub fn private_tempdir() -> tempfile::TempDir {
 
 /// The file at `path` holding `contents`, which only its user can reach,
 /// whatever was there before.
-pub fn owner_only_file_anew(path: &Path, contents: &[u8]) {
-    let _ = fs::remove_file(path);
-    owner_only_file(path, contents);
+pub fn owner_only_file_anew(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
+    let _ = fs::remove_file(&path);
+    owner_only_file(path.as_ref(), contents.as_ref());
 }
 
 /// A file at `path`, written by hand with whatever access a new file in its

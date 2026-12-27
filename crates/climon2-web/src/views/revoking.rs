@@ -144,7 +144,6 @@ mod tests {
     use climon2_test_term::give_up;
     use serde_json::json;
     use std::{
-        fs,
         io::{Read, Write},
         net::TcpStream,
     };
@@ -362,7 +361,7 @@ mod tests {
             assert_eq!(error(&mut asking, id), gone, "{nobody}");
         }
         assert_eq!(names(&hall), ["Phone", "Laptop", "Desk"]);
-        fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(hall.home.path().join("browsers.json"), "{");
         revokes(&mut hall, 0, &asking, 7, ID_OF_DOUBLED);
         let damaged = "browsers.json is damaged: no browser was added or removed";
         let unavailable = json!({ "code": "unavailable", "text": damaged });
@@ -509,7 +508,7 @@ mod tests {
         assert_eq!(revoking.paired(), paired);
         browsers::remove(hall.home.path(), ID_OF_BASE, &mut || false).unwrap();
         assert_eq!(revoking.paired(), paired[1..]);
-        fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(hall.home.path().join("browsers.json"), "{");
         assert_eq!(revoking.paired(), []);
     }
 }
