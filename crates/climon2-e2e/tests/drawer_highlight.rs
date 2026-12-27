@@ -139,11 +139,13 @@ fn has_status(terminal: &Terminal, label: &str, status: &str) {
     });
 }
 
-/// Selects the row labelled `label` from the session.
+/// Selects the row labelled `label` from the session. A session that is
+/// still starting has a row before it has its title.
 fn select(terminal: &mut Terminal, label: &str) {
-    until(terminal, "both rows, one selected", || {
+    until(terminal, "both rows, one selected, and the title", || {
         let rows = look::small_rows(&terminal.screen(), SMALL);
-        rows.len() == 2 && rows.iter().any(|row| row.selected)
+        let titled = rows.iter().any(|row| row.label == label);
+        rows.len() == 2 && rows.iter().any(|row| row.selected) && titled
     });
     let selected = |terminal: &Terminal| row(terminal, label).is_some_and(|row| row.selected);
     if !selected(terminal) {
