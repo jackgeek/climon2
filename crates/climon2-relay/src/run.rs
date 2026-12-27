@@ -10,6 +10,7 @@ use crate::{
     host::{Ending, Event, Host},
     keys::{self, Key},
     links, screen, start,
+    transport::Transport,
     upgrade::{Restart, Upgrade},
 };
 use climon2_core::{
@@ -22,7 +23,7 @@ use climon2_link::{PublicKey, Revisions};
 use climon2_platform::{
     clock, descriptor_limit, handover::Handover, home, link_socket, logging::LogFile,
 };
-use std::{ffi::OsString, io, net::SocketAddr, path::Path, process::Command};
+use std::{ffi::OsString, io, net::SocketAddr, path::Path, process::Command, time::Duration};
 
 /// Runs a relay until it is stopped. Arguments exclude argv[0]: the CLI
 /// passes on what `c2 relay` was given. Returns the exit status of a clean
@@ -89,12 +90,13 @@ fn relay(arguments: RelayArgs, home: &Path, capped: &dyn Fn() -> bool) -> io::Re
 /// it. A restart for an upgrade returns only if it fails, or if a
 /// termination signal came while it closed the links.
 fn serve(startup: start::Startup, capped: &dyn Fn() -> bool) -> io::Result<Ending> {
-    let serving = startup.serve();
+    let mut serving = startup.serve();
     let (mut host, size) = Host::enter()?;
     let mut relay = Relay {
         addresses: serving.addresses.clone(),
         desk: Desk::new(serving.links.invitations().clone()),
         links: &serving.links,
+        transport: &mut serving.transport,
         over: Over::Nothing,
         upgrade: Upgrade::watching(serving.executables.as_ref()),
         log: Log::new(capped),
@@ -123,7 +125,10 @@ fn ended(
     release: impl FnOnce() -> Option<Ending>,
 ) -> io::Result<Ending> {
     match outcome {
-        Outcome::Ended(ending) => Ok(ending),
+        Outcome::Ended(ending) => {
+            serving.stop();
+            Ok(ending)
+        }
         Outcome::Restart(restart) => restarted(serving, release, restart),
     }
 }
@@ -176,6 +181,8 @@ struct Relay<'a> {
     addresses: Vec<SocketAddr>,
     desk: Desk,
     links: &'a dyn Control,
+    /// The plugin that makes the relay reachable from elsewhere (#2408).
+    transport: &'a mut Transport,
     /// The box open over the panes, besides the pair box.
     over: Over,
     upgrade: Upgrade,
@@ -261,6 +268,7 @@ impl Relay<'_> {
             invitation: self.desk.shown(links::now()),
             links: self.links.shown(),
             remembered: self.links.remembered(),
+            transport: self.transport.shown(),
             over: self.over.clone(),
             wall: crate::wire::wall().as_secs(),
             upgrade: self.upgrade.shown(),
@@ -268,6 +276,14 @@ impl Relay<'_> {
                 .addresses
                 .iter()
                 .any(|address| link_socket::firewall_may_block(*address)),
+        }
+    }
+
+    /// Gives the plugin its turn at the time `now`, and tells a change of
+    /// it as an event line.
+    fn turn_transport(&mut self, now: Duration) {
+        if let Some(line) = self.transport.turn(now) {
+            self.links.note(&line);
         }
     }
 
@@ -297,6 +313,7 @@ fn step(
     shown: &mut screen::View,
 ) -> io::Result<Option<Outcome>> {
     let event = host.next()?;
+    relay.turn_transport(links::long());
     let ended = act(event, screen, relay, shown)?.map(Outcome::Ended);
     let ending = ended.or_else(|| relay.due().map(Outcome::Restart));
     let view = relay.view();
@@ -468,6 +485,7 @@ mod tests {
             addresses: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 7222))],
             desk: Desk::new(Invitations::new(introduction)),
             links,
+            transport: Box::leak(Box::new(Transport::None)),
             over: Over::Nothing,
             upgrade: Upgrade::watching(None),
             log: Log::new(&|| false),
@@ -491,6 +509,36 @@ mod tests {
         assert_eq!(
             links.asked(),
             ["the relay's log reached its 8 MiB cap: nothing more is written to it"]
+        );
+    }
+
+    /// PLG-02 (Relay): a word that names no plugin is a warning on the
+    /// dashboard, told once, and the relay goes on. Without a transport
+    /// nothing is told or shown.
+    #[test]
+    fn plg_02_a_transport_that_names_no_plugin_is_warned_of_once() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
+        relay.turn_transport(Duration::ZERO);
+        assert_eq!(links.asked(), Vec::<String>::new());
+        assert_eq!(relay.view().transport, None);
+        *relay.transport = Transport::start(
+            climon2_core::plugin::TransportChoice::parse("My Tunnel"),
+            Path::new("."),
+            &climon2_core::layout::HomeLayout::at(temp_home().path()).unwrap(),
+            &relay.addresses,
+            Duration::ZERO,
+        );
+        relay.turn_transport(Duration::ZERO);
+        relay.turn_transport(Duration::ZERO);
+        assert_eq!(
+            links.asked(),
+            ["warning: transport \"My Tunnel\" not loaded: not a plugin name"]
+        );
+        let shown = relay.view().transport.unwrap();
+        assert_eq!(
+            shown.waiting().unwrap(),
+            "transport \"My Tunnel\": not loaded"
         );
     }
 
@@ -638,6 +686,7 @@ mod tests {
     fn serving(climon2_home: &TempHome) -> start::Serving {
         let arguments = RelayArgs {
             listen: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
+            transport: None,
         };
         let startup = start::Startup::in_home(arguments, climon2_home.path(), &[]).unwrap();
         startup.serve()

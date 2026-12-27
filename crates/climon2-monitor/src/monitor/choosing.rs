@@ -263,6 +263,7 @@ pub(super) mod tests {
         let executables = home.join("executables");
         std::fs::create_dir_all(&executables).unwrap();
         let monitor = Monitor::start(Inputs {
+            transports: Transports::installed(&executables, &HomeLayout::at(&home).unwrap()),
             home: HomeLayout::at(&home).unwrap(),
             load: load::loader(ExecutableHome::new(&executables).unwrap()),
             config: MonitorConfig::parse(b"").unwrap(),

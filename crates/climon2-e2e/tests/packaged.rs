@@ -974,6 +974,8 @@ fn controlled_versions_route_their_own_frozen_client_across_current_handoff() {
         "climon2-daemon",
         "climon2-monitor",
         "climon2-relay",
+        "climon2-transport-tailscale",
+        "climon2-transport-tailscale.toml",
     ] {
         copy_executable(&old_folder.join(binary), &fixture_folder.join(binary));
     }
@@ -1064,7 +1066,7 @@ fn an_installation_names_its_programs_built_without_test_hooks() {
     let installed = package.executable_home().join(env!("CARGO_PKG_VERSION"));
     let plain = support::unhooked(&installed);
     let archive = std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some();
-    let files = climon2_install::version_files();
+    let files = support::hooked_files();
     assert_eq!(plain.len(), [0, files.len()][usize::from(archive)]);
     let folder = package.isolation.home().join("version");
     fs::create_dir(&folder).unwrap();

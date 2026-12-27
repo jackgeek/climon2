@@ -13,3 +13,5 @@ crates/climon2-link/tests/vectors/*.txt text eol=lf
 # The key and search cases are compared byte for byte with what the library
 # generates, and read by the router's tests on every platform.
 crates/climon2-monitor/key-and-search-cases.json text eol=lf
+# A plugin's metadata file is compared byte for byte with its source's options.
+crates/climon2-transport-*/*.toml text eol=lf

@@ -1,3 +1,4 @@
+use crate::{PLUGINS, metadata_files, metadata_source};
 use climon2_core::{VersionName, layout::client_library_name};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -6,7 +7,8 @@ use std::path::{Path, PathBuf};
 /// the one command users type (#303).
 pub const LAUNCHER: &str = "c2";
 
-/// The executables a release places in its version folder.
+/// The executables a release places in its version folder, before its
+/// plugins.
 const COMPANIONS: [&str; 5] = [
     "climon2-cli",
     "climon2-daemon",
@@ -16,17 +18,20 @@ const COMPANIONS: [&str; 5] = [
 ];
 
 /// Every file a release places in its version folder, in installation order:
-/// the executables, then the client library.
+/// the executables, its transport plugins last, then the client library, then
+/// the plugins' metadata files.
 pub fn version_files() -> Vec<String> {
     COMPANIONS
         .into_iter()
+        .chain(PLUGINS)
         .map(str::to_owned)
         .chain([client_library_name()])
+        .chain(metadata_files())
         .collect()
 }
 
-/// Where a Cargo build leaves a version-folder file: Cargo uplifts binaries
-/// into its output directory, but leaves a dependency's cdylib in `deps/`.
+/// Where Cargo leaves a version-folder file that it builds: it uplifts
+/// binaries into its output directory, but leaves a dependency's cdylib in `deps/`.
 pub fn cargo_output(directory: &Path, name: &str) -> PathBuf {
     if name == client_library_name() {
         directory.join("deps").join(name)
@@ -65,9 +70,11 @@ impl Payload {
     }
 
     /// Build a test/coverage layout from Cargo output siblings, without rebuilding.
-    pub fn from_siblings(directory: &Path, version: &str) -> io::Result<Self> {
+    /// Cargo builds no metadata file: each is in its plugin's package under
+    /// `packages`, the workspace's `crates` folder.
+    pub fn from_siblings(directory: &Path, packages: &Path, version: &str) -> io::Result<Self> {
         Self::from_paths(version, directory.join(LAUNCHER), |name| {
-            cargo_output(directory, name)
+            metadata_source(packages, name).unwrap_or_else(|| cargo_output(directory, name))
         })
     }
 
@@ -100,22 +107,39 @@ impl Payload {
     }
 
     pub(crate) fn validate(&self) -> io::Result<()> {
-        validate_file(&self.launcher)?;
-        for (_, path) in &self.companions {
-            validate_file(path)?;
+        validate_file(&self.launcher, EXECUTABLE)?;
+        for (name, path) in &self.companions {
+            validate_file(path, mode(name))?;
         }
         Ok(())
     }
 }
 
-fn validate_file(path: &Path) -> io::Result<()> {
+/// The permissions of an installed executable or library, and of an
+/// installed file that is only read. Nobody but the owner may write either:
+/// climon2 runs no plugin that another account could have replaced.
+pub(crate) const EXECUTABLE: u32 = 0o755;
+const READ_ONLY: u32 = 0o644;
+
+/// The permissions the version-folder file `name` is installed with.
+pub(crate) fn mode(name: &str) -> u32 {
+    if metadata_files().any(|metadata| metadata == name) {
+        READ_ONLY
+    } else {
+        EXECUTABLE
+    }
+}
+
+/// Fails unless `path` is a regular file, one that runs where `mode` does.
+fn validate_file(path: &Path, mode: u32) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|error| io::Error::new(error.kind(), format!("payload {path:?}: {error}")))?;
-    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+    let runs = metadata.permissions().mode() & 0o111 != 0;
+    if !metadata.is_file() || (mode == EXECUTABLE && !runs) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("payload {path:?} is not a regular executable"),
+            format!("payload {path:?} is not a regular file, or not executable"),
         ));
     }
     Ok(())

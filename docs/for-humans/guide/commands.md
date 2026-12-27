@@ -50,7 +50,7 @@ what the command works on:
 | `monitor disconnect` | `d` | `<relay>` |
 | `monitor reconnect` | `r` | `<relay>` |
 | `monitor forget` | `f` | `<relay>` |
-| `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
+| `relay` | `r` | `[-f] [-l <ip>:<port>]... [-t <name>\|none]` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
@@ -91,6 +91,7 @@ given more than once, each time with its own value.
 | `monitor edit` | `-a, --address <host:port>` | The relay's new address |
 | `relay` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `relay` | `-l, --listen <ip>:<port>` | An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222 (can be repeated) |
+| `relay` | `-t, --transport <name>\|none` | Use this transport plugin, or none, for this run, in place of the relay.transport setting |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |
@@ -118,7 +119,7 @@ its help, and exits with status 2:
 
 ```text
 climon2: error: unknown option '-z' for 'relay'
-usage: c2 relay [-f] [-l <ip>:<port>]...
+usage: c2 relay [-f] [-l <ip>:<port>]... [-t <name>|none]
 Run 'c2 relay --help' for more.
 ```
 
@@ -705,13 +706,13 @@ from another device through a service such as Tailscale or an SSH forward.
 can be used. It starts none of them and changes nothing:
 
 ```text
-NAME       KIND       FROM     SUPPORTS         CHECK                         USED BY  OPTIONS  PATH
-tailscale  transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-tailscale
-devtunnel  transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-devtunnel
-ngrok      transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ngrok
-ssh        transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ssh
-mytunnel   transport  plugins  web, link relay  ok                            relay    yes      /home/you/.climon2/plugins/climon2-transport-mytunnel
-other      transport  plugins  -                its metadata file is missing  -        -        /home/you/.climon2/plugins/climon2-transport-other
+NAME       KIND       FROM     SUPPORTS                   CHECK                         USED BY  OPTIONS  PATH
+tailscale  transport  climon2  web, link hub, link relay  ok                            -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-tailscale
+devtunnel  transport  climon2  -                          not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-devtunnel
+ngrok      transport  climon2  -                          not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ngrok
+ssh        transport  climon2  -                          not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ssh
+mytunnel   transport  plugins  web, link relay            ok                            relay    yes      /home/you/.climon2/plugins/climon2-transport-mytunnel
+other      transport  plugins  -                          its metadata file is missing  -        -        /home/you/.climon2/plugins/climon2-transport-other
 ```
 
 **Where plugins are.** Each name has one possible place, and climon2 never
@@ -719,7 +720,9 @@ looks on `PATH` or in the working directory:
 
 - `tailscale`, `devtunnel`, `ngrok` and `ssh` are reserved for climon2's own
   plugins, which belong in the folder of the climon2 version you run (`FROM`
-  is `climon2`).
+  is `climon2`). Only `tailscale` is installed so far. A
+  [relay](links.md#through-tailscale) can use it; no command can name it for a
+  monitor yet.
 - Any other plugin is in the `plugins` folder of the climon2 home (`FROM` is
   `plugins`). climon2 never creates that folder.
 
@@ -736,7 +739,7 @@ plugin's two files in it: the program, `climon2-transport-<name>`
 | `KIND` | Always `transport`. |
 | `SUPPORTS` | What the metadata file says: `web`, for reaching the web monitor from a browser, and `link hub` and `link relay`, for the two ends of a [link between machines](links.md). |
 | `CHECK` | `ok`, or why the plugin cannot be used. |
-| `USED BY` | The settings in `config.toml` that name it: `web` for `web.transport`, `relay` for `relay.transport`. |
+| `USED BY` | What names it: `web` for the setting `web.transport` and `relay` for `relay.transport`, both in `config.toml`, and `link <name>` for each relay this machine's monitors remember as reached through it, by the name you gave that relay. |
 | `OPTIONS` | `yes` when the climon2 home holds the plugin's options file, `transport-<name>.toml`. |
 | `PATH` | The plugin's program, or where it would be. |
 
@@ -786,6 +789,11 @@ Every option is there, commented out, under what its plugin says it does. The
 value is the option's default or, where the default is not a fixed value, an
 example. Retired options come last: the plugin still accepts them but no
 longer uses them. `transport` is the plugin's kind, the only one there is.
+
+A monitor reads the options files once, when it starts. A file you add or edit
+takes effect for a monitor that is already running only after you leave it and
+start it again; until then it goes on using what it read, also for a plugin it
+restarts.
 
 The command always shows the defaults, not what your options file sets. It
 reads only the plugin's metadata file, starts no plugin and saves nothing.
