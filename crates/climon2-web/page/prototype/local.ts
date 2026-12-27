@@ -41,7 +41,7 @@ const sessions = [
 ];
 const [logs, assistant, shell] = sessions;
 let current = logs;
-let phase = "editing";
+let phase: "editing" | "idle" | "working" | "question" | "testing" | "reviewing" = "editing";
 const pending = new Set<typeof current>();
 const acknowledged = new Set<typeof current>();
 let acknowledge = false;
@@ -96,7 +96,12 @@ function status() {
   parent.document.getElementById("state")!.textContent =
     `${current.name} · ${ready ? "ready" : "drawing"} / Assistant: ${phase}${pending.has(assistant) ? " · needs attention" : ""} / Shell: ${sessionStatus(shell).status}${program.busy ? " · busy" : ""}`;
   parent.document.getElementById("interrupt")!.hidden = !program.busy;
-  parent.document.getElementById("skip")!.toggleAttribute("disabled", phase !== "idle" && phase !== "editing");
+  const busy = phase !== "idle" && phase !== "editing";
+  parent.document.getElementById("skip")!.toggleAttribute("disabled", busy);
+  const cancel = parent.document.getElementById("cancel")!;
+  cancel.hidden = !busy;
+  cancel.textContent = phase === "question" ? "Cancel question" : "Cancel work";
+  (parent as any).guideHint(current === assistant, phase === "question");
 }
 function sessionStatus(s: typeof current) {
   if (pending.has(s)) return {state:"needs_attention", letter:"!", status:"Needs attention"};
@@ -153,15 +158,36 @@ function alertSession(session: typeof current, preview = false) {
     text:`${session.name} · Needs attention`, detail:null, remaining_ms:6000}});
   setTimeout(() => { if (id === toast) dismissToast(); }, 6000);
 }
+function assistantOutput(text: string) {
+  if (!assistant.draft) return append(assistant, text);
+  assistant.text = (assistant.text + text).slice(-32000);
+  if (current === assistant) show();
+}
 function finish(text: string, question = false, preview = false) {
   phase = question ? "question" : "idle";
-  append(assistant, text + "\r\n> ");
+  assistantOutput(text + "\r\n> ");
   alertSession(assistant, preview);
+}
+function clearAssistantAttention() {
+  pending.delete(assistant);
+  acknowledged.delete(assistant);
+  if (current === assistant) acknowledge = false;
+  if (toastSession === assistant) dismissToast();
+}
+function cancelAssistant() {
+  clearTimeout(work);
+  clearAssistantAttention();
+  assistant.text = (assistant.text + assistant.draft).slice(-32000);
+  assistant.draft = "";
+  phase = "idle";
+  append(assistant, "^C\r\n> ");
+  list();
 }
 function edit() {
   if (phase !== "idle") return;
+  clearAssistantAttention();
   phase = "working";
-  append(assistant, opening);
+  assistantOutput(opening);
   list();
   work = window.setTimeout(() => finish("Run the tests? [y/n]", true), 5000);
 }
@@ -208,11 +234,7 @@ function input(text: string) {
   for (const key of text) {
     if (key === "\x03") {
       if (current === shell) { interrupt(); continue; }
-      current.draft = "";
-      clearTimeout(work);
-      phase = "idle";
-      append(current, "^C\r\n> ");
-      list();
+      cancelAssistant();
     } else if (key === "\r" || key === "\n") {
       const line = current.draft;
       if (!line.trim()) continue;
@@ -285,6 +307,7 @@ say(preferences);
 setInterval(() => say({type:"ping"}), 5000);
 (window as any).demo = {
   select,
+  cancel: cancelAssistant,
   hideKeyboard: previewKeyboard(),
   interrupt() {
     if (!program.busy) return;
@@ -295,8 +318,7 @@ setInterval(() => say({type:"ping"}), 5000);
   },
   guide() {
     clearTimeout(work);
-    pending.delete(assistant);
-    if (toastSession === assistant) dismissToast();
+    clearAssistantAttention();
     select("1");
     assistant.text = opening;
     assistant.draft = "";

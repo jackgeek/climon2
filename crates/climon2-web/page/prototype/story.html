@@ -28,6 +28,7 @@ iframe { width:100%; height:100%; border:none; display:block }
 #keyboard button:active,#keyboard [aria-pressed=true] { background:white; color:#10151e }
 #keyboard button:focus-visible { outline-offset:-2px }
 [hidden] { display:none !important }
+main:has(article:not([hidden])) #cancel { display:none }
 main.wide { flex-direction:column; gap:12px }
 .wide aside { max-width:1100px; width:100% }
 .wide section { width:min(100%,1200px); overflow:auto; border-radius:10px }
@@ -50,6 +51,7 @@ section { height:75dvh }
 <div>
 <button class="primary" id="try">Try it</button>
 <button id="skip">Skip to explore</button>
+<button id="cancel" hidden></button>
 </div>
 <p id="hint"></p>
 <button id="layout">Wide view</button>
@@ -79,6 +81,13 @@ const frame = document.querySelector("iframe");
 const button = id => document.getElementById(id);
 const preview = document.querySelector("article");
 const hint = button("hint");
+let exploring = false;
+window.guideHint = (selected, question) => {
+  if (selected) exploring = false;
+  if (exploring) hint.textContent = "Switch sessions from the menu.";
+  else if (!question || !preview.hidden) hint.textContent = "";
+  else hint.textContent = selected ? "Type y or n, then Enter." : "Jump to attention.";
+};
 const demo = () => frame.contentWindow.demo;
 button("layout").onclick = () => {
   demo()?.hideKeyboard();
@@ -88,11 +97,15 @@ button("layout").onclick = () => {
 };
 button("restart").onclick = () => location.reload();
 button("interrupt").onclick = () => demo().interrupt();
+button("cancel").onclick = () => {
+  demo().cancel();
+  button("skip").focus();
+};
 button("try").disabled = button("skip").disabled = true;
 window.ready = () => { button("try").disabled = button("skip").disabled = false };
 button("try").onclick = () => {
   demo().hideKeyboard();
-  hint.textContent = "";
+  exploring = false;
   button("open").hidden = button("dismiss").hidden = false;
   button("back").hidden = true;
   button("skip").hidden = true;
@@ -113,7 +126,6 @@ button("open").onclick = () => {
   restore();
   demo().select("2");
   frame.contentDocument.querySelector(".xterm-helper-textarea")?.focus();
-  hint.textContent = "Type y or n, then Enter.";
 };
 button("dismiss").onclick = () => {
   button("open").hidden = button("dismiss").hidden = true;
@@ -123,13 +135,12 @@ button("dismiss").onclick = () => {
 button("back").onclick = () => {
   restore();
   demo().select("1");
-  hint.textContent = "Select Coding assistant.";
   frame.focus();
 };
 button("skip").onclick = () => {
   restore();
+  exploring = true;
   demo().explore();
-  hint.textContent = "Switch sessions from the menu.";
 };
 frame.srcdoc = PRODUCT_DOCUMENT;
 </script>
