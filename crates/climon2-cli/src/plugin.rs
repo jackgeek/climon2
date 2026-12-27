@@ -24,7 +24,7 @@ use climon2_plugin_host::{
     Found, Listed, Metadata, NeverRun, NotLoaded, Origin, Places, Role, Uses,
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 /// The kind of every plugin there is today (#977, item 25).
 const KIND: &str = PluginKind::Transport.as_str();
@@ -72,22 +72,26 @@ fn list(as_json: bool) -> Result<u32, Error> {
 }
 
 /// What names each plugin: the settings of `config.toml` and the records
-/// of the relays the home's hub monitors remember.
+/// of the relays the home's hub monitors remember. Those that cannot be read
+/// cost the list nothing but their uses, which a warning says are missing.
 fn uses(home: &HomeLayout) -> Result<Uses, Error> {
     let config = ConfigSource::read(home).and_then(|source| source.table());
     let uses = Uses::of_config(&config.map_err(|error| Error::new(CLIMON2_ERROR, error))?);
-    Ok(uses.and_relays(relays(home)?.records()))
+    let relays = relays(home).unwrap_or_else(|error| {
+        eprintln!("climon2: warning: the relays that use a plugin are not shown: {error}");
+        Pairings::default()
+    });
+    Ok(uses.and_relays(relays.records()))
 }
 
 /// The relays the home's hub monitors remember, whose records may each
 /// name a plugin (#2399): none, and no `links/` folder made, in a home that
 /// never paired.
-fn relays(home: &HomeLayout) -> Result<Pairings<Relay>, Error> {
+fn relays(home: &HomeLayout) -> io::Result<Pairings<Relay>> {
     if !home.links().exists() {
         return Ok(Pairings::default());
     }
-    let read = KeyStore::open(&home.links()).and_then(|store| pairing::load_relays(&store));
-    read.map_err(|error| Error::new(CLIMON2_ERROR, error))
+    KeyStore::open(&home.links()).and_then(|store| pairing::load_relays(&store))
 }
 
 /// Where the running climon2's plugins are.
