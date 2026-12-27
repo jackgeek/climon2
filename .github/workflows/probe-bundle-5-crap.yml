@@ -1,0 +1,29 @@
+name: Probe bundle 5 crap
+on:
+  push:
+    branches: [probe/tp-bundle-5-crap]
+permissions:
+  contents: read
+jobs:
+  crap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git checkout HEAD^ -- .github
+      - run: rustup show active-toolchain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: cargo xtask setup-quality
+      - run: |
+          eval "$(cargo llvm-cov show-env --export-prefix 2>/dev/null)"
+          cargo llvm-cov clean --workspace
+          cargo test --workspace --no-run --locked
+          cargo test --locked --no-fail-fast -p climon2-core -p climon2-platform -p climon2-plugin-host -p climon2-plugin-base -p climon2-transport-tailscale -p climon2-transport-devtunnel -p climon2-cli -p climon2-monitor -p climon2-monitor-tui -p climon2-relay || true
+          mkdir -p target/coverage/rust
+          cargo llvm-cov report --failure-mode all --lcov --output-path target/coverage/rust/lcov.info
+          test -s target/coverage/rust/lcov.info
+          .metrics/tools/venv/bin/python -m crapper --use-existing-coverage --threshold 5 crates/climon2-cli/src/plugin/check.rs crates/climon2-core/src/config/registry/tui.rs crates/climon2-core/src/config/tui/theme.rs crates/climon2-core/src/monitor_status.rs crates/climon2-monitor-tui/src/bells.rs crates/climon2-monitor-tui/src/interface.rs crates/climon2-monitor-tui/src/interface/notices.rs crates/climon2-monitor-tui/src/interface/relays.rs crates/climon2-monitor-tui/src/links/answering.rs crates/climon2-monitor-tui/src/links/bar.rs crates/climon2-monitor-tui/src/links/chooser.rs crates/climon2-monitor-tui/src/links/draw.rs crates/climon2-monitor-tui/src/links/forms.rs crates/climon2-monitor-tui/src/links/mod.rs crates/climon2-monitor-tui/src/links/needs.rs crates/climon2-monitor-tui/src/links/pairing.rs crates/climon2-monitor-tui/src/links/toasts.rs crates/climon2-monitor-tui/src/theme.rs crates/climon2-monitor-tui/src/toast.rs crates/climon2-monitor-tui/src/toast/tip.rs crates/climon2-monitor/src/action.rs crates/climon2-monitor/src/down.rs crates/climon2-monitor/src/installed.rs crates/climon2-monitor/src/lib.rs crates/climon2-monitor/src/links.rs crates/climon2-monitor/src/links/errand.rs crates/climon2-monitor/src/links/plan.rs crates/climon2-monitor/src/links/warned.rs crates/climon2-monitor/src/listing.rs crates/climon2-monitor/src/monitor/heard.rs crates/climon2-monitor/src/monitor/linking.rs crates/climon2-monitor/src/monitor/prompting.rs crates/climon2-monitor/src/redial.rs crates/climon2-monitor/src/relays.rs crates/climon2-monitor/src/remembered.rs crates/climon2-monitor/src/remote.rs crates/climon2-monitor/src/remote/derived.rs crates/climon2-monitor/src/remote/hold.rs crates/climon2-monitor/src/remote/hold/pass.rs crates/climon2-monitor/src/remote/hold/rest.rs crates/climon2-monitor/src/remote/pairing.rs crates/climon2-monitor/src/remote/prompts.rs crates/climon2-monitor/src/remote/published.rs crates/climon2-monitor/src/remote/roster.rs crates/climon2-monitor/src/remote/watch.rs crates/climon2-monitor/src/state.rs crates/climon2-monitor/src/toast.rs crates/climon2-monitor/src/transport_line.rs crates/climon2-monitor/src/transports.rs crates/climon2-monitor/src/transports/standings.rs crates/climon2-platform/src/link_socket.rs crates/climon2-platform/src/plugin_file.access.rs crates/climon2-platform/src/plugin_file.access_list.rs crates/climon2-platform/src/plugin_file.rs crates/climon2-platform/src/plugin_file.unix.rs crates/climon2-platform/src/plugin_process.rs crates/climon2-platform/src/plugin_process.unix.rs crates/climon2-plugin-base/src/process.rs crates/climon2-plugin-base/src/process.unix.rs crates/climon2-plugin-base/src/runs.rs crates/climon2-plugin-host/src/address.rs crates/climon2-plugin-host/src/file_check.rs crates/climon2-plugin-host/src/lib.rs crates/climon2-plugin-host/src/places.rs crates/climon2-plugin-host/src/restart.rs crates/climon2-transport-tailscale/src/serve.rs 
