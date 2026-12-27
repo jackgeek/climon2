@@ -8,7 +8,7 @@ use crate::{
     system,
 };
 use climon2_plugin_host::{FIRST_DELAY, Serving, Standing};
-use climon2_plugin_stand_in::{Behaviour, Stop, wait_for};
+use climon2_plugin_stand_in::{Behaviour, Stop};
 use std::{
     fs, io,
     net::TcpListener,
@@ -30,6 +30,7 @@ use windows_sys::Win32::{
         },
         Threading::{CREATE_NEW_CONSOLE, PROCESS_QUERY_LIMITED_INFORMATION},
     },
+    UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP, WS_VISIBLE},
 };
 
 const REFUSED: i32 = ERROR_ACCESS_DENIED as i32;
@@ -227,8 +228,9 @@ fn wplg_05_a_plugin_has_a_console_of_its_own_with_no_window() {
     scenario.finish(&mut plugin);
 }
 
-/// The blanket checks see a plugin that has a window, on the desktop and in
-/// what the plugin says of its console, and fail its scenario.
+/// The blanket checks fail the scenario of a plugin whose console has a
+/// window. The plugin itself says so, because the window can be a terminal
+/// program's.
 #[test]
 fn a_plugin_with_a_window_fails_its_scenario() {
     let scenario = Scenario::installed();
@@ -238,13 +240,41 @@ fn a_plugin_with_a_window_fails_its_scenario() {
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = command.spawn().unwrap();
     let run = scenario.stand_in.wait_for_run(1);
-    wait_for("the window to be on the desktop", || {
-        (!system::windows(&scenario.plugins()).is_empty()).then_some(())
-    });
     child.kill().unwrap();
     child.wait().unwrap();
     run.wait_until_gone();
     let failed = catch_unwind(AssertUnwindSafe(|| drop(scenario))).unwrap_err();
     let said = failed.downcast_ref::<String>().unwrap();
     assert!(said.starts_with("a console window was shown"), "{said}");
+}
+
+/// They see a window that a program opens itself: here one of this test's.
+#[test]
+fn a_window_on_the_desktop_is_seen_by_its_programs_folder() {
+    let program = std::env::current_exe().unwrap().canonicalize().unwrap();
+    let folder = program.parent().unwrap();
+    let kind = "STATIC\0".encode_utf16().collect::<Vec<u16>>();
+    // A NUL-terminated class of the system's own, and nothing else that
+    // has to be valid.
+    let window = unsafe {
+        CreateWindowExW(
+            0,
+            kind.as_ptr(),
+            ptr::null(),
+            WS_POPUP | WS_VISIBLE,
+            0,
+            0,
+            1,
+            1,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null(),
+        )
+    };
+    assert!(!window.is_null(), "{}", io::Error::last_os_error());
+    let seen = system::windows(folder);
+    // This thread's own window.
+    succeeded(unsafe { DestroyWindow(window) });
+    assert_eq!(seen, [system::as_a_plugin(&program)]);
 }

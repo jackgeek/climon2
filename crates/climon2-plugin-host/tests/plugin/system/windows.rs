@@ -107,8 +107,9 @@ fn file_of(pid: u32) -> Option<PathBuf> {
 }
 
 /// Every window on the desktop, shown now, of a process that runs a file
-/// under `root`, by that file. The system names a console's window after a
-/// program that runs in the console.
+/// under `root`, by that file. A console's window can be a terminal
+/// program's instead, so each stand-in says itself whether its console has
+/// one.
 pub fn windows(root: &Path) -> Vec<String> {
     let mut owners: Vec<u32> = Vec::new();
     // `shown` is given `owners` alone, which outlives the call.
