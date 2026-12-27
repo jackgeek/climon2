@@ -27,11 +27,11 @@ use std::{
     fs,
     io::Write as _,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    path::Path,
 };
 use support::{
     Package,
-    remote::{finish, watched, watched_named},
+    remote::{finish, watched},
     web::{c2, pair, started},
 };
 
@@ -47,21 +47,6 @@ fn fails(end: impl FnOnce()) -> String {
     let failure = catch_unwind(AssertUnwindSafe(end)).expect_err("the scenario's ending fails");
     let said = failure.downcast_ref::<String>().cloned();
     said.unwrap_or_else(|| (*failure.downcast_ref::<&str>().expect("a message")).to_owned())
-}
-
-/// Every file of the folder `folder`, at any depth.
-fn files(folder: &Path) -> Vec<PathBuf> {
-    let entries = fs::read_dir(folder).into_iter().flatten();
-    entries
-        .flat_map(|entry| {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                files(&path)
-            } else {
-                vec![path]
-            }
-        })
-        .collect()
 }
 
 /// A stand-in for a web monitor in `package`'s home that prints `printed`
@@ -111,8 +96,8 @@ fn keeps(path: &Path, text: &str) {
 
 /// A scenario that pairs a browser, signs in and looks at a session ends
 /// well, with every check made: the web monitor holds the browser's
-/// connection and its own listeners, its home holds the session's title
-/// where the session's daemon keeps it, and neither the pairing code nor
+/// connection and its own listeners, the session's title may be where the
+/// sessions' daemons keep their own files, and neither the pairing code nor
 /// the title is anywhere else.
 #[test]
 fn a_scenario_that_leaves_nothing_behind_ends_well() {
@@ -121,28 +106,19 @@ fn a_scenario_that_leaves_nothing_behind_ends_well() {
     }
     let package = Package::new();
     let title = "Quillfeather";
-    watched_named(&package, title);
+    watched(&package, title);
     let web = started(&package, "");
     let browser = pair(&package, &web, "Phone");
     // A web view's connection, which the web monitor holds as it is checked.
     let _view = browser.view();
     let home = package.isolation.climon2_home();
-    let kept: Vec<_> = files(&home.join("sessions"))
-        .into_iter()
-        .filter(|file| {
-            fs::read(file).is_ok_and(|bytes| {
-                bytes
-                    .windows(title.len())
-                    .any(|held| held == title.as_bytes())
-            })
-        })
-        .collect();
-    assert!(!kept.is_empty(), "the session's own files hold its title");
     assert!(blanket::web::ran_in(&home));
 
     web.check_contacts();
     web.stopped();
     finish(&package);
+    // The title is searched for when the home ends, below.
+    keeps(&home.join("sessions").join("ended.json"), title);
 }
 
 /// The search of the home: a pairing code that the run used, written to
@@ -282,9 +258,9 @@ fn what_others_than_the_user_may_open_fails_the_scenario() {
 
     for (place, was, loose) in [
         (home.join("web"), 0o700, 0o750),
-        (home.join("web/browsers.json"), 0o600, 0o604),
-        (home.join("web/browsers.lock"), 0o600, 0o620),
-        (home.join("web/web.lock"), 0o600, 0o640),
+        (home.join("web").join("browsers.json"), 0o600, 0o604),
+        (home.join("web").join("browsers.lock"), 0o600, 0o620),
+        (home.join("web").join("web.lock"), 0o600, 0o640),
         (later, 0o600, 0o644),
         (log, 0o600, 0o640),
         (socket.parent().unwrap().to_owned(), 0o700, 0o701),

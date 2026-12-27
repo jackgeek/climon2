@@ -33,12 +33,6 @@ pub fn watched(package: &Package, title: &str) -> String {
     kept(package, &watching(title))
 }
 
-/// As [`watched`], and named `title` too, which its daemon keeps in the
-/// session's own files on every platform.
-pub fn watched_named(package: &Package, title: &str) -> String {
-    kept_with(package, &["--name", title], &watching(title))
-}
-
 /// As [`watched`], its daemon's clock standing `later` milliseconds after
 /// that of the other sessions: what changes there is newer than what
 /// changes in them.

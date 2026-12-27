@@ -428,12 +428,17 @@ mod tests {
 
     #[test]
     fn a_process_that_this_one_started_is_below_it() {
-        let mut child = Command::new("cmd.exe")
+        // A name of its own: other tests start cmd.exe beside this one.
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("climon2-below.exe");
+        let shell = std::env::var_os("ComSpec").unwrap();
+        std::fs::copy(shell, &program).unwrap();
+        let mut child = Command::new(&program)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        assert_eq!(below(std::process::id(), "cmd.exe"), child.id());
+        assert_eq!(below(std::process::id(), "climon2-below.exe"), child.id());
         drop(child.stdin.take());
         child.wait().unwrap();
     }
