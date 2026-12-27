@@ -737,7 +737,8 @@ started it: the launcher and the CLI. All of them are in the same console.
   monitor gets them
   ([ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md), decision
   6). Of the old one's other files, sockets and pipes it holds the standard
-  handles and the console alone. A process that waits holds neither a listener nor the lock.
+  handles and the console alone. A process that waits holds neither a listener
+  nor the lock.
 - **A process that waits does nothing.** It sends no notification, and has let
   go of the subscriptions and the notification key.
 
