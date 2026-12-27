@@ -245,7 +245,9 @@ pub(crate) struct Remote {
     /// What the links hold together, which the client supervisor counts.
     links: Links,
     /// The pairing under way, if one is.
-    pairing: Option<Receiver<pairing::Outcome>>,
+    pairing: Option<pairing::Underway>,
+    /// Whether its consumer shows what a transport plugin asks (#2406).
+    prompts: bool,
     /// The transport plugins a user can choose from (#2405).
     pub(crate) finder: Finder,
     /// The watcher's latest good look at the store.
@@ -301,6 +303,7 @@ impl Remote {
     ) -> io::Result<Self> {
         let (clock, looks) = clocks;
         let finder = Finder::new(transports.places().clone());
+        let prompts = transports.prompts();
         let plugins = transports.start(Arc::clone(&clock), dispatch.clone())?;
         let (report, heard) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
@@ -332,6 +335,7 @@ impl Remote {
             home: home.clone(),
             links,
             pairing: None,
+            prompts,
             finder,
             snapshots,
             looked: 0,
@@ -686,6 +690,7 @@ mod tests {
             home: HomeLayout::at(&std::env::temp_dir()).unwrap(),
             links: Links::new(Amount::default()),
             pairing: None,
+            prompts: false,
             snapshots,
             looked: 0,
             watcher: None,

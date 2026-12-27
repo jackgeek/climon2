@@ -389,7 +389,7 @@ you press the button. The key bindings screen (`Ctrl+B`) lists them under
 
 A click outside the dialog closes it, or cancels the question about forgetting
 a relay. An open form stays open. While pairing runs, every key but exit is
-ignored.
+ignored, unless a transport plugin [asks you something](#choosing-a-transport).
 
 Disconnect and reconnect act at once. Forgetting asks you to confirm, with
 Cancel selected. It closes the relay's link, removes its sessions from the
@@ -428,9 +428,12 @@ that already names such a plugin keeps it until you choose another.
 
 If the plugin gives no address when you pair, climon2 dials the one you typed,
 provided it is a host and a port. When that fails too, the form says what was
-wrong with the plugin. If the plugin needs you to sign in first, run
-`c2 monitor pair` with [`--transport`](#pair-through-a-transport-plugin) in a
-terminal once.
+wrong with the plugin.
+
+If the plugin asks you something while you pair, usually to sign in, the form
+says `S answers its question`. Press `S` or click that line to
+[answer it](#answering-a-transport-plugin); the pairing then goes on. Esc in
+the form gives the pairing up and keeps what you typed.
 
 ### A relay's transport
 

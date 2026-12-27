@@ -11,6 +11,7 @@
 //! relay's text arrives from the monitor library already shown literally.
 use super::{
     Act, Bar, Chooser, LinksDialog,
+    answering::Asked,
     field::Field,
     forms::{Editing, Forgetting, Form, Naming, Pairing, With},
 };
@@ -102,6 +103,8 @@ enum Part<'a> {
     },
     /// What a form says, on as many rows as it takes.
     Message(String),
+    /// The line that says a pairing waits on what its plugin asks.
+    Asked(String, &'a Asked),
     /// The buttons the dialog or a form ends in, and the focus.
     Buttons(Vec<Button>, &'a Foot),
 }
@@ -150,7 +153,8 @@ impl LinksDialog {
         Drawn {
             area: confirmation.or(Some(area)),
             confirmation,
-            cursor,
+            // Under the box of a prompt a form's field shows none.
+            cursor: cursor.filter(|_| self.answering.is_none()),
         }
     }
 
@@ -159,7 +163,7 @@ impl LinksDialog {
     /// the table, what it lists.
     fn parts<'a>(&'a self, look: Look<'_>, space: Space, bar: &'a Bar) -> (Parts<'a>, Listed) {
         let (title, body) = match &self.form {
-            Some(Form::Pair(pairing)) => (pairing.title(), pairing.parts()),
+            Some(Form::Pair(pairing)) => (pairing.title(), self.pairing_parts(pairing)),
             Some(Form::Naming(naming)) => ("Name the relay", naming.parts()),
             Some(Form::Edit(editing)) => ("Edit the relay", editing.parts()),
             _ => return self.table_parts(look, space, bar),
@@ -170,6 +174,17 @@ impl LinksDialog {
             .map(|form| Part::Buttons(form.buttons(), form.foot()));
         let parts = form_parts(title, body, space.room());
         (parts.into_iter().chain(buttons).collect(), None)
+    }
+
+    /// The pairing form's lines and fields, and while it waits on what its
+    /// plugin asks, a line that says so.
+    fn pairing_parts<'a>(&'a self, pairing: &'a Pairing) -> Parts<'a> {
+        let asked = self.asked.as_ref().filter(|_| pairing.pairing);
+        let asked = asked.map(|asked| {
+            let key = self.key_shown(Act::Run(ConsumerCommand::Answer));
+            Part::Asked(asked.line(&asking(true, key)), asked)
+        });
+        pairing.parts().into_iter().chain(asked).collect()
     }
 
     /// The buttons, as this frame shows them for the highlighted one of
@@ -357,6 +372,7 @@ fn draw_part(
             });
         }
         Part::Rule => look.rule(area, row.y, buffer),
+        Part::Asked(line, asked) => asked.draw(&line, row, buffer),
         part => draw_plain(&part, row, theme, buffer),
     }
     None

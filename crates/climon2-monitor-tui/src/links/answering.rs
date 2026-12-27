@@ -7,16 +7,18 @@
 //!
 //! An answer may be a secret: nothing here has a debug print that holds it,
 //! and [`Did`] hands it on.
-use super::LinksDialog;
+use super::{Form, LinksDialog};
 use crate::{
     dialog,
+    mouse::Gesture,
     press::{Press, press},
     router::{Key, Routed},
 };
 use climon2_core::utf8::whole_characters;
 use climon2_monitor::{Prompt, PromptBox, PromptNumber, Reply, Room, Stroke, truncate};
-use ratatui::{buffer::Buffer, layout::Rect, text::Line};
+use ratatui::{buffer::Buffer, layout::Rect, style::Style, text::Line};
 use std::cell::Cell;
+use unicode_width::UnicodeWidthStr;
 
 /// The box's most cells across: the dialog's.
 const WIDEST: u16 = super::draw::WIDEST;
@@ -41,9 +43,10 @@ pub(crate) enum Did {
 
 impl LinksDialog {
     /// Answer transport prompt: opens the box on `prompt`, in place of any
-    /// form, or closes it with none.
+    /// form but one whose pairing waits on that, or closes it with none.
     pub(crate) fn answer(&mut self, prompt: Option<Prompt>) {
-        self.form = None;
+        let form = self.form.take();
+        self.form = form.filter(Form::is_pairing);
         self.said = None;
         self.answering = prompt.map(|prompt| Answering::on(PromptBox::new(prompt, true)));
     }
@@ -77,7 +80,36 @@ impl LinksDialog {
         self.answering = answering.still(waits);
         if self.answering.is_none() {
             self.closed();
-            self.said = Some(format!("transport {plugin} no longer needs an answer"));
+            let said = format!("transport {plugin} no longer needs an answer");
+            // A form over the table has a pairing, which goes on.
+            self.said = self.form.is_none().then_some(said);
+        }
+    }
+
+    /// The pairing under way waits on `prompt`, or on none.
+    pub(crate) fn pairing_asks(&mut self, prompt: Option<&Prompt>) {
+        self.asked = prompt.map(|prompt| Asked {
+            plugin: prompt.plugin().to_string(),
+            drawn: Cell::default(),
+        });
+    }
+
+    /// What `input` does while a pairing runs, which is to be drawn as
+    /// waiting on its plugin first: `answers` says whether it is the key
+    /// that opens what the plugin asks.
+    pub(crate) fn waiting(&self, input: &Routed, answers: bool) -> Option<Waiting> {
+        let asked = self.asked.as_ref()?;
+        if answers || asked.clicked(input) {
+            return Some(Waiting::Answer);
+        }
+        (press(input) == Some(Press::Cancel)).then_some(Waiting::GiveUp)
+    }
+
+    /// Its user gave up the pairing under way: the form stays filled.
+    pub(crate) fn given_up(&mut self) {
+        self.asked = None;
+        if let Some(Form::Pair(pairing)) = &mut self.form {
+            pairing.pairing = false;
         }
     }
 
@@ -85,6 +117,47 @@ impl LinksDialog {
         self.answering = None;
         self.bar.get_mut().covered();
     }
+}
+
+/// What the plugin of the pairing under way asks, as the form says so.
+pub(super) struct Asked {
+    plugin: String,
+    /// Where the last frame drew that.
+    drawn: Cell<Rect>,
+}
+
+impl Asked {
+    /// The line that says so, in the words of a relay's transport line,
+    /// `asking`.
+    pub(super) fn line(&self, asking: &str) -> String {
+        format!("Transport {}{asking}", self.plugin)
+    }
+
+    /// Draws `line` from the left of `row`, which takes the click.
+    pub(super) fn draw(&self, line: &str, row: Rect, buffer: &mut Buffer) {
+        let shown = truncate(line, row.width.into());
+        buffer.set_string(row.x, row.y, &shown, Style::new());
+        self.drawn.set(Rect {
+            width: dialog::cells(shown.width()),
+            ..row
+        });
+    }
+
+    fn clicked(&self, input: &Routed) -> bool {
+        let Routed::Mouse(mouse) = input else {
+            return false;
+        };
+        let on = self.drawn.get().contains(mouse.host_cell().into());
+        on && mouse.gesture() == Gesture::Click
+    }
+}
+
+/// What the user does while a pairing waits on its plugin's prompt.
+pub(crate) enum Waiting {
+    /// They open the prompt.
+    Answer,
+    /// They give the pairing up.
+    GiveUp,
 }
 
 impl Answering {
@@ -533,5 +606,128 @@ mod tests {
         assert_eq!(lines[6], "Enter Send  Esc Cancel");
         let (_, lines) = bare(6);
         assert!(lines.contains(&SMALL[0].to_owned()), "{lines:#?}");
+    }
+
+    /// The pairing form, its pairing under way.
+    fn pairing(hints: bool) -> LinksDialog {
+        let mut dialog = LinksDialog::new(prefix(), &keymap(), hints);
+        dialog.open();
+        dialog.pair(None);
+        let mut keys = typed("yak.example\t\t12345678");
+        keys.push(enter());
+        assert_eq!(inputs(&mut dialog, &keys, &[]).len(), 1);
+        assert!(dialog.pairing());
+        dialog
+    }
+
+    fn form(dialog: &LinksDialog) -> Vec<String> {
+        inside(&rendered(dialog, &[], 100, 30).0)
+    }
+
+    fn does(dialog: &LinksDialog, input: &Routed, answers: bool) -> &'static str {
+        match dialog.waiting(input, answers) {
+            Some(Waiting::Answer) => "answer",
+            Some(Waiting::GiveUp) => "give up",
+            None => "nothing",
+        }
+    }
+
+    /// A click on the first cell of `text`, `past` cells on.
+    fn click(dialog: &LinksDialog, text: &str, past: usize) -> Routed {
+        let (lines, _) = rendered(dialog, &[], 100, 30);
+        let mut found = lines.iter().enumerate();
+        let at = found.find_map(|(row, line)| Some((row, line[..line.find(text)?].width())));
+        let (row, column) = at.unwrap_or_else(|| panic!("no {text} in {lines:#?}"));
+        Routed::Mouse(crate::mouse::Mouse {
+            code: 0,
+            column: u16::try_from(column + past + 1).unwrap(),
+            row: u16::try_from(row + 1).unwrap(),
+            released: false,
+        })
+    }
+
+    /// PRM-02 and TLK-14 (#2405): while a pairing waits on what its plugin
+    /// asks, the form says so in the words of a relay's transport line; the
+    /// command's key or a click on that line opens it and Escape gives the
+    /// pairing up. No other input does anything, and none of these does once
+    /// the pairing waits on no question.
+    #[test]
+    fn prm_02_a_pairing_form_says_that_its_plugin_asks() {
+        let line = "Transport foo · S answers its question";
+        let mut dialog = pairing(true);
+        assert!(!form(&dialog).contains(&line.to_owned()));
+        assert_eq!(does(&dialog, &ESCAPE, false), "nothing");
+        assert_eq!(does(&dialog, &key(b"s"), true), "nothing");
+        dialog.pairing_asks(Some(&sign_in()));
+        let lines = form(&dialog);
+        let at = lines.iter().position(|said| said == line);
+        let above = &lines[at.unwrap_or_else(|| panic!("{lines:#?}")) - 1];
+        assert_eq!(above, "Pairing with the relay at yak.example...");
+        assert_eq!(does(&dialog, &ESCAPE, false), "give up");
+        assert_eq!(does(&dialog, &key(b"s"), true), "answer");
+        assert_eq!(does(&dialog, &key(b"9"), false), "nothing");
+        let last = line.width() - 1;
+        for past in [0, last] {
+            let on = click(&dialog, line, past);
+            assert_eq!(does(&dialog, &on, false), "answer", "{past}");
+        }
+        for beside in [
+            click(&dialog, line, last + 1),
+            click(&dialog, "Pairing with", 0),
+        ] {
+            assert_eq!(does(&dialog, &beside, false), "nothing");
+        }
+        let on = click(&dialog, line, 0);
+        let Routed::Mouse(pressed) = on else {
+            unreachable!()
+        };
+        let released = Routed::Mouse(crate::mouse::Mouse {
+            released: true,
+            ..pressed
+        });
+        assert_eq!(does(&dialog, &released, false), "nothing");
+        dialog.pairing_asks(None);
+        assert_eq!(does(&dialog, &on, false), "nothing");
+        assert!(!form(&dialog).contains(&line.to_owned()));
+
+        let mut plain = pairing(false);
+        plain.pairing_asks(Some(&sign_in()));
+        let line = "Transport foo · it asks a question".to_owned();
+        assert!(form(&plain).contains(&line));
+    }
+
+    /// PRM-02 (#2405): the box opens over the pairing form, which keeps what
+    /// it holds and hears what the pairing came to; the box closes and no
+    /// other than the form is left. A pairing given up leaves the form
+    /// filled, to try again.
+    #[test]
+    fn prm_02_the_box_opens_over_the_pairing_form() {
+        let mut dialog = pairing(true);
+        dialog.pairing_asks(Some(&sign_in()));
+        dialog.answer(Some(sign_in()));
+        assert!(dialog.answering() && dialog.pairing());
+        let (_, told) = painted(&dialog, &[], 100, 30);
+        assert!(told.cursor.is_none(), "the form's field is under the box");
+        assert!(told.confirmation.is_some());
+        dialog.follow_prompt(|_| false);
+        assert!(!dialog.answering() && dialog.pairing());
+        assert_eq!(dialog.said, None, "the pairing goes on");
+        dialog.answer(Some(sign_in()));
+        dialog.heard(&climon2_monitor::LinkNews::Unpaired("no".to_owned()));
+        assert!(dialog.answering() && !dialog.pairing());
+
+        let mut dialog = pairing(true);
+        dialog.pairing_asks(Some(&sign_in()));
+        dialog.given_up();
+        assert!(!dialog.pairing());
+        let lines = form(&dialog);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("Address    [ yak.example "))
+        );
+        assert!(!lines.concat().contains("Pairing with"), "{lines:#?}");
+        assert_eq!(inputs(&mut dialog, &[enter()], &[]).len(), 1, "again");
+        assert_eq!(does(&dialog, &ESCAPE, false), "nothing", "a new pairing");
     }
 }

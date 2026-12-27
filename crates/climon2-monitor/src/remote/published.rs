@@ -377,7 +377,7 @@ mod tests {
                 why,
                 prompt,
             };
-            remote.standings.leave([(foo.clone(), stood)].into());
+            remote.standings.turn(|| [(foo.clone(), stood)].into());
             remote.publish();
         };
         let written = |remote: &Remote| {

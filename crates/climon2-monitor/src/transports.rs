@@ -135,6 +135,11 @@ impl Transports {
         &self.places
     }
 
+    /// Whether the consumer shows what a plugin asks.
+    pub(crate) fn prompts(&self) -> bool {
+        self.prompting
+    }
+
     /// Starts the thread the plugins belong to, on `clock`, logging to
     /// `dispatch`. It starts no plugin.
     pub(crate) fn start(
@@ -412,10 +417,12 @@ impl<L: Launch + Clone> Owner<L> {
     fn turn(&mut self, clock: &dyn crate::Clock, base: Instant, act: impl FnOnce(&mut Self)) {
         let now = clock.now();
         self.now = now.saturating_duration_since(base);
-        act(self);
-        self.turned();
-        let stands = self.stands();
-        self.standings.leave(stands);
+        let standings = self.standings.clone();
+        standings.turn(|| {
+            act(self);
+            self.turned();
+            self.stands()
+        });
         self.kept(clock, now);
     }
 

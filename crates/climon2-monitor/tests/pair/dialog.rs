@@ -7,7 +7,10 @@ use super::common::{self, Clocks, Fake, Manual, SharedClock, Standing, give_up};
 use super::plugins::{Plugins, Says};
 use super::*;
 use climon2_core::plugin::PluginName;
-use climon2_monitor::{Action, Change, Event, LinkNews, Linking, Monitor, links::Edits};
+use climon2_monitor::{
+    Action, Change, Event, LinkNews, Linking, Monitor, Prompt, PromptBox, Room, Stroke, Transports,
+    links::Edits,
+};
 use serde_json::{Value, json};
 
 /// An address only a plugin can use.
@@ -38,6 +41,19 @@ impl Hub {
 
     /// One with each of the plugins `installed`, that remembers `relays`.
     fn prepared(installed: &[&str], relays: &[pairing::Relay]) -> Self {
+        Self::shown(installed, relays, |transports| transports)
+    }
+
+    /// One whose consumer shows its user what a plugin asks.
+    fn prompting() -> Self {
+        Self::shown(&["foo"], &[], Transports::prompting)
+    }
+
+    fn shown(
+        installed: &[&str],
+        relays: &[pairing::Relay],
+        consumer: impl FnOnce(Transports) -> Transports,
+    ) -> Self {
         let (directory, home) = home();
         common::remember(home.root(), relays);
         for name in installed {
@@ -51,7 +67,7 @@ impl Hub {
             schedule: system(),
             shutdown: Arc::new(Standing),
         };
-        let transports = plugins.transports(home.root());
+        let transports = consumer(plugins.transports(home.root()));
         let monitor = common::started_reaching(home.root(), "", clocks, "trace", transports);
         Self {
             _directory: directory,
@@ -103,6 +119,34 @@ impl Hub {
     fn says(&self, method: &str, params: &Value) {
         let notice = json!({"jsonrpc": "2.0", "method": method, "params": params});
         self.plugins.say("foo", &format!("{notice}\n"));
+    }
+
+    /// The plugin asks `text`, as its request `id`, and the pairing waits on
+    /// that.
+    fn asks(&mut self, id: u64, text: &str) -> Prompt {
+        let params = json!({"text": text, "hidden": false});
+        let ask = json!({"jsonrpc": "2.0", "id": id, "method": "ask", "params": params});
+        self.plugins.say("foo", &format!("{ask}\n"));
+        give_up::wait_for("the pairing to wait on a prompt", || {
+            self.monitor.pairing_prompt()
+        })
+    }
+
+    /// The user types `text` at `prompt` and ends it with `stroke`.
+    fn replies(&self, prompt: Prompt, text: &str, stroke: Stroke<'_>) {
+        let room = Room {
+            cells: 80,
+            rows: 20,
+        };
+        let mut open = PromptBox::new(prompt, false);
+        assert!(open.take(Stroke::Text(text), room).is_none());
+        let (to, reply) = open.take(stroke, room).flatten().unwrap();
+        self.monitor.answer_prompt(to, reply);
+    }
+
+    /// The plugin `foo` in the one process it was started as.
+    fn started_once(&self) {
+        assert_eq!(self.plugins.starts("foo"), 1);
     }
 
     fn leave(mut self) {
@@ -363,5 +407,94 @@ fn tlk_14_the_plugins_to_choose_from_are_found_with_none_started() {
     for plugin in ["foo", "bar", "web", "broken"] {
         assert_eq!(hub.plugins.starts(plugin), 0, "{plugin}");
     }
+    hub.leave();
+}
+
+/// PRM-02 and TLK-14 (#2405): a pairing waits on what its plugin asks with
+/// no deadline, and goes on once its user has answered: the same process is
+/// asked again, and the relay is dialled where it says then. The PIN goes to
+/// neither the plugin nor the log.
+#[test]
+fn prm_02_a_pairing_goes_on_once_its_plugins_question_is_answered() {
+    let mut hub = Hub::prompting();
+    let (mut relay, pin) = invited("buildbox");
+    let candidate = Says::dial(&[relay.address]);
+    hub.plugins.script("foo", &[NOT_READY, candidate]);
+    assert_eq!(hub.monitor.pairing_prompt(), None);
+    hub.pair(TRANSPORT_ADDRESS, Some("foo"), &pin);
+    hub.clock.waits(PAIRING);
+    let prompt = hub.asks(1, "Which account?");
+    assert_eq!(prompt.text(), "Which account?");
+    // Far past the 30 seconds a plugin that asks nothing is given.
+    hub.clock.advance(3600 * SECOND);
+    assert_eq!(hub.asked(1).len(), 1);
+    assert!(hub.monitor.pairing_prompt().is_some());
+    hub.replies(prompt, "sam", Stroke::Enter);
+    assert_eq!(hub.came_to(), Ok("buildbox".to_owned()));
+    hub.started_once();
+    assert_eq!(hub.monitor.pairing_prompt(), None);
+    relay.seen();
+    let digits: String = pin
+        .to_string()
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect();
+    let told = Value::Array(hub.plugins.heard("foo")).to_string();
+    assert!(told.contains("sam"));
+    assert!(!told.contains(&digits) && !told.contains(&pin.to_string()));
+    assert!(!common::monitor_log(hub.home.root()).contains(&digits));
+    hub.leave();
+}
+
+/// PRM-02 and TLK-11 (#2405): a prompt its user cancels ends the wait. The
+/// typed address is dialled if it can be, and otherwise the form is told
+/// why nothing was.
+#[test]
+fn prm_02_a_cancelled_question_leaves_the_typed_address_or_says_why() {
+    let mut hub = Hub::prompting();
+    let (mut relay, pin) = invited("buildbox");
+    hub.plugins.script("foo", &[NOT_READY]);
+    hub.pair(TRANSPORT_ADDRESS, Some("foo"), &pin);
+    hub.asked(1);
+    let prompt = hub.asks(1, "Which account?");
+    hub.replies(prompt, "", Stroke::Escape);
+    let why = hub.came_to().unwrap_err();
+    let warning = "transport foo: not ready yet; it offers no address; ";
+    assert!(why.starts_with(warning), "{why}");
+
+    hub.pair(&relay.address.to_string(), Some("foo"), &pin);
+    hub.asked(2);
+    let prompt = hub.asks(2, "Which account?");
+    hub.replies(prompt, "", Stroke::Escape);
+    assert_eq!(hub.came_to(), Ok("buildbox".to_owned()));
+    relay.seen();
+    hub.leave();
+}
+
+/// #2405: a pairing that waits on a prompt can be given up, and no other
+/// can. The plugin is told that its path is not needed, no relay is dialled,
+/// no news of it follows, and another pairing starts at once.
+#[test]
+fn a_pairing_that_waits_on_a_question_can_be_given_up() {
+    let mut hub = Hub::prompting();
+    let (mut relay, pin) = invited("buildbox");
+    assert!(!hub.monitor.give_up_pairing(), "there is none");
+    hub.plugins.script("foo", &[NOT_READY]);
+    hub.pair(&relay.address.to_string(), Some("foo"), &pin);
+    hub.clock.waits(PAIRING);
+    assert!(!hub.monitor.give_up_pairing(), "nothing is asked");
+    hub.asks(1, "Which account?");
+    assert!(hub.monitor.give_up_pairing());
+    assert!(!hub.monitor.give_up_pairing(), "once");
+    assert_eq!(hub.monitor.pairing_prompt(), None);
+    give_up::wait_for("the path to be released", || {
+        (!hub.plugins.sent("foo", "release").is_empty()).then_some(())
+    });
+    assert!(relays(&hub.home).is_empty());
+    // The first connection the relay hears of is the next pairing's, and so
+    // is the first news.
+    hub.pair(&relay.address.to_string(), None, &pin);
+    assert_eq!(hub.came_to(), Ok("buildbox".to_owned()));
+    relay.seen();
     hub.leave();
 }

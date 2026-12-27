@@ -3,13 +3,14 @@
 //! panel. A table lists every remembered relay, with a detail strip for the
 //! highlighted one and a button for each relay command that applies (pair,
 //! edit, disconnect, reconnect and forget), whose keys act here without the
-//! prefix, and for closing, as Escape does. Pairing asks for the address
-//! and the PIN, or only the PIN for a relay that forgot this hub monitor,
-//! then lets the user name a new relay. Editing changes the name and the
-//! address in one form. Forgetting asks first, Cancel focused. The monitor
+//! prefix, and for closing, as Escape does. Pairing asks for the address,
+//! the transport and the PIN, or only the PIN for a relay that forgot this
+//! hub monitor, then lets the user name a new relay. Editing changes the
+//! name, the address and the transport in one form. Forgetting asks first, Cancel focused. The monitor
 //! library makes each change and says what it came to; a form it refused
 //! stays open with why, to try again. What a relay's transport plugin asks
-//! opens in a box over the dialog, only by its command. Nothing the dialog
+//! opens in a box over the dialog, only by its command, or over the form of
+//! the pairing that waits on it. Nothing the dialog
 //! receives reaches a session.
 mod answering;
 mod bar;
@@ -20,14 +21,14 @@ mod forms;
 mod table;
 mod toasts;
 
-pub(crate) use answering::Did;
+pub(crate) use answering::{Did, Waiting};
 pub(crate) use draw::Look;
 pub(crate) use toasts::Watch;
 
 use crate::mouse::{Gesture, Mouse};
 use crate::press::{Press, press};
 use crate::router::Routed;
-use answering::Answering;
+use answering::{Answering, Asked};
 use bar::{Act, Bar};
 use chooser::Chooser;
 use climon2_core::keys::ControlKey;
@@ -69,6 +70,8 @@ pub(crate) struct LinksDialog {
     form: Option<Form>,
     /// The box of a transport plugin's prompt, open over the table.
     answering: Option<Answering>,
+    /// What the pairing under way waits on its user for.
+    asked: Option<Asked>,
     /// Why the last change asked for from the table was refused, or what
     /// the last pairing again came to.
     said: Option<String>,
@@ -101,6 +104,7 @@ impl LinksDialog {
             highlighted: None,
             form: None,
             answering: None,
+            asked: None,
             said: None,
             notice: None,
             installed: None,
@@ -187,7 +191,7 @@ impl LinksDialog {
 
     /// Whether a pairing it asked for runs: only exit acts meanwhile.
     pub(crate) fn pairing(&self) -> bool {
-        matches!(&self.form, Some(Form::Pair(pairing)) if pairing.pairing)
+        self.form.as_ref().is_some_and(Form::is_pairing)
     }
 
     /// Whether it asks something the user types: a form, but not the forget

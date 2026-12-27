@@ -4,17 +4,25 @@
 //! (#2406), and its user's reply goes to that plugin alone.
 
 use super::*;
-use crate::links::{Asks, Did};
+use crate::links::{Asks, Did, Waiting};
 use selection::Copy;
+
+/// The command that opens what a transport plugin asks.
+const ANSWER: Command = Command::Consumer(ConsumerCommand::Answer);
 
 impl Interface {
     /// Input for the open links dialog: on its table a relay command's key
     /// runs it, without the prefix, if it applies (LNK-03); anything else
     /// goes to the dialog, what it asks for the library does, and the
-    /// dialog hears what that came to. An open prompt's box takes it all.
+    /// dialog hears what that came to. An open prompt's box takes it all,
+    /// and a pairing that runs only what [`Self::pairing_input`] does.
     pub(super) fn links_input(&mut self, input: &Routed) -> Option<Ending> {
         if self.device.links.answering() {
             self.prompt_input(input);
+            return None;
+        }
+        if self.device.links.pairing() {
+            self.pairing_input(input);
             return None;
         }
         if let Some(command) = self.relay_command(input) {
@@ -32,6 +40,21 @@ impl Interface {
             Some(Asks::Link(linking)) => self.ask(library::Action::Link(linking)),
             Some(Asks::Prompt(relay)) => self.device.links.answer(self.monitor.prompt(&relay)),
             None => {}
+        }
+    }
+
+    /// Input while a pairing runs (#2405). It waits, but while the pairing
+    /// waits on what its transport plugin asks, Answer transport prompt's
+    /// key or a click on the line that names it opens that, and Escape
+    /// gives the pairing up.
+    fn pairing_input(&mut self, input: &Routed) {
+        let answers = self.dialogs_command(input) == Some(ANSWER);
+        match self.device.links.waiting(input, answers) {
+            Some(Waiting::Answer) => self.device.links.answer(self.monitor.pairing_prompt()),
+            Some(Waiting::GiveUp) if self.monitor.give_up_pairing() => {
+                self.device.links.given_up();
+            }
+            _ => {}
         }
     }
 
@@ -57,11 +80,16 @@ impl Interface {
     /// The relay command whose key `input` is, while the links dialog shows
     /// its table.
     pub(super) fn relay_command(&self, input: &Routed) -> Option<Command> {
+        let command = self.dialogs_command(input);
+        command.filter(|_| self.device.links.on_table())
+    }
+
+    /// The relay command that has the key `input`.
+    fn dialogs_command(&self, input: &Routed) -> Option<Command> {
         let Routed::Key(key) = input else {
             return None;
         };
-        let key = keys::decode(key).filter(|_| self.device.links.on_table())?;
-        self.keymap.local(Scope::LinksDialog, key)
+        self.keymap.local(Scope::LinksDialog, keys::decode(key)?)
     }
 
     /// A relay command run on `context`'s relay, as the links dialog's key

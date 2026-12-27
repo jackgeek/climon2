@@ -44,7 +44,7 @@ impl Form {
     /// Input for the form. While the pairing it asked for runs, input
     /// waits; Escape cancels otherwise.
     pub(crate) fn input(mut self, input: &Routed) -> Step {
-        if matches!(&self, Self::Pair(pairing) if pairing.pairing) {
+        if self.is_pairing() {
             return (Some(self), None);
         }
         match press(input) {
@@ -56,6 +56,11 @@ impl Form {
                 self.pressed(button)
             }
         }
+    }
+
+    /// Whether the pairing it asked for runs.
+    pub(crate) fn is_pairing(&self) -> bool {
+        matches!(self, Self::Pair(pairing) if pairing.pairing)
     }
 
     /// A key: it moves the focus, presses the focused button, or is the

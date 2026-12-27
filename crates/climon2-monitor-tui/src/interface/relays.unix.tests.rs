@@ -6,7 +6,7 @@ use super::{
     tests::{record, remember},
 };
 use climon2_core::protocol::TerminalSize;
-use climon2_plugin_stand_in::{PluginStandIn, Run};
+use climon2_plugin_stand_in::{Behaviour, PluginStandIn, Resolve, Run};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
@@ -23,9 +23,15 @@ struct Asked {
 
 impl Asked {
     fn new() -> Self {
+        Self::of(Behaviour::exact())
+    }
+
+    /// One whose plugin behaves as `behaviour` says.
+    fn of(behaviour: Behaviour) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(directory.path()).unwrap();
         let stand_in = PluginStandIn::new();
+        stand_in.always(behaviour);
         let plugins: PathBuf = home.join("plugins");
         fs::create_dir(&plugins).unwrap();
         fs::set_permissions(&plugins, fs::Permissions::from_mode(0o755)).unwrap();
@@ -261,4 +267,49 @@ fn tlk_14_the_edit_form_chooses_among_the_homes_plugins() {
     });
     assert!(asked.interface().monitor.relays()[1].transport.is_some());
     assert_eq!(asked.stand_in.runs().len(), 1, "only the relays' plugin");
+}
+
+/// PRM-02 and TLK-14 (Monitor supplement, #2405): a pairing through the
+/// plugin waits on what it asks, which opens over the form by `S` once a
+/// frame has said so and by nothing else. Its answer goes to the one process
+/// the monitor runs. Asked again, Escape gives the pairing up, and the form
+/// takes keys again.
+#[test]
+fn prm_02_a_pairing_forms_question_opens_by_its_key_and_escape_gives_up() {
+    let not_ready = Resolve::Error("not-ready".to_owned(), String::new());
+    let mut asked = Asked::of(Behaviour::exact().resolving(not_ready));
+    let pairing = |asked: &mut Asked| asked.interface().device.links.pairing();
+    let question = |text: &str| json!({"text": text, "hidden": false});
+    asked.input(b"\x0c");
+    asked.show();
+    // The plugin is known by the time the form offers it.
+    crate::give_up::wait_for("the plugins to be found", || {
+        asked.interface().monitor.installed()
+    });
+    asked.show();
+    asked.input(b"pyak.tailnet.example\tf\t12345678\r");
+    assert!(pairing(&mut asked));
+    asked.input(b"s\x1b\x1b[I");
+    assert!(pairing(&mut asked), "it waits on no question");
+
+    asked.asks(1, "ask", &question("Which account?"));
+    asked.show();
+    asked.input(b"sam\r");
+    assert!(asked.answering(), "the key opens it");
+    asked.input(b"no\r");
+    assert_eq!(asked.reply(1), None, "the box has not been seen");
+    asked.show();
+    asked.input(b"sam\r");
+    assert_eq!(asked.answered(1)["result"], json!({"answer": "sam"}));
+    assert!(pairing(&mut asked) && !asked.answering());
+    asked.offers(false);
+
+    asked.asks(2, "ask", &question("Which region?"));
+    asked.show();
+    asked.input(b"\x1b\x1b[I");
+    assert!(!pairing(&mut asked), "given up");
+    assert!(!asked.interface().device.links.on_table(), "the form stays");
+    asked.input(b"\x1b\x1b[I");
+    assert!(asked.interface().device.links.on_table());
+    assert_eq!(asked.stand_in.runs().len(), 1, "one process for all");
 }

@@ -330,7 +330,30 @@ plugin, in the words of `c2 monitor pair`.
 
 While a pairing runs, the form says so and every key is ignored
 except the exit command: Escape, the jump and every other command do nothing
-until it ends.
+until it ends. There is one exception, for a pairing that waits on its user.
+
+**The plugin asks something.** While the pairing waits on a
+[prompt](#what-a-transport-plugin-asks) of the transport plugin it goes
+through, the form has one more line, in the words of a relay's transport line:
+
+```text
+Pairing with the relay at my-pc.tail1234.ts.net:7222...
+Transport tailscale · S answers its question
+```
+
+- The key of Answer transport prompt, or a click on that line, opens the
+  prompt's box over the form. Nothing opens it by itself. With key hints off,
+  or no key for the command, the line ends with `it asks a question`.
+- Escape in the form gives the pairing up: nothing is dialled, the plugin is
+  told that its path is not needed, and the form stays filled to try again.
+- Every other key still waits.
+
+The pairing waits as long as the prompt does. Once the user has answered or
+dismissed it, the plugin is asked again where the relay is, and has 30 seconds
+again if it is not ready. Escape in the box answers that the user cancelled:
+the pairing then dials the typed address if it is a host and a port, and
+otherwise ends with the reason. The PIN is used only once the relay is dialled,
+so if it has expired by then, the form shows the relay's refusal.
 
 **Forget** asks first, in a confirmation over the dialog, drawn as every
 [dialog](chrome.md#dialogs) is: `Forget <relay>?`, saying that its link closes
@@ -378,7 +401,8 @@ A relay's transport plugin may need its user, most often to sign in to the
 service it works with. It then sends a **prompt**: a message to read, with a
 web address and a code if it has them, or a question to answer in one line. A
 prompt waits as long as it takes. It never opens by itself and never takes a
-key typed elsewhere: only Answer transport prompt opens it. One plugin may
+key typed elsewhere: only Answer transport prompt, or a click on the line that
+offers it in the pairing form, opens it. One plugin may
 serve several relays; its prompt is then offered for each of them and is
 answered once.
 
@@ -420,6 +444,9 @@ and the dialog's message line says `transport <name> no longer needs an
 answer`. A question is emptied and says `The plugin no longer asks this. What
 you typed is gone.` until Enter or Escape closes it. What was typed never
 goes to another prompt.
+
+A pairing that waits on a prompt has it offered in its
+[form](#while-a-pairing-runs), in the same box.
 
 **The answer** goes to the plugin that asked, and climon2 puts it in no log
 and no file. Closing the dialog in another way, such as the attention jump,

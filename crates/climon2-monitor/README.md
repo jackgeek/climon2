@@ -1942,6 +1942,12 @@ pairing went. `links/plan.rs` decides and `links/errand.rs` runs the plugin.
   says of a plugin that gives nothing (`links/warned.rs`) and dials what that
   command dials. A plugin that is not ready is asked again once it says that
   it is, for 30 seconds on the links' clock.
+- **A prompt of that plugin** puts the 30 seconds off for as long as it is
+  open, for a consumer that shows prompts. `Monitor::pairing_prompt` is the
+  one the pairing waits on, and `Monitor::give_up_pairing` ends a pairing that
+  waits so, before anything is dialled. A cancelled prompt ends the waiting.
+  Any other consumer gets the sentence `c2 monitor pair` has for a command
+  without a terminal.
 - **An edit** (`Change::Edit`) names only what changes: `Edits::transport` is
   absent to leave the plugin as it is.
 
@@ -1949,6 +1955,7 @@ pairing went. `links/plan.rs` decides and `links/errand.rs` runs the plugin.
 | --- | --- |
 | TLK-14 for the forms (Monitor): the choices, their order and reasons, keys and clicks, what is asked for | the `tlk_14_` tests of `../climon2-monitor-tui/src/links/chooser.rs` |
 | TLK-14 (Monitor): the plugins are found with none started; a pairing is dialled through the chosen one, an edit changes the record | the `tlk_14_` tests of `tests/pair/dialog.rs`; `tlk_14_the_edit_form_chooses_among_the_homes_plugins` (`../climon2-monitor-tui/src/interface/relays.unix.tests.rs`) |
+| PRM-02 for a dialog pairing (Monitor): it waits on its plugin's prompt with no deadline, goes on once that is answered, ends on Escape in the box and is given up by Escape in the form | the `prm_02_` tests and `a_pairing_that_waits_on_a_question_can_be_given_up` of `tests/pair/dialog.rs`; `prm_02_a_pairing_form_says_that_its_plugin_asks`, `prm_02_the_box_opens_over_the_pairing_form` (`../climon2-monitor-tui/src/links/answering.rs`), `prm_02_a_pairing_forms_question_opens_by_its_key_and_escape_gives_up` (`../climon2-monitor-tui/src/interface/relays.unix.tests.rs`) |
 | TLK-08 for a dialog pairing (Monitor): a plugin that gives nothing leaves the typed address, or the form says why | `tlk_08_a_plugin_that_offers_nothing_leaves_the_typed_address_or_says_why` (`tests/pair/dialog.rs`) |
 
 `tests/redial.rs` proves every wait exactly on a hand-moved clock, and

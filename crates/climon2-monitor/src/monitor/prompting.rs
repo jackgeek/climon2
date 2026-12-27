@@ -17,6 +17,20 @@ impl Monitor {
         self.remote.prompt(relay)
     }
 
+    /// The prompt that the pairing under way waits on, while its transport
+    /// plugin has one open (#2405).
+    pub fn pairing_prompt(&self) -> Option<Prompt> {
+        self.remote.pairing_prompt()
+    }
+
+    /// Gives up the pairing under way while it waits on its plugin's prompt,
+    /// which would otherwise be for as long as that takes: whether there was
+    /// such a pairing. Nothing has been dialled for it, no news of it
+    /// follows, and the plugin is told that its path is not needed.
+    pub fn give_up_pairing(&mut self) -> bool {
+        self.remote.give_up_pairing()
+    }
+
     /// Whether the prompt `number` still waits: not once it is answered,
     /// its plugin took it back, or its plugin is gone.
     pub fn prompt_waits(&self, number: PromptNumber) -> bool {

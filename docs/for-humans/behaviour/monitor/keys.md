@@ -354,8 +354,9 @@ without them, every command works as usual, and Edit annotations, a click on
 the editor or prefix `Tab` to it gives it the keys back
 ([annotations](annotations.md)).
 
-While a pairing runs in the links dialog, only `exit` works
-([forms](links-dialog.md#forms)).
+While a pairing runs in the links dialog, only `exit` works, and the two keys
+for a pairing that waits on what its transport plugin asks
+([while a pairing runs](links-dialog.md#while-a-pairing-runs)).
 
 ## What session commands act on
 

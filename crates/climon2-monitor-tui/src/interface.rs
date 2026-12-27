@@ -576,6 +576,8 @@ impl Interface {
         self.follow(&rows);
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
+        let asked = self.monitor.pairing_prompt();
+        device.links.pairing_asks(asked.as_ref());
         if device.links.finds() {
             self.monitor.find_plugins();
         }
