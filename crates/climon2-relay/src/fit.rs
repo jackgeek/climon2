@@ -22,7 +22,7 @@ pub(crate) fn fitted(text: &str, cells: u16) -> Cow<'_, str> {
 
 /// The leading part of `text` that fits `cells` display cells, never
 /// splitting a wide character.
-fn clip(text: &str, cells: usize) -> &str {
+pub(crate) fn clip(text: &str, cells: usize) -> &str {
     let mut used = 0;
     for (index, character) in text.char_indices() {
         used += character.width().unwrap_or_default();

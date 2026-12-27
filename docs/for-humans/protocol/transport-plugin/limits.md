@@ -39,6 +39,7 @@ to answer a [prompt](show.md#no-deadline).
 | One label of a DNS name in it | 63 characters | The entry is dropped. |
 | A `port` | 1 to 65535 | The entry is dropped. |
 | A transport address | 255 characters | The entry is dropped. |
+| The name of a [provider](state.md#the-two-facts-of-a-web-address) | 40 characters | The rest is cut. |
 
 A side may have any number of requests open, with two exceptions: one prompt
 for each plugin, and one `resolve` for each relay.

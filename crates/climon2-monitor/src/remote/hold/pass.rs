@@ -9,20 +9,33 @@
 //! to complete the handshake with the key pinned for the relay.
 use super::*;
 use crate::redial::Outcome;
+use climon2_core::monitor_status::Through;
 use climon2_plugin_host::HostPort;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+
+/// One address a pass tries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Candidate {
+    address: String,
+    /// How a link made there is reached, for a relay whose record names a
+    /// plugin.
+    reached: Option<Reached>,
+}
 
 /// The addresses a pass tries for a relay stored at `stored` whose plugin
 /// `contributed` these candidates: those alone, in the plugin's order.
 /// When it contributed none, the stored address, if it is a host and a
 /// port to dial as it is; an address only a plugin can use is never
 /// dialled (#901, items 1 to 3).
-fn dialled(stored: &str, contributed: &[HostPort]) -> Vec<String> {
+pub(crate) fn dialled(stored: &str, contributed: &[HostPort]) -> Vec<(String, Through)> {
     if contributed.is_empty() {
-        let dialable = HostPort::typed(stored).map(|_| stored.to_owned());
+        let dialable = HostPort::typed(stored).map(|_| (stored.to_owned(), Through::Stored));
         return dialable.into_iter().collect();
     }
-    contributed.iter().map(HostPort::to_string).collect()
+    let given = contributed.iter().map(HostPort::to_string);
+    given
+        .map(|address| (address.clone(), Through::Candidate(address)))
+        .collect()
 }
 
 /// The candidates a plugin answered with on `answer`, waited for one
@@ -42,14 +55,22 @@ impl Linking {
     /// what [`dialled`] makes of that plugin's answer. Nothing once the
     /// monitor stops or the store withdraws the relay while the plugin is
     /// waited for.
-    pub(super) fn candidates(&self, relay: &Relay) -> Option<Vec<String>> {
+    pub(super) fn candidates(&self, relay: &Relay) -> Option<Vec<Candidate>> {
         let Some(plugin) = &relay.transport else {
             self.release();
-            return Some(vec![relay.address.clone()]);
+            let address = relay.address.clone();
+            let reached = None;
+            return Some(vec![Candidate { address, reached }]);
         };
-        self.held_by(plugin);
-        let contributed = self.resolved(relay, plugin)?;
-        Some(dialled(&relay.address, &contributed))
+        let ready = self.held_by(plugin);
+        let contributed = self.resolved(relay, plugin, &ready)?;
+        let dialled = dialled(&relay.address, &contributed).into_iter();
+        let candidate = |(address, through)| {
+            let plugin = plugin.clone();
+            let reached = Some(Reached { plugin, through });
+            Candidate { address, reached }
+        };
+        Some(dialled.map(candidate).collect())
     }
 
     /// What `plugin` answers when asked where `relay` can be dialled, with
@@ -61,9 +82,14 @@ impl Linking {
     /// later is never used. The relay still uses the plugin then: the next
     /// turn, which reads the record again, asks again or releases the path
     /// (#2401).
-    fn resolved(&self, relay: &Relay, plugin: &PluginName) -> Option<Vec<HostPort>> {
+    fn resolved(&self, relay: &Relay, plugin: &PluginName, ready: &Ready) -> Option<Vec<HostPort>> {
         let (address, label) = (&relay.address, &relay.name);
-        let answer = self.transports.resolve(plugin, self.number, address, label);
+        let transports = &self.transports;
+        // One said before this question asked for no more than it does. One
+        // said from now on tells of something newer, and is kept for the
+        // wait after this pass (#2400).
+        ready.take();
+        let answer = transports.resolve(plugin, self.number, address, label, ready);
         loop {
             if let Some(candidates) = answered(&answer) {
                 return Some(candidates);
@@ -74,33 +100,41 @@ impl Linking {
         }
     }
 
-    /// `plugin` holds the relay's path from now: one another plugin held
-    /// is released first.
-    fn held_by(&self, plugin: &PluginName) {
-        if self.path.borrow().as_ref() != Some(plugin) {
+    /// `plugin` holds the relay's path from now, and says `ready` where
+    /// this gives: one another plugin held is released first.
+    pub(super) fn held_by(&self, plugin: &PluginName) -> Ready {
+        let held = |path: &Path| path.plugin == *plugin;
+        if !self.path.borrow().as_ref().is_some_and(held) {
             self.release();
         }
-        *self.path.borrow_mut() = Some(plugin.clone());
+        let begun = || Path {
+            plugin: plugin.clone(),
+            ready: Ready::default(),
+        };
+        let mut path = self.path.borrow_mut();
+        path.get_or_insert_with(begun).ready.clone()
     }
 
     /// The relay's path is no longer needed: the plugin that holds one is
     /// told, once.
     pub(super) fn release(&self) {
-        if let Some(plugin) = self.path.take() {
-            self.transports.release(&plugin, self.number);
+        if let Some(path) = self.path.take() {
+            self.transports.release(&path.plugin, self.number);
         }
     }
 
     /// One pass over `candidates`, addresses of `relay`: how it ended, and
     /// how long it was linked; nothing when the store withdrew it (#762).
     /// A pass that reaches nothing is a lost link.
-    pub(super) fn pass(&self, relay: &Relay, candidates: Vec<String>) -> Outcome {
-        redial::pass(candidates, |address| self.dial(relay, address))
+    pub(super) fn pass(&self, relay: &Relay, candidates: Vec<Candidate>) -> Outcome {
+        redial::pass(candidates, |candidate| self.dial(relay, candidate))
     }
 
-    /// One dial of `relay` at `address`, a candidate of the pass under
+    /// One dial of `relay` at `candidate`, one of the pass under
     /// way. One that does not connect moves the pass on.
-    fn dial(&self, relay: &Relay, address: String) -> Tried {
+    fn dial(&self, relay: &Relay, candidate: Candidate) -> Tried {
+        let Candidate { address, reached } = candidate;
+        self.reached.replace(reached);
         self.dials.set(self.dials.get() + 1);
         match self.connected(relay, address) {
             Ok(Some(Ok(stream))) => self.link(relay, stream),
@@ -127,8 +161,26 @@ mod tests {
 
     const SECOND: Duration = Duration::from_secs(1);
 
-    fn addresses<const N: usize>(named: [&str; N]) -> Vec<String> {
-        named.map(str::to_owned).to_vec()
+    /// The candidates `named` of a relay whose record names no plugin.
+    fn addresses<const N: usize>(named: [&str; N]) -> Vec<Candidate> {
+        named.map(|address| candidate(address, None)).to_vec()
+    }
+
+    fn candidate(address: &str, reached: Option<Reached>) -> Candidate {
+        Candidate {
+            address: address.to_owned(),
+            reached,
+        }
+    }
+
+    /// `address` as a pass tries it for a relay whose plugin is `plugin`.
+    fn asked_of(plugin: &str, address: &str, through: Through) -> Vec<Candidate> {
+        let plugin = PluginName::parse(plugin).unwrap();
+        vec![candidate(address, Some(Reached { plugin, through }))]
+    }
+
+    fn given(address: &str) -> Through {
+        Through::Candidate(address.to_owned())
     }
 
     /// What each dial does, by its address.
@@ -148,7 +200,7 @@ mod tests {
         let (linking, _heard, _directory) = linking();
         let found = linking.candidates(&waiting(false, false));
         assert_eq!(found, Some(addresses(["127.0.0.1:9"])));
-        assert_eq!(*linking.path.borrow(), None);
+        assert!(linking.path.borrow().is_none());
     }
 
     /// What `asked` was told since last asked, once `count` requests have
@@ -177,7 +229,8 @@ mod tests {
         let (asking, asked) = Asking::answering(move |_| Some(offered()));
         linking.transports = asking;
         let found = linking.candidates(&through("foo"));
-        assert_eq!(found, Some(addresses(["100.64.0.7:7420"])));
+        let dialled = asked_of("foo", "100.64.0.7:7420", given("100.64.0.7:7420"));
+        assert_eq!(found, Some(dialled));
         linking.candidates(&through("foo"));
         let resolve = "resolve foo 7 127.0.0.1:9 buildbox";
         assert_eq!(requests(&asked, 2), [resolve, resolve]);
@@ -193,13 +246,37 @@ mod tests {
         assert_eq!(requests(&asked, 2), ["release bar 7", resolve]);
     }
 
+    /// #2400: a `ready` said before a pass asks its question is used up by
+    /// it; one said after skips the wait that follows the pass.
+    #[test]
+    fn ready_counts_from_the_question_of_the_pass_before_its_wait() {
+        for after in [false, true] {
+            let (mut linking, _heard, _directory) = linking();
+            linking.transports = Asking::answering(|_| Some(Vec::new())).0;
+            let relay = through("foo");
+            linking.snapshots.publish(vec![relay.clone()]);
+            let ready = linking.held_by(relay.transport.as_ref().unwrap());
+            if !after {
+                ready.say();
+            }
+            linking.candidates(&relay);
+            if after {
+                ready.say();
+            }
+            let next = Some(linking.clock.now() + SECOND);
+            linking.waits(redial::LOST, next);
+            assert_eq!(linking.rested(next, &relay), after);
+        }
+    }
+
     /// #2399: a monitor whose plugins are gone goes on as if nothing were
     /// contributed.
     #[test]
     fn plugins_that_are_gone_contribute_nothing() {
         let (linking, _heard, _directory) = linking();
         let found = linking.candidates(&through("foo"));
-        assert_eq!(found, Some(addresses(["127.0.0.1:9"])));
+        let stored = asked_of("foo", "127.0.0.1:9", Through::Stored);
+        assert_eq!(found, Some(stored));
     }
 
     /// #2399: the wait for a plugin's answer is left once the monitor
@@ -237,7 +314,7 @@ mod tests {
         }
     }
 
-    /// TLK-02 (#901, items 1 to 3): a plugin's candidates are dialled
+    /// TLK-02 (#901, items 1 to 3; #2404): a plugin's candidates are dialled
     /// alone, in its order; with none contributed the stored address is,
     /// when it is a host and a port; an address only a plugin can use is
     /// never dialled.
@@ -248,14 +325,13 @@ mod tests {
         };
         let offered = [candidate("100.64.0.7", 7420), candidate("[::1]", 7)];
         let found = dialled("relay.example:7222", &offered);
-        assert_eq!(found, ["100.64.0.7:7420", "[::1]:7"]);
-        assert_eq!(
-            dialled("tunnel-7f3a.euw", &offered[..1]),
-            ["100.64.0.7:7420"]
-        );
-        assert_eq!(dialled("relay.example:7222", &[]), ["relay.example:7222"]);
+        let first = || ("100.64.0.7:7420".to_owned(), given("100.64.0.7:7420"));
+        assert_eq!(found, [first(), ("[::1]:7".to_owned(), given("[::1]:7"))]);
+        assert_eq!(dialled("tunnel-7f3a.euw", &offered[..1]), [first()]);
+        let stored = ("relay.example:7222".to_owned(), Through::Stored);
+        assert_eq!(dialled("relay.example:7222", &[]), [stored]);
         for only_a_plugins in ["tunnel-7f3a.euw", "me@buildbox:7222", ""] {
-            assert_eq!(dialled(only_a_plugins, &[]), [""; 0], "{only_a_plugins}");
+            assert_eq!(dialled(only_a_plugins, &[]), [], "{only_a_plugins}");
         }
     }
 
@@ -377,7 +453,7 @@ mod tests {
         let listen = || link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let listeners = [listen(), listen()];
         let at = |index: usize| listeners[index].local_address().unwrap().to_string();
-        let candidates = vec![at(0), at(1), "no port".to_owned()];
+        let candidates = addresses([&at(0), &at(1), "no port"]);
         let outcome = thread::scope(|scope| {
             let pass = scope.spawn(move || {
                 let outcome = linking.pass(&relay, candidates);

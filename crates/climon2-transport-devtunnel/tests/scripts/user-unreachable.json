@@ -1,0 +1,14 @@
+{
+  "program": "devtunnel",
+  "source": {
+    "by-hand": "The line and exit code 1 with which a `devtunnel` command of 1.0.2214 said on Linux that the service cannot be reached, as measured for the plugin's decisions (2026-12-12). It was not seen from `user show` itself"
+  },
+  "run": [
+    {
+      "stderr": "Network is unreachable (global.rel.tunnels.api.visualstudio.com:443)\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

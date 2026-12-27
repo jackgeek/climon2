@@ -976,6 +976,8 @@ fn controlled_versions_route_their_own_frozen_client_across_current_handoff() {
         "climon2-relay",
         "climon2-transport-tailscale",
         "climon2-transport-tailscale.toml",
+        "climon2-transport-devtunnel",
+        "climon2-transport-devtunnel.toml",
     ] {
         copy_executable(&old_folder.join(binary), &fixture_folder.join(binary));
     }

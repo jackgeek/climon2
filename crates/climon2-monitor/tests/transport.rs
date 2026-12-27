@@ -12,12 +12,19 @@
 mod common;
 #[path = "transport/owner.rs"]
 mod owner;
+#[allow(dead_code, reason = "the pairing suite uses the rest (#2402)")]
 #[path = "transport/plugins.rs"]
 mod plugins;
+#[path = "transport/prompts.rs"]
+mod prompts;
+#[path = "transport/redial.rs"]
+mod redial;
+#[path = "transport/shown.rs"]
+mod shown;
 
 use climon2_core::{pairing::Relay, plugin::PluginName};
 use climon2_link::{Ended, Link, Opening, PublicKey, RelayClose, Revisions};
-use climon2_monitor::{Action, Change, LinkState, Linking, Monitor, System as Clock};
+use climon2_monitor::{Action, Change, LinkState, Linking, Monitor, System as Clock, Transports};
 use common::*;
 use plugins::{Plugins, Says};
 use serde_json::{Value, json};
@@ -81,6 +88,12 @@ impl Hub {
     /// A monitor of the home at `root` as it is now, its plugins being
     /// `plugins`, on a clock of its own.
     fn in_home(root: PathBuf, plugins: Plugins) -> Self {
+        let transports = plugins.transports(&root).prompting();
+        Self::reaching(root, plugins, transports)
+    }
+
+    /// The same, `transports` being what the monitor is given of `plugins`.
+    fn reaching(root: PathBuf, plugins: Plugins, transports: Transports) -> Self {
         let clock = Manual::new();
         let system = || -> SharedClock { Arc::new(Clock) };
         let clocks = Clocks {
@@ -89,7 +102,6 @@ impl Hub {
             schedule: system(),
             shutdown: Arc::new(Standing),
         };
-        let transports = plugins.transports(&root);
         let monitor = started_reaching(&root, STEADY, clocks, "debug", transports);
         Self {
             _directory: None,
@@ -360,8 +372,9 @@ fn tlk_03_candidates_are_tried_in_the_plugins_order_and_the_first_to_link_wins()
 }
 
 /// TLK-03 (R6): a candidate that accepts the connection and never speaks
-/// fails at the handshake deadline, on the test's clock, and the pass
-/// moves on to the next, which links.
+/// fails once the 10 seconds it has to answer the opening have passed on
+/// the test's clock, which moves well past them, and the pass moves on to
+/// the next, which links.
 #[test]
 fn tlk_03_a_candidate_that_never_speaks_moves_the_pass_on_at_its_deadline() {
     let relay = TestRelay::new();
@@ -422,12 +435,12 @@ fn an_unproven_incompatible_reply_ends_a_pass_in_which_nothing_links() {
     hub.leave();
 }
 
-/// #2399 (R4-5, K8): what the paired relay itself says after the
+/// TLK-05 (R13, K8): what the paired relay itself says after the
 /// handshake ends the pass at once. A relay that is busy is asked nothing
 /// more: the candidate after it, where it would answer too, is never
 /// dialled.
 #[test]
-fn the_paired_relays_own_refusal_ends_the_pass_at_once() {
+fn tlk_05_the_paired_relays_own_refusal_ends_the_pass_at_once() {
     let relay = TestRelay::new();
     let next_candidate = relay.moved();
     let (stored, own) = through(&relay, "buildbox", TRANSPORT_ADDRESS, "foo");

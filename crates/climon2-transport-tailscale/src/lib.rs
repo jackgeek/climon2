@@ -7,23 +7,35 @@
 //! - `status` reads what `tailscale status --json` prints;
 //! - `watch` finds the program and asks it again and again;
 //! - `sign_in` signs the machine in through the host's prompts (#2418);
-//! - `hub` is the hub end (#2417).
-//!
-//! The relay end (#2419) and the web role (#2420) say that they are not
-//! built and start nothing.
+//! - `tailnet` is those three together, which every role is built on;
+//! - `hub` is the hub end (#2417);
+//! - `listening` finds out whether the relay is in the tailnet already;
+//! - `serve` keeps one foreground `tailscale serve` running;
+//! - `relay` is the relay end (#2419);
+//! - `web` is the web role (#2420), and `certificates` its one prompt.
+mod certificates;
 mod hub;
+mod listening;
 mod program;
+mod relay;
+mod serve;
 mod sign_in;
 mod status;
+mod tailnet;
 mod watch;
+mod web;
 
 use climon2_plugin_base::{
-    Code, End, Event, Fixed, Host, Kind, Opt, Options, Plugin, Serving, Shown, State, Transport,
-    Trouble,
+    End, Event, Fixed, Host, Kind, Opt, Options, Plugin, Serving, Shown, Transport,
 };
 use hub::Hub;
+use relay::Relay;
 use std::time::Duration;
 use watch::Watch;
+use web::Web;
+
+/// The port of an HTTPS address that names none.
+const HTTPS_PORT: u16 = 443;
 
 /// The plugin, whose metadata file is `climon2-transport-tailscale.toml`.
 pub const PLUGIN: Plugin = Plugin {
@@ -42,7 +54,7 @@ pub const PLUGIN: Plugin = Plugin {
             key: "https_port",
             kind: Kind::Port,
             description: "The HTTPS port of the web monitor's address; the relay does not use it",
-            shown: Shown::Default(Fixed::Port(443)),
+            shown: Shown::Default(Fixed::Port(HTTPS_PORT)),
             retired: false,
         },
         Opt {
@@ -56,15 +68,11 @@ pub const PLUGIN: Plugin = Plugin {
     ],
 };
 
-/// What the user reads after the host's sentence in the roles that are not
-/// built yet.
-const NOT_YET: &str = "this climon2 cannot set up a Tailscale path yet";
-
 /// The started transport.
 pub enum Tailscale {
     Hub(Box<Hub>),
-    /// The web role and the relay end, which start nothing yet.
-    NotYet,
+    Relay(Box<Relay>),
+    Web(Box<Web>),
 }
 
 impl Transport for Tailscale {
@@ -73,23 +81,24 @@ impl Transport for Tailscale {
         let watch = Watch::new(&options)?;
         Ok(match serving {
             Serving::Hub => Self::Hub(Box::new(Hub::new(watch))),
-            Serving::Web { .. } | Serving::Relay { .. } => Self::NotYet,
+            Serving::Relay { port } => Self::Relay(Box::new(Relay::new(port, watch))),
+            Serving::Web { port } => Self::Web(Box::new(Web::new(port, watch, &options))),
         })
     }
 
     fn turn(&mut self, now: Duration, event: Event, host: &mut Host) {
         match self {
             Self::Hub(hub) => hub.turn(now, event, host),
-            Self::NotYet => {
-                host.state(&State::Failed(Trouble::new(Code::Unsupported, NOT_YET)));
-            }
+            Self::Relay(relay) => relay.turn(now, &event, host),
+            Self::Web(web) => web.turn(now, &event, host),
         }
     }
 
     fn wakes(&self) -> Option<Duration> {
         match self {
             Self::Hub(hub) => hub.wakes(),
-            Self::NotYet => None,
+            Self::Relay(relay) => relay.wakes(),
+            Self::Web(web) => web.wakes(),
         }
     }
 }

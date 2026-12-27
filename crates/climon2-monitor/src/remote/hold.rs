@@ -4,17 +4,17 @@
 //! on its own reading of them: a record that is gone closes its link, and
 //! the thread waits to be told to end.
 use super::{
-    Heard, Held, Report, Shared,
+    Heard, Held, Reached, Report, Shared,
     counted::Counters,
     watch::Snapshots,
     withdrawn::{self, Leave, Withdrawn},
 };
 use crate::{
     Greeting,
-    redial::{self, Ending, Redial, Tried},
+    redial::{self, Ending, Redial, Skips, Tried},
     relayed::Relayed,
     supervisor::backoff,
-    transports::Asking,
+    transports::{Asking, Ready},
 };
 use climon2_core::{
     config::Backoff,
@@ -47,6 +47,7 @@ mod ended;
 mod link;
 mod marks;
 mod pass;
+pub(crate) use pass::dialled;
 mod rest;
 mod wire;
 
@@ -116,6 +117,8 @@ fn start(
         contradicted: Cell::default(),
         transports: shared.transports.clone(),
         path: RefCell::default(),
+        skips: RefCell::default(),
+        reached: RefCell::default(),
         base: clock.now(),
         clock,
     };
@@ -177,12 +180,24 @@ struct Linking {
     /// The monitor's transport plugins, which it asks by its own number
     /// where a relay whose record names one can be dialled (#2399).
     transports: Asking,
-    /// The plugin that holds a path for its relay: the one it last
-    /// asked, until that path is released.
-    path: RefCell<Option<PluginName>>,
+    /// The path a plugin holds for its relay, until it is released.
+    path: RefCell<Option<Path>>,
+    /// Which of its waits that plugin's `ready` may skip.
+    skips: RefCell<Skips>,
+    /// How the connection under way was reached, for a relay whose record
+    /// names a plugin.
+    reached: RefCell<Option<Reached>>,
     /// The links' clock, and the moment its times count from.
     clock: super::LinkClock,
     base: Instant,
+}
+
+/// The path a plugin holds for a relay.
+struct Path {
+    /// The plugin: the one last asked.
+    plugin: PluginName,
+    /// Where that plugin's `ready` is left.
+    ready: Ready,
 }
 
 /// What the monitor last heard of a relay that is not dialled.
@@ -260,6 +275,7 @@ impl Linking {
         };
         self.used_up();
         let next = self.after(relay, ending, up);
+        self.waits(ending, next);
         self.tell(Heard::Down {
             relay: self.relay,
             ending,
@@ -463,6 +479,8 @@ mod tests {
             contradicted: Cell::default(),
             transports: Asking::nowhere(),
             path: RefCell::default(),
+            skips: RefCell::default(),
+            reached: RefCell::default(),
             base: clock.now(),
             clock,
             dials: Cell::new(0),

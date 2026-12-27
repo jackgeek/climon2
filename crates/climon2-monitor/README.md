@@ -1431,6 +1431,7 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Status column and top row while a confirmed Delete is under way (#117) | `Terminating`, `Removing` | `registry.rs` |
 | Top row's error slot after a Kill fell short (#117) | `Termination refused: <why>`, `Termination not confirmed: <why>`; why may be the library's or daemon's message, `the client ended before the Kill was answered` or `cannot confirm the client's cleanup: <error>` | `registry.rs`, `supervisor.rs` |
 | Links dialog (#512; #474, items 2 to 5), titled `Links` | headings `NAME`, `STATE`, `VERSION`, `ADDRESS`, `LAST LINKED`; states `Linked`, `Link lost`, `On hold`, `Relay full`, `Upgrade`, `Disconnected`, `Pair again`, and `Dialling` until a dial says how it went; `-` for a release not yet named this run; a day as `2026-11-28`, or `never` | `relays.rs` |
+| Links dialog's transport line (#2404; #938) | `Transport <name>`, then ` · <state>` (`Starting`, `Sign-in needed`, `Up`, `Retrying`, `Failed`, `Not loaded`, `Restarting`), `: <why>`, and ` · linked through <host:port>`, ` · linked through the stored address` or ` · dialling the stored address`, each where it applies | `transport_line.rs`, `climon2_core::plugin::Condition` |
 | Links dialog's detail strip (#474, item 3) | `Key fingerprint <fingerprint>  Paired <day>`, then while the link is down `<why>; <next>` as the status strip says them | `relays.rs`, `down.rs` |
 | Links dialog's buttons (#474, item 4; #1487) | `[ P Pair ]` (`[ P Pair again ]` for a relay that forgot this monitor), `[ E Edit ]`, `[ D Disconnect ]`, `[ R Reconnect ]`, `[ Del Forget ]` (on macOS too, #1489), `[ Esc Close ]` (`<prefix> then <prefix>` with Ctrl+[ as the prefix), each command's only while it applies, and the keys only while key hints are on | the terminal interface's `links/bar.rs` and `links/draw.rs` |
 | Links dialog with no relays (#474, item 5; #1489) | `A relay is a program on another machine that offers that machine's sessions to this monitor. Run c2 relay on the other machine and press p there to get a PIN.`, wrapped to the dialog | the terminal interface's `links/draw.rs` |
@@ -1766,8 +1767,8 @@ silence threshold, both fixed by link revision 1, and redials by itself
 A [transport plugin](../../GLOSSARY.md#protocol-and-plugin-concepts) is an
 optional program that knows how to reach a machine over one provider's
 network. A relay's record in the link store may name one, in its optional
-field `transport`; no command writes that field yet (#2402). For such a
-relay the monitor asks the plugin, at the start of every pass, where the
+field `transport`, which `c2 monitor pair --transport` writes
+([below](#pairing-through-a-transport-plugin-2402)). For such a relay the monitor asks the plugin, at the start of every pass, where the
 relay can be dialled, and dials there itself (`transports.rs`,
 `remote/hold/pass.rs`; resolution #901).
 
@@ -1795,6 +1796,22 @@ relay can be dialled, and dials there itself (`transports.rs`,
   and the other relays' passes never wait. Every deadline of a plugin runs
   on the links' clock, and on a clock that stands still the log says
   `test hook: resolve wait kept at N ms` while a question is open.
+- **When it is dialled stays the monitor's (#2400).** A pass counts once
+  on the relay's backoff, however many candidates failed (`redial.rs`). The
+  relay's own answer, which the handshake proves is its own, ends the pass at
+  once, and a refusal sets the 60-second pace. A plugin has one say in it, its
+  [`ready`](../../docs/for-humans/protocol/transport-plugin/ready.md): it
+  skips the wait that each relay which uses the plugin is in, if that is a
+  wait of the ordinary backoff. One said after a pass asked its question is
+  kept, and skips the wait after that pass if it fails, so a sign-in that
+  completes during a dial is not missed. It never starts the backoff again and
+  does nothing while a relay is linked or on the 60-second pace. A wait
+  that was skipped still runs as far as `ready` is concerned: until it would
+  have ended, no `ready` skips another (`redial::Skips`). So a plugin that
+  says `ready` without end adds at most one pass for each delay of the
+  backoff. The plugins' thread leaves `ready` as one flag for each relay, so
+  a flood of them queues nothing for a link thread. A skipped wait is logged as
+  `relay dialled early: its transport plugin is ready`.
 - **Which plugins run (#2401).** Each monitor owns the processes it starts:
   one for each plugin name, however many of its relays name it. Another
   monitor of the same home has its own, and neither knows of the other's.
@@ -1809,8 +1826,17 @@ relay can be dialled, and dials there itself (`transports.rs`,
   plugin's name and the reason. It is checked again when another relay
   comes to want it. A crash is logged as `transport plugin crashed`, and
   the host code starts that plugin again after a delay that doubles from 1
-  to 60 seconds. Other plugins are not touched. A plugin's prompts are
-  answered as ones this monitor cannot show; showing them is #2406.
+  to 60 seconds. Other plugins are not touched.
+- **Prompts** (#2406, `transports/`, `monitor/prompting.rs`). A consumer that
+  can show a plugin's prompts starts its transports with
+  `Transports::prompting()`; without it every prompt is answered
+  `unsupported`. `Monitor::prompt` gives what the plugin of a relay asks,
+  `Offers.answer` says that it asks something, and `Monitor::answer_prompt`
+  hands back the reply. A prompt has a number: a reply to one that is gone
+  reaches nothing, and `Monitor::prompt_waits` says whether one still waits.
+  Neither a prompt nor a reply is logged or kept in a file, and their debug
+  prints hold none of their words. `PromptBox`, of `climon2-plugin-host`, is the box that the
+  terminal interface and the relay both draw.
 - **When the monitor ends.** It ends its links first and waits up to 2
   seconds on the links' clock for them, so that a relay reached through a
   plugin still hears the link's Close. Only then does it tell every plugin
@@ -1835,12 +1861,73 @@ relay can be dialled, and dials there itself (`transports.rs`,
   when the record's transport is edited, which takes effect at the next
   pass.
 
+- **What is shown of it (#2404).** `RelayView::transport` is what every
+  surface shows of the plugin a relay's record names (`transport_line.rs`):
+  its name, its state as one of the seven words
+  (`climon2_core::plugin::Condition`), the sentence for the reason, and
+  while the relay is linked what the link goes through, the candidate's host
+  and port or the stored address. `TransportView` is displayed as the whole
+  line, and `TransportView::within` cuts it to a row in the reason, so a
+  plugin's own words never push the ending off. The state comes from
+  the host code (`Standing::condition`, `Standing::why`): the plugins' thread
+  leaves how each plugin stands at every turn, replacing the last
+  (`transports/standings.rs`), and one that no relay uses has no state. What
+  a link goes through is kept with the link thread's report and goes with
+  it, never in the link store; it is not said of another plugin the record
+  has come to name since. The status file carries both, for `c2 monitor
+  list`. A change of a plugin's state alone is written no sooner than a
+  second after the last write, on the links' clock, since a plugin may change
+  it as often as it likes.
+
 `Inputs::transports` says which plugins a monitor may run:
 `Transports::installed` for the plugins of a version folder and a climon2
 home, as the terminal interface passes. `tests/transport.rs` proves the
 above at the library's interface with plugins in memory and no process, and
 the e2e suite `tests/transport_candidates.rs` with the packaged monitor, a
-packaged relay and the plugin stand-in as a real program.
+packaged relay and the plugin stand-in as a real program. What is shown
+(TLK-07, TLK-14 for the list and WIRE-09, at the Monitor layer) is in
+`tests/transport/shown.rs`, `tests/listing.rs` and the e2e suite's
+`tests/transport_candidates/shown.rs`. Prompts (PRM-02 but for its toast,
+PRM-06, and HST-05, at the Monitor layer) are in `tests/transport/prompts.rs`,
+in `src/links/answering.rs` and `src/interface/relays.unix.tests.rs` of
+`../climon2-monitor-tui`, and in the e2e suite's
+`tests/transport_candidates/asked.rs`, which also signs in to Tailscale from
+the packaged monitor, with the provider stand-in as `tailscale`, and has the
+relay dialled by the plugin's `ready` while the links' clock stands still.
+
+### Pairing through a transport plugin (#2402)
+
+`links::plan` reads what a pairing needs before anything is dialled: the
+address, the relay's record if it has one, and the plugin to use. That is the
+one the caller chose, else the record's. `Planned::pair` dials the address
+itself. `Planned::pair_through` starts the plugin, asks it for candidates,
+pairs at one of them and stops the plugin before it returns, however the
+pairing went. `links/plan.rs` decides and `links/errand.rs` runs the plugin.
+
+- **Its prompts** go to the caller's `Console`: what was typed, what to draw,
+  and what stops the command. `plain_prompt` draws a prompt as plain lines
+  under climon2's own heading, and holds no terminal, so another command can
+  use it. Input that was waiting when a prompt opens is dropped. A caller
+  that cannot prompt has every prompt answered `unsupported`.
+- **How long it waits.** A plugin that is not ready is asked again when it
+  says it is ready or up, or when a prompt ends, for 30 seconds from the
+  first question or the last prompt's end. An open prompt has no deadline.
+  A prompt the user cancelled ends the waiting.
+- **What it dials.** The candidates in the plugin's order and nothing else.
+  Without one it writes a warning and dials the address the user gave, if
+  that is a host and a port. Once a pairing run began with a relay, its
+  failure ends the pairing, so that a PIN is tried on one relay only.
+- **What it keeps.** The address as given and the plugin's name, also when
+  the plugin could not be loaded. A candidate is never stored.
+- **A stop**, such as Ctrl+C, stops the plugin, stores nothing and returns
+  `Unpaired::Stopped` with the exit status.
+
+| Scenario | Test |
+| --- | --- |
+| TLK-11 (Contract): a plugin started for one dial prompts, is dialled through and is stopped, a deaf one killed | the `tlk_11_` tests of `tests/pair/through.rs` |
+| PRM-04, PRM-06 for `c2 monitor pair` (Contract): Enter, Escape, a stop, a withdrawn prompt, typing ahead, no terminal; a hidden answer only to the plugin | the `prm_04_` and `prm_06_` tests of `tests/pair/through.rs` |
+| PLG-05 (Contract): a plugin that cannot load or crashes is a warning, and nothing replaces it | the `plg_05_` tests of `tests/pair/through.rs` |
+| TLK-11, PRM-04, PLG-05 (Pair): the same with packaged programs, for each reason a file or program can give without a deadline | `climon2-e2e/tests/pair_transport.rs` |
 
 `tests/redial.rs` proves every wait exactly on a hand-moved clock, and
 `tests/streams.rs` a dropped link's rows; the Pair layer is in
@@ -1983,8 +2070,9 @@ per home holds its links (the storage resolution of #407, items 13-15).
   holding 64 relays, unless pairing again with one of them, fail before
   anything is dialled. With no `--name`, a suggested name that is not usable
   becomes `relay`, and one another relay has gets the first free suffix
-  (`-2`, `-3`, shortened to stay within 64 bytes), and `Paired::suggested`
-  is the one it could not have.
+  (`-2`, `-3`, shortened to stay within 64 bytes). So does a `--name` that
+  another relay took while the pairing went on. `Paired::taken` is the name
+  it could not have.
 - **One writer.** Every change to `relays.json`, from any thread of any
   process of the home, holds the lock on `links/relays.lock`
   (`home_lock::wait`), so none loses another's change. A change that
@@ -2080,8 +2168,10 @@ per home holds its links (the storage resolution of #407, items 13-15).
   `links/status/<name>.json`, and holds the lock on
   `links/status/<name>.lock` (`home_lock`) for as long as it runs; `<name>`
   is its monitor instance ID (`Greeting`), all 32 hexadecimal digits. The
-  folder is owner-only too (`KeyStore`). It rewrites the file on every
-  change and otherwise every 5 seconds on the links' clock (`BEAT`),
+  folder is owner-only too (`KeyStore`). Beside the relays it gives each
+  transport plugin it needs ([above](#candidates-from-a-transport-plugin-2399)).
+  It rewrites the file on every change of a relay's report, within a second
+  of a change of a plugin's alone, and otherwise every 5 seconds on the links' clock (`BEAT`),
   through the same write. A file whose lock is free is stale: a starting
   monitor deletes the stale files it finds, and only while it holds their
   lock itself (`home_lock::Held::remove`). A starting monitor that a sweep
@@ -2108,7 +2198,11 @@ per home holds its links (the storage resolution of #407, items 13-15).
   old, with its header's process ID; a damaged or unreadable one, a lock
   that can't be tried, or a status folder that can't be read, shows
   neither, with one warning (`a running monitor's status
-  file is not used`, naming the file) in the CLI's general log. `list`
+  file is not used`, naming the file) in the CLI's general log. A relay's `transport`
+  comes from its record, and each `Monitored` has the state and why that
+  monitor's file gives for that plugin and what the link goes through
+  (#2404); `list` starts no plugin, so with no monitor running it knows the
+  name alone. `list`
   deletes nothing, and reads neither a `links/links-status.json` nor a
   `links/monitor.lock` an earlier build left.
 - **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the

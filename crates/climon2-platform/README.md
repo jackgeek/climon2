@@ -713,6 +713,8 @@ Linux and macOS.
   the one argument `serve`. No shell is involved and `PATH` is never
   searched. The environment is the host's own, with nothing added or
   removed, and `home` is the working directory.
+  `start_by_hand` is the same start with no argument, for
+  `c2 plugin check` alone (#2435).
 - **What the plugin holds.** Three pipes as its standard input, output and
   error, and no other descriptor of its host.
 - **The host never waits.** `send` takes as many bytes as fit now and says
@@ -724,7 +726,8 @@ Linux and macOS.
   has left the group, and waits for the plugin; it
   is safe to call again, and after the plugin has exited. Dropping a
   `Process` kills too. `close` closes the plugin's standard input, which a
-  plugin must take as a stop.
+  plugin must take as a stop. `left_running` counts what the plugin started
+  and has left in the group, without the plugin itself or its guard.
 - **The host's own end.** On Linux a guard process, forked from the host,
   leads the group and ends it when the host is gone by any means.
   `ENDS_WITH_HOST` says whether the platform does this. It is `false` on

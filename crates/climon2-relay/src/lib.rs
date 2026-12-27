@@ -32,6 +32,7 @@ mod links;
 mod logs;
 mod moments;
 mod panes;
+mod prompt;
 mod records;
 mod remembered;
 mod repeats;

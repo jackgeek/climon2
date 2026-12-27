@@ -40,6 +40,7 @@ const PACKAGES: &[&str] = &[
     "xtask",
     "climon2-plugin-base",
     "climon2-transport-tailscale",
+    "climon2-transport-devtunnel",
 ];
 /// The second-release fixture is built as its own version, the release
 /// identity it describes (owner decision on #97, 2026-11-15; ADR 0004).
@@ -168,19 +169,21 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
         // FP-09: climon2's own plugins reach nothing of climon2 but the
         // public contract; `plugin_violations` has the whole rule.
         "climon2-transport-tailscale" => &[PLUGIN_BASE],
+        "climon2-transport-devtunnel" => &[PLUGIN_BASE],
         _ => &[],
     }
 }
 
 /// The workspace packages `name`'s tests alone may also depend on: the
 /// terminal interface builds the terminal models its tests show (ADR 0011,
-/// rule 4), the terminal model's tests count the time they hand it
+/// rule 4) and the prompts, which only a plugin's host makes (#2406), the
+/// terminal model's tests count the time they hand it
 /// from the clock seam's fixed instant (#1685), and the installer's lock
 /// test prepares its forks as product forks do (#1802).
 fn allowed_dev_dependencies(name: &str) -> &[&str] {
     match name {
         "climon2-install" => &["climon2-platform"],
-        "climon2-monitor-tui" => &["climon2-vt"],
+        "climon2-monitor-tui" => &["climon2-vt", "climon2-plugin-host"],
         "climon2-vt" => &["climon2-platform"],
         _ => &[],
     }
@@ -274,6 +277,7 @@ fn shipped_targets_have_the_agreed_names_and_libraries() {
         ("climon2-monitor-tui", "climon2-monitor"),
         ("climon2-relay", "climon2-relay"),
         ("climon2-transport-tailscale", "climon2-transport-tailscale"),
+        ("climon2-transport-devtunnel", "climon2-transport-devtunnel"),
     ] {
         let package = metadata.packages.iter().find(|p| p.name == name).unwrap();
         let binaries: Vec<_> = package
@@ -1116,5 +1120,35 @@ fn link_source_scan_sees_through_every_spelling() {
             "{source}: {:?}",
             source_violations(source)
         );
+    }
+}
+
+/// #2435: two things of the host's plugin code are for `c2 plugin check`
+/// alone: running a plugin by hand, and counting what it left running. No
+/// monitor, web monitor or relay names either.
+#[test]
+fn only_the_plugin_check_runs_a_plugin_by_hand() {
+    let metadata = metadata();
+    let shipped = metadata.packages.iter().filter(|package| {
+        let keeps = ["climon2-cli", "climon2-plugin-host", "climon2-platform"];
+        !is_test_only(&package.name) && !keeps.contains(&package.name.as_str())
+    });
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
+    for package in shipped {
+        let mut folders = vec![crates.join(&package.name).join("src")];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let source = std::fs::read(&path).unwrap();
+                let source = String::from_utf8_lossy(&source);
+                for name in [".by_hand(", "::by_hand", "start_by_hand", "left_running"] {
+                    assert!(!source.contains(name), "{} names {name}", path.display());
+                }
+            }
+        }
     }
 }

@@ -34,6 +34,7 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::Edit
         | ConsumerCommand::Disconnect
         | ConsumerCommand::Reconnect
+        | ConsumerCommand::Answer
         | ConsumerCommand::Forget
         | ConsumerCommand::Annotations
         | ConsumerCommand::Rename
