@@ -17,7 +17,7 @@ use climon2_platform::{
     home_lock::{self, Held, Taken},
     link_socket::{self, LinkListener},
 };
-use climon2_test_term::held::{self as held_handles, Object};
+use climon2_test_term::held;
 use std::{
     env, fs,
     io::{self, BufRead, Write},
@@ -39,7 +39,7 @@ const WAIT: Duration = Duration::from_secs(300);
 /// What the new relay ends with: a full-width status.
 const STATUS: u32 = 0xC000_013A;
 
-fn held(path: &Path) -> Held {
+fn locked(path: &Path) -> Held {
     match home_lock::take(path).unwrap() {
         Taken::Held(held) => held,
         Taken::Busy(note) => panic!("the lock is busy: {note:?}"),
@@ -70,7 +70,7 @@ fn lock_path(folder: &Path) -> PathBuf {
 /// this binary. Returns only if the hand-over failed.
 fn old(name: &str, folder: &Path) {
     climon2_platform::private::private_directory(&folder.join("links")).unwrap();
-    let lock = held(&lock_path(folder));
+    let lock = locked(&lock_path(folder));
     let listeners: Vec<_> = (0..2)
         .map(|_| link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap())
         .collect();
@@ -120,34 +120,41 @@ fn new(folder: &Path) -> ! {
     std::process::exit(STATUS as i32)
 }
 
-/// The new relay, before it takes anything: writes which of the old relay's
-/// files, sockets and pipes it holds beside its own standard handles, and
-/// how many the old one has. Then it takes the hand-over and ends.
+/// The new relay, before it takes anything: compares what it holds with what
+/// the old relay does, handle by handle. Of the old relay's files, sockets
+/// and pipes it holds its own standard handles alone. Then it takes the
+/// hand-over and ends.
 fn new_that_looks(folder: &Path) {
-    let own = held_handles::files(std::process::id());
+    let own = held::files(std::process::id());
     let value = env::var_os(VARIABLE).expect("the hand-over is named");
-    let old = value.to_str().unwrap().split(':').next().unwrap();
-    let old = held_handles::files(old.parse().unwrap());
+    let text = value.to_str().unwrap();
+    let relay = text.split(':').next().unwrap().parse().unwrap();
+    let holds = |one: &OwnedHandle| own.iter().any(|other| held::same(one, other));
+    // What the old relay hands over, and a file it has open that a program
+    // it starts could inherit.
+    let decoy = fs::read_to_string(folder.join("decoy")).unwrap();
+    let handed = text.rsplit(':').next().unwrap().split(',');
+    let named: Vec<usize> = handed.chain([decoy.as_str()]).map(number).collect();
+    assert_eq!(named.len(), 4, "two listeners, the lock and the file");
+    for handle in named {
+        assert!(!holds(&held::copy(relay, handle)), "it holds {handle}");
+    }
+
     let standard = [
         io::stdin().as_handle().try_clone_to_owned().unwrap(),
         io::stdout().as_handle().try_clone_to_owned().unwrap(),
         io::stderr().as_handle().try_clone_to_owned().unwrap(),
     ];
-    let among = |all: &[OwnedHandle], one| all.iter().any(|other| held_handles::same(one, other));
-    let shared = own.iter().filter(|one| among(&old, one));
-    let shared: Vec<_> = shared
-        .filter(|one| !among(&standard, one))
-        .map(held_handles::object)
-        .collect();
-    let objects: Vec<_> = old.iter().map(held_handles::object).collect();
-    let decoy = folder.join("decoy");
-    let is_decoy = |one: &Object| matches!(one, Object::File(path) if path.ends_with("decoy"));
-    assert!(objects.iter().any(is_decoy), "{decoy:?}: {objects:?}");
-    let listens = |one: &&Object| matches!(one, Object::Listener(_));
-    assert_eq!(objects.iter().filter(listens).count(), 2, "{objects:?}");
-    drop(old);
+    let shared = held::files(relay).into_iter().filter(holds);
+    let is_standard = |one: &OwnedHandle| standard.iter().any(|other| held::same(one, other));
+    let others = shared.filter(|one| !is_standard(one)).count();
+    assert_eq!(others, 0, "it holds more than the standard handles");
     Handover::take(&value, &lock_path(folder)).unwrap();
-    fs::write(folder.join("shared"), format!("{shared:?}")).unwrap();
+    fs::write(folder.join("looked"), "looked").unwrap();
+}
+
+fn number(text: &str) -> usize {
+    text.parse().unwrap()
 }
 
 /// REV-08-W, WLIFE-03-W (#1438): the program that is started holds nothing
@@ -162,7 +169,7 @@ fn the_program_that_is_started_inherits_nothing_but_the_standard_handles() {
         if part == "new" {
             return new_that_looks(&folder);
         }
-        let decoy = fs::File::create(folder.join("decoy")).unwrap();
+        let decoy = fs::File::open(env::current_exe().unwrap()).unwrap();
         // The handle is open; only its inheritance flag changes.
         let set = unsafe {
             SetHandleInformation(
@@ -172,14 +179,16 @@ fn the_program_that_is_started_inherits_nothing_but_the_standard_handles() {
             )
         };
         assert_ne!(set, 0);
-        assert!(inherits(decoy.as_raw_handle() as usize));
+        let handle = decoy.as_raw_handle() as usize;
+        assert!(inherits(handle));
+        fs::write(folder.join("decoy"), handle.to_string()).unwrap();
         return old(name, &folder);
     }
     let folder = tempfile::tempdir().unwrap();
     let ended = copy(name, "old", folder.path()).output().unwrap();
     assert!(ended.status.success(), "{ended:?}");
-    let shared = fs::read_to_string(folder.path().join("shared")).unwrap();
-    assert_eq!(shared, "[]");
+    let looked = fs::read_to_string(folder.path().join("looked")).unwrap();
+    assert_eq!(looked, "looked");
 }
 
 /// Another program: runs until it is told a line.
@@ -258,7 +267,7 @@ fn a_program_started_while_a_hand_over_is_prepared_holds_neither() {
     let folder = tempfile::tempdir().unwrap();
     climon2_platform::private::private_directory(&folder.path().join("links")).unwrap();
     let lock_path = lock_path(folder.path());
-    let lock = held(&lock_path);
+    let lock = locked(&lock_path);
     let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
     let address = listener.local_address().unwrap();
     let mut command = Command::new(env::current_exe().unwrap());
@@ -313,7 +322,7 @@ fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
     let folder = tempfile::tempdir().unwrap();
     climon2_platform::private::private_directory(&folder.path().join("links")).unwrap();
     let lock = lock_path(folder.path());
-    let _held = held(&lock);
+    let _held = locked(&lock);
     let file = fs::File::open(env::current_exe().unwrap()).unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let other = fs::File::open(env::current_exe().unwrap()).unwrap();

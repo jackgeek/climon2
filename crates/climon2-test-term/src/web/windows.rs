@@ -9,7 +9,7 @@
 //!
 //! [`console_interrupter!`]: crate::console_interrupter
 use super::Held;
-use crate::{Terminal, held::Object};
+use crate::Terminal;
 use std::{
     collections::BTreeSet,
     ffi::c_void,
@@ -315,20 +315,12 @@ pub(super) fn was_killed(status: ExitStatus) -> bool {
     status.code() == Some(1)
 }
 
-/// Where the sockets listen that the process `pid` has a handle on. The
-/// system's TCP table names the process that made a socket, which is another
-/// one once a web monitor that restarted handed its listeners over.
 pub(super) fn listeners(pid: u32) -> Vec<SocketAddr> {
-    let held = crate::held::files(pid);
-    let objects = held.iter().map(crate::held::object);
-    let mut listeners: Vec<SocketAddr> = objects
-        .filter_map(|object| match object {
-            Object::Listener(address) => Some(address),
-            _ => None,
-        })
-        .collect();
-    listeners.sort();
-    listeners
+    let all = tcp().unwrap_or_else(|error| panic!("the TCP table: {error}"));
+    all.into_iter()
+        .filter(|row| row.pid == pid && row.listens)
+        .map(|row| row.held.local)
+        .collect()
 }
 
 /// Every internet socket that `pid` holds. The tables name each socket's
@@ -350,6 +342,7 @@ pub(super) fn held(pid: u32) -> io::Result<Option<Vec<Held>>> {
 /// One socket of a table.
 struct Row {
     pid: u32,
+    listens: bool,
     held: Held,
 }
 
@@ -378,7 +371,7 @@ fn tcp() -> io::Result<Vec<Row>> {
         // A socket that is not connected has the address of all zeros.
         let remote = Some(remote).filter(|remote| !listens && !remote.ip().is_unspecified());
         let held = Held { local, remote };
-        Row { pid, held }
+        Row { pid, listens, held }
     };
     Ok(fourth.chain(sixth).map(row).collect())
 }
@@ -402,6 +395,7 @@ fn udp() -> io::Result<Vec<Row>> {
     });
     let row = |(pid, local)| Row {
         pid,
+        listens: false,
         held: Held {
             local,
             remote: None,

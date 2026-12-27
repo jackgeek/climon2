@@ -125,8 +125,7 @@ fn copied(process: &OwnedHandle, handle: usize) -> Option<OwnedHandle> {
 ///
 /// # Panics
 ///
-/// When the process does not run, or one of them cannot be copied that it
-/// still holds.
+/// When the process does not run, or keeps one that cannot be copied.
 pub fn files(pid: u32) -> Vec<OwnedHandle> {
     // A file of this process's own shows which number the system gives
     // that kind.
@@ -141,16 +140,27 @@ pub fn files(pid: u32) -> Vec<OwnedHandle> {
     let all = entries(&process).into_iter();
     all.filter(|entry| entry.kind == kind)
         .filter_map(|entry| {
-            copied(&process, entry.handle).or_else(|| {
-                let error = io::Error::last_os_error();
-                // One that was closed meanwhile is held no longer.
-                let held = |now: Entry| now.handle == entry.handle;
-                let held = entries(&process).into_iter().any(held);
-                assert!(!held, "copy a handle of process {pid}: {error}");
-                None
+            let what = format!("handle {} of process {pid} to be copied", entry.handle);
+            crate::give_up::wait_for(&what, || {
+                // One that was closed meanwhile is held no longer, and its
+                // number may be another's by now.
+                let held = |now: Entry| now.handle == entry.handle && now.kind == kind;
+                let copy = copied(&process, entry.handle);
+                let gone = || (!entries(&process).into_iter().any(held)).then_some(None);
+                copy.map(Some).or_else(gone)
             })
         })
         .collect()
+}
+
+/// A copy of the handle `handle` of the process `pid`.
+///
+/// # Panics
+///
+/// When it cannot be copied.
+pub fn copy(pid: u32, handle: usize) -> OwnedHandle {
+    let process = open(pid, PROCESS_DUP_HANDLE).expect("a process that runs");
+    copied(&process, handle).expect("a handle that is open")
 }
 
 /// Whether `one` and `other` are on the same open file, socket, pipe or
@@ -173,7 +183,9 @@ pub enum Object {
     Device,
 }
 
-/// What `handle` is on.
+/// What `handle` is on. Windows answers for one on which another process
+/// waits only once that wait is over, so this is for handles that are known
+/// to have none, such as those that two processes share.
 pub fn object(handle: &OwnedHandle) -> Object {
     // The handle is open.
     match unsafe { GetFileType(handle.as_raw_handle()) } {

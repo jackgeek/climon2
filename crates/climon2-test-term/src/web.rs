@@ -42,6 +42,7 @@
 use crate::{Isolation, Terminal, blanket, give_up, process_command};
 use portable_pty::CommandBuilder;
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, Read},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
@@ -186,6 +187,9 @@ pub struct WebMonitor {
     stdout: JoinHandle<Vec<u8>>,
     stderr: JoinHandle<Vec<u8>>,
     state: State,
+    /// The processes that had its place before it ([`Self::restarted`]). On
+    /// macOS and Linux each is its own.
+    before: Vec<u32>,
     state_file: PathBuf,
     /// Its climon2 home.
     home: PathBuf,
@@ -247,6 +251,7 @@ impl WebMonitor {
                 stdout,
                 stderr,
                 state,
+                before: Vec::new(),
                 state_file,
                 home,
                 clock: WebClock::named_in(command),
@@ -319,9 +324,19 @@ impl WebMonitor {
     }
 
     /// Every TCP address the process listens on, as the operating system
-    /// lists them, in order.
+    /// lists them, in order. Windows lists a socket under the process that
+    /// made it, also once another has it, so those of the processes that had
+    /// this one's place are among them.
     pub fn listeners(&self) -> Vec<SocketAddr> {
-        listeners(self.pid())
+        let mut listeners: Vec<_> = self.processes().into_iter().flat_map(listeners).collect();
+        listeners.sort();
+        listeners
+    }
+
+    /// Its process, and each that had its place before and is another one.
+    fn processes(&self) -> BTreeSet<u32> {
+        let before = self.before.iter().copied();
+        before.chain([self.pid()]).collect()
     }
 
     /// Whether the process still runs.
@@ -353,7 +368,9 @@ impl WebMonitor {
             let [stdout, stderr] = [stdout, stderr].map(|text| lines(&text));
             panic!("the web monitor ended in its restart: {stdout:?} {stderr:?}");
         };
-        std::mem::replace(&mut self.state, state)
+        let before = std::mem::replace(&mut self.state, state);
+        self.before.push(before.pid);
+        before
     }
 
     /// The process that the test started: the web monitor's own on macOS and
@@ -479,8 +496,10 @@ impl WebMonitor {
     ///
     /// When a socket reaches beyond the machine, naming its address.
     pub fn check_contacts(&self) {
-        if let Some(beyond) = reaches_beyond(self.pid(), || self.has_ended()) {
-            panic!("the web monitor {beyond}");
+        for process in self.processes() {
+            if let Some(beyond) = reaches_beyond(process, || self.has_ended()) {
+                panic!("the web monitor {beyond}");
+            }
         }
     }
 

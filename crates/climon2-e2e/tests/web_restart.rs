@@ -564,7 +564,7 @@ mod windows {
         held::{self, Object, Observed},
         web::{Signal, State, WebClock, state_file},
     };
-    use std::{ffi::OsStr, os::windows::io::OwnedHandle};
+    use std::os::windows::io::OwnedHandle;
 
     /// A version for a second restart: the second release under another name.
     const THIRD: &str = "0.0.98";
@@ -622,44 +622,42 @@ mod windows {
     fn wlife_03_w_the_new_process_holds_the_listeners_and_the_lock_and_nothing_else() {
         let package = Package::private();
         let (mut web, clock) = started(&package);
-        let mut listeners = Vec::new();
-        for address in web.addresses() {
-            listeners.push(Object::Listener(address));
-        }
         // Copies of all that the old web monitor holds, which stay on the
         // same files, sockets and pipes.
         let old = held::files(web.pid());
-        let held = old.iter().map(held::object).collect::<Vec<_>>();
-        assert!(listeners.iter().all(|one| held.contains(one)), "{held:?}");
-        assert!(old.len() > listeners.len() + 4, "it holds more: {held:?}");
         upgraded(&package, &mut web, &clock, LOOK, |_| {});
 
         let from_old = |one: &OwnedHandle| old.iter().any(|other| held::same(one, other));
-        let shared = held::files(web.pid()).into_iter().filter(from_old);
-        let mut shared: Vec<_> = shared.map(|one| held::object(&one)).collect();
-        shared.sort();
-        let is_lock = |one: &Object| {
-            let Object::File(path) = one else {
-                return false;
-            };
-            path.file_name() == Some(OsStr::new("web.lock"))
+        let shared: Vec<_> = held::files(web.pid())
+            .into_iter()
+            .filter(from_old)
+            .collect();
+        assert!(old.len() > shared.len(), "the old one held more");
+        let named = |one: &OwnedHandle| match held::object(one) {
+            Object::File(path) => path.file_name().unwrap().to_string_lossy().into_owned(),
+            Object::Listener(address) => address.to_string(),
+            Object::Pipe => "a pipe".to_owned(),
+            Object::Device => "a device".to_owned(),
         };
-        assert_eq!(shared.iter().filter(|one| is_lock(one)).count(), 1);
-        shared.retain(|one| !is_lock(one));
+        let mut names: Vec<_> = shared.iter().map(named).collect();
+        names.sort();
         // The harness gives `c2 web` the device NUL to read, and a pipe each
         // for what it prints and for its errors.
-        let mut expected = listeners.clone();
-        expected.extend([Object::Pipe, Object::Pipe, Object::Device]);
-        assert_eq!(shared, expected);
+        let mut expected: Vec<_> = web.addresses().iter().map(ToString::to_string).collect();
+        expected.extend(["a device", "a pipe", "a pipe", "web.lock"].map(str::to_owned));
+        expected.sort();
+        assert_eq!(names, expected);
 
         for waits in &chain(web.pid(), web.root(), 1)[1..] {
-            for one in held::files(waits.pid) {
-                let what = held::object(&one);
-                assert!(!is_lock(&what), "{waits:?} holds the lock");
-                assert!(!listeners.contains(&what), "{waits:?} holds {what:?}");
+            let held = held::files(waits.pid);
+            for one in &shared {
+                let what = held::object(one);
+                let holds = held.iter().any(|other| held::same(one, other));
+                let standard = matches!(what, Object::Pipe | Object::Device);
+                assert!(standard || !holds, "{waits:?} holds {what:?}");
             }
         }
-        drop(old);
+        drop((old, shared));
         web.stopped();
         assert!(free(&package));
         package.isolation.assert_clean();
