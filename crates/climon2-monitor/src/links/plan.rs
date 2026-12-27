@@ -178,7 +178,10 @@ impl Planned {
     pub(super) fn dial(&self, contributed: &[HostPort]) -> Dial {
         let address = self.address().to_owned();
         let places = match self.plugin() {
-            Some(_) => remote::dialled(&address, contributed),
+            Some(_) => {
+                let dialled = remote::dialled(&address, contributed).into_iter();
+                dialled.map(|(place, _)| place).collect()
+            }
             None => vec![address.clone()],
         };
         Dial { address, places }

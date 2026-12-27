@@ -297,7 +297,8 @@ the monitor dials, and the day it last linked: the home's last link from any mon
 It is checked to within a minute and never moves backwards. Up, Down, the
 wheel and a click on a row move the highlight. A strip under the table shows
 the highlighted relay's key fingerprint and when it was paired and, while its
-link is down, why.
+link is down, why. A relay reached through a transport plugin has a
+[line for that](#a-relays-transport) too.
 
 A row of buttons shows what applies to the highlighted relay. Press the key, or
 click the button; Tab moves to the buttons, Left and Right move between them,
@@ -333,6 +334,39 @@ monitor whose link is down, which gives up a dial to the old address that is
 under way; a monitor that is linked keeps its link. If another monitor forgot a relay while
 you were editing it, your change is refused with `this relay is no longer
 remembered`.
+
+### A relay's transport
+
+A relay can be reached through a
+[transport plugin](commands.md#transport-plugins). The strip under the table
+then has a line with the plugin's name, how it is doing and, while the relay
+is linked, what the link goes through:
+
+```text
+Transport devtunnel · Up · linked through 127.0.0.1:49152
+Transport tailscale · Retrying: the program it drives is missing or too old
+Transport mytunnel · Not loaded: its metadata file is missing · dialling the stored address
+```
+
+| State | Meaning |
+| --- | --- |
+| `Starting` | The plugin runs, and its transport is not up yet |
+| `Sign-in needed` | It waits for you to sign in to its provider |
+| `Up` | Its transport works |
+| `Retrying` | It is not up, and keeps trying |
+| `Failed` | It is not up, and has given up |
+| `Not loaded` | climon2 did not start it, or stopped it at once |
+| `Restarting` | It ended unexpectedly or misbehaved, and climon2 starts it again |
+
+After a colon comes the reason, in climon2's own words. Words in quotes after
+`the plugin says` are the plugin's own. A plugin that nothing needs at the
+moment, for example because you disconnected its only relay, shows its name
+alone.
+
+`linked through` names the address the plugin gave, or `the stored address`
+when the plugin gave none and the monitor used the one it remembers. It goes
+when the link ends, and is never saved with the pairing. Each monitor runs its
+own plugins, so two monitors can show different states.
 
 ### When the monitor cannot read its pairings
 
@@ -377,13 +411,15 @@ nothing and exits 0 on success, and exits 125 with a reason otherwise.
 ### What `list` shows
 
 `c2 monitor list` prints a table with the columns NAME, MONITOR, STATE,
-VERSION, ADDRESS, LAST LINKED and FINGERPRINT. Every monitor of the home links
+VERSION, ADDRESS, TRANSPORT, LAST LINKED and FINGERPRINT. Every monitor of the home links
 on its own, so `list` gives one row for each running monitor and each relay,
 and never merges them: when two monitors disagree, you see both. MONITOR is
 the monitor's process ID, which you can take to `ps` or Task Manager. STATE
 is what that monitor's links dialog shows, VERSION the release the relay
-named while linked. Every row repeats the relay's name, address, last-linked
-day and fingerprint. Relays come oldest pairing first, and a relay's rows go
+named while linked. TRANSPORT is the name of the
+[transport plugin](commands.md#transport-plugins) the relay is reached
+through, or `-`. Every row repeats the relay's name, address, transport,
+last-linked day and fingerprint. Relays come oldest pairing first, and a relay's rows go
 by process ID.
 
 Some rows have `-` under MONITOR:
@@ -405,10 +441,22 @@ its file. `list` only reads: it
 changes and deletes nothing, so it is always safe to run.
 
 With `--json` (`-j`) it prints one line of JSON: a list of relays, each with its
-name, address, last-linked and pairing times in seconds since the Unix epoch,
+name, address, `transport` (or `null`), last-linked and pairing times in seconds since the Unix epoch,
 fingerprint, the `state` and `why` the home remembers (or `null`), and a
-`monitors` list of `{pid, instance, state, version, why}`. `instance` is the
-monitor's instance ID, which the relay's log names.
+`monitors` list. Each entry of `monitors` has:
+
+- `pid`, and `instance`, the monitor's instance ID, which the relay's log
+  names;
+- `state`, `version` and `why`;
+- `transport_state` and `transport_why`, the
+  [state and reason](#a-relays-transport) of that monitor's own process of the
+  plugin;
+- `linked_through`, while linked through a plugin: a `<host>:<port>`, or
+  `the stored address`.
+
+Anything not known is `null`. `list` starts no plugin, so with no monitor
+running it gives a transport's name and no state. A monitor writes a change
+of a plugin's state within about a second.
 
 ## `--force` and the home owner
 

@@ -575,14 +575,17 @@ time says the monitor still answers. The operating system lets a lock go
 when its holder ends, however it ends, so a file whose lock is free is
 stale: a starting monitor deletes the stale files it finds, and a monitor
 that exits cleanly removes its own file, then its lock. A monitor that
-can't write its file runs on and tries again at every beat.
+can't write its file runs on and tries again at every beat. The file also
+gives the state of each transport plugin the monitor needs, with the reason,
+and what a link made through one goes through (#2404).
 
 **Current (#793):** `c2 monitor list` reads `links/relays.json` and every
 status file whose monitor runs, and gives one row per running monitor per
 relay. It tests each lock with a shared try-lock, which no monitor can take
 meanwhile and any number of `list` runs share, so it never takes a
 monitor's lock and two runs never take each other for a monitor. It makes,
-changes and deletes nothing in `links/status/`.
+changes and deletes nothing in `links/status/`. It starts no transport
+plugin: a plugin's state is the one a running monitor wrote (#2404).
 
 **Current (#503):** a hub monitor opens one session stream over the monitor
 link for each remote session it starts a client for, and drives that session

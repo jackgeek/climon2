@@ -550,6 +550,7 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
             "state": null,
             "version": null,
             "address": relay.listen().to_string(),
+            "transport": null,
             "last_linked_at": record["last_linked_at"],
             "fingerprint": fingerprint(record["relay_public_key"].as_str().unwrap()),
             "paired_at": record["paired_at"],

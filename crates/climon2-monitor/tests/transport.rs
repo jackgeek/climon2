@@ -15,6 +15,8 @@ mod owner;
 #[allow(dead_code, reason = "the pairing suite uses the rest (#2402)")]
 #[path = "transport/plugins.rs"]
 mod plugins;
+#[path = "transport/shown.rs"]
+mod shown;
 
 use climon2_core::{pairing::Relay, plugin::PluginName};
 use climon2_link::{Ended, Link, Opening, PublicKey, RelayClose, Revisions};

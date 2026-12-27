@@ -1431,6 +1431,7 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Status column and top row while a confirmed Delete is under way (#117) | `Terminating`, `Removing` | `registry.rs` |
 | Top row's error slot after a Kill fell short (#117) | `Termination refused: <why>`, `Termination not confirmed: <why>`; why may be the library's or daemon's message, `the client ended before the Kill was answered` or `cannot confirm the client's cleanup: <error>` | `registry.rs`, `supervisor.rs` |
 | Links dialog (#512; #474, items 2 to 5), titled `Links` | headings `NAME`, `STATE`, `VERSION`, `ADDRESS`, `LAST LINKED`; states `Linked`, `Link lost`, `On hold`, `Relay full`, `Upgrade`, `Disconnected`, `Pair again`, and `Dialling` until a dial says how it went; `-` for a release not yet named this run; a day as `2026-11-28`, or `never` | `relays.rs` |
+| Links dialog's transport line (#2404; #938) | `Transport <name>`, then ` · <state>` (`Starting`, `Sign-in needed`, `Up`, `Retrying`, `Failed`, `Not loaded`, `Restarting`), `: <why>`, and ` · linked through <host:port>`, ` · linked through the stored address` or ` · dialling the stored address`, each where it applies | `transport_line.rs`, `climon2_core::plugin::Condition` |
 | Links dialog's detail strip (#474, item 3) | `Key fingerprint <fingerprint>  Paired <day>`, then while the link is down `<why>; <next>` as the status strip says them | `relays.rs`, `down.rs` |
 | Links dialog's buttons (#474, item 4; #1487) | `[ P Pair ]` (`[ P Pair again ]` for a relay that forgot this monitor), `[ E Edit ]`, `[ D Disconnect ]`, `[ R Reconnect ]`, `[ Del Forget ]` (on macOS too, #1489), `[ Esc Close ]` (`<prefix> then <prefix>` with Ctrl+[ as the prefix), each command's only while it applies, and the keys only while key hints are on | the terminal interface's `links/bar.rs` and `links/draw.rs` |
 | Links dialog with no relays (#474, item 5; #1489) | `A relay is a program on another machine that offers that machine's sessions to this monitor. Run c2 relay on the other machine and press p there to get a PIN.`, wrapped to the dialog | the terminal interface's `links/draw.rs` |
@@ -1835,12 +1836,33 @@ relay can be dialled, and dials there itself (`transports.rs`,
   when the record's transport is edited, which takes effect at the next
   pass.
 
+- **What is shown of it (#2404).** `RelayView::transport` is what every
+  surface shows of the plugin a relay's record names (`transport_line.rs`):
+  its name, its state as one of the seven words
+  (`climon2_core::plugin::Condition`), the sentence for the reason, and
+  while the relay is linked what the link goes through, the candidate's host
+  and port or the stored address. `TransportView` is displayed as the whole
+  line, and `TransportView::within` cuts it to a row in the reason, so a
+  plugin's own words never push the ending off. The state comes from
+  the host code (`Standing::condition`, `Standing::why`): the plugins' thread
+  leaves how each plugin stands at every turn, replacing the last
+  (`transports/standings.rs`), and one that no relay uses has no state. What
+  a link goes through is kept with the link thread's report and goes with
+  it, never in the link store; it is not said of another plugin the record
+  has come to name since. The status file carries both, for `c2 monitor
+  list`. A change of a plugin's state alone is written no sooner than a
+  second after the last write, on the links' clock, since a plugin may change
+  it as often as it likes.
+
 `Inputs::transports` says which plugins a monitor may run:
 `Transports::installed` for the plugins of a version folder and a climon2
 home, as the terminal interface passes. `tests/transport.rs` proves the
 above at the library's interface with plugins in memory and no process, and
 the e2e suite `tests/transport_candidates.rs` with the packaged monitor, a
-packaged relay and the plugin stand-in as a real program.
+packaged relay and the plugin stand-in as a real program. What is shown
+(TLK-07, TLK-14 for the list and WIRE-09, at the Monitor layer) is in
+`tests/transport/shown.rs`, `tests/listing.rs` and the e2e suite's
+`tests/transport_candidates/shown.rs`.
 
 ### Pairing through a transport plugin (#2402)
 
@@ -2114,8 +2136,10 @@ per home holds its links (the storage resolution of #407, items 13-15).
   `links/status/<name>.json`, and holds the lock on
   `links/status/<name>.lock` (`home_lock`) for as long as it runs; `<name>`
   is its monitor instance ID (`Greeting`), all 32 hexadecimal digits. The
-  folder is owner-only too (`KeyStore`). It rewrites the file on every
-  change and otherwise every 5 seconds on the links' clock (`BEAT`),
+  folder is owner-only too (`KeyStore`). Beside the relays it gives each
+  transport plugin it needs ([above](#candidates-from-a-transport-plugin-2399)).
+  It rewrites the file on every change of a relay's report, within a second
+  of a change of a plugin's alone, and otherwise every 5 seconds on the links' clock (`BEAT`),
   through the same write. A file whose lock is free is stale: a starting
   monitor deletes the stale files it finds, and only while it holds their
   lock itself (`home_lock::Held::remove`). A starting monitor that a sweep
@@ -2142,7 +2166,11 @@ per home holds its links (the storage resolution of #407, items 13-15).
   old, with its header's process ID; a damaged or unreadable one, a lock
   that can't be tried, or a status folder that can't be read, shows
   neither, with one warning (`a running monitor's status
-  file is not used`, naming the file) in the CLI's general log. `list`
+  file is not used`, naming the file) in the CLI's general log. A relay's `transport`
+  comes from its record, and each `Monitored` has the state and why that
+  monitor's file gives for that plugin and what the link goes through
+  (#2404); `list` starts no plugin, so with no monitor running it knows the
+  name alone. `list`
   deletes nothing, and reads neither a `links/links-status.json` nor a
   `links/monitor.lock` an earlier build left.
 - **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the
