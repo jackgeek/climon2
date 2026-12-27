@@ -38,7 +38,7 @@ impl Clock for Moved {
     }
 }
 
-/// A started plugin at an end of the link role.
+/// A started plugin.
 pub struct Served {
     input: Option<io::PipeWriter>,
     output: BufReader<io::PipeReader>,
@@ -61,7 +61,17 @@ impl Served {
         Self::link::<T>(plugin, "relay", start)
     }
 
+    /// Starts `plugin` in the web role, for a web monitor on `port`.
+    pub fn web<T: Transport>(plugin: &'static Plugin, port: u16, options: Value) -> Self {
+        let start = json!({"port": port, "options": options});
+        Self::start::<T>(plugin, json!({"role": "web"}), start)
+    }
+
     fn link<T: Transport>(plugin: &'static Plugin, end: &str, start: Value) -> Self {
+        Self::start::<T>(plugin, json!({"role": "link", "end": end}), start)
+    }
+
+    fn start<T: Transport>(plugin: &'static Plugin, mut hello: Value, start: Value) -> Self {
         let (input, host_writes) = io::pipe().unwrap();
         let (host_reads, output) = io::pipe().unwrap();
         let clock = Moved(Arc::new(Mutex::new(BEGINS)));
@@ -75,7 +85,7 @@ impl Served {
             asked: 0,
             served,
         };
-        let hello = json!({"versions": [1], "role": "link", "end": end});
+        hello["versions"] = json!([1]);
         started.ask("hello", hello);
         let answer = started.ask("start", start);
         assert_eq!(answer["result"], json!({}), "{answer}");
