@@ -78,6 +78,15 @@ fn loosened(path: &Path, loose: u32) -> String {
 #[cfg(windows)]
 use windows::loosened;
 
+/// Holds that a scenario failed with `failure`, as `said` says it. On Windows
+/// the command socket takes on the access list of its folder, so what is
+/// wrong with it follows what is wrong with the folder.
+fn assert_says(failure: &str, said: &str) {
+    let first = failure.split("; ").next();
+    let whole = !cfg!(windows) || !failure.contains("web.sock");
+    assert_eq!(if whole { Some(failure) } else { first }, Some(said));
+}
+
 /// Makes what is at `path` its user's alone again, as the mode `was` does on
 /// macOS and Linux.
 #[cfg(unix)]
@@ -268,11 +277,11 @@ fn what_others_than_the_user_may_open_fails_the_scenario() {
         // The folder is as it must be while the web monitor starts.
         let stopped = WebMonitor::start(&package.isolation, &c2(&package, &["web"])).unwrap();
         let said = loosened(&place, loose);
-        assert_eq!(fails(|| drop(stopped.stop(STOP.0))), said);
+        assert_says(&fails(|| drop(stopped.stop(STOP.0))), &said);
         set(&place, was);
         let left = WebMonitor::start(&package.isolation, &c2(&package, &["web"])).unwrap();
         let said = loosened(&place, loose);
-        assert_eq!(fails(|| drop(left)), said);
+        assert_says(&fails(|| drop(left)), &said);
         set(&place, was);
     }
     // The socket itself, while its web monitor runs. On Windows it has the

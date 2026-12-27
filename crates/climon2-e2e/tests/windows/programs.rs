@@ -28,12 +28,7 @@ pub fn run(console: &Console, asked: &str) -> i32 {
     match program {
         "watched" => session.watched(more),
         "copying" => session.copying(more),
-        "until" => {
-            // With no title it is listed by its command, the long path of
-            // the test binary, whose letters match many a search.
-            session.title("Waiting");
-            session.until(more, || ())
-        }
+        "until" => session.until(more, || ()),
         "hostile" => session.hostile(),
         "flood" => session.flood(),
         "printing" => session.printing(more),

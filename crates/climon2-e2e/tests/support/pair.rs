@@ -868,8 +868,16 @@ fn listening_or_linked(terminal: &mut Terminal) -> Option<SocketAddr> {
 /// A kept session that runs until the test ends it
 /// ([`RelayHome::end_session`]): a real session daemon in `package`'s home.
 fn kept_session(package: &Package) -> String {
+    // With no name it is listed by its command, the long path of the test
+    // binary, whose letters match many a search. A title would be a change
+    // that the daemon sees: by its own clock, which a release archive runs
+    // on, the session would then ask for attention after ten quiet seconds.
     #[cfg(windows)]
-    return super::remote::kept(package, &super::programs::named("until", SESSION_DONE));
+    return super::remote::kept_with(
+        package,
+        &["--name", "Waiting"],
+        &super::programs::named("until", SESSION_DONE),
+    );
     #[cfg(unix)]
     {
         let script = format!(r#"until [ -e "$HOME/{SESSION_DONE}" ]; do sleep 0.1; done"#);
