@@ -460,8 +460,9 @@ Enter Done  C Copy address  Esc Cancel
 
 The first line is climon2's, and the rest is the plugin's. Open the address in
 a browser yourself, or press `C` to copy it. When you have signed in, the
-box closes by itself and the monitor dials the relay at its next try; press `R`
-to dial at once.
+box closes by itself and the monitor dials the relay at once. If a plugin does
+not say that it is ready, the monitor dials at its next try; press `R` to dial
+sooner.
 
 A question takes your answer on one line, shown as dots if the plugin wants it
 hidden. Enter sends it, and Esc cancels. If the plugin takes a question back

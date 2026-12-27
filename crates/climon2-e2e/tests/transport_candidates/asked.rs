@@ -9,7 +9,7 @@ use climon2_provider_stand_in::{Program, ProviderStandIn, Script};
 use climon2_test_term::dialog::{LINKS, boxed};
 use support::{
     links_dialog::{self, ESCAPE, open, shows},
-    pair::framed_monitor_in,
+    pair::{framed_monitor_in, times},
     remote::{enter, finish, received_by, watched},
 };
 
@@ -115,7 +115,9 @@ fn prm_06_a_hidden_answer_reaches_its_plugin_and_is_seen_nowhere() {
     let (mut monitor, run) = paired.signed_out();
     let ask = |id, text| prompt(&run, id, "ask", &json!({"text": text, "hidden": true}));
     ask(8, "Paste your authtoken");
-    open(&mut monitor);
+    // Not `open`: with a question offered, the dialog's buttons are named
+    // without their keys.
+    monitor.send(format!("{ESCAPE}\x0c")).unwrap();
     shows(&mut monitor, LINKS, &["Transport foo · Sign-in needed · S"]);
     monitor.send("s").unwrap();
     shows(&mut monitor, FOO, &[HEADING, "Paste your authtoken"]);
@@ -169,8 +171,11 @@ fn script(name: &str) -> String {
 /// The way #2370 is there for, whole: the packaged monitor and climon2's
 /// own Tailscale plugin as they are installed, on a machine signed out of
 /// Tailscale. The relay's line says so, `S` shows Tailscale's address, and
-/// once its user has signed in there the box closes by itself and the relay
-/// is dialled where the tailnet has it, and links.
+/// once its user has signed in there the box closes by itself and the
+/// plugin's `ready` has the relay dialled at once where the tailnet has it,
+/// and it links (#2400). The links' clock stands still from first to last,
+/// so no wait between two dials can run out. A release archive has no such
+/// clock: there the log alone says that the wait was skipped.
 #[test]
 fn a_user_signs_in_to_tailscale_from_a_running_monitor_and_the_relay_links() {
     const LOGIN: &[&str] = &["login"];
@@ -193,7 +198,15 @@ fn a_user_signs_in_to_tailscale_from_a_running_monitor_and_the_relay_links() {
 
     let mut monitor = framed_monitor_in(&paired.hub, json!({}), &paired.still.monitor());
     let login = provider.wait_for_call(LOGIN, 1);
-    open(&mut monitor);
+    let early = "relay dialled early: its transport plugin is ready";
+    if paired.still.monitor_clock().is_some() {
+        let waits = "test hook: redial wait kept at 0 ms on a clock standing still";
+        says(&paired.hub, "monitor", waits, 1);
+    }
+    assert_eq!(times(&paired.hub, "monitor", early), 0);
+    // Not `open`: the question is offered already, and then the dialog's
+    // buttons are named without their keys.
+    monitor.send(format!("{ESCAPE}\x0c")).unwrap();
     let line = "Transport tailscale · Sign-in needed · S answers its question";
     shows(&mut monitor, LINKS, &[line]);
     monitor.send("s").unwrap();
@@ -210,8 +223,8 @@ fn a_user_signs_in_to_tailscale_from_a_running_monitor_and_the_relay_links() {
     gone(&mut monitor, BOX);
     shows(&mut monitor, LINKS, &["Transport tailscale · Up"]);
     links_dialog::close(&mut monitor);
-    paired.still.redial(&paired.hub);
     paired.linked(&mut monitor);
+    says(&paired.hub, "monitor", early, 1);
     open(&mut monitor);
     let through = format!("Transport tailscale · Up · linked through 127.0.0.1:{port}");
     shows(&mut monitor, LINKS, &[&through]);

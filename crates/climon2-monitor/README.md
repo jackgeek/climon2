@@ -1892,7 +1892,8 @@ PRM-06, and HST-05, at the Monitor layer) are in `tests/transport/prompts.rs`,
 in `src/links/answering.rs` and `src/interface/relays.unix.tests.rs` of
 `../climon2-monitor-tui`, and in the e2e suite's
 `tests/transport_candidates/asked.rs`, which also signs in to Tailscale from
-the packaged monitor, with the provider stand-in as `tailscale`.
+the packaged monitor, with the provider stand-in as `tailscale`, and has the
+relay dialled by the plugin's `ready` while the links' clock stands still.
 
 ### Pairing through a transport plugin (#2402)
 
