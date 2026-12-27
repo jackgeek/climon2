@@ -234,6 +234,7 @@ impl Findings {
         match left {
             Ok(0) => self.passed(check),
             Ok(left) => self.failed(check, format!("{left} still running")),
+            Err(_) if self.has_failed(check) => {}
             Err(_) => {
                 self.found.insert(check, NOT_LISTED);
             }
@@ -301,5 +302,14 @@ mod tests {
         let line = "\nskipped  processes (rule 21): the processes could not be listed\n";
         assert!(findings.to_string().contains(line), "{findings}");
         assert!(!findings.any_failed());
+    }
+
+    /// Each run of the plugin lists its processes anew.
+    #[test]
+    fn processes_left_running_stay_a_failure_when_a_later_run_cannot_list_them() {
+        let mut findings = Findings::new(true);
+        findings.left_running(&Ok(1));
+        findings.left_running(&Err(io::ErrorKind::PermissionDenied.into()));
+        assert!(findings.any_failed(), "{findings}");
     }
 }
