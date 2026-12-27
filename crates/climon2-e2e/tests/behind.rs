@@ -434,6 +434,23 @@ fn flushing_at(package: &Package, timers: &StillClock, millis: u64) {
     });
 }
 
+/// Probe only: prints each package's logs when the test panics.
+struct LogsOnPanic<'a>([(&'a str, &'a Package); 2]);
+
+impl Drop for LogsOnPanic<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        for (name, package) in self.0 {
+            for path in package.logs() {
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                eprintln!("=== {name} {}\n{text}", path.display());
+            }
+        }
+    }
+}
+
 /// Waits until `monitor` controls the session `title`, whose live output
 /// then shows `text`.
 fn ready(package: &Package, monitor: &mut Terminal, title: &str, text: &str) {
@@ -506,6 +523,7 @@ fn a_key_typed_as_a_relayed_session_falls_behind_arrives_once() {
     rename(&hub, &["yak"]);
     let id = kept(&relay.package, &flooding("Alpha"));
     let hook = [("CLIMON2_MONITOR_LINK_CLOCK", hub_clock)];
+    let _logs = LogsOnPanic([("hub", &hub), ("relay", &relay.package)]);
     let mut monitor = hub_monitor_in(&hub, Value::Object(Default::default()), &hook);
     enter(&mut monitor, "Alpha");
     let pid = hub.monitor_pids()[0];

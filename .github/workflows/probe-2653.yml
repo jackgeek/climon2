@@ -1,0 +1,53 @@
+name: Probe 2653
+on:
+  push:
+    branches: [probe/2653-behind]
+permissions:
+  contents: read
+jobs:
+  loaded:
+    name: ${{ matrix.test }} / part ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+        test:
+          - a_key_typed_as_a_relayed_session_falls_behind_arrives_once
+          - lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_control
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - run: bash tools/apt-install.sh clang shellcheck vim less
+      - uses: ./.github/actions/controlled-bash
+        timeout-minutes: 15
+      - name: Build the workspace's tests
+        run: |
+          cargo build --locked --workspace --bins
+          cargo test --locked --workspace --no-run
+      - name: Sixteen copies at once, three rounds
+        env:
+          NAME: ${{ matrix.test }}
+        run: |
+          case $NAME in a_key*) file=behind ;; *) file=behind_yields ;; esac
+          cargo test --locked -p climon2-e2e --test "$file" -- --list | grep -F "$NAME"
+          failed=0
+          for round in 1 2 3; do
+            pids=()
+            for n in $(seq 16); do
+              cargo test --locked -p climon2-e2e --test "$file" -- --exact "$NAME" --nocapture >"out-$round-$n.log" 2>&1 &
+              pids+=($!)
+            done
+            for n in $(seq 16); do
+              wait "${pids[$((n - 1))]}" || { failed=$((failed + 1)); echo "round $round copy $n failed"; }
+            done
+          done
+          echo "failed: $failed of 48"
+          [ "$failed" = 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.part }}-${{ strategy.job-index }}
+          path: out-*.log
