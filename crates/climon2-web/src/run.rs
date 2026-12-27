@@ -259,7 +259,8 @@ fn monitor(
 /// A web monitor that ended to restart in place gives its place up
 /// instead: its monitor gives every session up and is stopped, and
 /// `restart` is given the listeners, the lock and what the monitor
-/// remembers. `restart` returns only when the web monitor does not
+/// remembers. By then nothing here sends notifications any longer.
+/// `restart` returns only when the web monitor does not
 /// restart after all, and then this run ends as any other does.
 fn served(
     mut serving: Serving,
@@ -272,6 +273,10 @@ fn served(
         Ok(Ended::Restarting(into)) => {
             let sockets = serving.restarts();
             let (verdict, remembered) = library.restart();
+            // Where the system starts the new web monitor beside this
+            // process, which waits for it, nothing may send notifications
+            // here any longer: a revocation reaches the new one alone.
+            drop(subscribers);
             // The lock goes with the sockets, before the verdict is
             // looked at.
             return judged(restart(into, sockets, remembered), verdict, fail_stop);
@@ -434,6 +439,45 @@ mod tests {
         let ended = served(serving, library(&root), failed, never);
         assert_eq!(ended.unwrap_err().to_string(), "no turn");
         drop(start::tests::plain(&root));
+    }
+
+    /// WLIFE-03-W: when the new web monitor is started, the thread that
+    /// sends notifications in this process ends, and lets the subscriptions
+    /// and the notification key go with it. On Windows this process waits
+    /// for the new one, and must send nothing meanwhile.
+    #[test]
+    fn wlife_03_nothing_sends_notifications_once_the_web_monitor_restarts() {
+        let home = start::tests::home();
+        let root = std::fs::canonicalize(home.path()).unwrap();
+        // The thread that sends holds the clock for as long as it runs.
+        let clock: push::Clock = Arc::new(|| Duration::ZERO);
+        let given = push::Given {
+            clock: Arc::clone(&clock),
+            ..push::tests::given(push::tests::hosts())
+        };
+        let web = root.join("web");
+        let ended = served(
+            start::tests::plain(&root),
+            |serving| {
+                let (library, _) = library(&root)(serving)?;
+                let (_, subscribers) = push::start(&web, true, given)?;
+                assert_eq!(Arc::strong_count(&clock), 2, "it runs");
+                Ok((library, subscribers))
+            },
+            |_| {
+                Ok(Ended::Restarting(Restart {
+                    into: "1.2.3".parse().unwrap(),
+                    launcher: "c2".into(),
+                }))
+            },
+            |_, _, _| {
+                climon2_test_term::give_up::wait_for("the thread that sends to end", || {
+                    (Arc::strong_count(&clock) == 1).then_some(())
+                });
+                Ok(15)
+            },
+        );
+        assert_eq!(ended.unwrap(), 15);
     }
 
     /// WLIFE-03: a signal that came while the web monitor gave its place
