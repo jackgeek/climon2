@@ -152,16 +152,13 @@ pub fn interrupter() {
         panic!("not a process and what to do: {asked:?}");
     };
     let pid: u32 = pid.parse().expect("a process ID");
-    // Console calls with no pointers.
-    unsafe {
-        FreeConsole();
-        assert_ne!(
-            AttachConsole(pid),
-            0,
-            "{pid}: {}",
-            io::Error::last_os_error()
-        );
-    }
+    // A console call with no pointers.
+    unsafe { FreeConsole() };
+    // A process that was just started joins its console a moment later.
+    crate::give_up::wait_for(&format!("process {pid} to have a console"), || {
+        // A console call with no pointers.
+        (unsafe { AttachConsole(pid) } != 0).then_some(())
+    });
     match what {
         "event" => interrupt(number.parse().expect("an event")),
         "holds" => await_keys(number.parse().expect("a number of keys")),

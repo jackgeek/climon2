@@ -231,9 +231,11 @@ fn wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not() {
 
     // A state file that cannot be read says nothing, whoever runs.
     let file = state_file(&home);
+    // Windows gives the test's folder a short name too.
+    let named = file.canonicalize().expect("the state file");
     let damaged = format!(
         "cannot tell whether a web monitor runs: {}: the state file is damaged",
-        file.display()
+        named.display()
     );
     let kept = fs::read_to_string(&file).expect("the state file");
     fs::write(&file, "{").expect("write the state file");
