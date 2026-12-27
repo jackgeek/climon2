@@ -18,6 +18,7 @@ use climon2_test_term::{
 };
 use std::{
     fs,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -177,6 +178,16 @@ fn lost(monitor: &Terminal) -> usize {
     monitor.cells(0).iter().filter(red).count()
 }
 
+/// Puts `bytes` in the file `store` at once, so that a monitor reads what it
+/// held before or all of them, and never the empty file of a write under
+/// way: that is another error, and so another notice.
+fn written(store: &Path, bytes: &[u8]) {
+    let staged = store.parent().unwrap().with_file_name("staged");
+    fs::copy(store, &staged).unwrap();
+    fs::write(&staged, bytes).unwrap();
+    fs::rename(staged, store).unwrap();
+}
+
 /// LNK-08 (Monitor, Fault): a pairing store that cannot be read raises the
 /// store notice, bordered as a notice is, and one that starts again while
 /// the first still waits in the queue is not queued again. The toasts wait
@@ -222,11 +233,11 @@ fn lnk_08_the_store_notice_is_a_toast_and_is_not_queued_twice() {
     let store = links(&hub).join("relays.json");
     let good = fs::read(&store).unwrap();
     let damage = |monitor: &mut Terminal| {
-        fs::write(&store, "damaged").unwrap();
+        written(&store, b"damaged");
         band(monitor, "●○○ local", false);
     };
     let repair = |monitor: &mut Terminal| {
-        fs::write(&store, &good).unwrap();
+        written(&store, &good);
         band(monitor, "●○○ local", true);
     };
     let lose = |monitor: &Terminal, at: usize| {
