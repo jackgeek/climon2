@@ -80,6 +80,10 @@ const TRUSTED: [&str; 3] = [
     "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
 ];
 
+/// "OWNER RIGHTS": in an access list it stands for whoever owns the file, who
+/// is checked by themselves. Nothing can be owned by it.
+const OWNER_RIGHTS: &str = "S-1-3-4";
+
 /// The rights to read and to execute a file, and the generic rights that
 /// stand for the two.
 const READ_AND_EXECUTE: u32 = 0x0012_00A9 | 0x8000_0000 | 0x2000_0000;
@@ -107,14 +111,18 @@ struct Form<'a> {
 impl Form<'_> {
     /// One file's checks, then those of the folder it is in.
     fn file(&self, path: &Path, file: File) -> Result<(), Refusal> {
+        self.file_alone(path, file)?;
+        self.folder(path.parent().ok_or(UNREADABLE)?)
+    }
+
+    fn file_alone(&self, path: &Path, file: File) -> Result<(), Refusal> {
         let facts = self.source.facts(path);
         let facts = facts.map_err(|error| absent(&error, file))?;
         self.itself(path, &facts)?;
         if facts.kind != Kind::File {
             return Err(Refusal::NotRegular(file));
         }
-        self.kept(path, &facts)?;
-        self.folder(path.parent().ok_or(UNREADABLE)?)
+        self.kept(path, &facts)
     }
 
     fn folder(&self, path: &Path) -> Result<(), Refusal> {
@@ -146,7 +154,9 @@ impl Form<'_> {
     }
 
     fn excessive(&self, grant: &Grant) -> bool {
-        grant.rights & !READ_AND_EXECUTE != 0 && !self.trusts(&grant.account)
+        grant.rights & !READ_AND_EXECUTE != 0
+            && grant.account.0 != OWNER_RIGHTS
+            && !self.trusts(&grant.account)
     }
 
     fn trusts(&self, account: &Sid) -> bool {

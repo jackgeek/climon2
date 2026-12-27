@@ -26,16 +26,21 @@ const GRANTS: [u8; 2] = [0, 9];
 pub(super) fn grants(list: &[u8]) -> Option<Vec<Grant>> {
     let count = u16_at(list, 4)?;
     let mut rest = list.get(BEFORE..)?;
-    let mut grants = Vec::new();
-    for _ in 0..count {
-        let size = usize::from(u16_at(rest, 2)?);
-        let (entry, after) = rest.split_at_checked(size)?;
-        if says_something(entry)? {
-            grants.push(grant(entry)?);
-        }
-        rest = after;
+    let entries: Option<Vec<_>> = (0..count).map(|_| granted_next(&mut rest)).collect();
+    Some(entries?.into_iter().flatten().collect())
+}
+
+/// Takes the entry `rest` begins with off it, and says what it grants here,
+/// if anything.
+fn granted_next(rest: &mut &[u8]) -> Option<Option<Grant>> {
+    let size = usize::from(u16_at(rest, 2)?);
+    let (entry, after) = rest.split_at_checked(size)?;
+    *rest = after;
+    if says_something(entry)? {
+        grant(entry).map(Some)
+    } else {
+        Some(None)
     }
-    Some(grants)
 }
 
 /// Whether `entry` grants anything here, or is one to leave out.
@@ -50,7 +55,7 @@ fn grant(entry: &[u8]) -> Option<Grant> {
     }
     Some(Grant {
         rights: u32_at(entry, 4)?,
-        account: sid(entry.get(BEFORE..)?)?,
+        account: entry.get(BEFORE..).and_then(sid)?,
     })
 }
 

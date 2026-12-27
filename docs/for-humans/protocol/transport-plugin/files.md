@@ -100,7 +100,8 @@ metadata file and the folder they are in must each pass:
 - **It has a trusted owner:** the user, Administrators, SYSTEM or
   TrustedInstaller, which are Windows's own accounts for managing the machine.
 - **Nobody else may change it.** No entry of its access list gives any other
-  account more than read and execute. An entry that denies something is ignored.
+  account more than read and execute. An entry that denies something is ignored,
+  and one for `OWNER RIGHTS` is the owner's own.
 - **It has an access list.** A drive formatted as FAT32 or exFAT keeps none, so
   a plugin there never passes.
 

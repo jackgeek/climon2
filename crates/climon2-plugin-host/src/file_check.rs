@@ -7,14 +7,21 @@
 use crate::{Exposed, Exposure, File, How, Part, Refusal, Unchecked, plain};
 
 pub(crate) fn sentence(refusal: &Refusal) -> String {
-    let sentence = match refusal {
+    match refusal {
+        Refusal::Exposed(exposed) => self::exposed(exposed),
+        _ => unexposed(refusal).to_owned(),
+    }
+}
+
+fn unexposed(refusal: &Refusal) -> &'static str {
+    match refusal {
         Refusal::Missing(file) => missing(*file),
         Refusal::NotRegular(file) => irregular(*file),
         Refusal::Replaceable(part, how) => replaceable(*part, *how),
-        Refusal::Exposed(exposed) => return self::exposed(exposed),
-        Refusal::Unchecked(Unchecked::Unreadable) => "its files cannot be checked",
-    };
-    sentence.to_owned()
+        Refusal::Unchecked(Unchecked::Unreadable) | Refusal::Exposed(_) => {
+            "its files cannot be checked"
+        }
+    }
 }
 
 /// The user did not choose the name of another account, so it is shown as

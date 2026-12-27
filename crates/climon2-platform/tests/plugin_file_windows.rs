@@ -274,6 +274,18 @@ fn wplg_02_deny_and_inherit_only_entries_are_ignored() {
     installed.assert_exposed(Part::Executable, Exposure::ChangeableBy(users));
 }
 
+/// WPLG-02: a folder some programs make for their user alone gives the
+/// owner's rights to "OWNER RIGHTS", and what is made in it inherits that.
+#[test]
+fn wplg_02_an_entry_for_the_owners_rights_is_the_owners() {
+    for part in PARTS {
+        let installed = Installed::new();
+        let list = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)";
+        set_access_list(&installed.path(part), list);
+        installed.assert_passes("owner rights");
+    }
+}
+
 /// WPLG-02: with no access list anyone may change a part, so it fails.
 #[test]
 fn wplg_02_a_part_with_no_access_list_is_refused() {

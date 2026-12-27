@@ -510,6 +510,7 @@ const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-185329
 const ME: &str = "S-1-5-21-1-2-3-1001";
 const NEIGHBOUR: &str = "S-1-5-21-1-2-3-1002";
 const USERS: &str = "S-1-5-32-545";
+const OWNER_RIGHTS: &str = "S-1-3-4";
 
 /// Every right a file has.
 const FULL: u32 = 0x001F_01FF;
@@ -667,6 +668,30 @@ fn wplg_02_anyone_else_may_only_read_and_execute() {
         ];
         let first = exposed(path, Exposure::ChangeableBy(named(NEIGHBOUR)));
         assert_eq!(grant(path, &several), first);
+    }
+}
+
+/// WPLG-02: an entry for "OWNER RIGHTS" is for the owner, who is checked as
+/// one: it adds nobody, whoever the owner is, and it owns nothing itself.
+/// "CREATOR OWNER" beside it in Windows's list of accounts is not the same.
+#[test]
+fn wplg_02_an_entry_for_the_owners_rights_is_the_owners() {
+    for (path, _, _) in PARTS {
+        let owned = |owner: &str, account| {
+            let supplied = SuppliedAccess::with(path, |facts| {
+                facts.owner = Sid(owner.to_owned());
+                facts.grants = Some(granted(&[(account, FULL)]));
+            });
+            supplied.check()
+        };
+        assert_eq!(owned(ME, OWNER_RIGHTS), Ok(()), "{path}");
+        for owner in [NEIGHBOUR, OWNER_RIGHTS] {
+            let refused = exposed(path, Exposure::OwnedBy(named(owner)));
+            assert_eq!(owned(owner, OWNER_RIGHTS), refused, "{path}");
+        }
+        let creator = "S-1-3-0";
+        let refused = exposed(path, Exposure::ChangeableBy(named(creator)));
+        assert_eq!(owned(ME, creator), refused, "{path}");
     }
 }
 
