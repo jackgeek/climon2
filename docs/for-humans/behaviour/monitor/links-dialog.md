@@ -296,12 +296,13 @@ the name in the naming form. `[ Cancel ]` and Escape return to the table.
 
 - **Pair** asks for the address that reaches the relay, the
   [transport](#the-transport-chooser) to reach it through and its PIN, which
-  shows as one `•` per character typed and is never drawn. A PIN that is not
-  8 digits, hyphens and spaces ignored, or a missing address, is refused
-  before anything is dialled. A failure names which of the three happened
+  shows as one `•` per character typed and is never drawn. A PIN that is not 8
+  digits, hyphens and spaces ignored, or a missing address, is refused before
+  anything is dialled. A failure names which of the three happened
   (unreachable, no invitation open, or the pairing failed), on as many lines
-  as it takes, and the form stays filled to try again. For a relay showing `Pair again`, pair reuses
-  its address, name and transport and asks only for the PIN.
+  as it takes, and the form stays filled to try again. For a relay showing
+  `Pair again`, pair reuses its address, name and transport and asks only for
+  the PIN.
 - **Naming.** After a new relay pairs, the form says
   `Paired. Suggested name: <name>.`, with the name the relay suggested, or
   `relay` when that is [`local` or empty](#the-names-a-relay-can-have). It
@@ -354,8 +355,8 @@ One that is not loaded is looked at again first, so a plugin installed or
 mended since is found without a restart of the monitor. A plugin that is not
 ready is waited for, at most 30 seconds. With a plugin that gives no address,
 the typed address is dialled if it is a host and a port. If the pairing then
-fails, the form says first what was wrong with the plugin, in the words of `c2
-monitor pair`.
+fails, the form says first what was wrong with the plugin, in the words of
+`c2 monitor pair`.
 
 ### While a pairing runs
 
