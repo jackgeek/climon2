@@ -46,7 +46,9 @@ mod test_name;
 #[cfg(windows)]
 mod windows;
 
-pub use cell::{AnsiColor, Cell, Color, Cursor, CursorShape, Rendition, Underline, Width};
+pub use cell::{
+    AnsiColor, Cell, Color, Cursor, CursorShape, Hyperlink, Rendition, Underline, Width,
+};
 #[cfg(unix)]
 pub use exit::{ChildProcess, exited, exited_polled};
 pub use fixture::fixture_args;

@@ -22,6 +22,8 @@ pub struct Cell {
     /// SGR 58; [`Color::Default`] (SGR 59) draws underlines in the foreground.
     pub underline_color: Color,
     pub rendition: Rendition,
+    /// The hyperlink the cell was drawn in (OSC 8), if any.
+    pub hyperlink: Option<Hyperlink>,
 }
 
 impl Default for Cell {
@@ -34,6 +36,7 @@ impl Default for Cell {
             background: Color::Default,
             underline_color: Color::Default,
             rendition: Rendition::default(),
+            hyperlink: None,
         }
     }
 }
@@ -47,6 +50,7 @@ impl Cell {
             background: Color::of(cell.bg),
             underline_color: cell.underline_color().map_or(Color::Default, Color::of),
             rendition: Rendition::of(cell.flags),
+            hyperlink: cell.hyperlink().map(Hyperlink::of),
         }
     }
 }
@@ -218,6 +222,26 @@ impl Underline {
             .iter()
             .find(|(flag, _)| flags.contains(*flag))
             .map(|(_, underline)| *underline)
+    }
+}
+
+/// A hyperlink as OSC 8 begins it. Cells whose hyperlinks are equal share one
+/// link: they were drawn between one beginning and its end, or in links their
+/// program gave the same `id` and address. Two links begun apart without an
+/// `id` differ, also when they have the same address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hyperlink {
+    pub address: String,
+    /// The program's `id`, or one the emulated host made for this beginning.
+    id: String,
+}
+
+impl Hyperlink {
+    fn of(hyperlink: cell::Hyperlink) -> Self {
+        Self {
+            address: hyperlink.uri().to_owned(),
+            id: hyperlink.id().to_owned(),
+        }
     }
 }
 
