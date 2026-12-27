@@ -91,6 +91,9 @@ Three other boundaries have their own records and are not repeated here:
   input closing can outlive a program that was killed, and on Linux before
   5.9 the same holds
   ([starting a plugin](../../crates/climon2-platform/README.md#starting-a-plugin)).
+  `c2 plugin check` starts a plugin in the same way, once more with no
+  argument, and gives it none of the user's options. It shows that the plugin
+  keeps some rules of the contract, never that it can be trusted.
 - **climon2's own `tailscale` plugin** asks the
   user's `tailscale` program for its version and its status, and never turns
   Tailscale on or off or signs out. Beside a hub monitor it opens no port. On a machine that is

@@ -1,7 +1,10 @@
+//! `c2 plugin`: its verb `list` is here, `options` and `check` below it.
+//!
 //! `c2 plugin list` (#2388): one row per reserved name and per file in the
 //! home's `plugins` folder. It only reads, as `c2 config` does: it runs no
 //! home owner check, starts no plugin, and creates neither the home, its
 //! log nor the `plugins` folder.
+pub mod check;
 mod options;
 
 use crate::{
@@ -33,7 +36,30 @@ pub fn run(asked: &PluginArgs) -> Result<u32, Error> {
     match asked {
         PluginArgs::List { json } => list(*json),
         PluginArgs::Options { kind, name } => options::print(kind, name),
+        PluginArgs::Check {
+            kind,
+            name,
+            deadlines,
+        } => check::run(kind, name, *deadlines),
     }
+}
+
+/// The kind and the name two words say, or which of them says none.
+fn named(kind: &str, name: &str) -> Result<(PluginKind, PluginName), Error> {
+    let kind = PluginKind::parse(kind).ok_or_else(|| unknown_kind(kind))?;
+    let unnamed = || failed(format!("'{name}' is not a plugin name"));
+    Ok((kind, PluginName::parse(name).ok_or_else(unnamed)?))
+}
+
+fn unknown_kind(word: &str) -> Error {
+    let known = PluginKind::ALL.map(PluginKind::as_str).join(", ");
+    failed(format!(
+        "unknown plugin kind '{word}'; the known kinds are: {known}"
+    ))
+}
+
+fn failed(sentence: String) -> Error {
+    Error::new(CLIMON2_ERROR, sentence)
 }
 
 fn list(as_json: bool) -> Result<u32, Error> {

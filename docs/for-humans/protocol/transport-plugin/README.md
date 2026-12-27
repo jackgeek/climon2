@@ -15,7 +15,8 @@ answers it (#2394). It is tested against the
 starts the plugin a relay's record names and dials the candidates it gives
 (#2399), and a relay starts the plugin its user names (#2408). The command
 `c2 monitor pair` starts one for a single pairing and draws its prompts
-(#2402); no other program draws a prompt yet. No web monitor starts a plugin,
+(#2402); no other program draws a prompt yet. `c2 plugin check` starts an
+installed plugin to test it (#2435). No web monitor starts a plugin,
 and no release contains any part of this. Until a release does, version 1 may still change.
 
 **Audience:** Integrators and Contributors.
@@ -83,9 +84,9 @@ The other pages say what is not a message:
 | [transcripts/](transcripts/README.md) | Whole exchanges between a host and a plugin, line by line, to test a plugin against. Every message shown in this folder is a line of one. |
 
 A small example plugin with a walkthrough comes with
-[#2437](https://github.com/jackgeek/climon2/issues/2437), and a command that
-checks an installed plugin with
-[#2435](https://github.com/jackgeek/climon2/issues/2435).
+[#2437](https://github.com/jackgeek/climon2/issues/2437). To check a plugin you
+have installed, run `c2 plugin check transport <name>`: it tests the plugin
+against [some of the rules](rules.md#what-c2-plugin-check-tests).
 
 ## Capabilities added since version 1
 

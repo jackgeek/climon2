@@ -1,5 +1,5 @@
 use crate::{
-    Behaviour, give_up,
+    Behaviour, ByHand, give_up,
     wire::{self, FromProgram, Started, ToProgram},
 };
 use serde_json::{Value, json};
@@ -35,8 +35,11 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
-    /// What the next starts do, in order. After them every start is exact.
+    /// What the next starts do, in order.
     next: VecDeque<Behaviour>,
+    /// What every start after them does, if not the contract exactly.
+    always: Option<Behaviour>,
+    by_hand: ByHand,
     processes: Vec<Record>,
     /// The number of the last command sent.
     commands: u64,
@@ -73,6 +76,15 @@ impl Shared {
 }
 
 impl State {
+    /// What a program is told that was run as `started`.
+    fn told(&mut self, started: &Started) -> ToProgram {
+        if started.arguments != ["serve"] && self.by_hand != ByHand::Serves {
+            return ToProgram::ByHand(self.by_hand);
+        }
+        let always = || self.always.clone().unwrap_or_else(Behaviour::exact);
+        ToProgram::Behave(Box::new(self.next.pop_front().unwrap_or_else(always)))
+    }
+
     /// The indexes of the stand-ins' own runs, the oldest first.
     fn runs(&self) -> impl Iterator<Item = usize> + '_ {
         let all = 0..self.processes.len();
@@ -152,6 +164,17 @@ impl PluginStandIn {
     /// were given, and are exact once none is left.
     pub fn next(&self, behaviour: Behaviour) {
         self.shared.lock().next.push_back(behaviour);
+    }
+
+    /// Says what every start does for which [`PluginStandIn::next`] says
+    /// nothing.
+    pub fn always(&self, behaviour: Behaviour) {
+        self.shared.lock().always = Some(behaviour);
+    }
+
+    /// Says what every run with no `serve` does.
+    pub fn by_hand(&self, does: ByHand) {
+        self.shared.lock().by_hand = does;
     }
 
     /// Waits until every process that has connected so far is in the
@@ -452,6 +475,11 @@ impl Run {
         })
     }
 
+    /// Whether it has seen its standard input close.
+    pub fn input_closed(&self) -> bool {
+        self.0.read(|process| process.input_closed)
+    }
+
     /// Whether it has ended.
     pub fn gone(&self) -> bool {
         self.0.read(|process| process.gone)
@@ -530,11 +558,8 @@ fn admit(shared: &Shared, program: TcpStream, first: Option<FromProgram>) -> Opt
     if state.dropped {
         return None;
     }
-    if let Kind::Run(started) = &kind
-        && started.arguments == ["serve"]
-    {
-        let behaviour = state.next.pop_front().unwrap_or_else(Behaviour::exact);
-        wire::send(&program, &ToProgram::Behave(Box::new(behaviour)));
+    if let Kind::Run(started) = &kind {
+        wire::send(&program, &state.told(started));
     }
     state.processes.push(Record {
         kind,

@@ -2,7 +2,7 @@
 //! message a line, over a loopback connection. The plugin contract itself
 //! goes over the stand-in's standard streams, as any plugin's does.
 
-use crate::Behaviour;
+use crate::{Behaviour, ByHand};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -71,6 +71,8 @@ pub enum ToProgram {
     /// Exit at once, as a plugin that crashes does.
     Crash,
     Ping,
+    /// What to do, run with no `serve`.
+    ByHand(ByHand),
 }
 
 /// The file that holds its test's address for the stand-in installed at

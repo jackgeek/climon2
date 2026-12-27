@@ -6,9 +6,9 @@
 //! The host's writes to a plugin that has gone fail with an error only in
 //! a host that ignores `SIGPIPE`, as every Rust program does from its
 //! start.
-use super::{MOST_READ, ONLY_ARGUMENT, Output, os::Guard};
+use super::{MOST_READ, Output, os::Guard};
 use crate::{
-    process::unix::{before_fork, close_all_on_exec},
+    process::unix::{before_fork, close_all_on_exec, running_in_group},
     syscall::checked,
 };
 use std::{
@@ -33,14 +33,18 @@ pub(in crate::plugin_process) struct Process {
     killed: bool,
 }
 
-pub(in crate::plugin_process) fn start(program: &Path, home: &Path) -> io::Result<Process> {
+pub(in crate::plugin_process) fn start(
+    program: &Path,
+    home: &Path,
+    arguments: &[&str],
+) -> io::Result<Process> {
     if !program.is_absolute() {
         // A bare name would be looked up on `PATH`.
         let message = "a plugin is started by its full path";
         return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
     }
     let guard = Guard::new()?;
-    let mut command = command(program, home, guard.group());
+    let mut command = command(program, home, arguments, guard.group());
     before_fork();
     match command.spawn() {
         Ok(child) => owned(child, guard),
@@ -67,13 +71,13 @@ fn owned(mut child: Child, guard: Guard) -> io::Result<Process> {
     Ok(process)
 }
 
-/// `program` as a plugin is run: directly, with one argument, the host's
+/// `program` as a plugin is run: directly, with `arguments`, the host's
 /// environment, `home` to work in, a pipe for each standard stream, and
 /// `group` as its process group, or one of its own.
-fn command(program: &Path, home: &Path, group: Option<libc::pid_t>) -> Command {
+fn command(program: &Path, home: &Path, arguments: &[&str], group: Option<libc::pid_t>) -> Command {
     let mut command = Command::new(program);
     command
-        .arg(ONLY_ARGUMENT)
+        .args(arguments)
         .current_dir(home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -127,6 +131,15 @@ impl Process {
 
     pub(in crate::plugin_process) fn diagnostics(&mut self) -> Output {
         look(&mut self.diagnostics)
+    }
+
+    /// The group holds the plugin, the guard where it leads the group, and
+    /// what the plugin started.
+    pub(in crate::plugin_process) fn left_running(&self) -> io::Result<usize> {
+        let own = [self.child.id(), self.group.cast_unsigned()];
+        let running = running_in_group(self.group.cast_unsigned())?;
+        let left = running.iter().filter(|pid| !own.contains(&pid.get()));
+        Ok(left.count())
     }
 
     pub(in crate::plugin_process) fn kill(&mut self) {

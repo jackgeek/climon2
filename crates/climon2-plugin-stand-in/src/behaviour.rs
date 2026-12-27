@@ -75,6 +75,50 @@ pub struct Behaviour {
     pub(crate) stop: Stop,
     pub(crate) child: bool,
     pub(crate) deaf: bool,
+    pub(crate) options: Option<Vec<String>>,
+    pub(crate) defect: Option<Defect>,
+}
+
+/// A defect that is one small thing, named for what the stand-in does
+/// wrong. It keeps the rest of the contract.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum Defect {
+    /// Picks version 1 whatever versions `hello` offers.
+    PicksAnyVersion,
+    /// Refuses a `hello` that holds a field it does not know.
+    RefusesNewFields,
+    /// Answers a request it does not know with a result.
+    AnswersEveryRequest,
+    /// Answers a request it does not know with the right code and a number
+    /// of its own.
+    NumbersItsOwnWay,
+    /// Exits at a notification it does not know.
+    ExitsAtNewNotification,
+    /// Sends a `state` before it answers `start`.
+    StatesFirst,
+    /// Hangs once it has read `stop`, its standard input closed or not.
+    HangsAtStop,
+    /// Goes on when its standard input closes with no `stop` before it.
+    OutlivesItsInput,
+    /// Starts a process of its own and leaves it behind when it exits.
+    LeavesAProcess,
+}
+
+/// What a stand-in does when it is run with no `serve`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum ByHand {
+    /// Prints one line that says what it is, and exits.
+    #[default]
+    Explains,
+    /// Prints that line to its standard error, and exits.
+    ExplainsOnError,
+    /// Prints two lines, and exits.
+    Rambles,
+    /// Serves, as it does when a host starts it.
+    Serves,
+    /// Does nothing until its test makes it exit ([`crate::Run::crash`]);
+    /// then it prints the line first.
+    Stays,
 }
 
 impl Behaviour {
@@ -89,6 +133,8 @@ impl Behaviour {
             stop: Stop::Exact,
             child: false,
             deaf: false,
+            options: None,
+            defect: None,
         }
     }
 
@@ -140,6 +186,20 @@ impl Behaviour {
     #[must_use]
     pub fn deaf(mut self) -> Self {
         self.deaf = true;
+        self
+    }
+
+    /// It knows these options alone, and refuses any other as the contract
+    /// says. One that is not told its options takes whatever it is given.
+    #[must_use]
+    pub fn knowing(mut self, options: &[&str]) -> Self {
+        self.options = Some(options.iter().map(|&key| key.to_owned()).collect());
+        self
+    }
+
+    #[must_use]
+    pub fn with(mut self, defect: Defect) -> Self {
+        self.defect = Some(defect);
         self
     }
 }

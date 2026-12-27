@@ -1,6 +1,6 @@
 # start
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and judges the answer (#2392). A hub monitor starts the plugin a relay's record names (#2399), and a relay the one its user names (#2408); no web monitor starts one yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code sends it and judges the answer (#2392). A hub monitor starts the plugin a relay's record names (#2399), and a relay the one its user names (#2408); no web monitor starts one yet. `c2 plugin check` starts an installed one to test it (#2435).**
 
 The host's second message to a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts): a

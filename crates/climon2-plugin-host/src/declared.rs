@@ -34,6 +34,31 @@ pub(crate) fn read(tables: Option<Value>) -> Vec<Declared> {
     options
 }
 
+/// The key of each table in `tables` that is not as the contract says, or
+/// `options` alone when it holds no tables at all. Each is fit to stand
+/// between quotation marks, and cut as a description is.
+pub(crate) fn ill_formed(tables: Option<&Value>) -> Vec<String> {
+    match tables {
+        None => Vec::new(),
+        Some(Value::Table(tables)) => {
+            let ill = tables.iter().filter(|(_, said)| !well_formed(said));
+            ill.map(|(key, _)| plain::quotable(key, LONGEST_DESCRIPTION))
+                .collect()
+        }
+        Some(_) => vec!["options".to_owned()],
+    }
+}
+
+/// Whether one option's table says what it does, gives its default or an
+/// example and not both, and says whether it is retired in a word TOML has
+/// for it.
+fn well_formed(said: &Value) -> bool {
+    let described = said.get("description").and_then(Value::as_str);
+    let values = ["default", "example"].map(|key| said.get(key).is_some());
+    let retired = said.get("retired").is_none_or(Value::is_bool);
+    described.is_some_and(|words| !cut(words).is_empty()) && values[0] != values[1] && retired
+}
+
 fn declared((key, said): (&String, &Value)) -> Declared {
     let description = said.get("description").and_then(Value::as_str);
     let value = said.get("default").or_else(|| said.get("example"));

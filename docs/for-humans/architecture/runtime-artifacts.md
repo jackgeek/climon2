@@ -352,7 +352,8 @@ before it exits.
 Each monitor process owns the plugin processes it starts (#2401): one for each
 plugin its relays use, and none shared with another monitor. It stops one that
 no relay uses any more, and all of them when it ends. No web monitor starts a
-plugin yet. On Linux each
+plugin yet. `c2 plugin check` (#2435) starts an installed plugin several times,
+one after another, and ends each. On Linux each
 running plugin has one more process beside it: a guard, which the host forks
 without running any program. It holds no file of the host's and does nothing
 until the host is gone, when it ends the plugin's process group
