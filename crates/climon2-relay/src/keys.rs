@@ -104,7 +104,7 @@ const LONGEST_CHARACTER: usize = 4;
 pub(crate) struct Typing {
     pasting: bool,
     /// The end of the last read, when it was the start of a character or of
-    /// a paste's end.
+    /// what stands before or after a paste.
     held: Vec<u8>,
 }
 
@@ -137,6 +137,9 @@ impl Typing {
             return self.pasted(rest);
         }
         match rest.strip_prefix(&[ESCAPE]) {
+            Some(after) if !after.is_empty() && PASTE.starts_with(after) => {
+                (None, self.hold(rest, rest.len()).1)
+            }
             Some(after) => self.escape(after),
             None => self.character(rest),
         }
@@ -287,11 +290,12 @@ mod tests {
     }
 
     /// PRM-03: a paste or a character cut in two by the end of a read is
-    /// the same text, wherever the cut is after what begins it.
+    /// the same text, wherever the cut is after the Escape that begins it. A
+    /// read that ends with that Escape is the Escape key.
     #[test]
     fn prm_03_text_is_the_same_wherever_a_read_ends() {
         let whole = "\x1b[200~s界\x1b[2é\x1b[201~é𝄞p".as_bytes();
-        for cut in "\x1b[200~".len()..=whole.len() {
+        for cut in 2..=whole.len() {
             let mut typing = Typing::default();
             let mut strokes = typing.read(&whole[..cut]);
             strokes.extend(typing.read(&whole[cut..]));
