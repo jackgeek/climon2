@@ -13,7 +13,7 @@
 //! ends, however it ends: by a step of the dialogue, by a failure, by a
 //! signal, which is only recorded and then ends the command in order, or
 //! by a panic, which unwinds through this value. What was typed or
-//! clicked before the dialog was drawn is read and dropped.
+//! clicked before the dialog is drawn is read and dropped just before.
 use super::{
     Input, Lines, Place,
     approval::{Frame, Size},
@@ -213,7 +213,7 @@ impl Console {
     }
 
     /// Reads and drops what the terminal holds: what was typed before the
-    /// dialog was drawn.
+    /// dialog is drawn.
     fn drop_typed_ahead(&mut self) {
         let Some(dialog) = &mut self.dialog else {
             return;
@@ -282,16 +282,17 @@ impl Place for Console {
         (&self.stream).write_all(format!("{message}\n").as_bytes())
     }
 
-    /// Draws `frame`. The first one opens the dialog, and what was typed
-    /// before it was drawn is dropped.
+    /// Draws `frame`. The first one opens the dialog: what was typed until
+    /// then is dropped just before it is drawn, so that every key pressed
+    /// at the dialog the user sees counts (#2543).
     fn draw(&mut self, frame: &Frame) -> io::Result<()> {
         if self.dialog.is_some() {
             return self.shown(frame);
         }
         self.open_dialog()?;
-        self.shown(frame)?;
+        self.report_clicks(frame.clickable)?;
         self.drop_typed_ahead();
-        Ok(())
+        self.shown(frame)
     }
 
     /// Closes the dialog, when it is open: clicks are reported no more,

@@ -56,29 +56,15 @@ pub fn stated_build(document: &str) -> Option<&str> {
 /// shows in a terminal too small for it.
 const DIALOG_ENDS: &str = "Escape or Ctrl+C cancels.";
 
-/// Waits until the approval dialog in `terminal` reads its keys: what is
-/// sent after this is taken.
-///
-/// The dialog drops what was typed before it was drawn, and does so once it
-/// is on the screen, so a key sent as soon as it shows there can be dropped
-/// too. No key is sent to find that out. The terminal becomes a column
-/// wider instead, then as wide as it was: the command draws the dialog
-/// again for a new size only from the loop that reads its keys. A terminal
-/// that changed its size has Cancel chosen, as it is at the start.
+/// Waits until the approval dialog in `terminal` is drawn whole. Every key
+/// sent after this is taken: the dialog drops only what was typed before it
+/// was drawn (#2543).
 ///
 /// # Panics
 ///
 /// When the command ends or never draws the dialog.
 pub fn dialog_reads_keys(terminal: &mut Terminal) {
     terminal.wait_for_text(DIALOG_ENDS).expect("the dialog");
-    let (rows, columns) = terminal.size();
-    for columns in [columns + 1, columns] {
-        let mark = terminal.received_total();
-        terminal.resize(rows, columns).expect("a new size");
-        terminal
-            .wait_for_bytes_since(mark, DIALOG_ENDS.as_bytes())
-            .expect("the dialog drawn again");
-    }
 }
 
 /// Registers `code`, which a browser is about to send, for the blanket
