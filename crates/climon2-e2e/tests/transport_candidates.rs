@@ -30,6 +30,10 @@ mod redial;
 #[path = "transport_candidates/shown.rs"]
 mod shown;
 
+/// #2407: the toasts that say a transport needs its user (PLG-05, TLK-15).
+#[path = "transport_candidates/told.rs"]
+mod told;
+
 /// #2403: a relay only its plugin can reach (TLK-08 and TLK-13).
 #[path = "transport_candidates/unloaded.rs"]
 mod unloaded;

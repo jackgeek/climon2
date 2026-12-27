@@ -11,6 +11,7 @@ use support::{
     links_dialog::{self, ESCAPE, open, shows},
     pair::{framed_monitor_in, times},
     remote::{enter, finish, received_by, watched},
+    toasts::toasted,
 };
 
 const HEADING: &str = "From the transport plugin foo, not from climon2:";
@@ -60,8 +61,9 @@ impl Paired {
 
 /// PRM-02 and HST-05 (Monitor): a prompt arrives while its user types into
 /// a session. Every key reaches the session, none reaches the prompt, and
-/// the prompt opens nothing: the links dialog has no more than a line and a
-/// button for it, until `S` there. Escape answers `cancelled`.
+/// the prompt opens nothing: a toast says that the plugin needs its user
+/// (#2407), and the links dialog has no more than a line and a button for
+/// it, until `S` there. Escape answers `cancelled`.
 #[test]
 fn prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into() {
     let paired = Paired::new();
@@ -81,7 +83,8 @@ fn prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into() {
         "ask",
         &json!({"text": "Which account?", "hidden": true}),
     );
-    // The monitor has it once the dialog offers it; keys go on meanwhile.
+    toasted(&monitor, "transport foo: sign-in needed");
+    // Keys go on once the monitor has it.
     monitor.send("s\x0c").unwrap();
     let line = "Transport foo · Sign-in needed · S answers its question";
     shows(&mut monitor, LINKS, &[line]);
@@ -178,7 +181,7 @@ fn script(name: &str) -> String {
 
 /// The way #2370 is there for, whole: the packaged monitor and climon2's
 /// own Tailscale plugin as they are installed, on a machine signed out of
-/// Tailscale. The relay's line says so, `S` shows Tailscale's address, and
+/// Tailscale. A toast and the relay's line say so, `S` shows Tailscale's address, and
 /// once its user has signed in there the box closes by itself and the
 /// plugin's `ready` has the relay dialled at once where the tailnet has it,
 /// and it links (#2400). The links' clock stands still from first to last,
@@ -212,6 +215,7 @@ fn a_user_signs_in_to_tailscale_from_a_running_monitor_and_the_relay_links() {
         says(&paired.hub, "monitor", waits, 1);
     }
     assert_eq!(times(&paired.hub, "monitor", early), 0);
+    toasted(&monitor, "transport tailscale: sign-in needed");
     // Not `open`: the question is offered already, and then the dialog's
     // buttons are named without their keys.
     monitor.send(format!("{ESCAPE}\x0c")).unwrap();

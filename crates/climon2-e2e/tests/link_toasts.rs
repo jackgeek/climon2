@@ -3,7 +3,7 @@
 //! packaged monitor, linked to stand-ins that end their links for each
 //! reason a relay can give. With no animation and no hold a toast shows
 //! whole in one frame and is gone, and every frame the host received is
-//! looked at ([`support::frames`]): what each test holds is the whole list
+//! looked at ([`support::toasts`]): what each test holds is the whole list
 //! of the toasts that showed, in turn, however slow the machine is.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -16,7 +16,6 @@ use climon2_test_term::{
     dialog::{LINKS, boxed},
     give_up,
 };
-use serde_json::{Value, json};
 use std::{
     fs,
     sync::{
@@ -25,10 +24,11 @@ use std::{
     },
 };
 use support::{
-    Package, UNTIMED, frames, kill_session,
+    Package, UNTIMED, kill_session,
     links_dialog::{advertised, ending, open, paired, row, shows},
     pair::{StillLinks, framed_themed_monitor, kept, leave, links, lists, pair, rename},
     stand_in::StandInRelay,
+    toasts::{bordered, one_frame, said, toasted, toasts},
 };
 
 /// The foreground of each label's colour, as the monitor writes it: red,
@@ -58,76 +58,6 @@ const ENDINGS: [(&str, Option<RelayClose>, &str, u8); 11] = [
     ("full", Some(RelayClose::Full), "Relay full", GRAY),
     ("forgot", Some(RelayClose::NotPaired), "Pair again", WHITE),
 ];
-
-/// Settings that show each toast whole in one frame at `position`.
-fn one_frame(position: &str) -> Value {
-    json!({
-        "animations": false,
-        "animation_ms": { "toast_hold": 0 },
-        "toast": { "position": position },
-    })
-}
-
-/// What a link toast says of the relay `name`: its chip, a space, then the
-/// label.
-fn said(name: &str, label: &str) -> String {
-    format!(" {name}  {label}")
-}
-
-/// What the toast in `frame` says, if it shows one: three rows with a
-/// rounded line round one line of text, which no dialog is.
-fn toast(frame: &str) -> Option<String> {
-    let lines: Vec<Vec<char>> = frame.lines().map(|line| line.chars().collect()).collect();
-    lines.windows(3).find_map(|rows| {
-        let corners = rows[0].iter().enumerate().filter(|(_, cell)| **cell == '╭');
-        corners.map(|(left, _)| left).find_map(|left| {
-            let edge = rows[0][left + 1..].iter().take_while(|cell| **cell == '─');
-            let right = left + 1 + edge.count();
-            let across = |row: &[char]| row.get(left..=right).map(String::from_iter);
-            let edge = "─".repeat(right - left - 1);
-            let whole = across(&rows[0])? == format!("╭{edge}╮")
-                && across(&rows[2])? == format!("╰{edge}╯");
-            let line = across(&rows[1]).filter(|_| whole)?;
-            let text = line.strip_prefix("│ ")?.strip_suffix(" │")?;
-            Some(text.to_owned())
-        })
-    })
-}
-
-/// The toasts `monitor` has shown, in turn. The same toast in two frames
-/// one after the other is one.
-fn toasts(monitor: &Terminal) -> Vec<String> {
-    let frames = frames::since(monitor, 0);
-    let mut shown: Vec<_> = frames.iter().map(|frame| toast(frame)).collect();
-    shown.dedup();
-    shown.into_iter().flatten().collect()
-}
-
-/// Waits until `monitor` has shown a toast saying `text`.
-fn toasted(monitor: &Terminal, text: &str) {
-    let shown = give_up::poll_for(|| {
-        toasts(monitor)
-            .iter()
-            .any(|toast| toast == text)
-            .then_some(())
-    });
-    assert!(
-        shown.is_some(),
-        "no toast {text:?} after {:?}:\n{}",
-        toasts(monitor),
-        monitor.screen()
-    );
-}
-
-/// Whether the rounded line of a toast saying `text` was written in the
-/// foreground `colour` on the host's own background and with no other
-/// style: neither bold, reversed nor filled.
-fn bordered(monitor: &Terminal, text: &str, colour: u8) -> bool {
-    let edge = "─".repeat(text.chars().count() + 2);
-    let received = String::from_utf8_lossy(&monitor.received()).into_owned();
-    let line = |left: char, right: char| format!("\x1b[0;{colour};49m{left}{edge}{right}");
-    received.contains(&line('╭', '╮')) && received.contains(&line('╰', '╯'))
-}
 
 /// Holds that `monitor`'s host heard no bell.
 fn silent(monitor: &Terminal) {
