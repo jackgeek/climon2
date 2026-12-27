@@ -161,6 +161,7 @@ fn a_start_it_cannot_use_is_an_error_and_starts_nothing() {
 #[test]
 fn options_are_judged_by_the_list_and_then_by_the_transport() {
     let port = "port must be a port number from 1 to 65535";
+    let names = "names must be a list of one text or more, none empty";
     for (options, wrong) in [
         (json!({"publik": true}), "unknown option publik"),
         (json!({"public": "true"}), "public must be true or false"),
@@ -170,6 +171,10 @@ fn options_are_judged_by_the_list_and_then_by_the_transport() {
         (json!({"port": 0}), port),
         (json!({"port": 65_536}), port),
         (json!({"port": -1}), port),
+        (json!({"names": "ada"}), names),
+        (json!({"names": []}), names),
+        (json!({"names": ["ada", ""]}), names),
+        (json!({"names": ["ada", 1]}), names),
         (json!({"port": 443, "zone": 1}), "unknown option zone"),
         (json!({"mark": "nowhere"}), "mark must be somewhere"),
     ] {
@@ -178,7 +183,7 @@ fn options_are_judged_by_the_list_and_then_by_the_transport() {
         assert_eq!(said, [error(2, -32000, "bad-options", wrong)]);
     }
     let mut exchange = Exchange::greeted(json!({"versions": [1], "role": "web"}));
-    let good = json!({"public": true, "port": 65_535});
+    let good = json!({"public": true, "port": 65_535, "names": ["ada"]});
     let said = exchange.asked(2, "start", json!({"port": 65_535, "options": good}));
     assert_eq!(said[0]["result"], json!({}));
 }

@@ -22,6 +22,7 @@
 
 mod clock;
 mod finder;
+mod folder;
 mod message;
 mod options;
 mod plugin;
@@ -34,6 +35,7 @@ mod session;
 
 pub use clock::{Clock, System};
 pub use finder::{Finder, Found, Program};
+pub use folder::Folder;
 pub use message::{Candidate, Code, Host, RequestId, State, Trouble};
 pub use options::{Fixed, Kind, Opt, Options, Shown};
 pub use plugin::{End, Plugin, Serving};

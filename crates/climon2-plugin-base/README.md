@@ -5,9 +5,11 @@ What climon2's own
 share: the plugin's half of the
 [contract](../../docs/for-humans/protocol/transport-plugin/README.md), written
 once. `climon2-transport-tailscale`
-([#2416](https://github.com/jackgeek/climon2/issues/2416)) and
+([#2416](https://github.com/jackgeek/climon2/issues/2416)),
 `climon2-transport-devtunnel`
-([#2421](https://github.com/jackgeek/climon2/issues/2421)) are built on it.
+([#2421](https://github.com/jackgeek/climon2/issues/2421)) and
+`climon2-transport-ngrok`
+([#2426](https://github.com/jackgeek/climon2/issues/2426)) are built on it.
 
 A plugin's crate and this one may use no other crate of climon2: they speak to
 climon2 only through the documented contract, as anyone else's plugin does
@@ -72,7 +74,10 @@ one line to type. It prints nothing for the user itself.
   base sets none either.
 - **A typed line may be a secret.** `Typed` shows nothing in debug text. Do
   not put it in a `state`, a `Trouble`, standard error, a file, or the
-  arguments or environment of a program.
+  arguments or environment of a program. The one exception is `ngrok`'s, whose
+  own command takes the authtoken it saves only as an argument
+  ([THR-04](../../docs/for-humans/threat-model.md#thr-04)). It is for that
+  command alone, and no other plugin has one.
 - **The state.** `State::SignInNeeded` may carry a `message`. The host of
   contract version 1 does not show it, so a plugin that wants its user to read
   why it waits says so in a `show`.
@@ -113,6 +118,10 @@ signal; what it started is in the plugin's process group, which the host ends.
 On Windows a run is killed at once, until
 [#2443](https://github.com/jackgeek/climon2/issues/2443) gives it a gentler
 end.
+
+- **`Folder`** is a private temporary folder for a file that a run is to read,
+  such as settings. Only the user can read it, and it goes when it is dropped.
+  A plugin that is killed leaves it behind, so put nothing secret in it.
 
 In a test, `tests/checks/served.rs` runs a transport on a clock the test
 moves, with

@@ -93,7 +93,7 @@ impl Opt {
             file,
             "\n[options.{}]\ndescription = {description}\n{word} = {}\n",
             self.key,
-            value.json(),
+            toml(&value.json()),
         )
         .expect("writing to a string");
         if self.retired {
@@ -102,7 +102,7 @@ impl Opt {
     }
 }
 
-/// A list of words, spaced as TOML files are by hand.
-fn toml(words: &Value) -> String {
-    words.to_string().replace("\",\"", "\", \"")
+/// A value, with a list spaced as TOML files are by hand.
+fn toml(value: &Value) -> String {
+    value.to_string().replace("\",\"", "\", \"")
 }

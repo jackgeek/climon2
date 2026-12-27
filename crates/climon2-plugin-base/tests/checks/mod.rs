@@ -162,6 +162,7 @@ fn valid(option: &Opt) -> Value {
     match shown {
         Fixed::Flag(flag) => json!(flag),
         Fixed::Text(text) => json!(text),
+        Fixed::Texts(texts) => json!(texts),
         Fixed::Port(port) => json!(port),
     }
 }

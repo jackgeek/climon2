@@ -32,6 +32,13 @@ pub const SAMPLE: Plugin = Plugin {
             shown: Shown::Default(Fixed::Port(443)),
             retired: true,
         },
+        Opt {
+            key: "names",
+            kind: Kind::Texts,
+            description: "Not used yet",
+            shown: Shown::Example(Fixed::Texts(&["ada", "bob"])),
+            retired: false,
+        },
     ],
 };
 

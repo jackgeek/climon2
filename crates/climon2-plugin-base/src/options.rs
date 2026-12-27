@@ -24,6 +24,8 @@ pub enum Kind {
     Flag,
     /// Text of any length but none.
     Text,
+    /// A list of one text or more, each of any length but none.
+    Texts,
     /// A port, from 1 to 65535.
     Port,
 }
@@ -41,6 +43,7 @@ pub enum Shown {
 pub enum Fixed {
     Flag(bool),
     Text(&'static str),
+    Texts(&'static [&'static str]),
     Port(u16),
 }
 
@@ -49,7 +52,8 @@ impl Kind {
     fn holds(self, value: &Value) -> bool {
         match self {
             Self::Flag => value.is_boolean(),
-            Self::Text => value.as_str().is_some_and(|text| !text.is_empty()),
+            Self::Text => is_text(value),
+            Self::Texts => value.as_array().is_some_and(|list| is_texts(list)),
             Self::Port => value.as_u64().is_some_and(|port| is_port(port).is_some()),
         }
     }
@@ -59,9 +63,20 @@ impl Kind {
         match self {
             Self::Flag => "true or false",
             Self::Text => "text that is not empty",
+            Self::Texts => "a list of one text or more, none empty",
             Self::Port => "a port number from 1 to 65535",
         }
     }
+}
+
+fn is_text(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| !text.is_empty())
+}
+
+/// An empty list is refused: one that names who may pass would be read as
+/// nobody by some and as anybody by others.
+fn is_texts(list: &[Value]) -> bool {
+    !list.is_empty() && list.iter().all(is_text)
 }
 
 /// `number` as a port, if it is one.
@@ -75,6 +90,7 @@ impl Fixed {
         match self {
             Self::Flag(flag) => (*flag).into(),
             Self::Text(text) => (*text).into(),
+            Self::Texts(texts) => (*texts).into(),
             Self::Port(port) => (*port).into(),
         }
     }

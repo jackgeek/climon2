@@ -49,6 +49,10 @@ example = "/tmp/down"
 description = "Not used any more"
 default = 443
 retired = true
+
+[options.names]
+description = "Not used yet"
+example = ["ada", "bob"]
 "#;
 
 /// The host's line is not repeated: it may hold anything.
@@ -73,6 +77,7 @@ fn the_shipped_list_is_kept() {
             shipped("public", Kind::Flag, false),
             shipped("mark", Kind::Text, true),
             shipped("port", Kind::Port, false),
+            shipped("names", Kind::Texts, false),
         ]
     };
     checks::keeps_every_option_ever_shipped(&SAMPLE, &kept());

@@ -85,6 +85,11 @@ pub enum Reply {
 /// What the user typed, which may be a secret. It is handed to the
 /// provider's own keeping and to nothing else: no file, no argument or
 /// environment of a program, no message and no standard error.
+///
+/// One plugin has an exception, agreed for it alone (#935, item 10; THR-04):
+/// `ngrok`'s own command takes the authtoken it saves only as an argument.
+/// That plugin turns the line into a type of its own, which one function
+/// spends on that one command. No other plugin may do so.
 #[derive(Eq, PartialEq)]
 pub struct Typed(String);
 

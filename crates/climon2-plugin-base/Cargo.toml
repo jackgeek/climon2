@@ -14,6 +14,8 @@ workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+# The private folder of files a provider's program is to read (#2426).
+tempfile = "3.27.0"
 
 # Stopping a provider's program, and waiting for its end (#2417).
 [target.'cfg(unix)'.dependencies]
@@ -27,7 +29,6 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 climon2-provider-stand-in = { path = "../climon2-provider-stand-in" }
-tempfile = "3.27.0"
 
 # The checks of a plugin's program give it a terminal.
 [target.'cfg(unix)'.dev-dependencies]
