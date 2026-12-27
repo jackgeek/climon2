@@ -448,8 +448,8 @@ pub(crate) mod tests {
         assert_eq!(site.approve(&COMMAND, "Again", AT), None);
     }
 
-    /// The browser's address is the one its request came to, which need
-    /// not be the one the pairing was started for.
+    /// The browser's address is the one its request came to: `localhost`
+    /// with the port it used, which need not be the web monitor's own.
     #[test]
     fn the_browser_is_paired_at_the_address_its_request_came_to() {
         let folder = crate::key_files::private_tempdir();
@@ -466,15 +466,13 @@ pub(crate) mod tests {
         assert_eq!(paired[0].browser.name.text(), "Browser", "it gave no name");
     }
 
-    /// A pairing is started only for the address the web monitor is
-    /// served at, and randomness that fails starts none.
+    /// A pairing is started only for an address the web monitor is served
+    /// at, which `localhost` is on any port, and randomness that fails starts none.
     #[test]
     fn a_pairing_is_started_only_for_the_served_address() {
         let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         for other in [
-            "http://localhost:7281",
-            "http://localhost",
             "https://localhost:7280",
             "http://localhost:7280/",
             "http://127.0.0.1:7280",
@@ -511,7 +509,6 @@ pub(crate) mod tests {
             "https://web.example.com:443",
             "https://tunnel.example.net",
             "https://unlisted.example.org",
-            "http://localhost:7281",
         ] {
             assert!(
                 site.start(COMMAND, None, other, AT).unwrap().is_none(),
@@ -529,8 +526,9 @@ pub(crate) mod tests {
         assert!(starts(listed[1]));
     }
 
-    /// W8: every refusal of a code is the same answer: a wrong code, a
-    /// code with none outstanding, a used one and an expired one.
+    /// W8, WCON-01: every refusal of a code is the same answer: a wrong
+    /// code, a code with none outstanding, a used one, an expired one and
+    /// the right one at an address its pairing was not started for.
     #[test]
     fn every_refusal_of_a_code_is_the_same_answer() {
         let folder = crate::key_files::private_tempdir();
@@ -540,6 +538,11 @@ pub(crate) mod tests {
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         assert_eq!(pair(&mut site, "22222223", BASE_POINT, "Phone"), refused);
         assert_eq!(pair(&mut site, "", BASE_POINT, "Phone"), refused);
+        let right =
+            serde_json::json!({ "code": "22222222", "key": key_text(BASE_POINT), "name": "Phone" });
+        let elsewhere = "https://web.example.com";
+        let answered = posted(&mut site, Post::Pair, elsewhere, &right.to_string());
+        assert_eq!(answered, refused);
         assert_ne!(pair(&mut site, "22222222", BASE_POINT, "Phone"), refused);
         assert_eq!(pair(&mut site, "22222222", DOUBLED, "Other"), refused);
         assert!(site.cancel(&COMMAND));

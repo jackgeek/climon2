@@ -78,11 +78,43 @@ fn reporting(verb: &str, json: bool) -> Vec<OsString> {
     [verb].into_iter().chain(json).map(OsString::from).collect()
 }
 
-/// `pair`, for the public address `address` when one is named, as
+/// The address that `pair --address` names.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PairAt {
+    /// `localhost`, at the web monitor's own port.
+    Localhost,
+    /// This public address.
+    Public(Origin),
+}
+
+/// How `--address` names `localhost`, beside the address a browser names.
+const LOCALHOST: &str = "localhost";
+
+impl PairAt {
+    /// `text` as an address to pair at: an `https` origin, `localhost`, or
+    /// `http://localhost` with a port or none. `localhost` is one address
+    /// on every port, so its port chooses nothing.
+    fn parse(text: &str) -> Option<Self> {
+        if text == LOCALHOST || web::is_localhost(text) {
+            return Some(Self::Localhost);
+        }
+        Origin::parse(text).map(Self::Public)
+    }
+
+    /// As [`Self::parse`] reads it back.
+    fn text(&self) -> String {
+        match self {
+            Self::Localhost => LOCALHOST.to_owned(),
+            Self::Public(origin) => origin.to_string(),
+        }
+    }
+}
+
+/// `pair`, for the address `address` when one is named, as
 /// [`WebArgs::parse`] reads it back.
-fn pair_arguments(address: Option<&Origin>) -> Vec<OsString> {
+fn pair_arguments(address: Option<&PairAt>) -> Vec<OsString> {
     let pair = [OsString::from(PAIR)];
-    let named = address.map(|address| [PAIR_ADDRESS.long.into(), address.to_string().into()]);
+    let named = address.map(|address| [PAIR_ADDRESS.long.into(), address.text().into()]);
     pair.into_iter()
         .chain(named.into_iter().flatten())
         .collect()
@@ -95,10 +127,10 @@ pub enum WebArgs {
     /// `c2 web` and its flags: the web monitor itself.
     Run(Replaced),
     /// `c2 web pair [-a <address>]`: pair a browser with the web monitor
-    /// that runs (resolution #1142, items 8 to 10), at the public address
-    /// named, when one is. Whether the web monitor serves that address is
+    /// that runs (resolution #1142, items 8 to 10), at the address named,
+    /// when one is. Whether the web monitor serves a public address is
     /// for the command to find out.
-    Pair(Option<Origin>),
+    Pair(Option<PairAt>),
     /// `c2 web status [-j]`: say whether the web monitor runs, where, and
     /// how many web views and paired browsers it has (resolution #1142,
     /// items 7, 11 and 13), as text, or as one line of JSON when `json`
@@ -297,13 +329,13 @@ pub fn verbs() -> Vec<&'static Syntax> {
     VERBS.iter().collect()
 }
 
-/// What follows the verb `pair`: nothing, or `--address` and one `https`
-/// origin. Anything else is a usage error.
+/// What follows the verb `pair`: nothing, or `--address` and one address
+/// ([`PairAt`]). Anything else is a usage error.
 fn pair(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     match rest {
         [] => Ok(WebArgs::Pair(None)),
         [flag, value] if flag == PAIR_ADDRESS.long => {
-            let address = value.to_str().and_then(Origin::parse);
+            let address = value.to_str().and_then(PairAt::parse);
             address.map(Some).map(WebArgs::Pair).ok_or(UsageError)
         }
         _ => Err(UsageError),

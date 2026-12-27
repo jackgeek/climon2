@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use std::fs;
 use support::{
     Package, found,
-    web::{c2, unhurried},
+    web::{c2, pair_at, unhurried},
 };
 
 #[cfg(windows)]
@@ -117,7 +117,7 @@ fn draws_blocks(text: &str) -> bool {
 fn wcmd_03_pair_draws_a_qr_code_for_the_one_public_address() {
     let package = Package::new();
     let web = unhurried(&package, &listed(&["https://web.example.com"]));
-    let browser = Browser::open(web.addresses()[0]);
+    let browser = Browser::open_public(web.addresses()[0], "web.example.com");
 
     let mut command = terminal(&package, &["web", "pair"], 30);
     let code = shown_code(&mut command);
@@ -218,7 +218,7 @@ fn asked(package: &Package, web: &WebMonitor, ahead: &str) -> Terminal {
 fn wcmd_03_pair_asks_which_of_several_public_addresses() {
     let package = Package::new();
     let web = unhurried(&package, &listed(&[ONE, TWO]));
-    let browser = Browser::open(web.addresses()[0]);
+    let browser = Browser::open_public(web.addresses()[0], "two.example");
 
     let mut command = asked(&package, &web, "1\r");
     let screen = command.screen();
@@ -267,7 +267,7 @@ fn wcmd_03_pair_asks_which_of_several_public_addresses() {
     command.resize(30, 120).unwrap();
     command.wait_for_text("[> Cancel <]").unwrap();
     let dialog = command.screen();
-    let address = format!("Address it used: \"http://localhost:{}\"", web.port());
+    let address = format!("Address it used: \"{TWO}\"");
     assert!(dialog.contains(&address), "{dialog}");
     assert_eq!(browser.status(), "waiting");
     dialog_reads_keys(&mut command);
@@ -300,7 +300,7 @@ fn wcmd_03_pair_asks_which_of_several_public_addresses() {
 /// WCMD-03 (C9): `--address`, or `-a`, names the public address, and
 /// nothing is asked. An address that the web monitor does not serve
 /// exits 125 with the addresses it does serve, and one that is no public
-/// address at all is a usage error; neither starts a pairing.
+/// address and not `localhost` is a usage error; neither starts a pairing.
 #[test]
 fn wcmd_03_address_skips_the_question() {
     let package = Package::new();
@@ -333,10 +333,43 @@ fn wcmd_03_address_skips_the_question() {
          https://other.example; its public addresses: https://one.example, \
          https://two.example"
     );
-    let local = format!("http://localhost:{}", web.port());
-    let mut command = terminal(&package, &["web", "pair", "-a", &local], 30);
+    let numeric = format!("http://127.0.0.1:{}", web.port());
+    let mut command = terminal(&package, &["web", "pair", "-a", &numeric], 30);
     assert_eq!(command.wait_exit().unwrap(), 2);
     assert_eq!(pairings(&web), 2);
+    web.stopped();
+    package.isolation.assert_clean();
+}
+
+/// WCMD-03 (#2335): `--address localhost` starts a pairing at `localhost`
+/// beside public addresses, and so does `http://localhost` with any port
+/// or none. Nothing is asked, no QR code is drawn, the address to open is
+/// `localhost` at the web monitor's own port, and a browser there pairs.
+#[test]
+fn wcmd_03_address_localhost_pairs_there_beside_public_addresses() {
+    let package = Package::new();
+    let web = unhurried(&package, &listed(&[ONE, TWO]));
+    let local = format!("http://localhost:{}", web.port());
+    let open = format!("Open {local} in the browser to pair, and enter the code there.");
+    let named = ["localhost", "http://localhost", "http://localhost:9000"];
+    for (count, named) in (1..).zip(named) {
+        let mut command = terminal(&package, &["web", "pair", "--address", named], 30);
+        shown_code(&mut command);
+        let screen = command.screen();
+        assert!(!screen.contains("Pair at which one?"), "{screen}");
+        assert!(screen.contains(&open), "{screen}");
+        assert!(!draws_blocks(&screen), "{screen}");
+        command.send([3]).unwrap();
+        assert_eq!(command.wait_exit().unwrap(), 130);
+        let log = cancelled(&web, count);
+        let started = format!("pairing started address={local}");
+        assert_eq!(log.matches(&started).count(), count, "{log}");
+    }
+    let browser = Browser::open(web.addresses()[0]);
+    pair_at(&package, &browser, "Laptop", &local);
+    let entries = paired(&package);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["address"], local);
     web.stopped();
     package.isolation.assert_clean();
 }

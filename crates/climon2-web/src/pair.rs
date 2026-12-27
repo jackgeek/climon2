@@ -21,7 +21,7 @@
 //!   ([`console`]).
 use crate::{Error, control::LINE_MOST, question, state};
 use approval::{Frame, Size};
-use climon2_core::{config::web::Origin, exit, layout::HomeLayout};
+use climon2_core::{exit, layout::HomeLayout, web::PairAt};
 use climon2_platform::{connection, peer, runtime::SocketStream};
 use dialogue::{Dialogue, Outcome, Step};
 use serde_json::Value;
@@ -45,12 +45,12 @@ fn failure(message: impl std::fmt::Display) -> Error {
     Error::new(exit::CLIMON2_ERROR, message)
 }
 
-/// Runs `c2 web pair` in the canonical climon2 home `home`, at the public
+/// Runs `c2 web pair` in the canonical climon2 home `home`, at the
 /// address `named`, when `--address` named one. Returns 0 once a browser
 /// is paired, and 128 more than the signal that stopped it, as a shell
 /// reports it; every other ending is a failure with the climon2 error
 /// code and its reason.
-pub(crate) fn pair(home: &Path, named: Option<&Origin>) -> Result<u32, Error> {
+pub(crate) fn pair(home: &Path, named: Option<&PairAt>) -> Result<u32, Error> {
     let home = HomeLayout::at(home).map_err(failure)?;
     let (stream, choice) = ready(&home.web(), named)?;
     let mut console = console::Console::open(stream)?;
@@ -60,7 +60,7 @@ pub(crate) fn pair(home: &Path, named: Option<&Origin>) -> Result<u32, Error> {
 /// What the command needs before it says anything: a connection to the
 /// web monitor that runs, a terminal, and what is known of the address
 /// when `--address` named `named`.
-fn ready(folder: &Path, named: Option<&Origin>) -> Result<(SocketStream, choice::Choice), Error> {
+fn ready(folder: &Path, named: Option<&PairAt>) -> Result<(SocketStream, choice::Choice), Error> {
     let (stream, found) = connected(folder)?;
     needs_terminal(io::stdin().is_terminal(), io::stdout().is_terminal())?;
     let choice = choice::choice(named, &found.addresses, found.port).map_err(failure)?;
@@ -491,7 +491,7 @@ mod tests {
         state(&socket);
         let (_stream, found) = connected(folder.path()).expect("a web monitor runs");
         assert_eq!(found.port, 7280);
-        let served: Vec<String> = found.addresses.iter().map(Origin::to_string).collect();
+        let served: Vec<String> = found.addresses.iter().map(ToString::to_string).collect();
         assert_eq!(served, ["https://web.example.com"]);
         drop(control);
         assert_eq!(refused(folder.path()), none);

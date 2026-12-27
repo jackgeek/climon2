@@ -89,6 +89,18 @@ pub fn port(digits: &str) -> Option<u16> {
     digits.parse().ok().filter(|port| canonical && *port != 0)
 }
 
+/// What a page at `localhost` names itself with, before its port.
+const LOCALHOST: &str = "http://localhost";
+
+/// Whether `address` is `localhost` over plain HTTP as a browser writes
+/// it: with a port or with none, and with nothing more.
+pub fn is_localhost(address: &str) -> bool {
+    let Some(rest) = address.strip_prefix(LOCALHOST) else {
+        return false;
+    };
+    rest.is_empty() || rest.strip_prefix(':').and_then(port).is_some()
+}
+
 impl fmt::Display for Origin {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { host, port } = self;
@@ -209,6 +221,41 @@ mod tests {
             &label_too_long[..],
         ] {
             assert_eq!(host(text), None, "{text}");
+        }
+    }
+
+    /// WCON-01: `localhost` is recognised on every port a browser can
+    /// write, and in no other spelling.
+    #[test]
+    fn wcon_01_localhost_is_recognised_on_any_port() {
+        for address in [
+            "http://localhost",
+            "http://localhost:1",
+            "http://localhost:7280",
+            "http://localhost:65535",
+        ] {
+            assert!(is_localhost(address), "{address}");
+        }
+        for address in [
+            "",
+            "localhost",
+            "localhost:7280",
+            "http://",
+            "https://localhost",
+            "http://LOCALHOST",
+            "http://localhost:",
+            "http://localhost:0",
+            "http://localhost:07280",
+            "http://localhost:65536",
+            "http://localhost:80a",
+            "http://localhost/",
+            "http://localhost:7280/",
+            "http://localhost.example.com",
+            "http://a.localhost",
+            "http://127.0.0.1",
+            "http://[::1]:7280",
+        ] {
+            assert!(!is_localhost(address), "{address}");
         }
     }
 

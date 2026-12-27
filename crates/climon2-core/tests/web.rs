@@ -5,7 +5,7 @@
 use climon2_core::{
     cli::{self, CliArgs, Problem},
     config::web::{Origin, Transport, WebConfig},
-    web::{Browsers, Replaced, Revoked, WebArgs},
+    web::{Browsers, PairAt, Replaced, Revoked, WebArgs},
 };
 use std::ffi::OsString;
 
@@ -243,8 +243,8 @@ fn each_flag_replaces_its_own_setting_and_no_other() {
 }
 
 /// C1, C8, C9: `pair` and its shortcut `p` pair a browser with the web
-/// monitor that runs. `-a, --address <https origin>` names the public
-/// address to pair at, once, after the verb. The verb is
+/// monitor that runs. `-a, --address` names the public address to
+/// pair at, an `https` origin, once, after the verb. The verb is
 /// handed to the web monitor's executable by its name, and the address in
 /// its long form, kept as a browser writes it.
 #[test]
@@ -261,7 +261,7 @@ fn pair_and_p_are_the_verb_that_pairs_a_browser() {
     }
     assert_eq!(asked.arguments(), [OsString::from("pair")]);
 
-    let named = WebArgs::Pair(Some(origin("https://web.example.com")));
+    let named = WebArgs::Pair(Some(PairAt::Public(origin("https://web.example.com"))));
     for tail in [
         &["pair", "-a", "https://web.example.com"][..],
         &["p", "--address", "https://Web.Example.com:443"],
@@ -285,13 +285,40 @@ fn pair_and_p_are_the_verb_that_pairs_a_browser() {
     assert_eq!(WebArgs::parse(handed).unwrap(), named);
 }
 
+/// WCMD-03 (#2335): `localhost` can be named too, and `http://localhost`
+/// with any port or none is the same choice, handed on in one form.
+#[test]
+fn pair_takes_localhost_as_its_address() {
+    let local = WebArgs::Pair(Some(PairAt::Localhost));
+    for named in [
+        "localhost",
+        "http://localhost",
+        "http://localhost:7280",
+        "http://localhost:9000",
+    ] {
+        for flag in ["-a", "--address"] {
+            let args = parse(&["web", "pair", flag, named]);
+            assert_eq!(args.unwrap(), CliArgs::Web(local.clone()), "{named}");
+        }
+    }
+    let handed = local.arguments();
+    assert_eq!(handed, words(&["pair", "--address", "localhost"]));
+    assert_eq!(WebArgs::parse(handed).unwrap(), local);
+}
+
 /// C9: `pair` takes one address, an `https` origin as `web.addresses`
-/// holds one, and nothing else: anything more is a usage error (2).
+/// holds one or `localhost`, and nothing else: anything more is a usage error (2).
 #[test]
 fn pair_takes_one_public_address_and_nothing_else() {
     for tail in [
-        &["pair", "-a", "http://localhost:7280"][..],
-        &["pair", "-a", "localhost"],
+        &["pair", "-a", "https://localhost:7280/"][..],
+        &["pair", "-a", "localhost:7280"],
+        &["pair", "-a", "Localhost"],
+        &["pair", "-a", "http://localhost/"],
+        &["pair", "-a", "http://127.0.0.1:7280"],
+        &["pair", "-a", "http://web.example.com"],
+        &["pair", "-a", "localhost", "-a", "localhost"],
+        &["pair", "-a", ""],
         &["pair", "-a", "https://web.example.com/"],
         &["pair", "-a", "https://a.example", "-a", "https://b.example"],
         &["pair", "-a", "https://a.example", "-a", "https://a.example"],
@@ -707,7 +734,7 @@ fn anything_else_is_a_usage_error_for_web() {
         &["--listen", "127.0.0.1:7280"],
         &["pair", "extra"],
         &["pair", "pair"],
-        &["pair", "--address", "http://localhost:7280"],
+        &["pair", "--address", "http://127.0.0.1:7280"],
         &["Pair"],
         &["pa"],
         &["pairs"],
@@ -787,7 +814,7 @@ fn web_has_help() {
     assert!(
         help.contains(
             "\nVerbs:\n  pair, p    Pair a browser with the running web monitor\n             \
-             [-a <https origin>]\n  \
+             [-a <https origin>|localhost]\n  \
              status, s  Say whether the web monitor runs, where, and how full it is\n             [-j]\n  \
              list, l    List the paired browsers, then the passkeys\n             [-j]\n  \
              edit, e    Rename a paired browser, named by its name or browser ID, or turn its \

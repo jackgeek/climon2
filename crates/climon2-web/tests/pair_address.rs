@@ -115,7 +115,7 @@ fn with_one_public_address_pair_draws_its_qr_code_with_the_code_beside_it() {
     assert!(rows[top - 2 + 19].starts_with("Waiting for the browser..."));
     assert_given_back(&terminal);
 
-    let browser = Browser::open(web.addresses()[0]);
+    let browser = Browser::open_public(web.addresses()[0], "web.example.com");
     assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
     terminal.wait_for_text("[> Cancel <]").unwrap();
     terminal.send([3]).unwrap();
@@ -234,7 +234,7 @@ fn with_several_public_addresses_pair_asks_for_a_number() {
 
     // The answer chose an address and approved nothing: the browser still
     // waits for the user's press of Approve.
-    let browser = Browser::open(web.addresses()[0]);
+    let browser = Browser::open_public(web.addresses()[0], "two.example");
     assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
     terminal.wait_for_text("[> Cancel <]").unwrap();
     assert_eq!(browser.status(), "waiting");

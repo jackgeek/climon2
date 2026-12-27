@@ -206,7 +206,7 @@ scenarios, at layers they require, and real tests.
 |---|---|---|
 | THR-01 Revocation | WREV-01, WREV-02, WSIGN-13, WCMD-04 | |
 | THR-02 Expiry | WREV-03, WREV-04 | |
-| THR-03 Displayed secrets | WSIGN-05, WSIGN-06, WSIGN-11 | |
+| THR-03 Displayed secrets | WSIGN-05, WSIGN-06, WSIGN-11, WCON-01 | |
 | THR-04 No leaked secrets | WLOG-04, WSIGN-05, WLINK-03, and the blanket check | |
 | THR-05 Announced pairings | WSIGN-09, WTOAST-03, WPUSH-05 | |
 | THR-06 Impostors gain nothing | WSIGN-01, WSIGN-02 | |
@@ -258,6 +258,7 @@ changed an earlier one, the scenario states the later rule.
 | W | [Define the browser protocol document: message names, close codes and paths](https://github.com/jackgeek/climon2/issues/1143) |
 | CL | [Change a session's clipboard copy from sent by value to pulled on demand, and raise its limit to 1 MiB](https://github.com/jackgeek/climon2/issues/1263) |
 | TL | [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455): its section "Web view parity", not numbered, and the owner's decisions where it and the web monitor disagreed, numbered 1 to 10 in a [first](https://github.com/jackgeek/climon2/issues/1455#issuecomment-7858282054) and a [second](https://github.com/jackgeek/climon2/issues/1455#issuecomment-7858476503) comment |
+| WC | The resolutions of [Chart the terminal interface for c2 web with pairing built in](https://github.com/jackgeek/climon2/issues/2265), not numbered |
 | EV | This ticket's own decisions, listed in its resolution |
 | WN | [The amendment that brought Windows into the specification](https://github.com/jackgeek/climon2/issues/1300#issuecomment-7846537525), not numbered |
 
@@ -324,9 +325,9 @@ when the Windows test job does not run a file listed here.
 | `web_notifications.rs` | WSIGN-12, WLOG-07, WCMD-02, WPUSH-01, WPUSH-02, WPUSH-03, WPUSH-09 |
 | `web_page.rs` | WREQ-15, WREQ-18 |
 | `web_pair_address.rs` | WCMD-03 |
-| `web_pair_from_view.rs` | WSIGN-04, WSIGN-08 |
+| `web_pair_from_view.rs` | WSIGN-04, WSIGN-08, WCON-01 |
 | `web_pairing.rs` | WSIGN-04, WCMD-03 |
-| `web_pairing_code.rs` | WSIGN-06, WSIGN-07 |
+| `web_pairing_code.rs` | WSIGN-06, WSIGN-07, WCON-01 |
 | `web_passkey_pairing.rs` | WSIGN-11, WLIM-03 |
 | `web_passkeys.rs` | WLIM-03 |
 | `web_pasting.rs` | WMSG-05, WTERM-06 |

@@ -1,7 +1,7 @@
 //! #1350 (spec #1300): what a pairing code is worth, at the Web layer: the
 //! packaged web monitor and the packaged `c2 web pair` in a terminal, real
-//! programs, no browser. The scenarios are WSIGN-06 and WSIGN-07 of the
-//! web monitor acceptance documents
+//! programs, no browser. The scenarios are WSIGN-06, WSIGN-07 and WCON-01
+//! of the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`). Every expectation is
 //! written here from those rows and from the pairing pages of the web view
 //! protocol, never taken from the code under test.
@@ -29,7 +29,7 @@ use std::{fs, path::Path};
 use support::{
     Package,
     library::archive,
-    web::{c2, paired, shown_code, started, stopped_clock, terminal},
+    web::{c2, listing, pair_with, paired, shown_code, started, stopped_clock, terminal},
 };
 
 #[cfg(windows)]
@@ -237,6 +237,99 @@ fn wsign_06_the_fifth_wrong_code_cancels_the_pairing() {
     let log = logged(&web, "pairing ended result=\"wrong_codes\"");
     assert_eq!(log.matches("wrong pairing code").count(), 9, "{log}");
     assert_eq!(paired(&package), Vec::<Value>::new());
+    web.stopped();
+    package.isolation.assert_clean();
+}
+
+/// Whether nothing the web monitor sent `browser` tells the right code at
+/// an address its pairing was not started for from a wrong one: `code` is
+/// entered beside a wrong one, and each answer is `refused`, whole.
+fn refused_alike(browser: &Browser, code: &str, refused: &[u8]) {
+    for typed in [wrong(code), code.to_owned()] {
+        assert_eq!(browser.enter_bytes(&typed, "Phone"), refused);
+        assert_eq!(browser.status(), "ended", "nothing waits for approval");
+    }
+}
+
+/// WCON-01 (stories 104 to 106): a code is good only at the address its
+/// pairing was started for. The right code at `localhost` for a pairing at
+/// a public address, at `localhost` on another port, at a second public
+/// address, and at a public address for a pairing at `localhost`, is a
+/// wrong code: the browser is sent the same bytes as for a wrong one and
+/// is told the same when it asks after its pairing, a guess is spent, and
+/// the record names the address the code came to. Four such guesses leave
+/// the code good at its own address, and the fifth cancels the pairing.
+#[test]
+fn wcon_01_a_right_code_at_another_address_is_refused_as_a_wrong_one() {
+    let package = Package::new();
+    let [one, two] = ["https://one.example", "https://two.example"];
+    let web = started(&package, &listing(&[one, two].map(str::to_owned)));
+    let door = web.addresses()[0];
+    let local = Browser::open(door);
+    let forwarded = Browser::open_forwarded(door, 9000);
+    let at_one = Browser::open_public(door, "one.example");
+    let at_two = Browser::open_public(door, "two.example");
+    let refused = refusal(&local);
+    for browser in [&forwarded, &at_one, &at_two] {
+        assert_eq!(refusal(browser), refused, "at {}", browser.origin());
+    }
+
+    let mut recorded = 0;
+    for (own, right, others) in [
+        (one, &at_one, [&local, &at_two]),
+        (one, &at_one, [&forwarded, &at_two]),
+        ("localhost", &local, [&at_one, &at_two]),
+    ] {
+        // Four guesses, two of them the right code, leave it good.
+        let mut command = terminal(&package, &["web", "pair", "--address", own]);
+        let code = shown_code(&mut command);
+        for other in others {
+            refused_alike(other, &code, &refused);
+        }
+        recorded += 4;
+        assert_eq!(wrong_codes(&web, recorded), recorded);
+        assert_eq!(right.enter(&code, "Phone"), waiting(), "at {own}");
+        cancel(&mut command);
+
+        // The fifth cancels it, though it is the right code each time.
+        let mut command = terminal(&package, &["web", "pair", "--address", own]);
+        let code = shown_code(&mut command);
+        for _ in 0..5 {
+            assert_eq!(others[0].enter_bytes(&code, "Phone"), refused);
+        }
+        ends_unpaired(&mut command, WRONG_CODES);
+        assert_eq!(right.enter_bytes(&code, "Phone"), refused, "cancelled");
+        recorded += 5;
+        assert_eq!(wrong_codes(&web, recorded), recorded);
+    }
+    let log = web.log();
+    let at = |browser: &Browser| {
+        let record = format!("wrong pairing code address={}\n", browser.origin());
+        log.matches(&record).count()
+    };
+    assert_eq!([at(&local), at(&forwarded)], [7, 7], "{log}");
+    assert_eq!([at(&at_one), at(&at_two)], [7, 6], "{log}");
+    assert_eq!(paired(&package), Vec::<Value>::new());
+    web.stopped();
+    package.isolation.assert_clean();
+}
+
+/// WCON-01 (story 105): `localhost` on any port is one address, so the
+/// code of a pairing at `localhost` pairs a browser that reaches the web
+/// monitor through a forward from another local port. The command shows
+/// the address the browser used, with its port, and the browser is paired
+/// at it.
+#[test]
+fn wcon_01_a_localhost_code_pairs_through_another_local_port() {
+    let package = Package::new();
+    let web = started(&package, "");
+    let forwarded = Browser::open_forwarded(web.addresses()[0], 9000);
+    assert_eq!(forwarded.origin(), "http://localhost:9000");
+    let command = terminal(&package, &["web", "pair"]);
+    pair_with(command, &forwarded, "Laptop", &forwarded.origin());
+    let entries = paired(&package);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["address"], forwarded.origin());
     web.stopped();
     package.isolation.assert_clean();
 }

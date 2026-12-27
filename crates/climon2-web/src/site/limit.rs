@@ -9,7 +9,7 @@ use crate::{
     browsers::{self, Pairs},
     clock::Now,
     code::Code,
-    pairing::{Begun, Starter},
+    pairing::{Begun, PairingAddress, Starter},
     records,
     supplied::Supplied,
 };
@@ -46,7 +46,7 @@ impl Site {
     /// `starter` starts a pairing for `address` at `now`. `by` is its
     /// name when it is a paired browser. Gives the code and what its
     /// place is told of the start, or none when `address` is not one
-    /// this web monitor is served at. Refused when as many browsers are
+    /// a browser can reach this web monitor at ([`PairingAddress`]). Refused when as many browsers are
     /// paired as may be. Nothing is started unless a code is given, and
     /// a pairing that is under way goes on then.
     pub(crate) fn start(
@@ -56,11 +56,11 @@ impl Site {
         address: &str,
         now: Now,
     ) -> Result<Option<(Code, Begun)>, Unstarted> {
-        if !self.addresses.serves(address) {
+        let Some(address) = PairingAddress::of(address, &self.addresses) else {
             return Ok(None);
-        }
+        };
         if browsers::filled(&self.folder, self.life, now.wall)? {
-            records::pairing_full(address);
+            records::pairing_full(address.text());
             return Err(Unstarted::Full);
         }
         let code = Code::draw(self.random)?;
@@ -144,7 +144,7 @@ mod tests {
         assert_eq!(held(&folder), before);
         // An address that is not served is still told as that.
         assert!(matches!(
-            site.start(COMMAND, None, "http://localhost:9", AT),
+            site.start(COMMAND, None, "https://web.example.com", AT),
             Ok(None)
         ));
     }

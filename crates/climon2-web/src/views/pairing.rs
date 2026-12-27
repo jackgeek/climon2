@@ -632,12 +632,40 @@ mod tests {
         assert!(quiet(view.get_ref()));
     }
 
+    /// WCON-01, WSIGN-04: `localhost` on any port is one address, so a web
+    /// view that reached the web monitor through a forward from another
+    /// local port starts a pairing for the address it is at, and is shown
+    /// that address.
+    #[test]
+    fn wcon_01_a_web_view_at_a_forwarded_localhost_starts_a_pairing_for_its_own_address() {
+        let forwarded = "http://localhost:9000";
+        let mut hall = Hall::new();
+        let (mut view, pairing) = opens(&mut hall, paired_at(forwarded, "Phone"), AT);
+        assert_eq!(pairing, none());
+        asks(&mut hall, 0, &view, start_for(1, forwarded), AT);
+        assert_eq!(told(&mut view), done(1));
+        let pairing = json!({
+            "state": "code", "address": forwarded, "code": CODE, "expires_ms": 120_000,
+        });
+        assert_eq!(
+            told(&mut view),
+            json!({ "type": "pairing", "pairing": pairing })
+        );
+        let waiting = json!({ "result": "waiting", "started_by": "Phone" });
+        assert_eq!(enters(&mut hall, CODE, "New", forwarded, AT), waiting);
+    }
+
     /// A pairing is started only for an address the web monitor is served
     /// at, and only by a web view that said `hello`: anything else closes
     /// the socket with 4007 and starts nothing.
     #[test]
     fn a_pairing_for_another_address_or_before_hello_closes_and_starts_nothing() {
-        for address in ["http://localhost:7281", "https://buildbox.example.net", ""] {
+        for address in [
+            "https://localhost:7280",
+            "http://127.0.0.1:7280",
+            "https://buildbox.example.net",
+            "",
+        ] {
             let mut hall = Hall::new();
             let view = hall.opened();
             asks(&mut hall, 0, &view, start_for(1, address), AT);

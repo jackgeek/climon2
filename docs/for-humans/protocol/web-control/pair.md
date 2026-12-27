@@ -22,7 +22,7 @@ Allowed once, after [hello](hello.md), when the builds are the same.
 | Field | Type | Meaning |
 |---|---|---|
 | `type` | text | `pair` |
-| `address` | text | The address the pairing is for: `http://localhost:<port>`, with the web monitor's own port, or a public address that the `web.addresses` setting lists, as that setting holds it, such as `https://buildbox.example.net`. |
+| `address` | text | The address the pairing is for: `http://localhost:<port>`, or a public address the web monitor is served at, as the `web.addresses` setting would hold it, such as `https://buildbox.example.net`. `localhost` is one address on every port; `c2 web pair` sends the web monitor's own. The code is good at this address alone. |
 
 An `address` the web monitor is not served at closes the connection, and
 nothing is started.
@@ -57,7 +57,7 @@ code's own two minutes no longer count.
 | `type` | text | `check` |
 | `check_number` | text | The [check number](../../../../GLOSSARY.md#web-monitor) of the browser's key: six digits, without the space it is shown with. |
 | `suggested_name` | text | The name the browser gave itself, without control characters and at most 64 [bytes](../TERMS.md#byte). `Browser` when it gave none. |
-| `address` | text | The address the browser's request came to, which need not be the one the pairing was started for. The browser is paired at this address and can sign in at no other. |
+| `address` | text | The address the browser's request came to: the one the pairing was started for, or `localhost` with the port the browser used. The browser is paired at this address and can sign in at no other. |
 
 `suggested_name` and `address` come from the browser. The web monitor cleans
 them, and a command should still show them as data, never as part of its own
@@ -100,8 +100,9 @@ connection.
   terminal and writes it nowhere.
 - `c2 web pair` reads the public addresses it may name from the web
   monitor's state file, `web/state.json`, whose `addresses` member lists
-  them for the run. With none it names `localhost`, with one that one, and
-  with several the one its user chooses or `--address` names. The web
+  them for the run. `--address` names one of them, or `localhost`. Without
+  it, with none it names `localhost`, with one that one, and
+  with several the one its user chooses. The web
   monitor checks the address whatever the command read.
 - The code after the `#` of `link` is no part of any request: a browser
   sends nothing after a `#`. The page takes it out of its address before it

@@ -277,23 +277,10 @@ pub fn listing(addresses: &[String]) -> String {
 }
 
 /// `c2 web pair` in a terminal, with its pairing started for a browser
-/// that uses the address `used`: a public address is named with
-/// `--address`. For `localhost` nothing is named, and a command that asks
-/// which of several public addresses is answered with the first: the code
-/// is good at every address the web monitor serves.
+/// that uses the address `used`, which `--address` names: a code is good
+/// at that address alone.
 fn pairing_for(package: &Package, used: &str) -> Terminal {
-    if used.starts_with("https://") {
-        return terminal(package, &["web", "pair", "--address", used]);
-    }
-    let mut command = terminal(package, &["web", "pair"]);
-    let asked = found(&mut command, |screen| {
-        let asked = screen.contains("Pair at which one?");
-        (asked || screen.contains("Waiting for the browser...")).then_some(asked)
-    });
-    if asked.expect("the command asks or shows a code") {
-        command.send("1\r").expect("answer the question");
-    }
-    command
+    terminal(package, &["web", "pair", "--address", used])
 }
 
 /// `c2 web pair` pairs `browser`, which has its page open, under `name`:

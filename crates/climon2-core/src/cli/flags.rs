@@ -152,9 +152,9 @@ pub const WEB_ADDRESS: Flag = Flag {
 pub const PAIR_ADDRESS: Flag = Flag {
     long: "--address",
     short: 'a',
-    value: Some("<https origin>"),
+    value: Some("<https origin>|localhost"),
     repeatable: false,
-    help: "Pair at this public address of the web monitor, without asking which",
+    help: "Pair at this address of the web monitor, without asking which",
 };
 /// `web revoke`'s `--all`. Its letter is `--address`'s too: after the verb
 /// `revoke` it is this flag, which the parser settles by the verb named.

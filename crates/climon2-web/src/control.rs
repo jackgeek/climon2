@@ -1128,7 +1128,7 @@ mod tests {
             &[HELLO, "{\"type\":\"pair\",\"address\":7}"],
             &[
                 HELLO,
-                "{\"type\":\"pair\",\"address\":\"http://localhost:7281\"}",
+                "{\"type\":\"pair\",\"address\":\"https://web.example.com\"}",
             ],
             &[
                 HELLO,
