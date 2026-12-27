@@ -254,9 +254,14 @@ The web monitor decides which input reaches a session:
   that writes faster than their browser draws. This holds within the same
   limits as over a change of size. A mouse report or a [`paste`](paste.md)
   made meanwhile reaches no session.
-- After any other new `show`, of another session or after control was lost
-  and gained again, input for an older restoration number is dropped and
-  reaches no session.
+- The web monitor may [fall behind](../daemon-client/README.md#falling-behind)
+  its session's output itself. The session daemon then restores the session
+  for it again, which brings a new `show` at the same size. Keys typed
+  meanwhile are taken as over a change of size
+  ([#2548](https://github.com/jackgeek/climon2/issues/2548)).
+- After any other new `show`, of another session, of a session chosen again
+  or after control was lost and gained again, input for an older restoration
+  number is dropped and reaches no session.
 - Dropped input is not an error and gets no answer.
 - There is no limit on how fast input may come. What the session cannot take
   is discarded, is not sent later, and the web view is told with

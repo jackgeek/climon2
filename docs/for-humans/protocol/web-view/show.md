@@ -50,9 +50,11 @@ draws the bytes.
   cursor, so that the user can select text in it.
 - The web monitor sends a `show` when the user selects a session
   ([`session_select`](session-select.md)), when the web view reports another
-  size, when the web monitor gains control of the selected session again, and
+  size, when the web monitor gains control of the selected session again,
   when the web view fell behind ([The acknowledged
-  window](README.md#the-acknowledged-window)).
+  window](README.md#the-acknowledged-window)), and when the session daemon
+  restored the session again because the web monitor [fell
+  behind](../daemon-client/README.md#falling-behind).
 - A new `show` replaces everything of the one before that the web monitor has
   not sent yet. Bytes of the old `show` that are already on their way arrive
   before the new `show`, never after it.

@@ -13,14 +13,17 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::blanket::web::session_text;
-use nix::sys::signal::Signal;
+use climon2_test_term::{blanket::web::session_text, give_up, hook_clock::StillClock};
+use nix::{
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
 use serde_json::Value;
 use std::fs;
 use support::{
     Package,
     library::archive,
-    remote::{finish, kept, report_state, watched},
+    remote::{finish, kept, kept_hooked, report_state, watched},
     view::{Page, gets, got, says},
     web::{pair, stopped_clock},
 };
@@ -57,6 +60,85 @@ fn bursts(package: &Package, page: &mut Page, session: &str, number: u32) {
         page.titles.get(session) == Some(&title)
     });
     page.caught_up();
+}
+
+/// Has the session write bursts `numbers` while nothing need read them, and
+/// returns once it has written all but the last whole: it takes a burst's
+/// number only after it wrote the one before.
+fn bursts_unread(package: &Package, numbers: std::ops::RangeInclusive<u32>) {
+    let asked = package.isolation.home().join("burst");
+    for number in numbers {
+        session_text(&format!("Burst {number}"));
+        fs::write(asked.with_extension("new"), number.to_string()).unwrap();
+        fs::rename(asked.with_extension("new"), &asked).unwrap();
+        give_up::wait_for("the session to take the burst", || {
+            (!asked.exists()).then_some(())
+        });
+    }
+}
+
+/// The number of the latest `show` of `page`.
+fn latest(page: &Page) -> u32 {
+    u32::try_from(page.show["restoration"].as_u64().unwrap()).unwrap()
+}
+
+/// WTERM-04 and ADR 0027 (#2114, #2548): the web monitor itself falls behind
+/// its session's output, by more than the 16 MiB that the daemon keeps for
+/// it, so the daemon restores the session for it again, at the size it has
+/// and in the same control period. Keys typed before that, and on either
+/// picture until the new one is drawn, reach the session, in order and once.
+///
+/// The web monitor falls behind because it is stopped. The daemon's timers
+/// clock stands still, so that it is not lost for reading nothing: a release
+/// archive has no such clock, and there this is not tested.
+#[test]
+fn wterm_04_keys_typed_as_the_web_monitor_falls_behind_its_session_reach_it() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    for text in ["Flood", "FILLING-THE-WINDOW", "BURST 6 END"] {
+        session_text(text);
+    }
+    let timers = StillClock::stopped(package.isolation.home().join("timers-clock"));
+    let hooks = [("CLIMON2_DAEMON_TIMERS_CLOCK", timers.file())];
+    let flood = kept_hooked(&package, &[], FLOOD, &hooks, 0);
+    let (web, _clock) = stopped_clock(&package, "");
+    let browser = pair(&package, &web, "Phone");
+    let mut page = Page::open(&browser, 80, 24);
+    assert_eq!(page.selects(1, &flood), Value::Null);
+    page.shown(1, &flood, (80, 24), "READY");
+    page.acks();
+    page.types(1, "a");
+    gets(&package, "Flood", "a");
+
+    let process = Pid::from_raw(web.pid().try_into().unwrap());
+    kill(process, Signal::SIGSTOP).unwrap();
+    bursts_unread(&package, 1..=6);
+    page.types(1, "b");
+    kill(process, Signal::SIGCONT).unwrap();
+    gets(&package, "Flood", "ab");
+
+    page.until("the end of the bursts", |page| {
+        page.titles
+            .get(&flood)
+            .is_some_and(|title| title == "Burst 6")
+    });
+    page.caught_up();
+    page.acks();
+    page.until("another show", |page| page.show["restoration"] != 1);
+    page.types(1, "c");
+    page.types(latest(&page), "d");
+    gets(&package, "Flood", "abcd");
+    page.draws("BURST 6 END");
+    page.acks();
+    page.types(1, "DROPPED-KEYS");
+    page.types(latest(&page), "e");
+    gets(&package, "Flood", "abcde");
+
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    finish(&package);
+    package.assert_clean();
 }
 
 /// WLIM-07 (B, M17-18, M20) and WTERM-04: a web view stops acknowledging
