@@ -183,6 +183,7 @@ impl Start {
         streams: [RawHandle; 3],
         job: RawHandle,
     ) -> io::Result<(OwnedHandle, u32)> {
+        streams.into_iter().try_for_each(inheritable)?;
         let mut attributes = attributes(&streams, &job)?;
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of_val(&startup) as u32;
@@ -270,17 +271,19 @@ impl Drop for Attributes {
     }
 }
 
-/// The attributes that name `job` and, as all it inherits, `streams`, which
-/// this makes inheritable. Only a handle list passes them on.
+/// The attributes that name `job` and, as all it inherits, `streams`.
 fn attributes(streams: &[RawHandle; 3], job: &RawHandle) -> io::Result<Attributes> {
-    for stream in streams {
-        // The handle is open.
-        check(unsafe { SetHandleInformation(*stream, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
-    }
     let mut attributes = Attributes::new(2)?;
     attributes.update(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, streams)?;
     attributes.update(PROC_THREAD_ATTRIBUTE_JOB_LIST, job)?;
     Ok(attributes)
+}
+
+/// Makes `stream` a handle a program can inherit. Only a handle list passes
+/// it on.
+fn inheritable(stream: RawHandle) -> io::Result<()> {
+    // The handle is open.
+    check(unsafe { SetHandleInformation(stream, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })
 }
 
 fn check(result: BOOL) -> io::Result<()> {
