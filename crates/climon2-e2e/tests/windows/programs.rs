@@ -28,7 +28,7 @@ pub fn run(console: &Console, asked: &str) -> i32 {
     match program {
         "watched" => session.watched(more),
         "copying" => session.copying(more),
-        "until" => session.until(more, || ()),
+        "until" => session.waiting(more),
         "hostile" => session.hostile(),
         "flood" => session.flood(),
         "printing" => session.printing(more),
@@ -111,6 +111,20 @@ impl Session<'_> {
             say(&size);
             *last = size;
         }
+    }
+
+    /// The session a relay home starts with, until the file `done` is there.
+    ///
+    /// With no title a search finds it by its command, the long path of the
+    /// test binary, whose letters match many a search: a name is added to
+    /// the command there and does not replace it (#2585). A title alone is
+    /// work to a daemon on a real clock, which a release archive's is: after
+    /// ten quiet seconds the session would ask for attention. Once a program
+    /// has cleared its reports, a title is no work, so the session is idle
+    /// from start to end.
+    fn waiting(&self, done: &str) -> i32 {
+        self.write("\x1b]7501;state=clear\x1b\\\x1b]2;Waiting\x07");
+        self.until(done, || ())
     }
 
     /// `remote::watched`.
