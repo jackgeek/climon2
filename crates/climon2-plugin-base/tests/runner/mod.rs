@@ -49,6 +49,7 @@ impl Transport for Runner {
                 command.env("RUNNER", &asked.label);
                 let stopping = match asked.label.as_str() {
                     "interrupt" => Stopping::Interrupt,
+                    "at once" => Stopping::AtOnce,
                     _ => Stopping::Terminate,
                 };
                 self.runs.insert(asked.relay, host.run(command, stopping));

@@ -1,31 +1,30 @@
 //! The scenarios' machine on Windows.
+#[path = "../../../../climon2-plugin-base/tests/checks/held.rs"]
+mod held;
+
+pub use held::{holds, inheritable};
 use std::{
     ffi::OsString,
     fs, io,
     os::windows::{
         ffi::OsStringExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
     },
     path::{Path, PathBuf},
     process::{Child, Command},
-    ptr,
 };
 use windows_sys::{
     Win32::{
-        Foundation::{
-            CompareObjectHandles, DUPLICATE_SAME_ACCESS, DuplicateHandle, FALSE, HANDLE, HWND,
-            INVALID_HANDLE_VALUE, LPARAM, TRUE,
-        },
+        Foundation::{FALSE, HWND, INVALID_HANDLE_VALUE, LPARAM, TRUE},
         System::{
             Diagnostics::ToolHelp::{
                 CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
                 TH32CS_SNAPPROCESS,
             },
             Threading::{
-                CREATE_NO_WINDOW, GetCurrentProcess, OpenProcess, PROCESS_ACCESS_RIGHTS,
-                PROCESS_DUP_HANDLE, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-                QueryFullProcessImageNameW, TerminateProcess,
+                CREATE_NO_WINDOW, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, TerminateProcess,
             },
         },
         UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible},
@@ -148,37 +147,4 @@ pub fn terminate(child: &Child) {
 /// `TerminateProcess`, which nothing can catch.
 pub fn kill(child: &Child) {
     terminate(child);
-}
-
-/// The most handles of a process that [`holds`] looks at, by far more than
-/// a stand-in has. A handle's number is a multiple of four.
-const MOST_HANDLES: usize = 16_384;
-
-/// Whether the process `pid` has a handle to the very object that `held` of
-/// this process is one to: an inherited or a copied one, not another
-/// opening of the same file.
-pub fn holds(pid: u32, held: RawHandle) -> bool {
-    let process = open(pid, PROCESS_DUP_HANDLE).expect("open the process");
-    (1..=MOST_HANDLES).any(|number| {
-        let mut copy: HANDLE = ptr::null_mut();
-        // The process is open for copying handles; the call writes one.
-        let copied = unsafe {
-            DuplicateHandle(
-                process.as_raw_handle(),
-                (number * 4) as HANDLE,
-                GetCurrentProcess(),
-                &mut copy,
-                0,
-                FALSE,
-                DUPLICATE_SAME_ACCESS,
-            )
-        };
-        if copied == FALSE {
-            return false;
-        }
-        // A new handle nothing else owns.
-        let copy = unsafe { OwnedHandle::from_raw_handle(copy) };
-        // Both handles are open.
-        unsafe { CompareObjectHandles(copy.as_raw_handle(), held) != FALSE }
-    })
 }

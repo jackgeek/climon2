@@ -98,7 +98,7 @@ Three things stand outside this rule:
 - The first-party transport plugins may use no crate of climon2 but
   `climon2-plugin-base` (FP-09, ADR 0028), so that crate keeps the platform
   files they need, in the same form as `climon2-platform`'s. It has one so
-  far, `process`, which ends a provider's program
+  far, `process`, which starts and ends a provider's program
   ([#2417](https://github.com/jackgeek/climon2/issues/2417)).
 
 ### The seams

@@ -8,7 +8,8 @@
 //! their provider's place (`packaged.rs`).
 //!
 //! The scenarios are the same on every system, but for those about file
-//! modes and symbolic links (`files.rs`) and those of `windows.rs`. What
+//! modes and symbolic links (`files.rs`) and those of `windows.rs` and
+//! `provider_windows.rs`. What
 //! they ask of the machine is in `system`.
 
 mod blanket;
@@ -19,6 +20,8 @@ mod first_party;
 mod host_gone;
 mod options;
 mod packaged;
+#[cfg(windows)]
+mod provider_windows;
 mod started;
 mod stderr;
 mod stopping;

@@ -21,7 +21,7 @@ use std::{
     ptr,
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_ACCESS_DENIED, FALSE, HANDLE_FLAG_INHERIT, SetHandleInformation},
+    Foundation::{ERROR_ACCESS_DENIED, FALSE},
     System::{
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
@@ -188,12 +188,7 @@ fn wplg_04_nothing_else_of_its_hosts_reaches_a_plugin_or_its_child() {
         key.as_raw_handle(),
         socket.as_raw_socket() as RawHandle,
     ];
-    for handle in held {
-        // The handle is open.
-        succeeded(unsafe {
-            SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
-        });
-    }
+    held.into_iter().for_each(system::inheritable);
     scenario.stand_in.next(Behaviour::exact().with_child());
     let (mut plugin, run) = scenario.loaded();
     let child = run.wait_for_child();

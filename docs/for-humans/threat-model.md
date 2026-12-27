@@ -105,6 +105,14 @@ Three other boundaries have their own records and are not repeated here:
   `c2 plugin check` starts a plugin in the same way, once more with no
   argument, and gives it none of the user's options. It shows that the plugin
   keeps some rules of the contract, never that it can be trusted.
+- **A program that climon2's own plugins run for their provider** gets, on
+  Windows, only its own three streams of the plugin's handles. It runs in a
+  job object of its own inside the plugin's, so what it started ends with it
+  and never outlives the plugin. Only an `.exe` file is run, by its full
+  path: a script of the provider's name is not, on `PATH` or named in the
+  `program` option. That program is still the user's own choice and runs with
+  the user's full authority
+  ([running the provider's program](../../crates/climon2-plugin-base/README.md#running-the-providers-program)).
 - **climon2's own `tailscale` plugin** asks the
   user's `tailscale` program for its version and its status, and never turns
   Tailscale on or off or signs out. Beside a hub monitor it opens no port. On a machine that is

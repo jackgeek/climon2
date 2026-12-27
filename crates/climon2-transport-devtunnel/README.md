@@ -20,8 +20,9 @@ is signed in. It runs no other command, so it creates, changes and opens
 nothing, and it keeps no file of its own.
 
 - **Finding the program.** The `program` option, a full path, or else `PATH`.
-  It never looks in the working directory. A program that is missing, will not
-  run or is too old is `retrying` with `provider-missing` and one step to take:
+  It never looks in the working directory, and on Windows it runs only an
+  `.exe`, also when the option names another file. A program that is missing,
+  will not run or is too old is `retrying` with `provider-missing` and one step to take:
   `winget` on Windows, `brew` on macOS, Microsoft's install page on Linux. It
   is looked for again every 60 seconds. A changed `PATH` is seen only when the
   monitor starts again.

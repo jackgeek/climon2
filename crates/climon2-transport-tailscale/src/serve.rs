@@ -1,7 +1,8 @@
 //! One foreground `tailscale serve`, kept running. Tailscale forwards for
 //! as long as the command runs and takes the forward down with it, however
 //! it ends (measured, #944), so nothing here is ever cleaned up. It is never
-//! run with `--bg`, which would outlive the plugin.
+//! run with `--bg`, which would outlive the plugin. For the same reason it
+//! gets no time to end by itself where ending it at once can be chosen.
 //!
 //! What it forwards, and whether it is `tailscale serve` or `tailscale
 //! funnel`, is the role's to say, in its arguments.
@@ -126,7 +127,7 @@ impl Serve {
         command.args(&self.arguments);
         self.again = None;
         self.command = Some(Command {
-            run: host.run(command, Stopping::Terminate),
+            run: host.run(command, Stopping::AtOnce),
             until: now + PATIENCE,
             serves: None,
             said: Said::default(),

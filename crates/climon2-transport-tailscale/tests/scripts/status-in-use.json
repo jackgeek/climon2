@@ -1,0 +1,14 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "The line `tailscale status` 1.104.2 printed on Windows for a second Windows user (2026-12-14, measured for #976), with an invented machine, user and process IDs"
+  },
+  "run": [
+    {
+      "stderr": "failed to connect to local tailscaled (which appears to be running as tailscaled.exe, pid 1234). Got error: 401 Unauthorized: Tailscale already in use by MY-PC\\alice, pid 4321\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

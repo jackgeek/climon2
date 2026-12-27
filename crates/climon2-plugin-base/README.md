@@ -100,11 +100,11 @@ A transport never starts a process itself. There are three ways, each built on
 the one before:
 
 - **A run** is a program for as long as it lasts, such as a tunnel's agent.
-  `Host::run` takes the command and the signal that ends it, `Interrupt` or
-  `Terminate`, and gives a `Run` to know it by. Each line it prints comes as
+  `Host::run` takes the command and how it is ended, `Interrupt`,
+  `Terminate` or `AtOnce`, and gives a `Run` to know it by. Each line it prints comes as
   `Event::Printed`, from either stream, and after its last line comes
   `Event::Ended`, with its exit code or why it never started. `Host::end` asks
-  it to end with that signal and kills it 3 seconds later. The program must be
+  it to end and kills it 3 seconds later ([how](#how-a-run-is-ended)). The program must be
   a full path. It gets no standard input, and a line past 65,536 bytes is cut.
 - **`Question`** is a short run whose whole output is the answer, such as
   `tailscale status --json`. It counts as unanswered after 15 seconds.
@@ -115,11 +115,31 @@ the one before:
   do, and looks again every 60 seconds.
 
 When the transport is dropped, the base ends every run left in the same way
-and the plugin exits when all are gone. Only the program itself gets the
-signal; what it started is in the plugin's process group, which the host ends.
-On Windows a run is killed at once, until
-[#2443](https://github.com/jackgeek/climon2/issues/2443) gives it a gentler
-end.
+and the plugin exits when all are gone.
+
+### How a run is ended
+
+| `Stopping` | Linux and macOS | Windows |
+|---|---|---|
+| `Interrupt` | SIGINT, and a kill after 3 seconds | Ctrl+Break, and a kill after 3 seconds |
+| `Terminate` | SIGTERM, and a kill after 3 seconds | Ctrl+Break, and a kill after 3 seconds |
+| `AtOnce` | SIGTERM, and a kill after 3 seconds | a kill at once |
+
+Take `AtOnce` for a program that leaves nothing behind however it ends, as
+`tailscale serve` does.
+
+On Linux and macOS only the program itself gets the signal and the kill; what
+it started is in the plugin's process group, which the host ends.
+
+On Windows each run has a job, the Windows object that ends every process in
+it when its last handle closes, inside the job the host made for the plugin.
+So the kill ends what the program started too, and so does the program's own
+end. Each run is also the head of a console process group of its own, and
+Ctrl+Break goes to that group alone: not to another run, nor to the plugin,
+whose hidden console they all share. A program there inherits its own three
+streams and no other handle of the plugin's, and only an `.exe` is started: a
+`program` option that names a script is refused, as no shell may read a
+provider's arguments.
 
 In a test, `tests/checks/served.rs` runs a transport on a clock the test
 moves, with
