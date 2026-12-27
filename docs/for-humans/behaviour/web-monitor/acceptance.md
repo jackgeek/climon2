@@ -278,6 +278,12 @@ and `WLIFE-03-W`. A scenario later found unable to hold on Windows gets a
 form with its reason, agreed with the developer, and is never skipped
 silently.
 
+Pairing, signing in and the commands of `c2 web`
+([#1435](https://github.com/jackgeek/climon2/issues/1435)) run there against
+the release zip. The scenarios that move a clock or change the version a `c2`
+states need a build with test hooks, which the zip is not, so the same job
+runs those on such a build.
+
 Where a row says that only the user can read or open a file, on Windows that
 means the [private descriptor](README.md#shared-terms).
 [ADR 0025](../../../adr/0025-web-monitor-windows-security.md) records what

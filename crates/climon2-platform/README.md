@@ -599,6 +599,16 @@ link code uses none of them: its callers do, and pass time and randomness in.
   for its reader, so `src/terminal.linux.rs` waits for nothing.
 - `terminal::hung_up(&io::Error)` is true for a read that failed because the
   terminal was lost (EIO). Callers treat it like end of file.
+- `terminal::discard_input(&File)` drops what was typed and not yet read, by
+  the call `Prompt` uses for it.
+- `terminal::LineInput::new(input)` is a terminal that a command asks for one
+  line on, without raw mode (#1435): the system echoes the line and lets the
+  user correct it. What was typed before is discarded. A read gives
+  `WouldBlock` until a line is there, and 0 bytes at the end of the input. On
+  Unix it is a `Bridged`; on Windows a thread reads the console.
+- `terminal::Utf8Output::new(&File)` has a terminal show UTF-8 text and
+  escape sequences while it lives (#1435). On Windows it sets the output code
+  page and VT processing and puts both back; on Unix it does nothing.
 - `terminal::Bridged::new(input)` is the terminal a client bridges (#321):
   stdin and an owned duplicate of stdout made nonblocking, read and written
   through `Read` and `Write`, with `watch_input()` and `watch_output()` as
@@ -880,7 +890,8 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
 "Hand-offs" and "Client console"):
 
 - `src/terminal.windows.rs`, with its parts `src/terminal.bridge.windows.rs`
-  (`Bridged`, its threads and the decoding of key records) and
+  (`Bridged`, its threads and the decoding of key records),
+  `src/terminal.line.windows.rs` (`LineInput`) and
   `src/terminal.prompt.windows.rs` (`Prompt`): `require_ttys` needs console handles for stdin
   and stdout; `input` duplicates the console input; `size` is the console
   window's. `RawModeGuard` clears processed, line and echo input and quick
@@ -1288,8 +1299,11 @@ shared Unix code (`src/library.unix.rs`). What one of the two alone decides
 
 `tests/seam_terminal.rs` holds what every platform's terminal does: a
 failure that is no hang-up is returned by `ask`, a client stops on a hang-up
-and an interrupt, and a screen output writes all it is given.
-`tests/terminal_unix.rs`: `issue20_real_pty_raw_mode_restores_on_drop_and_panic_without_screen_sequences`,
+and an interrupt, a screen output writes all it is given, and a line is typed
+only on a terminal (`a_line_is_typed_only_on_a_terminal`, #1435).
+`tests/terminal_unix.rs`:
+`a_line_that_answers_is_the_one_typed_after_the_question` (#1435),
+`issue20_real_pty_raw_mode_restores_on_drop_and_panic_without_screen_sequences`,
 `issue20_real_pty_size_and_zero_fallback`,
 `issue20_signals_coalesce_resize_and_report_exit_signal`,
 `a_prompt_flushes_type_ahead_reads_bytes_singly_and_ends_on_signals`,
@@ -1303,7 +1317,10 @@ tests' lock, and the program runs no tests but its own
 `this_program_runs_only_this_files_tests`, #1818). `tests/terminal_windows.rs`
 adds `a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_break`,
 `a_hang_up_opening_a_prompt_answers_gone`
-(#139).
+(#139), and for `c2 web pair` (#1435)
+`what_was_typed_before_the_input_is_discarded_never_arrives`,
+`a_line_answers_under_windows_terminal`, `a_line_answers_under_vs_code` and
+`utf8_text_and_sequences_are_shown_while_the_guard_lives`.
 
 `tests/seam_waiting.rs` is the waiting contract suite on every platform (#310):
 `issue310_one_wait_reports_each_ready_handle_until_the_timeout`,

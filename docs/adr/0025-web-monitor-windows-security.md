@@ -51,6 +51,11 @@ Windows, with decisions 5 and 7; the restart for an upgrade is still a plan
    together with its creation time, which is how climon2 already tells a
    process from a later one with the same PID
    ([Windows lifecycle](../for-humans/windows/lifecycle.md#identity-and-liveness)).
+   `c2 web revoke --all` stops a web monitor that does not answer only when
+   the lock is held, its note and the state file name the same process, and
+   the system gives that process the creation time in the state file
+   ([#1435](https://github.com/jackgeek/climon2/issues/1435)). Otherwise it
+   stops nothing and says so.
 4. **The command socket** is a Unix domain socket in the private
    [runtime directory](../../GLOSSARY.md#sessions), the transport climon2
    uses on every platform (ADR 0003, "Transport"). There is no named pipe.

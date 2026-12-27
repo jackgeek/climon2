@@ -546,8 +546,8 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   terminal says why.
 - **What it keeps.** A folder named `web` in the climon2 home, which only
   your user can read. It holds a lock file and, while a web monitor runs,
-  `state.json`: the web monitor's process ID, its port, the public
-  addresses it serves, when it started, its version and where
+  `state.json`: the web monitor's process ID and when that process was
+  created, its port, the public addresses it serves, when it started, its version and where
   `c2 web pair` reaches it. Once a browser is paired
   it also holds `browsers.json`, the list of paired browsers: each one's
   name, its public key, the address it was paired at, when it was paired,
@@ -1292,7 +1292,8 @@ Start the web monitor again with `c2 web` when you want it back.
 
 The command kills a process only when it is sure that the process is this
 climon2 home's web monitor, running as you. When it cannot be sure, it
-kills nothing, says so and exits with 125:
+kills nothing, says so and exits with 125. A process that only has the
+process ID an earlier web monitor had is never killed:
 
 ```text
 climon2: error: a web monitor of this climon2 home runs and did not confirm, and its process could not be told for certain from every other, so nothing was stopped. No browser can sign in again, but a web view that is connected may stay connected until that web monitor stops. Stop it, then run c2 web revoke --all again
