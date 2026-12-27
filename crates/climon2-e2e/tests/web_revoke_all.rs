@@ -49,6 +49,8 @@ use support::{
 
 #[cfg(windows)]
 climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
 
 /// The one frame a browser that is not paired gets: a close with code
 /// 4003 and nothing more.
@@ -309,6 +311,11 @@ fn wrev_02_the_subscriptions_and_the_key_go_and_visitors_cannot_delay_it() {
     if archive() {
         return;
     }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let package = Package::new();
     watched(&package, "Build-quokka-57");
     let service = PushService::start();
@@ -396,6 +403,11 @@ fn waits_at(file: &Path, millis: u64) {
 #[test]
 fn wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();

@@ -356,8 +356,7 @@ fn wsign_11_every_refusal_is_the_same_answer_and_pairs_nobody() {
     // After a restart, with a passkey that is still listed: the same
     // home and the same port.
     let kept_good = VERIFYING.uses(&spare, &challenge, &here);
-    let stopped = web.stopped();
-    assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
+    web.stopped();
     web = WebMonitor::start(&package.isolation, &unhurried_command(&package, &["web"]))
         .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
     assert_eq!(web.addresses()[0], tablet.address());

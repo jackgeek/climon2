@@ -109,11 +109,12 @@ fn later(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::WouldBlock
 }
 
-/// A wait that a signal interrupted found nothing.
-fn waited(waited: io::Result<usize>) -> io::Result<()> {
+/// Whether a wait on one slot found it ready. A wait that a signal
+/// interrupted found nothing.
+fn found(waited: io::Result<usize>) -> io::Result<bool> {
     match waited {
-        Err(error) if error.kind() != io::ErrorKind::Interrupted => Err(error),
-        _ => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(false),
+        waited => Ok(waited? > 0),
     }
 }
 
@@ -142,19 +143,26 @@ impl Console {
         self.output.flush()
     }
 
-    /// Waits a tick for the web monitor to send something or, while the
-    /// dialog is open, for the user to type or click, and queues what
-    /// came.
-    fn wait(&mut self) -> io::Result<()> {
-        let mut watches = vec![Watch::new(&self.stream, Interest::Read)];
+    /// The terminal's input, while the dialog or a question reads it.
+    fn typing(&self) -> Option<Watch<'_>> {
         let dialog = self.dialog.as_ref();
         let dialog = dialog.and_then(|dialog| dialog.input.as_ref());
         let line = self.asked.as_ref().map(LineInput::watch_input);
-        watches.extend(dialog.map(Bridged::watch_input).or(line));
-        waited(waiting::wait(&mut watches, TICK))?;
-        let told = watches[0].ready();
-        let typed = watches.get(1).is_some_and(Watch::ready);
-        drop(watches);
+        dialog.map(Bridged::watch_input).or(line)
+    }
+
+    /// Waits a tick for the web monitor to send something or, while the
+    /// terminal is read, for the user to type or click, and queues what
+    /// came. One wait cannot watch both a socket and a console on Windows
+    /// ([`climon2_platform::waiting`]), so while the terminal is read the
+    /// tick is spent on it, and then the web monitor is looked at.
+    fn wait(&mut self) -> io::Result<()> {
+        let (typed, left) = match self.typing() {
+            Some(typing) => (found(waiting::wait(&mut [typing], TICK))?, Duration::ZERO),
+            None => (false, TICK),
+        };
+        let told = Watch::new(&self.stream, Interest::Read);
+        let told = found(waiting::wait(&mut [told], left))?;
         if told {
             self.hear();
         }
@@ -332,9 +340,10 @@ mod tests {
         for kind in [io::ErrorKind::Interrupted, io::ErrorKind::BrokenPipe] {
             assert!(!later(&io::Error::from(kind)), "{kind:?}");
         }
-        assert!(waited(Ok(1)).is_ok());
-        assert!(waited(Err(io::Error::from(io::ErrorKind::Interrupted))).is_ok());
-        let failed = waited(Err(io::Error::from(io::ErrorKind::BrokenPipe)));
+        assert!(found(Ok(1)).unwrap());
+        assert!(!found(Ok(0)).unwrap());
+        assert!(!found(Err(io::Error::from(io::ErrorKind::Interrupted))).unwrap());
+        let failed = found(Err(io::Error::from(io::ErrorKind::BrokenPipe)));
         assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     }
 

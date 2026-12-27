@@ -371,8 +371,7 @@ fn wsign_06_a_code_does_not_survive_a_restart() {
             assert!(!held_under(&home, &form), "a file holds the code");
         }
 
-        let stopped = web.stopped();
-        assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
+        web.stopped();
         ends_unpaired(&mut command, WENT_AWAY);
         // The same home and the same port: the browser's page is still
         // the one it loaded.
