@@ -2,8 +2,8 @@
 //! TLK-07. A packaged hub monitor whose record of a packaged relay names
 //! a transport plugin asks that plugin where to dial, and dials there
 //! itself. The plugin is the plugin stand-in, installed in the hub's home
-//! as a real program. No command writes a record's transport yet, so each
-//! scenario writes it into the link store itself. Expectations come from
+//! as a real program. Each scenario writes the plugin's name into the link
+//! store itself; `pair_transport.rs` has the command do it. Expectations come from
 //! the redial and candidates resolution of #901.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 

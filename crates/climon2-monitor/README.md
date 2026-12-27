@@ -1766,8 +1766,8 @@ silence threshold, both fixed by link revision 1, and redials by itself
 A [transport plugin](../../GLOSSARY.md#protocol-and-plugin-concepts) is an
 optional program that knows how to reach a machine over one provider's
 network. A relay's record in the link store may name one, in its optional
-field `transport`; no command writes that field yet (#2402). For such a
-relay the monitor asks the plugin, at the start of every pass, where the
+field `transport`, which `c2 monitor pair --transport` writes
+([below](#pairing-through-a-transport-plugin-2402)). For such a relay the monitor asks the plugin, at the start of every pass, where the
 relay can be dialled, and dials there itself (`transports.rs`,
 `remote/hold/pass.rs`; resolution #901).
 
@@ -1841,6 +1841,40 @@ home, as the terminal interface passes. `tests/transport.rs` proves the
 above at the library's interface with plugins in memory and no process, and
 the e2e suite `tests/transport_candidates.rs` with the packaged monitor, a
 packaged relay and the plugin stand-in as a real program.
+
+### Pairing through a transport plugin (#2402)
+
+`links::plan` reads what a pairing needs before anything is dialled: the
+address, the relay's record if it has one, and the plugin to use. That is the
+one the caller chose, else the record's. `Planned::pair` dials the address
+itself. `Planned::pair_through` starts the plugin, asks it for candidates,
+pairs at one of them and stops the plugin before it returns, however the
+pairing went. `links/plan.rs` decides and `links/errand.rs` runs the plugin.
+
+- **Its prompts** go to the caller's `Console`: what was typed, what to draw,
+  and what stops the command. `plain_prompt` draws a prompt as plain lines
+  under climon2's own heading, and holds no terminal, so another command can
+  use it. Input that was waiting when a prompt opens is dropped. A caller
+  that cannot prompt has every prompt answered `unsupported`.
+- **How long it waits.** A plugin that is not ready is asked again when it
+  says it is ready or up, or when a prompt ends, for 30 seconds from the
+  first question or the last prompt's end. An open prompt has no deadline.
+  A prompt the user cancelled ends the waiting.
+- **What it dials.** The candidates in the plugin's order and nothing else.
+  Without one it writes a warning and dials the address the user gave, if
+  that is a host and a port. Once a pairing run began with a relay, its
+  failure ends the pairing, so that a PIN is tried on one relay only.
+- **What it keeps.** The address as given and the plugin's name, also when
+  the plugin could not be loaded. A candidate is never stored.
+- **A stop**, such as Ctrl+C, stops the plugin, stores nothing and returns
+  `Unpaired::Stopped` with the exit status.
+
+| Scenario | Test |
+| --- | --- |
+| TLK-11 (Contract): a plugin started for one dial prompts, is dialled through and is stopped, a deaf one killed | the `tlk_11_` tests of `tests/pair/through.rs` |
+| PRM-04, PRM-06 for `c2 monitor pair` (Contract): Enter, Escape, a stop, a withdrawn prompt, typing ahead, no terminal; a hidden answer only to the plugin | the `prm_04_` and `prm_06_` tests of `tests/pair/through.rs` |
+| PLG-05 (Contract): a plugin that cannot load or crashes is a warning, and nothing replaces it | the `plg_05_` tests of `tests/pair/through.rs` |
+| TLK-11, PRM-04, PLG-05 (Pair): the same with packaged programs, for each reason a file or program can give without a deadline | `climon2-e2e/tests/pair_transport.rs` |
 
 `tests/redial.rs` proves every wait exactly on a hand-moved clock, and
 `tests/streams.rs` a dropped link's rows; the Pair layer is in

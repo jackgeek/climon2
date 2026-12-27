@@ -47,6 +47,7 @@ mod ended;
 mod link;
 mod marks;
 mod pass;
+pub(crate) use pass::dialled;
 mod rest;
 mod wire;
 

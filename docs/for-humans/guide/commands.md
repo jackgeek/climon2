@@ -44,7 +44,7 @@ what the command works on:
 | `kill` | `k` | `[-f] <session-id>` |
 | `list` | `l` | `[-f] [-j]` |
 | `monitor` | `m` | `[-f] [<verb>]` |
-| `monitor pair` | `p` | `[-n <name>] <host:port>\|<relay>` |
+| `monitor pair` | `p` | `[-n <name>] [-t <name>\|none] <host:port>\|<relay>` |
 | `monitor list` | `l` | `[-j]` |
 | `monitor edit` | `e` | `[-n <name>] [-a <host:port>] <relay>` |
 | `monitor disconnect` | `d` | `<relay>` |
@@ -86,6 +86,7 @@ given more than once, each time with its own value.
 | `list` | `-j, --json` | Print JSON instead of a table |
 | `monitor` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `monitor pair` | `-n, --name <name>` | The name to remember the relay by |
+| `monitor pair` | `-t, --transport <name>\|none` | Reach the relay through this transport plugin, or none, from now on |
 | `monitor list` | `-j, --json` | Print JSON instead of a table |
 | `monitor edit` | `-n, --name <name>` | The name to remember the relay by |
 | `monitor edit` | `-a, --address <host:port>` | The relay's new address |
@@ -721,7 +722,8 @@ looks on `PATH` or in the working directory:
 - `tailscale`, `devtunnel`, `ngrok` and `ssh` are reserved for climon2's own
   plugins, which belong in the folder of the climon2 version you run (`FROM`
   is `climon2`). Only `tailscale` is installed so far. It cannot set up a
-  connection for a relay yet, and no command can name it for a monitor yet.
+  connection for a relay yet; a monitor can use it to
+  [pair with a relay](links.md#pair-through-a-transport-plugin).
 - Any other plugin is in the `plugins` folder of the climon2 home (`FROM` is
   `plugins`). climon2 never creates that folder.
 

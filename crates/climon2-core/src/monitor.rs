@@ -3,8 +3,9 @@
 //! opens a socket or reads a PIN.
 use crate::cli::{
     Syntax, UsageError,
-    flags::{ADDRESS as ADDRESS_FLAG, JSON as JSON_FLAG, NAME as NAME_FLAG},
+    flags::{ADDRESS as ADDRESS_FLAG, JSON as JSON_FLAG, NAME as NAME_FLAG, PAIR_TRANSPORT},
 };
+use crate::plugin::TransportChoice;
 use std::ffi::OsString;
 
 const PAIR: &str = "pair";
@@ -16,6 +17,7 @@ const FORGET: &str = "forget";
 const NAME: &str = NAME_FLAG.long;
 const ADDRESS: &str = ADDRESS_FLAG.long;
 const JSON: &str = JSON_FLAG.long;
+const TRANSPORT: &str = PAIR_TRANSPORT.long;
 
 /// The arguments of `c2 monitor`, and of the monitor executable the CLI
 /// hands them to.
@@ -34,8 +36,13 @@ pub enum Link {
     /// <relay>` to pair again: pair with the relay `relay` names, as the
     /// user typed it, a remembered relay or an address, and remember it as
     /// `name` when one is given. The PIN is read from the terminal or
-    /// stdin, never from an argument (P13, CM10-14).
-    Pair { relay: String, name: Option<String> },
+    /// stdin, never from an argument (P13, CM10-14). `transport` is what
+    /// `--transport` chose to reach it through, if it was given (#2402).
+    Pair {
+        relay: String,
+        name: Option<String>,
+        transport: Option<TransportChoice>,
+    },
     /// `c2 monitor list [--json]`: the remembered relays (CM21-23).
     List { json: bool },
     /// `c2 monitor edit <relay>` with `--name`, `--address` or both: change
@@ -126,7 +133,18 @@ impl Link {
     /// The words of this command, as [`MonitorArgs::parse`] reads them.
     fn words(&self) -> Vec<&str> {
         match self {
-            Self::Pair { relay, name } => flagged(PAIR, relay, &[(NAME, name.as_deref())]),
+            Self::Pair {
+                relay,
+                name,
+                transport,
+            } => {
+                let transport = transport.as_ref().map(TransportChoice::as_str);
+                flagged(
+                    PAIR,
+                    relay,
+                    &[(NAME, name.as_deref()), (TRANSPORT, transport)],
+                )
+            }
             Self::List { json } => [LIST].into_iter().chain(json.then_some(JSON)).collect(),
             Self::Edit { relay, edit } => flagged(
                 EDIT,
@@ -161,7 +179,7 @@ static VERBS: [(Syntax, Make); 6] = [
             shortcut: "p",
             operands: "<host:port>|<relay>",
             summary: "Pair with a relay, or pair again with a remembered one",
-            flags: &[NAME_FLAG],
+            flags: &[NAME_FLAG, PAIR_TRANSPORT],
         },
         pair,
     ),
@@ -230,19 +248,25 @@ fn verb_named(verb: &OsString) -> Result<Make, UsageError> {
     found.map(|(_, make)| *make).ok_or(UsageError)
 }
 
-/// `pair` takes one relay and may take `--name`.
+/// `pair` takes one relay and may take `--name` and `--transport`.
 fn pair(words: Words) -> Option<Link> {
     let Words {
         relays,
         name,
         address: None,
+        transport,
         json,
     } = words
     else {
         return None;
     };
     let relay = one(relays)?;
-    (!json).then_some(Link::Pair { relay, name })
+    let transport = transport.as_deref().map(TransportChoice::parse);
+    (!json).then_some(Link::Pair {
+        relay,
+        name,
+        transport,
+    })
 }
 
 /// `list` takes nothing but `--json`.
@@ -251,6 +275,7 @@ fn list(words: Words) -> Option<Link> {
         relays,
         name: None,
         address: None,
+        transport: None,
         json,
     } = words
     else {
@@ -265,8 +290,12 @@ fn edit(words: Words) -> Option<Link> {
         relays,
         name,
         address,
+        transport: None,
         json,
-    } = words;
+    } = words
+    else {
+        return None;
+    };
     let relay = one(relays)?;
     let edit = Edit::of(name, address)?;
     (!json).then_some(Link::Edit { relay, edit })
@@ -284,6 +313,7 @@ struct Words {
     relays: Vec<String>,
     name: Option<String>,
     address: Option<String>,
+    transport: Option<String>,
     json: bool,
 }
 
@@ -306,10 +336,19 @@ impl Words {
         word: &str,
         rest: &mut impl Iterator<Item = &'a OsString>,
     ) -> Result<(), UsageError> {
+        let valued = match word {
+            NAME => &mut self.name,
+            ADDRESS => &mut self.address,
+            TRANSPORT => &mut self.transport,
+            alone => return self.alone(alone),
+        };
+        value(valued, rest.next())
+    }
+
+    /// Adds `word`, which takes no value.
+    fn alone(&mut self, word: &str) -> Result<(), UsageError> {
         match word {
             JSON => once(&mut self.json),
-            NAME => value(&mut self.name, rest.next()),
-            ADDRESS => value(&mut self.address, rest.next()),
             relay => self.relay(relay),
         }
     }
@@ -332,6 +371,7 @@ impl Words {
             relays,
             name: None,
             address: None,
+            transport: None,
             json,
         } = self
         else {

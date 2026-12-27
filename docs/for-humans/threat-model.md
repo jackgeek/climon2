@@ -117,7 +117,9 @@ Three other boundaries have their own records and are not repeated here:
   key pinned at pairing as for a stored address, so an address that leads
   to another machine links nothing. A reply that arrives before that
   handshake is not proof of who sent it, and never stops the monitor from
-  trying the addresses left. A plugin's addresses are used for one attempt
+  trying the addresses left. A pairing gives the PIN's one try to a single
+  relay: once a pairing run has begun with the machine at one address, no
+  other address is tried. A plugin's addresses are used for one attempt
   and are never stored. This does not hide from the plugin, or from the
   provider behind it, which relays the user links to and when; and a plugin
   that answers with nothing useful can keep a relay from being reached,
@@ -147,8 +149,11 @@ Three other boundaries have their own records and are not repeated here:
   to the plugin that asked, and to no other plugin, log or file. This does
   not make a plugin's words true: a plugin runs as the user and is trusted in
   intent, so a prompt deserves the care its provider's own sign-in page does.
-  Only the host's code does this so far; no climon2 program draws a prompt
-  yet, and a hub monitor and a relay answer a plugin that asks that they
+  `c2 monitor pair` shows prompts so, in its own terminal, which echoes
+  nothing by itself while the plugin runs: a hidden answer shows as dots. It
+  reads the PIN before it starts the plugin, which is never given it, and what
+  was typed before a prompt appeared answers no prompt. A running hub monitor
+  and a relay show no prompt yet and answer a plugin that asks that they
   cannot ([`show`](protocol/transport-plugin/show.md),
   [`ask`](protocol/transport-plugin/ask.md)).
 

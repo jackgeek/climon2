@@ -4,7 +4,7 @@
 //! is started. It is written from the contract and uses none of the
 //! host's code but the [`Pipes`] and the [`Launch`] it is reached through.
 use climon2_core::layout::HomeLayout;
-use climon2_monitor::Transports;
+use climon2_monitor::{Transports, links::Hosting};
 use climon2_platform::plugin_file::{Facts, Kind, Source};
 use climon2_plugin_host::{Check, Files, Launch, Pipes, Places, Read, Snapshot};
 use serde_json::{Value, json};
@@ -97,6 +97,8 @@ struct Plugin {
     /// Whether it ignores `stop` and its standard input closing, so that
     /// only a kill ends it.
     stubborn: bool,
+    /// Whether it breaks the contract in answer to `hello`.
+    garbled: bool,
 }
 
 impl Plugin {
@@ -114,6 +116,7 @@ impl Plugin {
         let message: Value = serde_json::from_str(line).unwrap();
         let id = &message["id"];
         match message["method"].as_str() {
+            Some("hello") if self.garbled => self.output.extend_from_slice(b"no contract\n"),
             Some("hello") => self.result(
                 id,
                 &json!({"version": 1, "name": name, "web": false, "link": ["hub"],
@@ -185,9 +188,21 @@ impl Plugins {
     /// What a monitor of the home at `root` is given: these plugins, found
     /// where the home's are, with the home's options as they are now.
     pub fn transports(&self, root: &Path) -> Transports {
+        let (places, options) = Self::found(root);
+        Transports::launching(self.clone(), places, options)
+    }
+
+    /// What a command of the home at `root` that dials by itself is given
+    /// (#2402): the same.
+    pub fn hosting(&self, root: &Path) -> Hosting<Self> {
+        let (places, options) = Self::found(root);
+        Hosting::launching(self.clone(), places, options)
+    }
+
+    fn found(root: &Path) -> (Places, Snapshot) {
         let home = HomeLayout::at(root).unwrap();
         let places = Places::new(&root.join("version"), &home).checked_by(Check::unix(Owned));
-        Transports::launching(self.clone(), places, Snapshot::take(&home))
+        (places, Snapshot::take(&home))
     }
 
     fn with<T>(&self, name: &str, act: impl FnOnce(&mut Plugin) -> T) -> T {
@@ -232,6 +247,12 @@ impl Plugins {
     /// The plugin `name` stops only when it is killed.
     pub fn ignores_stop(&self, name: &str) {
         self.with(name, |plugin| plugin.stubborn = true);
+    }
+
+    /// The plugin `name` answers `hello` with a line that is not the
+    /// contract's.
+    pub fn garbles(&self, name: &str) {
+        self.with(name, |plugin| plugin.garbled = true);
     }
 
     /// Whether a process of the plugin `name` runs.
