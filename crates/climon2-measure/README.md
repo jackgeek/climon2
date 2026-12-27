@@ -12,7 +12,11 @@ It also measures monitor links' LIM-13
 a relay flooded by remote sessions while its hub monitor reads slowly. See
 [The relay flood](#the-relay-flood-lim-13). And it measures the TUI redo's
 drawer fades (#860, [#946](https://github.com/jackgeek/climon2/issues/946)):
-see [The drawer fades](#the-drawer-fades-chr-12).
+see [The drawer fades](#the-drawer-fades-chr-12). Last, it measures the web
+monitor ([#1430](https://github.com/jackgeek/climon2/issues/1430), WMEAS-01 to
+WMEAS-03 of the
+[web monitor's acceptance criteria](../../docs/for-humans/behaviour/web-monitor/acceptance-commands.md#measurements)):
+see [The web monitor](#the-web-monitor-wmeas).
 
 The harness drives the monitor's
 [large sessions drawer](../../docs/for-humans/behaviour/monitor/sessions-drawer.md),
@@ -39,6 +43,7 @@ cargo xtask measure --archive target/dist/climon2-0.1.0-linux-x86_64-gnu.tar.gz 
 | `--seconds <1..=600>` | Each scenario's window, 60 by default: the owner's decision. **A shorter window is for local proof only**; the report's environment then says `REDUCED ... not qualification evidence`. |
 | `--geometry <80x24\|200x60\|500x200>` | Only these geometries (repeatable; default all three). The workflow runs one per job. |
 | `--only <text>` | Only cases whose ID contains the text, such as `/10/one-release/` or `LIM-13`. |
+| `--with-browser` | Also measure the web monitor's page in Chromium. `cargo xtask measure` fetches the [page tests'](../../docs/for-humans/development.md#page-tests) pinned Node, Playwright and browsers the first time and gives the harness their folder as `--browser <dir>`. x86-64 GNU/Linux only. Without it those cases are recorded `not run`. |
 
 Its exit status is 0 when every selected case ran, **whether or not targets were
 met**: a missed target is a failed Measure case in the report, which needs the
@@ -246,6 +251,65 @@ target. `report.md` gives each run a row under "Drawer fades", and
 the monitor's pure tests; a measurement from outside cannot see which frame
 overran.
 
+## The web monitor (WMEAS)
+
+After 200x60's relay floods come four cases of one `c2 web` of the candidate at
+the default limits:
+
+```sh
+cargo xtask measure --archive target/dist/climon2-<version>-linux-x86_64-gnu.tar.gz \
+  --out target/measure/web --geometry 200x60 --only WMEAS --with-browser
+```
+
+`--only WMEAS-01`, `WMEAS-02` or `WMEAS-03` runs one of them. WMEAS-01 needs no
+browser.
+
+- **`WMEAS-01/200x60/16/web-views`**: 16 sessions write 12,000 lines and then
+  262144 B/s each. 16 web views connect at once, each shows one of them and
+  stays for the window. Pass mark: the process tree's resident memory never
+  rises above `memory.total_bytes`, and all 16 still show their session at the
+  end.
+- **`WMEAS-01/200x60/100/web-room`**: the terminal monitor runs on 100 silent
+  sessions. Then a web monitor is given three web views, and after them 100
+  silent sessions. Pass mark: the web monitor admits at least 92
+  sessions. The owner decided on 2026-12-26 that this is enough
+  ([#1430](https://github.com/jackgeek/climon2/issues/1430)); the terminal
+  monitor's number, 97 then, stands beside it in the report.
+- **`WMEAS-02/200x60/2/web-typing`**: one key at a time is typed in a page for
+  the window. Then a second browser shows a session that writes 262144 B/s, and
+  the first page is typed in for another window. No pass mark.
+- **`WMEAS-03/200x60/1/web-load`**: the page is loaded again and again for the
+  window, with nothing in the browser's cache. Each load goes to the session
+  shown last, which wrote 12,000 lines. No pass mark.
+
+What the numbers mean:
+
+- **The limit has no allowance.** Tracked memory is not resident memory, but no
+  measurement of the monitor has set how much more a process may hold, and
+  LIM-13 gives the relay nothing. A process above the limit is a finding for
+  the owner. Do not add an allowance here to make it fit.
+- **Full history** is all the monitor library keeps. 12,000 lines are more than
+  its 10,000 rows, and at 200 columns
+  `memory.history_bytes_per_session` cuts them to 3,000 rows.
+- **The web views of WMEAS-01** are browser stand-ins (`climon2-test-term`'s
+  `browser_signin`). They acknowledge all they are sent at once and draw
+  nothing.
+- **The delays** are taken in the page, by the browser's own clock. A key's
+  delay runs from the key event's time to the change of the row's text in the
+  document, in the frame that draws it; a load's from the start of the
+  navigation to the change that shows the session's last line. The screen's own
+  delay is not in them. A key that shows nothing within 5 s, or a load within
+  60 s, is counted as never completed.
+- **The size sent** is what Chromium counts over the network: the page's files,
+  compressed and with their headers, and the payloads of the socket's messages.
+- **The load average** over a minute, before and after, stands beside each
+  result. A delay measured on a busy machine is not a result.
+
+Windows records all four as `not run`, as the acceptance criteria say. In the
+workflow only the `ubuntu-24.04` job at 200x60 has the browser. The driver of
+the browser is `src/harness/web/page.js`; it judges nothing, and no test covers
+it but a run.
+
 ## What it records
 
 `report.md` declares the environment (OS, architecture, hardware, runner,
@@ -316,9 +380,11 @@ per run. `report.json` keeps every latency sample.
 | #860's drawer fades (CHR-12 Measure): one case at 500x200 with 100 sessions; three runs; changes end at their end state with nothing faded | `matrix::tests::the_drawer_fades_run_once_at_the_boundary_geometry`, `harness::fades::tests::*` |
 | #860's outcome: no overrun at the default frame cap with colour replies, and some fade shown; other runs recorded without target | `fades::tests::*`, `report::tests::a_fades_run_is_held_to_its_latencies_and_its_fades`, `the_report_shows_each_fades_run` |
 | The monitor logs the first overrun of each drawer change | climon2-monitor-tui `screen::covering::tests::the_first_overrun_of_a_change_is_logged` |
+| WMEAS-01 (supplement, #1430): its cases, and its limits at the memory total and a byte above it, a lost web view, and room for 92 sessions but not 91 | `matrix::tests::the_web_monitors_cases_run_once_at_200x60`, `web::tests::the_web_monitor_is_held_to_its_memory_total_with_every_web_view_shown`, `web::tests::web_views_leave_room_for_92_sessions`, `web::tests::a_viewer_acknowledges_what_it_is_sent` |
+| WMEAS-02 and WMEAS-03 (supplement, #1430): not run on Windows or without a browser; no delay is a finding; the report and the lines of the browser's driver | `matrix::tests::a_case_that_cannot_be_measured_says_why`, `web::tests::a_delay_in_the_browser_is_recorded_and_never_a_finding`, `web::tests::the_report_shows_memory_beside_its_limit_and_delays_without_one`, `web::tests::the_drivers_lines_are_read` |
 | Command line | `args::tests::*`; xtask `measure::tests::measure_runs_the_release_harness_with_the_given_flags` |
 | Workflow placement (release candidates and dispatch, three runners, not on pull requests, not gating publication) | `xtask/tests/workflows.rs` |
 
 The measurements themselves (NOT-02, STA-02, LIM-06 and PERF-01 Measure
-cases, monitor links' LIM-13, and CHR-12's drawer fades) are the workflow's reports on the candidate
+cases, monitor links' LIM-13, CHR-12's drawer fades and WMEAS-01 to WMEAS-03) are the workflow's reports on the candidate
 artifacts, not workspace tests.

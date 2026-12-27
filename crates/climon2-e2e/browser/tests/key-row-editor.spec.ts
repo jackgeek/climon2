@@ -13,6 +13,7 @@ import { another, pair, signedIn } from "../pairing";
 import { PHONE, type Point, Touch, device, inRow, middle as middleOf } from "../phone";
 import { resizeWindow } from "../room";
 import { toastGoes } from "../toast";
+import { lettered, widensText } from "../wider-text";
 
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
 const DEFAULT = [
@@ -334,43 +335,49 @@ test("WUI-12: what another web view does while a key is dragged lets it fall bac
   expect(await saved(page)).toEqual([["Alt", "F1", "Esc", "web.settings"]]);
 });
 
-test("WUI-12: a finger picks, places and drags on a phone, and closes and scrolls nothing by that", async ({ page, web }, info) => {
-  await fed(page, web, [{ ...PREFERENCES, key_row: DEFAULT }, ...LIVE.slice(1)]);
-  await expect(page.locator("#load-screen")).toBeHidden();
-  await resizeWindow(page, PHONE.width, PHONE.height);
-  const touch = await Touch.on(page);
-  await touch.primary(true);
-  await touch.taps(await inRow(page.locator("#key-settings")));
-  await touch.taps(await inRow(page.locator("#tab-key-row")));
-  await expect(page.locator("#editor-row")).toBeVisible();
-  // Every key is in sight at once, so that a finger can drag one to any place.
-  const [pane, last] = [await page.locator("#pane-key-row").boundingBox(), await cell(page, ":").boundingBox()];
-  expect(last && pane && last.y + last.height <= pane.y + pane.height).toBe(true);
-  await touch.taps(await middle(page, "Tab"));
-  await expect(cell(page, "Tab")).toHaveAttribute("aria-pressed", "true");
-  await page.screenshot({ path: info.outputPath("phone-picked.png") });
-  await touch.taps(await middle(page, "Esc"));
-  let row = ["Tab", "Esc", ...DEFAULT.slice(2)];
-  expect(await saved(page)).toEqual([row]);
-  expect(await keyRow(page)).toEqual(row);
-  const scrolled = () => page.locator("#pane-key-row").evaluate((pane) => pane.scrollTop);
-  const before = await scrolled();
-  // Along the row, out of it, and into it.
-  await touch.draws(await middle(page, "Tab"), await middle(page, "Alt"));
-  row = ["Esc", "Ctrl", "Alt", "Tab", ...DEFAULT.slice(4)];
-  expect(await keyRow(page)).toEqual(row);
-  await touch.draws(await middle(page, "End"), await middle(page, "F3"));
-  row = row.filter((name) => name !== "End");
-  expect(await keyRow(page)).toEqual(row);
-  await touch.draws(await middle(page, "F5"), await middle(page, "Ctrl"));
-  expect(await names(page, "row")).toContain("F5");
-  expect(await keyRow(page)).toEqual(await names(page, "row"));
-  expect(await scrolled()).toBe(before);
-  await expect(page.locator("#settings-panel")).toBeVisible();
-  // The browser does not take the tap that follows a drag for one that ends a fling.
-  await touch.taps(await middle(page, "F5"));
-  await expect(cell(page, "F5")).toHaveAttribute("aria-pressed", "true");
-  await touch.taps(await inRow(button(page, "Take out of the row")));
-  expect(await keyRow(page)).toEqual(row);
-  await page.screenshot({ path: info.outputPath("phone.png") });
-});
+for (const wider of [false, true]) {
+  test(`WUI-12: a finger picks, places and drags on a phone, and closes and scrolls nothing by that${wider ? ", with wider text" : ""}`, async ({ page, web }, info) => {
+    if (wider) {
+      await widensText(page);
+    }
+    await fed(page, web, [{ ...PREFERENCES, key_row: DEFAULT }, ...LIVE.slice(1)]);
+    await expect(page.locator("#load-screen")).toBeHidden();
+    await resizeWindow(page, PHONE.width, PHONE.height);
+    const touch = await Touch.on(page);
+    await touch.primary(true);
+    await touch.taps(await inRow(page.locator("#key-settings")));
+    await touch.taps(await inRow(page.locator("#tab-key-row")));
+    await expect(page.locator("#editor-row")).toBeVisible();
+    await lettered(page);
+    // Every key is in sight at once, so that a finger can drag one to any place.
+    const [pane, last] = [await page.locator("#pane-key-row").boundingBox(), await cell(page, ":").boundingBox()];
+    expect(last && pane && last.y + last.height <= pane.y + pane.height).toBe(true);
+    await touch.taps(await middle(page, "Tab"));
+    await expect(cell(page, "Tab")).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: info.outputPath("phone-picked.png") });
+    await touch.taps(await middle(page, "Esc"));
+    let row = ["Tab", "Esc", ...DEFAULT.slice(2)];
+    expect(await saved(page)).toEqual([row]);
+    expect(await keyRow(page)).toEqual(row);
+    const scrolled = () => page.locator("#pane-key-row").evaluate((pane) => pane.scrollTop);
+    const before = await scrolled();
+    // Along the row, out of it, and into it.
+    await touch.draws(await middle(page, "Tab"), await middle(page, "Alt"));
+    row = ["Esc", "Ctrl", "Alt", "Tab", ...DEFAULT.slice(4)];
+    expect(await keyRow(page)).toEqual(row);
+    await touch.draws(await middle(page, "End"), await middle(page, "F3"));
+    row = row.filter((name) => name !== "End");
+    expect(await keyRow(page)).toEqual(row);
+    await touch.draws(await middle(page, "F5"), await middle(page, "Ctrl"));
+    expect(await names(page, "row")).toContain("F5");
+    expect(await keyRow(page)).toEqual(await names(page, "row"));
+    expect(await scrolled()).toBe(before);
+    await expect(page.locator("#settings-panel")).toBeVisible();
+    // The browser does not take the tap that follows a drag for one that ends a fling.
+    await touch.taps(await middle(page, "F5"));
+    await expect(cell(page, "F5")).toHaveAttribute("aria-pressed", "true");
+    await touch.taps(await inRow(button(page, "Take out of the row")));
+    expect(await keyRow(page)).toEqual(row);
+    await page.screenshot({ path: info.outputPath("phone.png") });
+  });
+}

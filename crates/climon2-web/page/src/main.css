@@ -130,12 +130,20 @@ body {
    headings grow when the header folds. A panel that is docked to the top
    takes its rows from this grid too. */
 #view {
+  /* How wide the frame round the session is on each side. What lies over the
+     session and is no part of #terminal keeps clear of the frame by it. */
+  --frame: 8px;
   display: grid;
   flex: 1;
   grid-template: auto minmax(0, 1fr) auto auto / auto minmax(0, 1fr);
   min-height: 0;
   color: #d8dbe2;
   font: 14px/1.35 system-ui, sans-serif;
+}
+
+/* The band of the strip has the session's colour there. */
+#view.phone {
+  --frame: 0px;
 }
 
 #view[hidden],
@@ -312,11 +320,17 @@ body {
   touch-action: none;
 }
 
-/* A finger needs more of it than a mouse. */
+/* A finger needs more of it than a mouse. It has that from the sidebar, whose
+   buttons lie over it, and no more of the session, where a drag selects. */
 @media (pointer: coarse) {
   #edge {
-    right: -12px;
+    z-index: 1;
     width: 24px;
+  }
+
+  #sidebar .heading button {
+    position: relative;
+    z-index: 2;
   }
 }
 
@@ -363,9 +377,12 @@ body {
   flex-basis: 240px;
 }
 
+/* In a line of its own that is too short for them, the tools stay in sight
+   and the links slot gives way. */
 #header .tools {
-  flex: 1 0 auto;
+  flex: 1 1 auto;
   gap: 12px;
+  min-width: 0;
 }
 
 /* The status items of the header or of the strip. The script gives each its
@@ -453,6 +470,7 @@ body {
 
 #links-marks {
   display: flex;
+  flex: none;
   gap: 4px;
   align-items: center;
   max-width: 180px;
@@ -492,9 +510,18 @@ body {
   transform: translate(-50%, -50%) rotate(-45deg);
 }
 
+/* The name is cut first: the label of the session has it too. */
 #links-names {
   display: grid;
+  flex: 0 9999 auto;
   justify-items: start;
+  min-width: 0;
+}
+
+#links-notice {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #links-names > * {
@@ -543,13 +570,17 @@ body {
 /* At the right, whether or not the links slot shows. */
 #toolbar {
   display: flex;
+  flex: none;
   margin-inline-start: auto;
 }
 
 /* The terminal is as large as its session, which may be more than there is
-   room for until the session has taken a new size. */
+   room for until the session has taken a new size. Round it is the frame in
+   the colour of the session. Without a colour it is not seen and has its room
+   all the same, so that no colour changes the size of the session. */
 #terminal {
   grid-area: 2 / 2;
+  border: var(--frame) solid var(--edge, transparent);
   position: relative;
   /* Nothing in it is over what lies over it: its scroll bar has a layer of its own. */
   isolation: isolate;
@@ -661,6 +692,7 @@ body {
   grid-area: 2 / 2;
   align-items: center;
   justify-content: center;
+  margin: var(--frame);
   min-width: 0;
   min-height: 0;
   padding: 16px;
@@ -700,6 +732,7 @@ body {
   gap: 16px;
   align-items: center;
   justify-content: center;
+  margin: var(--frame);
   min-width: 0;
   min-height: 0;
   padding: 16px;
@@ -725,7 +758,7 @@ body {
   grid-area: 2 / 2;
   align-self: end;
   justify-self: center;
-  margin: 0.75rem;
+  margin: calc(0.75rem + var(--frame));
   padding: 0.5rem 0.75rem;
   border: 1px solid #3a3f4b;
   border-radius: 0.375rem;
@@ -745,7 +778,7 @@ body {
   grid-area: 2 / 2;
   align-self: end;
   justify-self: center;
-  margin: 10px;
+  margin: calc(10px + var(--frame));
   padding: 5px 12px;
   border-radius: 999px;
   background: #2a2f3a;
@@ -762,7 +795,7 @@ body {
 
 /* Above the way back to the newest output. */
 #terminal:has(#history:not([hidden])) ~ #away {
-  margin-bottom: 48px;
+  margin-bottom: calc(48px + var(--frame));
 }
 
 #pane-sessions {

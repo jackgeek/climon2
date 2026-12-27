@@ -45,6 +45,7 @@ fn drawn(columns: u16, rows: u16, bytes: &[u8]) -> Value {
     let limits = Limits {
         bytes: 1 << 30,
         history_rows: 0,
+        history_bytes: usize::MAX,
     };
     let mut model = Model::new(geometry, limits).expect("room for the model");
     model

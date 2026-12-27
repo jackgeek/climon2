@@ -144,10 +144,15 @@ jobs:
           GEOMETRY: ${{ matrix.geometry }}
           RUNNER_LABEL: ${{ matrix.runner }}
           SECONDS_PER_SCENARIO: ${{ inputs.seconds || 60 }}
+        # WMEAS-02 and WMEAS-03 need a real browser, which the page tests' pinned
+        # tools give on x86-64 GNU/Linux alone; the other jobs record them as
+        # not run (#1430).
         run: |
+          browser=()
+          if [[ "$RUNNER_LABEL-$GEOMETRY" == ubuntu-24.04-200x60 ]]; then browser=(--with-browser); fi
           cargo xtask measure --archive "$CLIMON2_MEASURE_ARCHIVE" \
             --out "target/measure/$RUNNER_LABEL-$GEOMETRY" \
-            --geometry "$GEOMETRY" --seconds "$SECONDS_PER_SCENARIO"
+            --geometry "$GEOMETRY" --seconds "$SECONDS_PER_SCENARIO" ${browser[@]+"${browser[@]}"}
       - name: Summarize the report
         if: ${{ !cancelled() }}
         env:

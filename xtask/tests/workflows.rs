@@ -90,6 +90,17 @@ fn measurement_covers_four_hosted_runners_and_every_geometry() {
             .starts_with("cargo xtask measure --archive")),
         "{jobs:#?}"
     );
+    // The web monitor's page is measured where the page tests' tools run, in
+    // the one job whose geometry has its cases (#1430).
+    let browser: Vec<&&str> = jobs
+        .iter()
+        .filter(|line| line.contains("--with-browser"))
+        .collect();
+    assert_eq!(browser.len(), 1, "{browser:?}");
+    assert!(
+        browser[0].contains("== ubuntu-24.04-200x60 ]]"),
+        "{browser:?}"
+    );
 }
 
 #[test]

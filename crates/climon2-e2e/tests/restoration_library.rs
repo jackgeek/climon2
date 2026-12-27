@@ -197,6 +197,7 @@ fn copied(restoration: &Restoration) -> Model {
     let limits = Limits {
         bytes: 1 << 30,
         history_rows: 100_000,
+        history_bytes: usize::MAX,
     };
     let mut copy = Model::new(size, limits).unwrap();
     copy.feed(&mut Parser::new(), &restoration.bytes).unwrap();

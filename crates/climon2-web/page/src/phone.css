@@ -78,11 +78,18 @@
   border-radius: 14px 14px 0 0;
 }
 
-/* A confirmation is as high as what it says, and so is the pairing's dialog. */
+/* A confirmation is as high as what it says, and so is the pairing's dialog.
+   One that has not that much room scrolls to its buttons. */
+.phone > [role="dialog"] {
+  max-height: 100%;
+}
+
 #view.phone > #delete-panel:not([hidden]),
 #view.phone > #forget-panel:not([hidden]),
 #view.phone > #pair-panel:not([hidden]) {
   height: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* Two buttons for a thumb, side by side where there is room. */

@@ -14,6 +14,7 @@ import { told, uncoloured } from "../looks";
 import { Touch, middle } from "../phone";
 import { DEVICES, DIALOGS, type Device, type Visit, WALKS, begins, on, reaches, selection } from "../places";
 import { tiny, unreachable } from "../room-for";
+import { lettered, widensText } from "../wider-text";
 
 const touch = { hasTouch: true, isMobile: true };
 /** Windows that are zoomed to 200%, and the narrowest that the page is made for. */
@@ -31,12 +32,26 @@ const EDGES = /^#(edge|annotations-edge) /;
 const smallFields = (page: Page) =>
   page.locator("input:not([type=checkbox]), textarea").evaluateAll((fields) => fields.filter((field) => field.checkVisibility() && Number.parseFloat(getComputedStyle(field).fontSize) < 16).map((field) => field.id || field.className));
 
-for (const device of [...DEVICES, ...SMALL]) {
-  test(`WACC-07, WACC-09, WACC-10: in every panel and state all can be told apart, reached and hit: ${device.name}`, async ({ browser, web, clocks, used }) => {
+/**
+ * Each device, and those with the least room with wider text too: of the wide
+ * layout, of a low window and of a narrow one. A window of 320 pixels has all
+ * that a phone of that width has but the key row.
+ */
+const LOOKED: { device: Device; wider: boolean }[] = [
+  ...[...DEVICES, ...SMALL].map((device) => ({ device, wider: false })),
+  ...SMALL.slice(0, 3).map((device) => ({ device, wider: true })),
+];
+
+for (const { device, wider } of LOOKED) {
+  test(`WACC-07, WACC-09, WACC-10: in every panel and state all can be told apart, reached and hit: ${device.name}${wider ? ", with wider text" : ""}`, async ({ browser, web, clocks, used }) => {
     const faults = new Set<string>();
     for (const [name, walk] of Object.entries(WALKS)) {
       const page = await on(browser, clocks, device);
+      if (wider) {
+        await widensText(page);
+      }
       const look = async (place: string) => {
+        await lettered(page);
         const small = (await tiny(page)).filter((part) => device.touch || !EDGES.test(part));
         // The room of a session is as good as none there, and so is that of what lies over it.
         const gone = place === "a window that is too small for a session" ? [] : await unreachable(page);
@@ -52,6 +67,58 @@ for (const device of [...DEVICES, ...SMALL]) {
     expect([...faults]).toEqual([]);
   });
 }
+
+test("WACC-09: a confirmation and the pairing's dialog scroll to all that they have in a window that is lower than they are", async ({ browser, web, clocks, used }) => {
+  const device: Device = { name: "low window", phone: true, touch: false, use: { viewport: { width: 640, height: 400 } } };
+  const page = await on(browser, clocks, device);
+  await widensText(page);
+  const visit: Visit = { page, web, clocks, used, device, look: () => Promise.resolve() };
+  for (const id of ["delete-panel", "forget-panel", "pair-panel"]) {
+    await page.setViewportSize({ width: 640, height: 400 });
+    await begins(visit);
+    await reaches(visit, id);
+    await page.setViewportSize({ width: 640, height: 150 });
+    await lettered(page);
+    expect(await page.locator(`#${id}`).evaluate((panel) => panel.scrollHeight > panel.clientHeight), id).toBe(true);
+    expect(await unreachable(page), id).toEqual([]);
+  }
+  await page.close();
+});
+
+test("WACC-10: an edge that a finger drags takes its room from its drawer: a session's first column and last row, and the drawer's buttons, are not under it", async ({ browser, web, clocks, used }) => {
+  const [, tablet] = DEVICES;
+  const page = await on(browser, clocks, tablet);
+  const under = new Set<string>();
+  let drawer = false;
+  await WALKS.writes({
+    page,
+    web,
+    clocks,
+    used,
+    device: tablet,
+    look: async () => {
+      drawer ||= await page.locator("#annotations-edge").isVisible();
+      const parts = await page.evaluate(() => {
+        const at = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("[id]")?.id;
+        const terminal = document.querySelector("#terminal") as HTMLElement;
+        const session = terminal.getBoundingClientRect();
+        // An edge may lie over the frame round the session, and over no pixel inside that.
+        const inside = terminal.clientLeft + 1;
+        const points = [at(session.left + inside, session.top + 100), at(session.left + 200, session.bottom - inside)];
+        const buttons = [...document.querySelectorAll<HTMLElement>("#sidebar .heading button, #annotations-drawer .title button")].filter((one) => one.checkVisibility());
+        const corners = buttons.flatMap((one) => {
+          const { left, right, top, bottom } = one.getBoundingClientRect();
+          return [at(left + 4, top + 4), at(right - 4, top + 4), at(left + 4, bottom - 4), at(right - 4, bottom - 4)];
+        });
+        return [...points, ...corners].filter((id) => id?.endsWith("edge")) as string[];
+      });
+      parts.forEach((part) => under.add(part));
+    },
+  });
+  expect(drawer).toBe(true);
+  expect([...under]).toEqual([]);
+  await page.close();
+});
 
 const COLOURS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"].flatMap((name) => [name, `bright-${name}`]);
 /** A session in each colour, and one with none. */
@@ -86,6 +153,14 @@ for (const device of [COMPUTER, PHONE]) {
           }
           expect(strip.texts, where).toBeGreaterThan(1);
           expect(strip.over, where).toBe(0);
+        } else if (name !== "none") {
+          // The frame round the session is told from the page beside it and from the session.
+          const ratio = await page.evaluate(() => {
+            const terminal = document.getElementById("terminal") as HTMLElement;
+            const { ratio, read, drawn } = contrast;
+            return ratio(...drawn(read(getComputedStyle(terminal).borderTopColor), terminal));
+          });
+          expect(ratio, where).toBeGreaterThanOrEqual(3);
         }
         await reaches(visit, "list");
         await holds(`${where}, in the list`);

@@ -11,6 +11,7 @@ const BUDGET: usize = 576 << 20;
 const ROOMY: Limits = Limits {
     bytes: 1 << 30,
     history_rows: 10_000,
+    history_bytes: usize::MAX,
 };
 
 /// What one model at a geometry charges, in bytes.

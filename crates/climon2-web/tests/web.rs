@@ -300,10 +300,9 @@ fn wcmd_07_the_command_socket_is_for_this_users_processes_alone() {
     web.stop(Signal::SIGTERM);
 }
 
-/// `pair` in a terminal of `home`, whose web monitor is `web`, up to the
-/// approval dialog for a browser that calls itself Phone, which reads its
-/// keys. Before the browser enters the code, `ahead` is typed.
-fn asked_to_approve(home: &Isolation, web: &WebMonitor, ahead: &str) -> (Terminal, Browser) {
+/// `pair` in a terminal of `home`, up to where it waits for a browser, and
+/// the pairing code that it shows.
+fn waiting_for_a_browser(home: &Isolation) -> (Terminal, String) {
     let mut command = home.command(&*WEB);
     command.arg("pair");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
@@ -313,6 +312,14 @@ fn asked_to_approve(home: &Isolation, web: &WebMonitor, ahead: &str) -> (Termina
     let screen = terminal.screen();
     let (_, code) = screen.split_once("Pairing code: ").expect("a code");
     let code = code.lines().next().unwrap().trim().to_owned();
+    (terminal, code)
+}
+
+/// `pair` in a terminal of `home`, whose web monitor is `web`, up to the
+/// approval dialog for a browser that calls itself Phone, which reads its
+/// keys. Before the browser enters the code, `ahead` is typed.
+fn asked_to_approve(home: &Isolation, web: &WebMonitor, ahead: &str) -> (Terminal, Browser) {
+    let (mut terminal, code) = waiting_for_a_browser(home);
     let modes = terminal.modes();
     assert!(!modes.mouse && !modes.alternate_screen && modes.autowrap);
     terminal.send(ahead).unwrap();
@@ -340,6 +347,38 @@ fn assert_given_back(terminal: &Terminal) {
     let screen = terminal.screen();
     assert!(screen.contains("Pairing code: "), "{screen}");
     assert!(!screen.contains("[> "), "{screen}");
+}
+
+/// #2543: a key pressed at the dialog counts from the moment it is drawn.
+/// The command is held right after it wrote the dialog's buttons, before it
+/// does anything else, and Ctrl+C is there when it goes on.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn a_key_pressed_as_the_dialog_appears_counts() {
+    let home = Isolation::new();
+    let web = started(&home);
+    let (mut terminal, code) = waiting_for_a_browser(&home);
+    let tracer = climon2_test_term::ptrace::Tracer::seize(terminal.pid().unsigned_abs());
+    let browser = Browser::open(web.addresses()[0]);
+    assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
+    loop {
+        let call = tracer.next_entry();
+        if call.number != libc::SYS_write as u64 {
+            continue;
+        }
+        let written = tracer.memory(call.arguments[1], call.arguments[2]);
+        if String::from_utf8_lossy(&written).contains("[> Cancel <]") {
+            break;
+        }
+    }
+    assert!(tracer.finish_syscall() > 0, "the dialog was not written");
+    terminal.send([3]).unwrap();
+    terminal.wait_for_unread_input(1).unwrap();
+    tracer.detach();
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
+    assert_given_back(&terminal);
+    assert_eq!(browser.status(), "ended");
+    web.stop(Signal::SIGTERM);
 }
 
 /// In a terminal, `pair` shows the code, then a dialog on the terminal's

@@ -16,7 +16,7 @@
 mod support;
 
 use base64::Engine;
-use climon2_test_term::{AnsiColor, Cell, Color, Terminal, drawer, give_up, look};
+use climon2_test_term::{AnsiColor, Cell, Color, Terminal, give_up, look};
 use std::fs;
 use support::{
     Package,
@@ -131,14 +131,7 @@ fn gone(terminal: &mut Terminal, text: &str) {
 /// from it, on the line under the dialog's title. Cancel, focused first,
 /// then returns to the drawer, and the search is cleared.
 fn confirmation(monitor: &mut Terminal, text: &str, chips: &[&str]) {
-    monitor.send(text).unwrap();
-    lists(monitor, &[&["Running", text]]);
-    monitor.send("\x1b[B").unwrap();
-    give_up::wait_for(&format!("{text} highlighted"), || {
-        let large = drawer::open(monitor)?;
-        let texts = drawer::highlighted_texts(monitor, &large);
-        texts.iter().any(|row| row.contains(text)).then_some(())
-    });
+    highlights(monitor, "Running", text);
     monitor.send("\x1b[3~").unwrap();
     let what = format!("the confirmation naming {text:?} with {chips:?}");
     give_up::wait_for(&what, || {

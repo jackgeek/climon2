@@ -926,6 +926,7 @@ mod tests {
         let limits = Limits {
             bytes: 64 << 20,
             history_rows: 100,
+            history_bytes: usize::MAX,
         };
         let mut model = Model::new(Geometry::for_host(cols, rows).unwrap(), limits).unwrap();
         model.feed(&mut Parser::new(), bytes).unwrap();

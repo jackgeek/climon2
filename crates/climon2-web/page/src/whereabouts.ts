@@ -61,11 +61,13 @@ export class Whereabouts {
       { capture: true, signal },
     );
     // A click on a button leaves the keyboard where it is, and so does a
-    // press on what is no control: it would leave the keyboard nowhere.
+    // press on what is no control, such as the frame round the session: it
+    // would leave the keyboard nowhere.
     element("view").addEventListener(
       "mousedown",
       (event) => {
-        if ((event.target as Element).closest("button, .palette_hint, #sidebar, #header, #strip, #key-row, #lost, #scrim")) {
+        const target = event.target as Element;
+        if (target.id === "terminal" || target.closest("button, .palette_hint, #sidebar, #header, #strip, #key-row, #lost, #scrim")) {
           event.preventDefault();
         }
       },

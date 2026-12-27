@@ -10,7 +10,7 @@ import { type Clocks, expect, test } from "../harness";
 import { signedIn } from "../pairing";
 import { Touch, inRow } from "../phone";
 import { keepsSize, long, resizesOnce } from "../resizing";
-import { resizeWindow } from "../room";
+import { inFrame, resizeWindow } from "../room";
 import { seen, wheel } from "../scrolling";
 import { CLEAR, shown } from "../shown";
 
@@ -46,9 +46,9 @@ async function fills(page: Page, pixels: number, frames: Frames): Promise<void> 
   expect(await size(page)).toBe(pixels);
   const wide = await letter(page);
   expect(Math.abs(wide - 0.6 * pixels)).toBeLessThanOrEqual(0.5);
-  const room = await page.locator("#terminal").boundingBox();
+  const room = await inFrame(page);
   const line = await page.locator("#terminal .xterm-rows > div").first().boundingBox();
-  if (!room || !line) {
+  if (!line) {
     throw new Error("the terminal is not drawn");
   }
   expect(frames.latest).toMatchObject({

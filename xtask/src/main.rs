@@ -5,7 +5,7 @@ use std::{
     env,
     ffi::OsString,
     io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
 
@@ -151,6 +151,20 @@ fn unix_command(args: &[OsString]) -> Option<io::Result<()>> {
 #[cfg(not(unix))]
 fn unix_command(_: &[OsString]) -> Option<io::Result<()>> {
     None
+}
+
+/// The folder of the page tests' pinned tools, for the measurements that a
+/// real browser takes.
+#[cfg(unix)]
+fn browser_tools(root: &Path) -> io::Result<PathBuf> {
+    page_tests::provided(root)
+}
+
+#[cfg(not(unix))]
+fn browser_tools(_: &Path) -> io::Result<PathBuf> {
+    Err(io::Error::other(
+        "the measurements with a browser run on x86_64 GNU/Linux only",
+    ))
 }
 
 /// `test [--workspace]`: whether the whole workspace's tests run on every system.

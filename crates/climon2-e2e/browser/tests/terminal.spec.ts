@@ -173,8 +173,8 @@ test("WTERM-01: a window of another size gives the program that size, and is dra
     const now = await drawn(page);
     return now.columns < first.columns && now.rows.length < first.rows.length ? now : undefined;
   });
-  // The sidebar takes 250 pixels of the 700, and 14 are the scroll bar's.
-  expect(columns).toBe(Math.floor(436 / (await letter(page))));
+  // The sidebar takes 250 pixels of the 700, the frame 8 on each side, and 14 are the scroll bar's.
+  expect(columns).toBe(Math.floor(420 / (await letter(page))));
   await program.writes(CLEAR);
   await program.writesSize();
   await program.writes(

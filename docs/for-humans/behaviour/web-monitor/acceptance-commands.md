@@ -62,6 +62,6 @@ for each release so that a target can be chosen from them.
 
 | ID | Setup and action | Required observable result | Decisions | Layers |
 |---|---|---|---|---|
-| WMEAS-01 | Connect 16 web views, each on a busy session with full history, at the default limits. | The process stays inside `memory.total_bytes` and the overhead the monitor's own measurements allow, and three web views leave room for the monitor's measured number of sessions. | M3-4, M7, EV8 | Measure |
+| WMEAS-01 | Connect 16 web views, each on a busy session with full history, at the default limits. | The process stays inside `memory.total_bytes` and the overhead the monitor's own measurements allow, and three web views leave room for at least 92 sessions at 200x60. | M3-4, M7, EV8 | Measure |
 | WMEAS-02 | Type in one web view, alone and with another session writing without end in a second. | The time from key press to the changed cell is recorded for both, with the browser, machine and number of samples. | EV8 | Measure |
 | WMEAS-03 | Load the page and show a session with full history. | The size sent and the time until the session is painted are recorded. | EV8 | Measure |

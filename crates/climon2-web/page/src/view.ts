@@ -10,6 +10,7 @@ import type { Page, Told } from "./around";
 import { Awake } from "./awake";
 import { beside } from "./browsing";
 import type { Choices } from "./choices";
+import { edge } from "./colours";
 import { type Aim, type Command, commands, hint, listed, stands, unable } from "./commands";
 import { ComposePanel } from "./compose-panel";
 import { CopyPanel } from "./copy-panel";
@@ -563,6 +564,8 @@ export class View {
     drawSlot(slot(relays, selected, unfollowed), this.slotted);
     this.strip.draw(strip(facts), { row, links: trouble(relays, unfollowed)?.says ?? "" });
     drawInPlace(this.told, this.take.screen(selection));
+    // The frame round the session, in the wide layout.
+    element("terminal").style.setProperty("--edge", edge(row?.colour ?? null));
     this.where.draw(selection);
   }
 

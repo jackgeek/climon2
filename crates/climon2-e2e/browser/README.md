@@ -40,12 +40,13 @@ how to write one.
 | `frames.ts` | What the page and the web monitor sent each other of a session. |
 | `fed.ts` | A web view that a test feeds with what a web monitor would tell it. |
 | `places.ts` | Every panel and state of the page, as walks that a test goes through, the devices to do so on, and how each dialog is opened. A ticket that adds a panel or a state adds it here. |
+| `wider-text.ts` | The page with wider text than the computer's own system font gives it, the same on every computer. |
 | `looks.ts` | Which parts and states of the page a test left out, and how one looks to who sees no colours. |
 | `rules.ts` | What of a page breaks a rule of WCAG 2.2 AA, by the rules engine axe-core, and which controls have no name or role. |
 | `heard.ts` | What the live regions of a page say, each once and with its urgency. |
 | `push.ts` | The push service of a browser, as a test has it. |
 | `memory.ts` | What a page still holds: all the text of its document, hidden or not, and in Chromium what the memory of its script holds after a garbage collection. |
-| `room.ts` | The room that the page has for its session, and when a change of it has come to the page. |
+| `room.ts` | The room that the page has for its session, the frame round it, and when a change of it has come to the page. |
 | `resizing.ts` | That a session is given one new size for a change of its room, and none without one. |
 | `full-screen.ts` | Full screen as each browser of Playwright's has it: the size of the screen, the browser's own way out, and what it answered where it refuses. |
 | `phone.ts` | A phone, as far as Chromium can be one: a finger, a touch device, and the room that an on-screen keyboard leaves. |

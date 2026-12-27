@@ -8,7 +8,13 @@
 //! their own, and runs Playwright on the pinned Node. The tests start
 //! `c2 web` from that folder themselves.
 use crate::page_tools::{self, System, playwright, results, succeed, target};
-use std::{env, ffi::OsString, fs, io, path::Path, process::Command};
+use std::{
+    env,
+    ffi::OsString,
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// The version the programs are installed as.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -36,8 +42,8 @@ const MODEL: &str = "climon2-page-model";
 /// Runs the page tests, passing `args` on to `playwright test`.
 pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
     let system = supported(env::consts::OS, env::consts::ARCH)?;
+    let tools = provided(root)?;
     let target = target(root, env::var_os("CARGO_TARGET_DIR"));
-    let tools = page_tools::provide(system, &target.join("page-tools"))?;
     succeed(Command::new(env!("CARGO")).args(BUILD).current_dir(root))?;
     let installed = tempfile::Builder::new()
         .prefix("page-tests-")
@@ -50,6 +56,13 @@ pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
     let built = target.join("debug");
     let mut command = playwright(root, &tools, system, &results);
     succeed(tested(&mut command, &home, &built, args))
+}
+
+/// The folder of the pinned tools, which it fetches the first time.
+pub(crate) fn provided(root: &Path) -> io::Result<PathBuf> {
+    let system = supported(env::consts::OS, env::consts::ARCH)?;
+    let target = target(root, env::var_os("CARGO_TARGET_DIR"));
+    page_tools::provide(system, &target.join("page-tools"))
 }
 
 /// The system of this machine, which all three browsers are pinned for. Any

@@ -261,6 +261,13 @@ fn ann_02_a_short_host_shows_every_field() {
                 if message == 1 {
                     terminal.send("\x1b[C").unwrap();
                 }
+                // Of the same wait as the text: a host that lost a row can
+                // show the last frame a row up, with all its text in place,
+                // until the next one is painted over it (#2496).
+                let edged = |row: usize| {
+                    let edge = &terminal.cells(row)[50];
+                    edge.foreground == Color::Ansi(AnsiColor::BrightBlack)
+                };
                 shows(&terminal, &what, |screen| {
                     let last = from(screen, usize::from(rows) - 1, 0);
                     let over = from(screen, top - 1, 0);
@@ -271,11 +278,8 @@ fn ann_02_a_short_host_shows_every_field() {
                         } else {
                             over == above
                         }
+                        && (!above.starts_with('─') || edged(top - 1))
                 });
-                if above.starts_with('─') {
-                    let edge = &terminal.cells(top - 1)[50];
-                    assert_eq!(edge.foreground, Color::Ansi(AnsiColor::BrightBlack));
-                }
                 let cols = if framed { 96 } else { 100 };
                 sized(&package, "short", session, cols);
             }

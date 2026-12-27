@@ -711,6 +711,7 @@ mod tests {
                 climon2_vt::Limits {
                     bytes: 64 << 20,
                     history_rows: 200,
+                    history_bytes: usize::MAX,
                 },
             )
             .unwrap();

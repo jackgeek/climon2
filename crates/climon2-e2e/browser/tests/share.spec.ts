@@ -10,6 +10,7 @@ import { choose, drawing, drawn, shows, texts } from "../drawn";
 import { Frames } from "../frames";
 import { type Clocks, expect, test } from "../harness";
 import { signedIn } from "../pairing";
+import { inFrame } from "../room";
 import { shown } from "../shown";
 
 const ELSEWHERE = "This session is being viewed elsewhere.";
@@ -59,11 +60,8 @@ test("WSEL-01: a page that loses its session to another shows the take control s
   await expect(button).toBeEnabled();
   await expect(page.locator("#control")).toHaveText("Not controlling");
   await expect(page.locator("#error")).toHaveText("");
-  // The screen lies over all of the terminal.
-  const [screen, terminal] = await Promise.all(
-    ["#take-control", "#terminal"].map((part) => page.locator(part).boundingBox()),
-  );
-  expect(screen).toEqual(terminal);
+  // The screen lies over all of the terminal, inside its frame.
+  expect(await page.locator("#take-control").boundingBox()).toEqual(await inFrame(page));
   // What the page says at the foot of the session hides none of its words.
   const edges = await page.evaluate(() => {
     const said = document.getElementById("said") as HTMLElement;

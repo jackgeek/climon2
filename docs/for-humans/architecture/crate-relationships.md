@@ -526,7 +526,8 @@ that the CLI and the daemon already consume, not another crate or edge.
 harness that `cargo xtask measure` runs (by Cargo, not as a dependency, so
 `xtask` gains no edge). It consumes `core` for session metadata,
 `platform`'s shared loader to read the candidate library's embedded
-requirements, and `climon2-test-term`'s emulated host terminals; it measures
+requirements, and `climon2-test-term`'s emulated host terminals and browser
+stand-in; it measures
 an installed candidate archive's executables and never links them.
 
 **Current (#106):** the monitor loads version-matched client libraries

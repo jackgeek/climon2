@@ -361,6 +361,7 @@ impl Monitor {
             model: Limits {
                 bytes: usize::try_from(model.bytes).unwrap_or(usize::MAX),
                 history_rows: model.history_rows as usize,
+                history_bytes: within(limits.memory().history_bytes_per_session),
             },
             parser: Parser::new(),
             notice: Notice::default(),

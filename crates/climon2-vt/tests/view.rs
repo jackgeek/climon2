@@ -42,6 +42,7 @@ fn limits(bytes: usize, history_rows: usize) -> Limits {
     Limits {
         bytes,
         history_rows,
+        history_bytes: usize::MAX,
     }
 }
 

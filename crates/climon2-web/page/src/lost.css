@@ -162,13 +162,19 @@
   opacity: 0.85;
 }
 
+/* Its frame is grey, if it has a colour. A filter would take the colours of
+   the session too. */
+#view.stale #terminal[style*="--edge"] {
+  --edge: #a1a1a1 !important;
+}
+
 /* What was kept of a session has its banner under the bar. */
 #view.stale #banner {
-  margin-top: 34px;
+  margin-top: calc(34px - var(--frame));
 }
 
 #view.stale:has(#lost-more:not([hidden])) #banner {
-  margin-top: 80px;
+  margin-top: calc(80px - var(--frame));
 }
 
 /* A page of this width has no room for the bar beside those buttons. It lies
@@ -182,11 +188,11 @@
   }
 
   #view.stale #banner {
-    margin-top: 90px;
+    margin-top: calc(90px - var(--frame));
   }
 
   #view.stale:has(#lost-more:not([hidden])) #banner {
-    margin-top: 136px;
+    margin-top: calc(136px - var(--frame));
   }
 }
 
