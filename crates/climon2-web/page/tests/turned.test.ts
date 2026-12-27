@@ -22,15 +22,13 @@ function turned(...up: ReturnType<typeof says>[]): Turned {
   return phone;
 }
 
-test("until the phone is turned, what the browser says is so", () => {
+test("a keyboard that the browser counts is where it says", () => {
   const phone = new Turned();
   expect(phone.leaves(NONE, UPRIGHT)).toBeUndefined();
   expect(phone.leaves(KEYBOARD, UPRIGHT)).toEqual({ height: 443, top: 0 });
-  expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 744, top: 0 });
-  expect(phone.leaves(BAR, { ...UPRIGHT, typing: false })).toEqual({ height: 744, top: 0 });
 });
 
-test("once turned, the bar alone stands for the keyboard, as high as it was last", () => {
+test("the bar alone stands for the keyboard, as high as it was last", () => {
   const phone = turned(says(460), KEYBOARD);
   expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
   expect(phone.leaves(says(744, 1, 9), UPRIGHT)).toEqual({ height: 443, top: 9 });
@@ -42,21 +40,23 @@ test("once turned, the bar alone stands for the keyboard, as high as it was last
   expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
 });
 
+test("a page that was loaded after the turn knows nothing of it, and goes by the bar all the same", () => {
+  const phone = new Turned();
+  for (const _ of [1, 2]) {
+    expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 812 - 385, top: 0 });
+    phone.leaves(NONE, UPRIGHT);
+  }
+});
+
 test("a keyboard that was never counted is estimated, for each side of the phone", () => {
-  expect(turned().leaves(BAR, UPRIGHT)).toEqual({ height: 812 - 385, top: 0 });
   expect(turned(KEYBOARD).leaves(says(334), SIDEWAYS)).toEqual({ height: 402 - 255, top: 0 });
   // Up to 100 pixels are a bar, and more are a keyboard.
   expect(turned().leaves(says(712), UPRIGHT)).toEqual({ height: 812 - 385, top: 0 });
   expect(turned().leaves(says(711), UPRIGHT)).toEqual({ height: 711, top: 0 });
+  // One of 100 pixels is no keyboard to remember either.
+  expect(turned(says(712)).leaves(BAR, UPRIGHT)).toEqual({ height: 812 - 385, top: 0 });
   // A page as high as it is wide has the smaller estimate.
   expect(turned().leaves(says(334), { ...SIDEWAYS, wide: 402 })).toEqual({ height: 402 - 255, top: 0 });
-});
-
-test("a keyboard that is counted after a turn is believed and remembered", () => {
-  const phone = turned();
-  expect(phone.leaves(KEYBOARD, UPRIGHT)).toEqual({ height: 443, top: 0 });
-  phone.leaves(NONE, UPRIGHT);
-  expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
 });
 
 test("what is said while the phone turns is not remembered", () => {
@@ -68,15 +68,9 @@ test("what is said while the phone turns is not remembered", () => {
   expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
 });
 
-test("once turned, a keyboard that is gone is not counted", () => {
+test("a keyboard that is gone is not counted, and not remembered", () => {
   const phone = turned(KEYBOARD);
   expect(phone.leaves(says(340), { ...UPRIGHT, typing: false })).toBeUndefined();
-  expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
-});
-
-test("what is said of a keyboard that is gone is not remembered", () => {
-  const phone = turned(KEYBOARD);
-  phone.leaves(says(340), { ...UPRIGHT, typing: false });
   phone.leaves(NONE, UPRIGHT);
   expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
 });
@@ -85,33 +79,34 @@ test("what was covered is remembered for the side of the phone it was covered on
   const phone = new Turned();
   phone.leaves(KEYBOARD, UPRIGHT);
   // The page is laid out for the other side before the turn is said.
-  phone.leaves(says(402), { ...SIDEWAYS, typing: false });
+  phone.leaves(says(402), SIDEWAYS);
   phone.turns();
   expect(phone.leaves(says(334), SIDEWAYS)).toEqual({ height: 402 - 255, top: 0 });
   phone.leaves(says(402), SIDEWAYS);
   expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
 });
 
-test("a bar that came alone before a turn is one after it, until a keyboard comes", () => {
-  const phone = turned(BAR);
-  expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 744, top: 0 });
-  phone.leaves(NONE, UPRIGHT);
-  phone.leaves(KEYBOARD, UPRIGHT);
-  phone.leaves(NONE, UPRIGHT);
-  expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
-  // One of 100 pixels is a bar still, and no keyboard to remember.
-  expect(turned(says(712)).leaves(BAR, UPRIGHT)).toEqual({ height: 744, top: 0 });
-  // A turn with nothing covered before it says nothing of a bar.
-  expect(turned(NONE).leaves(BAR, UPRIGHT)).toEqual({ height: 812 - 385, top: 0 });
-  // After a turn a bar alone is no sign of another keyboard.
-  const other = turned();
-  other.leaves(BAR, UPRIGHT);
-  other.leaves(NONE, UPRIGHT);
-  expect(other.leaves(BAR, UPRIGHT)).toEqual({ height: 812 - 385, top: 0 });
+test("a key that no on-screen keyboard has says that the bar is alone, until a keyboard is counted", () => {
+  for (const key of ["Alt", "ArrowUp", "Control", "End", "Escape", "Home", "Meta", "PageDown", "Tab"]) {
+    const phone = turned(KEYBOARD);
+    for (const typed of ["a", "Enter", "Backspace", "Shift", "Unidentified", "", "TheEnd"]) {
+      expect(phone.pressed(typed)).toBe(false);
+    }
+    expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
+    expect(phone.pressed(key)).toBe(true);
+    expect(phone.pressed(key)).toBe(false);
+    expect(phone.pressed("a")).toBe(false);
+    expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 744, top: 0 });
+    phone.leaves(KEYBOARD, UPRIGHT);
+    phone.leaves(NONE, UPRIGHT);
+    expect(phone.leaves(BAR, UPRIGHT)).toEqual({ height: 443, top: 0 });
+  }
 });
 
 test("a page that is zoomed in is left as the browser says", () => {
-  expect(turned().leaves(says(372, 2, 30), UPRIGHT)).toEqual({ height: 744, top: 0 });
+  const phone = turned();
+  expect(phone.leaves(says(372, 2, 30), UPRIGHT)).toEqual({ height: 744, top: 0 });
+  expect(phone.leaves(says(200, 2), { ...UPRIGHT, typing: false })).toEqual({ height: 400, top: 0 });
 });
 
 test("only a web app of an iPhone's Home Screen is one", () => {

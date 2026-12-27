@@ -70,6 +70,15 @@ export function hears({ arranges, sizes, draws }: Changes, queries: MediaQueryLi
     },
     { signal },
   );
+  document.addEventListener(
+    "keydown",
+    ({ key }) => {
+      if (turned.pressed(key)) {
+        moves();
+      }
+    },
+    { capture: true, signal },
+  );
   window.visualViewport?.addEventListener("resize", moves, { signal });
   window.visualViewport?.addEventListener("scroll", moves, { signal });
 }

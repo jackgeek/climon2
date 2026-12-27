@@ -79,6 +79,7 @@ import { Settled } from "./settled";
 import { type Screen, Showing } from "./showing";
 import { ToastBox } from "./toast-box";
 import { Toasts } from "./toasts";
+import { Arrival } from "./take";
 import { Snapshots } from "./snapshot";
 import { sound } from "./sound";
 import { View } from "./view";
@@ -229,6 +230,8 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
   /** The commands that the user ran from the palette, by their IDs, the latest first. They stay too. */
   const recent: string[] = [];
   let size: Size | null = null;
+  const visible = () => document.visibilityState === "visible";
+  const arrival = new Arrival(visible());
   const told: Told = {
     rows: undefined,
     selection: undefined,
@@ -603,6 +606,13 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     }
   };
 
+  /** Takes the session for a user who came to the page, if somebody else has it. */
+  const comes = () => {
+    if (link?.loss.there && arrival.takes(told.selection)) {
+      shown?.view.takes();
+    }
+  };
+
   /** Shows how the pairing stands that `link` told of, if it told of one: it may be approved and cancelled again. */
   const invites = ({ pairing }: Link) => {
     if (pairing !== undefined) {
@@ -651,6 +661,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     // After the view: what had the keyboard in the bar gave it back.
     bar.clear();
     violations.connected(link.send);
+    comes();
   };
 
   /** Tells the user what could not be done, if something could not. */
@@ -692,6 +703,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
           told.selection = message;
           selects(link);
           shown?.view.selected();
+          comes();
         }
         break;
       case "show":
@@ -841,7 +853,15 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
   hearsActs(document, () => link?.acts, signal);
   hearsBell(document, () => parts.bell, signal);
   document.addEventListener("mouseup", () => parts.marked.looks(), { signal });
-  document.addEventListener("visibilitychange", says, { signal });
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      arrival.seen(visible());
+      says();
+      comes();
+    },
+    { signal },
+  );
   window.addEventListener("focus", says, { signal });
   window.addEventListener("blur", says, { signal });
   // Where the keyboard is in the page. One that leaves a place for another is
@@ -863,7 +883,10 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
       const next = linked(wire, first);
       link = next;
       return begin(wire, hello(first, id, resumes ? { session } : undefined, asked, tapped()), {
-        heard: () => next.loss.heard(),
+        heard() {
+          next.loss.heard();
+          arrival.hears(next.news.selection);
+        },
         quiet: () => next.loss.quiet,
         told: (message) => hears(next, message),
         bytes: (data) => next.showing.bytes(data),

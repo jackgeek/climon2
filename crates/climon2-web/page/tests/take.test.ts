@@ -5,7 +5,7 @@
 // and `session_take_control`.
 import { expect, test } from "bun:test";
 import type { Selection } from "../src/messages";
-import { TakeControl } from "../src/take";
+import { Arrival, TakeControl } from "../src/take";
 
 const ELSEWHERE = "This session is being viewed elsewhere.";
 
@@ -101,4 +101,36 @@ test("WSEL-09: a result that comes late is for no press but its own", () => {
   take.answered(1);
   expect(take.screen(again)?.armed).toBe(true);
   expect(take.screen(lost)?.armed).toBe(true);
+});
+
+test("WSEL-03: a session that is elsewhere is taken once for a user who comes to the page", () => {
+  const arrival = new Arrival(true);
+  expect(arrival.takes(undefined)).toBe(false);
+  expect(arrival.takes(selection({ view: "none", session: null }))).toBe(false);
+  expect(arrival.takes(selection({ session: null }))).toBe(false);
+  expect(arrival.takes(selection())).toBe(true);
+  // It is lost to another again: the user is there and saw it.
+  expect(arrival.takes(selection())).toBe(false);
+  arrival.seen(true);
+  expect(arrival.takes(selection())).toBe(false);
+  arrival.seen(false);
+  expect(arrival.takes(selection())).toBe(false);
+  arrival.seen(true);
+  expect(arrival.takes(selection())).toBe(true);
+});
+
+test("WSEL-03: a page that has its session when its user comes takes none that it loses later", () => {
+  const arrival = new Arrival(true);
+  arrival.hears(undefined);
+  arrival.hears(selection({ view: "none", session: null }));
+  arrival.hears(selection({ view: "live", control: "controlling" }));
+  expect(arrival.takes(selection())).toBe(false);
+  // The web monitor asked for the session again, and did not get it.
+  const waiting = new Arrival(true);
+  waiting.hears(selection({ view: "live", control: "not_controlling" }));
+  expect(waiting.takes(selection())).toBe(true);
+  // Nor one that was not seen when it was opened.
+  const hidden = new Arrival(false);
+  hidden.hears(selection());
+  expect(hidden.takes(selection())).toBe(false);
 });

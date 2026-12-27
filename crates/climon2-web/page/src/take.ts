@@ -9,6 +9,12 @@
 // either the button can be pressed again, because a request that changed
 // nothing brings no new `selection`. The web monitor decides who holds a
 // session, and takes control once for a session, however often it is asked.
+//
+// A user who comes to the page wants to see its session, and there is only
+// ever one user: whoever has the session meanwhile, it is taken for them once
+// (#2578). That is when they open the page, come back to it, or it reloads
+// itself under their eyes. A session that is taken from a page that is there
+// stays taken, so two pages or a page and a terminal never take it in turns.
 import type { Selection } from "./messages";
 
 /** What the take control screen shows. */
@@ -49,5 +55,34 @@ export class TakeControl {
     if (request === this.request) {
       this.pressed = undefined;
     }
+  }
+}
+
+/** Whether the user came to the page and has not seen a session on it since. */
+export class Arrival {
+  private waits: boolean;
+
+  constructor(private visible: boolean) {
+    this.waits = visible;
+  }
+
+  /** Whether the page can be seen now. */
+  seen(visible: boolean): void {
+    if (visible !== this.visible) {
+      this.visible = visible;
+      this.waits = visible;
+    }
+  }
+
+  /** The web monitor is there, and what it said last is `selection`: a page that has its session is not to take it later. One that is shown may still wait for whether it gets it back. */
+  hears(selection: Selection | undefined): void {
+    this.waits &&= selection?.control !== "controlling";
+  }
+
+  /** Whether to take the session of `selection` for the user, which is so once. */
+  takes(selection: Selection | undefined): boolean {
+    const takes = this.waits && selection?.view === "placeholder" && selection.session !== null;
+    this.waits &&= !takes;
+    return takes;
   }
 }

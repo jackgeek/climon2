@@ -351,6 +351,12 @@ export class View {
    * button does: the keyboard is the session's once it is shown. With no
    * such screen, and while the connection is lost, it does nothing.
    */
+  /** Takes control of the session for a user who came to the page. The keyboard stays where it is. */
+  takes(): void {
+    this.take.press(this.told.selection);
+    this.draw();
+  }
+
   private takeControl(): void {
     if (this.take.screen(this.told.selection) && !this.page.thrown()) {
       this.take.press(this.told.selection);
