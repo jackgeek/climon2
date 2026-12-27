@@ -309,9 +309,10 @@ fn tlk_03_the_first_candidate_to_link_wins_and_the_next_is_never_dialled() {
 }
 
 /// TLK-03 at the Pair layer (R6): a candidate that takes the connection
-/// and never speaks holds the pass until its 30-second handshake
-/// deadline on the links' clock, and not a moment of real time decides
-/// it: then the next candidate is dialled, and links. A release archive
+/// and never speaks holds the pass until the 10 seconds it has to answer
+/// the opening are over on the links' clock, which moves well past them,
+/// and not a moment of real time decides it: then the next candidate is
+/// dialled, and links. A release archive
 /// has no clock hook, so there the deadline runs out in real time.
 #[test]
 fn tlk_03_a_candidate_that_never_speaks_moves_the_pass_on_at_its_deadline() {

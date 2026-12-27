@@ -85,6 +85,10 @@ impl Linking {
     fn resolved(&self, relay: &Relay, plugin: &PluginName, ready: &Ready) -> Option<Vec<HostPort>> {
         let (address, label) = (&relay.address, &relay.name);
         let transports = &self.transports;
+        // One said before this question asked for no more than it does. One
+        // said from now on tells of something newer, and is kept for the
+        // wait after this pass (#2400).
+        ready.take();
         let answer = transports.resolve(plugin, self.number, address, label, ready);
         loop {
             if let Some(candidates) = answered(&answer) {
@@ -240,6 +244,29 @@ mod tests {
         linking.release();
         linking.candidates(&through("foo"));
         assert_eq!(requests(&asked, 2), ["release bar 7", resolve]);
+    }
+
+    /// #2400: a `ready` said before a pass asks its question is used up by
+    /// it; one said after skips the wait that follows the pass.
+    #[test]
+    fn ready_counts_from_the_question_of_the_pass_before_its_wait() {
+        for after in [false, true] {
+            let (mut linking, _heard, _directory) = linking();
+            linking.transports = Asking::answering(|_| Some(Vec::new())).0;
+            let relay = through("foo");
+            linking.snapshots.publish(vec![relay.clone()]);
+            let ready = linking.held_by(relay.transport.as_ref().unwrap());
+            if !after {
+                ready.say();
+            }
+            linking.candidates(&relay);
+            if after {
+                ready.say();
+            }
+            let next = Some(linking.clock.now() + SECOND);
+            linking.waits(redial::LOST, next);
+            assert_eq!(linking.rested(next, &relay), after);
+        }
     }
 
     /// #2399: a monitor whose plugins are gone goes on as if nothing were

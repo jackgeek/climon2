@@ -365,8 +365,9 @@ fn tlk_03_candidates_are_tried_in_the_plugins_order_and_the_first_to_link_wins()
 }
 
 /// TLK-03 (R6): a candidate that accepts the connection and never speaks
-/// fails at the handshake deadline, on the test's clock, and the pass
-/// moves on to the next, which links.
+/// fails once the 10 seconds it has to answer the opening have passed on
+/// the test's clock, which moves well past them, and the pass moves on to
+/// the next, which links.
 #[test]
 fn tlk_03_a_candidate_that_never_speaks_moves_the_pass_on_at_its_deadline() {
     let relay = TestRelay::new();

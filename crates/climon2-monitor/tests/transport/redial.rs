@@ -147,6 +147,32 @@ fn tlk_06_ready_skips_the_wait_once_and_never_resets_the_backoff() {
     hub.leave();
 }
 
+/// TLK-06 (R14): the plugin cannot answer yet, and says `ready` while the
+/// monitor dials the stored address, where nothing answers. That dial has
+/// its whole 10 seconds, and the plugin is asked again as it fails.
+#[test]
+fn tlk_06_ready_said_during_a_dial_that_fails_skips_the_wait_after_it() {
+    let relay = TestRelay::new();
+    let stored_at = relay.address.to_string();
+    let (stored, own) = through(&relay, "buildbox", &stored_at, "foo");
+    let elsewhere = relay.moved();
+    let plugins = Plugins::default();
+    let script = [Says::Error("not-ready"), Says::dial(&[elsewhere.address])];
+    plugins.script("foo", &script);
+    let mut hub = Hub::prepared(&[stored], &["foo"], plugins, |_| {});
+    let unanswered = relay.unanswered();
+    hub.plugins.ready("foo", 1);
+    hub.reads();
+    assert_eq!(hub.passes("foo"), 1, "asked beside a dial");
+    let served = elsewhere.serve(own);
+    hub.clock.advance(SILENT - MILLISECOND);
+    unanswered.left();
+    hub.until(&relay, LinkState::Linked);
+    assert_eq!(hub.passes("foo"), 2);
+    served.drop_link_if_up();
+    hub.leave();
+}
+
 /// The monitor shows that it dials a relay whose wait `ready` skipped, and
 /// not still the moment that wait was to end.
 #[test]

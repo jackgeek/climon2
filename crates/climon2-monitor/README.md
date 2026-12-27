@@ -1802,8 +1802,10 @@ relay can be dialled, and dials there itself (`transports.rs`,
   once, and a refusal sets the 60-second pace. A plugin has one say in it, its
   [`ready`](../../docs/for-humans/protocol/transport-plugin/ready.md): it
   skips the wait that each relay which uses the plugin is in, if that is a
-  wait of the ordinary backoff. It never starts the backoff again and does
-  nothing while a relay is dialled, linked or on the 60-second pace. A wait
+  wait of the ordinary backoff. One said after a pass asked its question is
+  kept, and skips the wait after that pass if it fails, so a sign-in that
+  completes during a dial is not missed. It never starts the backoff again and
+  does nothing while a relay is linked or on the 60-second pace. A wait
   that was skipped still runs as far as `ready` is concerned: until it would
   have ended, no `ready` skips another (`redial::Skips`). So a plugin that
   says `ready` without end adds at most one pass for each delay of the

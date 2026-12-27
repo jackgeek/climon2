@@ -43,10 +43,9 @@ impl Linking {
     }
 
     /// The wait after `ending`, for a pass at `next` if there is to be
-    /// one, begins: a `ready` its plugin said before it ends nothing
-    /// (#2400).
+    /// one, begins. A `ready` its plugin said since the pass before it asked
+    /// its question still counts (#2400).
     pub(super) fn waits(&self, ending: Ending, next: Option<Instant>) {
-        self.said_ready(Ready::take);
         self.skips.borrow_mut().waits(ending, next);
     }
 
@@ -92,7 +91,7 @@ impl Linking {
 
     /// What `asked` gives of the `ready` of the plugin that holds the
     /// relay's path: nothing was said when none holds one.
-    fn said_ready(&self, asked: impl Fn(&Ready) -> bool) -> bool {
+    pub(super) fn said_ready(&self, asked: impl Fn(&Ready) -> bool) -> bool {
         self.path
             .borrow()
             .as_ref()
