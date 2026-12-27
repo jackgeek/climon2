@@ -50,6 +50,9 @@ impl Source for Owned {
     }
 }
 
+/// The contract's `ready`.
+const READY: &str = r#"{"jsonrpc":"2.0","method":"ready"}"#;
+
 /// What a plugin answers one `resolve` with.
 #[derive(Clone, Debug)]
 pub enum Says {
@@ -99,6 +102,9 @@ struct Plugin {
     stubborn: bool,
     /// Whether it breaks the contract in answer to `hello`.
     garbled: bool,
+    /// How often its host found it saying `ready` again, while it says so
+    /// without end.
+    flood: Option<u16>,
 }
 
 impl Plugin {
@@ -127,6 +133,20 @@ impl Plugin {
             Some("stop") => self.stopped(),
             _ => {}
         }
+    }
+
+    /// What its host reads of a plugin that says `ready` without end: a
+    /// hundred more each time, and an address it never reported before.
+    fn floods(&mut self) -> Vec<u8> {
+        let Some(turn) = &mut self.flood else {
+            return Vec::new();
+        };
+        *turn = turn.wrapping_add(1);
+        let reports = json!({"jsonrpc": "2.0", "method": "state", "params": {
+            "state": "up", "addresses": [{"host": format!("host-{turn}"), "port": 7222}]}});
+        let mut lines = format!("{READY}\n").repeat(100);
+        lines.push_str(&format!("{reports}\n"));
+        lines.into_bytes()
     }
 
     fn stopped(&mut self) {
@@ -230,6 +250,17 @@ impl Plugins {
         self.with(name, |plugin| {
             plugin.output.extend_from_slice(line.as_bytes())
         });
+    }
+
+    /// The plugin `name` says `ready`, `times` over.
+    pub fn ready(&self, name: &str, times: usize) {
+        self.say(name, &format!("{READY}\n").repeat(times));
+    }
+
+    /// The plugin `name` says `ready` from now on whenever its host reads,
+    /// and reports another address each time.
+    pub fn floods(&self, name: &str) {
+        self.with(name, |plugin| plugin.flood = Some(0));
     }
 
     /// The plugin `name` writes `line` to its standard error.
@@ -352,9 +383,13 @@ impl Pipes for Memory {
                 return Read::Bytes(std::mem::take(&mut plugin.output));
             }
             if plugin.exited {
-                Read::Closed
-            } else {
+                return Read::Closed;
+            }
+            let flood = plugin.floods();
+            if flood.is_empty() {
                 Read::Nothing
+            } else {
+                Read::Bytes(flood)
             }
         })
     }

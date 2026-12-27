@@ -1,6 +1,7 @@
 //! How a relay's link thread waits: for its record to change, for the
 //! moment to dial again, or for a reconnect, and what it tells the
-//! monitor of each wait (#776, #789, #817).
+//! monitor of each wait (#776, #789, #817). A relay's transport plugin may
+//! end one of these waits, and only as [`Skips`] allows (#2400).
 use super::*;
 
 impl Linking {
@@ -41,24 +42,61 @@ impl Linking {
         }
     }
 
+    /// The wait after `ending`, for a pass at `next` if there is to be
+    /// one, begins: a `ready` its plugin said before it ends nothing
+    /// (#2400).
+    pub(super) fn waits(&self, ending: Ending, next: Option<Instant>) {
+        self.said_ready(Ready::take);
+        self.skips.borrow_mut().waits(ending, next);
+    }
+
     /// Waits until `next` on the links' clock, if ever, or until the
     /// relay is to be dialled at once: a reconnect, an edit of its address,
-    /// or its record gone from the snapshot. A stopping monitor, or the
-    /// roster telling the thread to end, ends the wait.
+    /// its record gone from the snapshot, or its plugin's `ready`. A
+    /// stopping monitor, or the roster telling the thread to end, ends the
+    /// wait.
     pub(super) fn rest(&self, next: Option<Instant>, relay: &Relay) {
         while !self.rested(next, relay) {
             let due = || next.is_some_and(|next| self.due(next));
-            self.snapshots
-                .after(self.seen.get(), || self.over() || due());
+            let looks = || self.over() || self.said_ready(Ready::said) || due();
+            self.snapshots.after(self.seen.get(), looks);
         }
     }
 
     /// Whether the wait for `next` is over: the monitor stops, the
-    /// thread is told to end, the moment has come, a reconnect was
-    /// stored, or the snapshot's record changed.
+    /// thread is told to end, the relay's plugin skipped the wait, the
+    /// moment has come, a reconnect was stored, or the snapshot's record
+    /// changed.
     pub(super) fn rested(&self, next: Option<Instant>, relay: &Relay) -> bool {
+        let skipped = self.skipped(relay);
         let due = next.is_some_and(|next| self.due(next));
-        self.over() || due || self.woken() || self.changed(relay)
+        self.over() || skipped || due || self.woken() || self.changed(relay)
+    }
+
+    /// Whether the plugin that holds the relay's path said `ready` and
+    /// that ends the wait under way, as [`Skips`] says. The monitor then
+    /// hears that the relay is dialled, as it does of a reconnect. A
+    /// `ready` that ends nothing is used up all the same.
+    fn skipped(&self, relay: &Relay) -> bool {
+        let said = self.said_ready(Ready::take);
+        let skipped = said && self.skips.borrow_mut().ready(self.clock.now());
+        if skipped {
+            self.woke.set(true);
+            tracing::info!(
+                relay = relay.name,
+                "relay dialled early: its transport plugin is ready"
+            );
+        }
+        skipped
+    }
+
+    /// What `asked` gives of the `ready` of the plugin that holds the
+    /// relay's path: nothing was said when none holds one.
+    fn said_ready(&self, asked: impl Fn(&Ready) -> bool) -> bool {
+        self.path
+            .borrow()
+            .as_ref()
+            .is_some_and(|path| asked(&path.ready))
     }
 
     /// Whether the moment `next` has come on the links' clock.

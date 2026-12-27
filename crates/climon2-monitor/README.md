@@ -1796,6 +1796,20 @@ relay can be dialled, and dials there itself (`transports.rs`,
   and the other relays' passes never wait. Every deadline of a plugin runs
   on the links' clock, and on a clock that stands still the log says
   `test hook: resolve wait kept at N ms` while a question is open.
+- **When it is dialled stays the monitor's (#2400).** A pass counts once
+  on the relay's backoff, however many candidates failed (`redial.rs`). The
+  relay's own answer, which the handshake proves is its own, ends the pass at
+  once, and a refusal sets the 60-second pace. A plugin has one say in it, its
+  [`ready`](../../docs/for-humans/protocol/transport-plugin/ready.md): it
+  skips the wait that each relay which uses the plugin is in, if that is a
+  wait of the ordinary backoff. It never starts the backoff again and does
+  nothing while a relay is dialled, linked or on the 60-second pace. A wait
+  that was skipped still runs as far as `ready` is concerned: until it would
+  have ended, no `ready` skips another (`redial::Skips`). So a plugin that
+  says `ready` without end adds at most one pass for each delay of the
+  backoff. The plugins' thread leaves `ready` as one flag for each relay, so
+  a flood of them queues nothing for a link thread. A skipped wait is logged as
+  `relay dialled early: its transport plugin is ready`.
 - **Which plugins run (#2401).** Each monitor owns the processes it starts:
   one for each plugin name, however many of its relays name it. Another
   monitor of the same home has its own, and neither knows of the other's.

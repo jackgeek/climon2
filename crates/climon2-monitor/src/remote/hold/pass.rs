@@ -62,8 +62,8 @@ impl Linking {
             let reached = None;
             return Some(vec![Candidate { address, reached }]);
         };
-        self.held_by(plugin);
-        let contributed = self.resolved(relay, plugin)?;
+        let ready = self.held_by(plugin);
+        let contributed = self.resolved(relay, plugin, &ready)?;
         let dialled = dialled(&relay.address, &contributed).into_iter();
         let candidate = |(address, through)| {
             let plugin = plugin.clone();
@@ -82,9 +82,10 @@ impl Linking {
     /// later is never used. The relay still uses the plugin then: the next
     /// turn, which reads the record again, asks again or releases the path
     /// (#2401).
-    fn resolved(&self, relay: &Relay, plugin: &PluginName) -> Option<Vec<HostPort>> {
+    fn resolved(&self, relay: &Relay, plugin: &PluginName, ready: &Ready) -> Option<Vec<HostPort>> {
         let (address, label) = (&relay.address, &relay.name);
-        let answer = self.transports.resolve(plugin, self.number, address, label);
+        let transports = &self.transports;
+        let answer = transports.resolve(plugin, self.number, address, label, ready);
         loop {
             if let Some(candidates) = answered(&answer) {
                 return Some(candidates);
@@ -95,20 +96,26 @@ impl Linking {
         }
     }
 
-    /// `plugin` holds the relay's path from now: one another plugin held
-    /// is released first.
-    fn held_by(&self, plugin: &PluginName) {
-        if self.path.borrow().as_ref() != Some(plugin) {
+    /// `plugin` holds the relay's path from now, and says `ready` where
+    /// this gives: one another plugin held is released first.
+    fn held_by(&self, plugin: &PluginName) -> Ready {
+        let held = |path: &Path| path.plugin == *plugin;
+        if !self.path.borrow().as_ref().is_some_and(held) {
             self.release();
         }
-        *self.path.borrow_mut() = Some(plugin.clone());
+        let begun = || Path {
+            plugin: plugin.clone(),
+            ready: Ready::default(),
+        };
+        let mut path = self.path.borrow_mut();
+        path.get_or_insert_with(begun).ready.clone()
     }
 
     /// The relay's path is no longer needed: the plugin that holds one is
     /// told, once.
     pub(super) fn release(&self) {
-        if let Some(plugin) = self.path.take() {
-            self.transports.release(&plugin, self.number);
+        if let Some(path) = self.path.take() {
+            self.transports.release(&path.plugin, self.number);
         }
     }
 
@@ -189,7 +196,7 @@ mod tests {
         let (linking, _heard, _directory) = linking();
         let found = linking.candidates(&waiting(false, false));
         assert_eq!(found, Some(addresses(["127.0.0.1:9"])));
-        assert_eq!(*linking.path.borrow(), None);
+        assert!(linking.path.borrow().is_none());
     }
 
     /// What `asked` was told since last asked, once `count` requests have

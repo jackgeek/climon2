@@ -15,6 +15,11 @@ mod support;
 #[path = "transport_candidates/ownership.rs"]
 mod ownership;
 
+/// #2400: the redial rules stay the monitor's whatever a plugin says
+/// (TLK-05, HOST-03 and HOST-04).
+#[path = "transport_candidates/redial.rs"]
+mod redial;
+
 /// #2404: what the packaged monitor and `c2 monitor list` show of a
 /// transport (TLK-07, TLK-14 and WIRE-09).
 #[path = "transport_candidates/shown.rs"]

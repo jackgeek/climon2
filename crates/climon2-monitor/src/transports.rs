@@ -14,6 +14,10 @@
 //! processes of its own. Every deadline is the host code's
 //! (`climon2-plugin-host`), on the links' clock.
 //!
+//! A plugin's `ready` is left for each relay that uses the plugin
+//! ([`Ready`]), and no more: whether it ends a wait is that relay's redial
+//! rules' to say (#2400).
+//!
 //! [`Transports`] is what a monitor's consumer gives it: the plugins
 //! installed with climon2 and in the home, run as programs, or whatever a
 //! [`Launch`] of a test's own starts in their place.
@@ -27,7 +31,11 @@ use std::{
     collections::BTreeMap,
     io,
     path::Path,
-    sync::mpsc::{self, Receiver, RecvError, RecvTimeoutError, Sender},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvError, RecvTimeoutError, Sender},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -118,6 +126,28 @@ pub(crate) struct Running {
 #[derive(Clone)]
 pub(crate) struct Asking(Sender<Request>);
 
+/// Whether a plugin has said `ready` since a link thread last took it: one
+/// for each path a plugin holds, so no other plugin's reaches a relay. It
+/// holds one word however often the plugin says it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ready(Arc<AtomicBool>);
+
+impl Ready {
+    pub(crate) fn say(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether it was said and not yet taken.
+    pub(crate) fn said(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Whether it was said since it was last taken.
+    pub(crate) fn take(&self) -> bool {
+        self.0.swap(false, Ordering::Relaxed)
+    }
+}
+
 enum Request {
     Resolve(Question),
     Release(PluginName, RelayNumber),
@@ -132,6 +162,8 @@ struct Question {
     relay: RelayNumber,
     address: String,
     label: String,
+    /// Where the plugin's `ready` is left for the relay.
+    ready: Ready,
     /// Whether the plugin has been sent it. One that is still starting
     /// is sent it once it has acknowledged `start`.
     put: bool,
@@ -146,6 +178,16 @@ impl Request {
             Self::Resolve(question) => question.said(),
             Self::Release(plugin, relay) => format!("release {plugin} {relay}"),
             Self::Stop => "stop".to_owned(),
+        }
+    }
+}
+
+impl Question {
+    /// The relay it asks about, as one that uses the plugin.
+    fn user(&self) -> User {
+        User {
+            address: self.address.clone(),
+            ready: self.ready.clone(),
         }
     }
 }
@@ -166,13 +208,15 @@ impl Asking {
     /// answer at all once the monitor stops. The relay uses the plugin,
     /// which holds its path, from now until [`Asking::release`]. Asking
     /// again gives up a question still open for it, and asking for another
-    /// `address` begins another path.
+    /// `address` begins another path. Meanwhile each `ready` of the plugin
+    /// is said to `ready`.
     pub(crate) fn resolve(
         &self,
         plugin: &PluginName,
         relay: RelayNumber,
         address: &str,
         label: &str,
+        ready: &Ready,
     ) -> Receiver<Vec<HostPort>> {
         let (answer, candidates) = mpsc::channel();
         let question = Question {
@@ -180,6 +224,7 @@ impl Asking {
             relay,
             address: address.to_owned(),
             label: label.to_owned(),
+            ready: ready.clone(),
             put: false,
             answer,
         };
@@ -237,16 +282,23 @@ struct Kept<L: Launch> {
     plugin: Plugin<L>,
     /// Each relay whose path the plugin holds, or is to hold, with the
     /// address it was last asked about. With none the plugin is stopped.
-    users: BTreeMap<RelayNumber, String>,
+    users: BTreeMap<RelayNumber, User>,
+}
+
+/// A relay that uses a plugin.
+struct User {
+    address: String,
+    ready: Ready,
 }
 
 impl<L: Launch> Kept<L> {
-    /// `relay` uses the plugin, at `address`: whether it did not before.
+    /// The relay of `question` uses the plugin: whether it did not before.
     /// Its path begins anew when `afresh`, or when it had another address.
-    fn used(&mut self, relay: RelayNumber, address: &str, afresh: bool) -> bool {
-        let before = self.users.insert(relay, address.to_owned());
-        if afresh || before.as_deref() != Some(address) {
-            self.release(relay);
+    fn used(&mut self, question: &Question, afresh: bool) -> bool {
+        let before = self.users.insert(question.relay, question.user());
+        let kept = |before: &User| before.address == question.address;
+        if afresh || !before.as_ref().is_some_and(kept) {
+            self.release(question.relay);
         }
         before.is_none()
     }
@@ -352,13 +404,13 @@ impl<L: Launch + Clone> Owner<L> {
         let relay = question.relay;
         let afresh = self.give_up(&question.plugin, relay);
         if let Some(kept) = self.plugins.get_mut(&question.plugin) {
-            let new = kept.used(relay, &question.address, afresh);
+            let new = kept.used(&question, afresh);
             if new && matches!(kept.plugin.standing(), Standing::NotLoaded(_)) {
                 kept.plugin.stop(self.now);
             }
         } else {
             let plugin = self.started(&question.plugin);
-            let users = BTreeMap::from([(relay, question.address.clone())]);
+            let users = BTreeMap::from([(relay, question.user())]);
             let kept = Kept { plugin, users };
             self.plugins.insert(question.plugin.clone(), kept);
         }
@@ -408,7 +460,7 @@ impl<L: Launch + Clone> Owner<L> {
         for (name, kept) in &mut self.plugins {
             let stood = kept.plugin.standing();
             for event in kept.plugin.turn(self.now) {
-                heard(name, event, &mut self.open);
+                heard(name, event, &kept.users, &mut self.open);
             }
             stands(name, &stood, &kept.plugin.standing());
         }
@@ -502,9 +554,14 @@ fn nothing(question: &Question) -> bool {
 }
 
 /// What the plugin `name` said in its turn: its answer about a relay goes
-/// to the question in `open` that waited for it, and what it wrote for
-/// the log goes there.
-fn heard(name: &PluginName, event: Event, open: &mut Vec<Question>) {
+/// to the question in `open` that waited for it, its `ready` to each of
+/// its `users`, and what it wrote for the log goes there.
+fn heard(
+    name: &PluginName,
+    event: Event,
+    users: &BTreeMap<RelayNumber, User>,
+    open: &mut Vec<Question>,
+) {
     match event {
         Event::Resolved { relay, answer } => {
             let waited = |question: &Question| (&question.plugin, question.relay) == (name, relay);
@@ -517,6 +574,7 @@ fn heard(name: &PluginName, event: Event, open: &mut Vec<Question>) {
             let candidates = answer.map(|found| found.addresses).unwrap_or_default();
             let _ = open.remove(index).answer.send(candidates);
         }
+        Event::Ready => users.values().for_each(|user| user.ready.say()),
         Event::Diagnostic(line) => tracing::debug!(plugin = %name, line, "transport plugin"),
         _ => {}
     }
@@ -592,7 +650,9 @@ mod tests {
         let links = Arc::clone(&clock) as LinkClock;
         let running = transports.start(links, tracing::Dispatch::none()).unwrap();
         let foo = PluginName::parse("foo").unwrap();
-        let answer = running.asking.resolve(&foo, 7, "desk:7420", "desk");
+        let answer = running
+            .asking
+            .resolve(&foo, 7, "desk:7420", "desk", &Ready::default());
         assert_eq!(answer.recv(), Ok(Vec::new()));
         let looked = |wanted: Duration| {
             wait_for("a wait of the plugins' thread", || {

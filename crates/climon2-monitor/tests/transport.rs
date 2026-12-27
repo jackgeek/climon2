@@ -15,6 +15,8 @@ mod owner;
 #[allow(dead_code, reason = "the pairing suite uses the rest (#2402)")]
 #[path = "transport/plugins.rs"]
 mod plugins;
+#[path = "transport/redial.rs"]
+mod redial;
 #[path = "transport/shown.rs"]
 mod shown;
 
@@ -425,12 +427,12 @@ fn an_unproven_incompatible_reply_ends_a_pass_in_which_nothing_links() {
     hub.leave();
 }
 
-/// #2399 (R4-5, K8): what the paired relay itself says after the
+/// TLK-05 (R13, K8): what the paired relay itself says after the
 /// handshake ends the pass at once. A relay that is busy is asked nothing
 /// more: the candidate after it, where it would answer too, is never
 /// dialled.
 #[test]
-fn the_paired_relays_own_refusal_ends_the_pass_at_once() {
+fn tlk_05_the_paired_relays_own_refusal_ends_the_pass_at_once() {
     let relay = TestRelay::new();
     let next_candidate = relay.moved();
     let (stored, own) = through(&relay, "buildbox", TRANSPORT_ADDRESS, "foo");
