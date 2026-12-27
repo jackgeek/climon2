@@ -166,7 +166,8 @@ impl LinksDialog {
     }
 
     /// Whether it asks something the user types: a form, but not the forget
-    /// confirmation, or a transport plugin's prompt. A click outside leaves it open.
+    /// confirmation, or a transport plugin's prompt. A click outside leaves
+    /// it open.
     pub(crate) fn typing(&self) -> bool {
         self.answering() || !matches!(self.form, None | Some(Form::Forget(_)))
     }
@@ -231,9 +232,8 @@ impl LinksDialog {
 
     /// The relay command `command` run on `relay`, the highlighted one if
     /// any (LNK-03): Pair relay opens its form whether or not there is
-    /// one; Edit and Forget open theirs, and Disconnect and Reconnect are
-    /// what to ask the monitor for, on a relay alone, as the prompt that
-    /// Answer transport prompt opens is. An open prompt's box closes: its
+    /// one; Edit and Forget open theirs, on a relay alone, and the others
+    /// are what to ask the monitor for. An open prompt's box closes: its
     /// prompt waits on, without what was typed.
     pub(crate) fn run(
         &mut self,

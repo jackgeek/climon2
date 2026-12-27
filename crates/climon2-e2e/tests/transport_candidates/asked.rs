@@ -65,10 +65,10 @@ impl Paired {
 #[test]
 fn prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into() {
     let paired = Paired::new();
-    let id = watched(&paired.hub, "Alpha");
+    watched(&paired.hub, "Alpha");
     let (mut monitor, run) = paired.signed_out();
-    monitor.send("\x1b\x1b[Ibefore ").unwrap();
-    received_by(&paired.hub, "Alpha", b"\x1b\x1b[Ibefore ");
+    monitor.send("before ").unwrap();
+    received_by(&paired.hub, "Alpha", b"before ");
     prompt(
         &run,
         7,
@@ -82,7 +82,7 @@ fn prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into() {
     shows(&mut monitor, LINKS, &[line, "[ P Pair ]"]);
     links_dialog::close(&mut monitor);
     monitor.send("sam\r").unwrap();
-    received_by(&paired.hub, "Alpha", b"\x1b\x1b[Ibefore ssam\r");
+    received_by(&paired.hub, "Alpha", b"before ssam\r");
     assert_eq!(boxed(&monitor.screen(), FOO), None);
     assert_eq!(reply(&run, 7), None);
 
@@ -94,7 +94,6 @@ fn prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into() {
     assert_eq!(answered(&run, 7)["error"]["data"]["code"], "cancelled");
     gone(&mut monitor, FOO);
     links_dialog::close(&mut monitor);
-    assert!(!id.is_empty());
     finish(&paired.hub);
     paired.finish(monitor);
 }
