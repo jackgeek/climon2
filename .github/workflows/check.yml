@@ -487,6 +487,24 @@ jobs:
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
         run: cargo test --locked -p climon2-e2e --test web_signin --test web_pairing --test web_pair_from_view --test web_pairing_code --test web_passkey_pairing --test web_revoke --test web_revoke_all --no-fail-fast
+      # Public addresses, the start and the close codes (#1437): of the zip, and
+      # then on the test build, which alone has a transport that reports an
+      # address and withdraws it.
+      - name: Test the public addresses of the package
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: |
+          CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
+          export CLIMON2_E2E_ARCHIVE
+          cargo test --locked -p climon2-e2e --test web_addresses --test web_start --test web_close_codes --no-fail-fast
+      - name: Test a transport's addresses on a test build
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo test --locked -p climon2-e2e --test web_start --test web_close_codes --no-fail-fast
       # The web monitor's notifications (#1439), without CLIMON2_E2E_ARCHIVE: a
       # release sends to real push services alone, so only a test build, which
       # the steps above made, is told of the stand-in for one.

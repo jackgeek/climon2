@@ -13,18 +13,21 @@
 //! No transport plugin can be installed yet. A test build has one that a
 //! file sets, which a release archive has not, so what withdraws an
 //! address does not run against one.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     browser_pairing::Browser,
     browser_signin::{Answering, Socket, opening},
     give_up,
-    web::{WebClock, WebMonitor},
+    web::{STOP, WebClock, WebMonitor},
 };
-use nix::sys::signal::Signal;
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
 use std::{fs, net::TcpStream, path::PathBuf};
@@ -35,6 +38,9 @@ use support::{
     view::{Page, closed, connects},
     web::{c2, config, listing, pair, pair_at, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 const SIZE: (u16, u16) = (120, 40);
 
@@ -140,11 +146,11 @@ fn wloss_13_a_page_is_told_that_its_address_is_withdrawn_and_is_let_in_again_aft
     stay[0].caught_up();
     assert_eq!(refused(&phone), "HTTP/1.1 421 Misdirected Request");
 
-    web.signal(Signal::SIGTERM);
+    web.signal(STOP.0);
     for page in &mut stay {
         assert_eq!(closed(page), 4002);
     }
-    assert_eq!(web.ended().status.code(), Some(143));
+    assert_eq!(web.ended().status.code(), Some(STOP.1));
     assert!(TcpStream::connect(door).is_err(), "nobody is let in");
 
     let web = WebMonitor::start(&package.isolation, &transport.carries_to(&package))
@@ -153,7 +159,7 @@ fn wloss_13_a_page_is_told_that_its_address_is_withdrawn_and_is_let_in_again_aft
         let mut page = Page::open(browser, SIZE.0, SIZE.1);
         page.lists(&session, "state", &json!("running"));
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     sessions_until(&package, <[String]>::is_empty);
     package.assert_clean();
@@ -194,10 +200,10 @@ fn wmsg_07_each_reason_to_close_a_web_view_has_its_own_code() {
     asked.view.say("{\"type\":\"other\"}");
     assert_eq!(closed(&mut asked), 4007, "what the protocol does not allow");
 
-    web.signal(Signal::SIGTERM);
+    web.signal(STOP.0);
     for page in &mut open {
         assert_eq!(closed(page), 4002, "the web monitor stopped");
     }
-    assert_eq!(web.ended().status.code(), Some(143));
+    assert_eq!(web.ended().status.code(), Some(STOP.1));
     package.assert_clean();
 }

@@ -180,10 +180,15 @@ zip, by these files of `crates/climon2-e2e/tests`:
   `web_revoke_all.rs`: pairing, signing in and the commands of `c2 web`
   ([#1435](https://github.com/jackgeek/climon2/issues/1435)). They run on
   macOS and Linux too.
+- `web_addresses.rs`, `web_start.rs` and `web_close_codes.rs`: public
+  addresses, what `c2 web` says of them, its flags, and how a web view is
+  closed ([#1437](https://github.com/jackgeek/climon2/issues/1437)). They run
+  on macOS and Linux too.
 
-Some scenarios of the last group move a clock or have a `c2` state another
-version. The zip's programs have no test hooks, so these scenarios pass there
-without running, and the job runs their files a second time on a test build.
+Some scenarios of the last two groups move a clock, have a `c2` state another
+version, or need a transport that reports an address. The zip's programs have
+no test hooks, so these scenarios pass there without running, and the job runs
+their files a second time on a test build.
 
 Notifications are tested in the same job on a test build alone, because the
 zip's programs send to real push services only and no test contacts one

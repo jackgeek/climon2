@@ -4,6 +4,7 @@
 //! in `climon2-cli/tests`.
 use climon2_test_term::{Isolation, Package as Product, Terminal, process_command};
 use portable_pty::CommandBuilder;
+use serde_json::Value;
 use std::{
     cell::RefCell,
     env, io,
@@ -85,13 +86,18 @@ while ((Test-Path $PSCommandPath) -and -not (Test-Path "$Dir\finish")) {
 
     /// The IDs of the sessions `c2 list` shows on `package`'s machine.
     pub fn listed(package: &Package) -> Vec<String> {
-        let output = super::scripted(package, "c2", &["list", "--json"]);
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        let listed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
-        let sessions = listed.as_array().expect("a list of sessions").iter();
+        let sessions = package.list();
         sessions
+            .iter()
             .map(|session| session["session_id"].as_str().expect("an ID").to_owned())
             .collect()
+    }
+
+    /// Waits until `done` holds of the IDs of `package`'s sessions.
+    pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
+        climon2_test_term::give_up::wait_for("the sessions", || {
+            done(&listed(package)).then_some(())
+        });
     }
 
     /// Has the [`watched`] session `title` report `state`.
@@ -137,6 +143,13 @@ impl Package {
             isolation: Isolation::new(),
             installed,
         }
+    }
+
+    /// The sessions `c2 list --json` reports.
+    pub fn list(&self) -> Vec<Value> {
+        let output = scripted(self, "c2", &["list", "--json"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("a list of sessions")
     }
 
     pub fn executable_home(&self) -> PathBuf {
