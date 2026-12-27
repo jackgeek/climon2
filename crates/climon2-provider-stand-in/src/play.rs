@@ -10,7 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, BufReader, Write},
     net::TcpStream,
-    process::ExitCode,
+    process::{Command, ExitCode, Stdio},
     sync::mpsc::{Receiver, Sender, channel},
     thread,
 };
@@ -64,6 +64,7 @@ fn call() -> Result<(Script, Player), String> {
 fn called() -> Called {
     let text = |value: std::ffi::OsString| value.to_string_lossy().into_owned();
     Called {
+        pid: std::process::id(),
         arguments: std::env::args_os().skip(1).map(text).collect(),
         environment: std::env::vars_os()
             .map(|(name, value)| (text(name), text(value)))
@@ -155,6 +156,7 @@ impl Player {
                 Step::Stdout(text) => written(io::stdout(), text)?,
                 Step::Stderr(text) => written(io::stderr(), text)?,
                 Step::Wait(name) => self.wait(name)?,
+                Step::Starts(word) => start_another(word),
             }
         }
         Ok(())
@@ -213,6 +215,23 @@ impl Player {
             Ok(Event::Noted | Event::TestGone) | Err(_)
         ) {}
     }
+}
+
+/// Starts this program once more, called with `word`. It holds none of this
+/// one's streams.
+#[expect(
+    clippy::zombie_processes,
+    reason = "what is under test is what becomes of a program nobody waits for"
+)]
+fn start_another(word: &str) {
+    let program = std::env::current_exe().expect("this program's file");
+    Command::new(program)
+        .arg(word)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the stand-in again");
 }
 
 fn written(mut to: impl Write, text: &str) -> Result<(), Stop> {

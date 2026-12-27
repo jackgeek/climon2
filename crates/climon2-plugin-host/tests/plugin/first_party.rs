@@ -1,6 +1,6 @@
 //! climon2's own plugins, packaged: the Plugin layer of FP-01, FP-02,
-//! FP-06, FP-07, OUT-01, TS-01, TS-02, TS-04, TS-05, TS-06 and PLG-01's
-//! version folder. The host's real start code runs the executable a release
+//! FP-06, FP-07, OUT-01, TS-01, TS-02, TS-04, TS-05, TS-06, WPLG-08's
+//! refusal and PLG-01's version folder. The host's real start code runs the executable a release
 //! ships from a version folder, and only the provider's program is a
 //! stand-in. The plugin runs on the system's
 //! clock, so a test here waits for what it says and never for a time, and
@@ -405,6 +405,43 @@ fn ts_06_each_refusal_is_a_sentence_and_opens_nothing() {
             .collect();
         commands.dedup();
         assert_eq!(commands, Vec::from_iter(command));
+    }
+}
+
+/// WPLG-08: another Windows user holds Tailscale, before the plugin asks for
+/// its status or only once it serves. The user reads Tailscale's own line,
+/// which says who, and nothing of an operator to set, in every role. It goes
+/// on by itself when Tailscale is free.
+#[test]
+fn wplg_08_tailscale_held_by_another_windows_user_is_told_in_its_own_words() {
+    let held = "401 Unauthorized: Tailscale already in use by MY-PC\\alice, pid 4321";
+    let reported =
+        |says: &str| format!("its provider reported a fault; the plugin says \"{says}\"");
+    let status = reported(&format!(
+        "Tailscale did not answer: failed to connect to local tailscaled (which appears \
+         to be running as tailscaled.exe, pid 1234). Got error: {held}"
+    ));
+    let serve = reported(&format!(
+        "Tailscale did not serve the port: \
+         error getting serve config: getting serve config: {held}"
+    ));
+    for serving in ROLES {
+        let packaged = Tailscale::new("");
+        packaged.serves_with("status-in-use");
+        packaged.provider.answer(&["serve"], script("serve-in-use"));
+        let mut plugin = packaged.start(serving);
+        assert_eq!(packaged.says(&mut plugin, &status), status);
+        assert!(plugin.host().unwrap().prompt().is_none());
+        packaged.plays("status-certified");
+        if serving == Serving::Hub {
+            packaged.scenario.ready(&mut plugin);
+        } else {
+            assert_eq!(packaged.says(&mut plugin, &serve), serve);
+            packaged.serves_with("status-certified");
+            packaged.reached(&mut plugin);
+        }
+        plugin.stop(packaged.scenario.now);
+        packaged.scenario.finish(&mut plugin);
     }
 }
 

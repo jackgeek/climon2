@@ -189,7 +189,7 @@ impl Recording {
         self.steps().push(step.clone());
         match step {
             Step::Stdout(text) => print!("{text}"),
-            Step::Stderr(text) | Step::Wait(text) => eprint!("{text}"),
+            Step::Stderr(text) | Step::Wait(text) | Step::Starts(text) => eprint!("{text}"),
         }
         let _ = io::stdout().flush();
     }

@@ -43,6 +43,10 @@ pub(crate) enum Step {
     Stderr(String),
     /// Holds the run until the test releases this name.
     Wait(String),
+    /// Starts the program again as a program of its own, with this word as
+    /// its one argument: another call, which its own script answers. The
+    /// run goes on at once.
+    Starts(String),
 }
 
 /// What follows the last step of a run.

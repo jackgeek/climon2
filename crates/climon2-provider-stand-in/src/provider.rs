@@ -159,6 +159,11 @@ impl Call {
         self.read(|call| call.called.environment.get(name).cloned())
     }
 
+    /// The number of its process, which names it while it plays.
+    pub fn pid(&self) -> u32 {
+        self.read(|call| call.called.pid)
+    }
+
     /// Lets the run go on past the wait `name`, now or when it gets there.
     ///
     /// # Panics
