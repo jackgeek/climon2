@@ -2919,6 +2919,17 @@ What it promises:
   soon as there is room for both, and it stays while it has the keyboard focus.
   The session gets no size for any of this. A low window without a keyboard
   keeps the strip.
+- **The keyboard does not cover the page once an iPhone has been turned**
+  ([#2545](https://github.com/jackgeek/climon2/issues/2545)). In a web app of
+  the Home Screen, iOS 27.3 then counts only the bar above the keyboard, until
+  the user leaves the app and comes back
+  ([WebKit bug 259902](https://bugs.webkit.org/show_bug.cgi?id=259902)). The
+  page takes the height that the keyboard had when iOS last counted it, for
+  each side of the phone. Where iOS never did since the page was loaded, the
+  page has an estimate that is a little high. Two limits: a keyboard that has
+  another height by then, such as that of the emoji, leaves a gap or covers a
+  part, and with a keyboard that is not on the screen, attached only after the
+  turn, there is a gap until the app is left once.
 
 - **A phone's page is not zoomed by accident.** Two fingers, a double tap and
   a field that takes the keyboard zoom nothing, unless the user turned on
@@ -2935,7 +2946,7 @@ tested.
 
 What the page decides is in `page/src/`: `layout.ts` which parts show and
 where the keyboard goes, `swipe.ts` what counts as a swipe, and
-`uncovered.ts` what an on-screen keyboard leaves and whether the strip gives way, and `zoom.ts` which device is a phone and who may zoom.
+`uncovered.ts` what an on-screen keyboard leaves and whether the strip gives way, `turned.ts` what the keyboard of a turned iPhone covers, and `zoom.ts` which device is a phone and who may zoom.
 `strip.ts` draws the strip.
 The styles are in `phone.css`, and those of the rows in `rows.css`.
 

@@ -332,6 +332,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/toasts.css",
             "src/toasts.ts",
             "src/too-large.ts",
+            "src/turned.ts",
             "src/typed.ts",
             "src/typing.ts",
             "src/uncovered.ts",
