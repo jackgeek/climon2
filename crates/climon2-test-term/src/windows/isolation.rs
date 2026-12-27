@@ -1,10 +1,13 @@
 //! A test's private climon2 world on Windows, as `isolation.rs` is on Unix
 //! (#548): its own home and local application data, an environment with
-//! nothing of the test's climon2 settings, and a job that ends every process
-//! started in it when the isolation goes.
+//! nothing of the test's climon2 settings, and an end to every process started
+//! in it when the isolation goes: a job ends them, but for the sessions, which
+//! are outside every job.
 
-use super::{JobShape, LocalAppData, Terminal, local_app_data};
+use super::{JobShape, LocalAppData, Terminal, end_process, held, local_app_data};
 use crate::{HostSettings, Options};
+use climon2_core::metadata::SessionMetadata;
+use climon2_platform::process;
 use portable_pty::CommandBuilder;
 use std::{
     env, fs,
@@ -162,14 +165,42 @@ impl Isolation {
     }
 }
 
+impl Isolation {
+    /// Ends every session that the test left in this home: its daemon and
+    /// what that started, among it the session's program, which may be the
+    /// test binary itself. A session outlives the isolation's job, as it
+    /// outlives a user's terminal, and a home whose files it has open is not
+    /// removed, so its program would never hear that the test is over (#2586).
+    fn end_sessions(&self) {
+        let entries = fs::read_dir(self.climon2_home().join("sessions"));
+        let named = entries.into_iter().flatten().flatten().filter_map(|entry| {
+            let path = entry.path();
+            SessionMetadata::from_json(&path, &fs::read(&path).ok()?).ok()
+        });
+        for session in named {
+            // A stand-in for a session daemon is a part of the test.
+            let own = session.daemon_pid == std::process::id();
+            if own || !process::is_same_daemon(&session).unwrap_or(false) {
+                continue;
+            }
+            let started = held::started_by(session.daemon_pid, session.daemon_start_time);
+            end_process(session.daemon_pid);
+            for program in &started {
+                end_process(program.pid);
+            }
+        }
+    }
+}
+
 impl Drop for Isolation {
-    /// Makes the blanket checks unless the test has already failed: those of
+    /// Ends the sessions the test left ([`Self::end_sessions`]). Then makes the blanket checks unless the test has already failed: those of
     /// a monitor-link scenario (SEC-10) on a home with `links/`, and the
     /// search for secrets and session text of a web monitor scenario (spec
     /// #1300) on a home a web monitor ran in. The job's last handle goes
     /// with the isolation, or with its last terminal, ending whatever is
     /// still in it.
     fn drop(&mut self) {
+        self.end_sessions();
         let home = self.climon2_home();
         if thread::panicking() {
             return;

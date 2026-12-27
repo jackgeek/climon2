@@ -26,7 +26,9 @@ use climon2_test_term::{
     browser_pairing::{Browser, dialog_reads_keys},
     browser_passkey::Device,
     browser_signin::{NOT_PAIRED, Socket as View},
-    give_up, second_account, sign_in,
+    give_up,
+    held::{self, Observed},
+    second_account, sign_in,
     web::{self, Kept, Kind, Signal, WebMonitor},
 };
 use serde_json::{Value, json};
@@ -40,7 +42,9 @@ use std::{
     process::Command,
 };
 use support::{
-    Package, scripted,
+    Package,
+    remote::watched,
+    scripted,
     web::{
         c2, config, next, paired, pairings, quiet, refusal, refused, shown_code, started, terminal,
         unhurried,
@@ -51,6 +55,34 @@ use windows_sys::Win32::Networking::WinSock::{
 };
 
 climon2_test_term::console_interrupter!();
+climon2_test_term::outside_relay!();
+climon2_test_term::session_program!(support::programs::run);
+
+/// #2586: a session that a test leaves running ends with the test's home,
+/// its daemon and its program, which is this test binary: none is left to
+/// hold the file when Cargo links it again.
+#[test]
+fn a_session_left_running_ends_with_its_home() {
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
+    let package = Package::new();
+    let id = watched(&package, "Left");
+    let record = package.isolation.climon2_home().join("sessions");
+    let record = fs::read(record.join(format!("{id}.pty"))).expect("the session's record");
+    let record: Value = serde_json::from_slice(&record).expect("JSON");
+    let daemon = record["daemon_pid"].as_u64().expect("a process ID");
+    let daemon = u32::try_from(daemon).expect("a process ID");
+    let this = std::env::current_exe().expect("this test binary");
+    let this = this.file_name().expect("its name").to_string_lossy();
+    // While they are observed, no other process gets their numbers.
+    let left = Observed::up_to(held::below(daemon, &this), daemon);
+    assert_eq!(left.len(), 2, "{left:?}");
+    drop(package);
+    let running = |process: &&Observed| held::command_line(process.pid).is_some();
+    let running: Vec<_> = left.iter().filter(running).collect();
+    assert!(running.is_empty(), "still running: {running:?}");
+}
 
 /// What a socket may ask for before it binds.
 const OPTIONS: [Option<i32>; 3] = [None, Some(SO_REUSEADDR), Some(SO_EXCLUSIVEADDRUSE)];
