@@ -378,13 +378,14 @@ impl<'a, L: Launch> Errand<'a, L> {
     }
 
     /// The plugin's prompt is over, so it may soon have candidates, unless
-    /// its user `declined` it.
+    /// its user `declined` it. A question it has yet to answer is not asked
+    /// twice: it answers knowing what its user said.
     fn refreshed(&mut self, declined: bool) {
         self.hope = Hope {
             any: true,
             declined,
             until: self.now + RESOLVE_WITHIN,
-            again: true,
+            again: matches!(self.question, Question::Empty(_)),
         };
     }
 

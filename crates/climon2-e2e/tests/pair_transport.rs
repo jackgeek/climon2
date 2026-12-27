@@ -91,8 +91,7 @@ impl Scene {
 
     /// `c2 monitor pair <address> --transport <name>` with the PIN piped.
     fn piped(&self, address: &str, name: &str, pin: &str) -> Output {
-        let args = ["monitor", "pair", address, "--transport", name];
-        piped(&self.hub, &args, &format!("{pin}\n"), &[])
+        through(&self.hub, address, name, pin)
     }
 
     /// The relays the hub remembers.
@@ -108,6 +107,11 @@ impl Scene {
         self.relay.stop();
         self.hub.assert_clean();
     }
+}
+
+fn through(hub: &Package, address: &str, name: &str, pin: &str) -> Output {
+    let args = ["monitor", "pair", address, "--transport", name];
+    piped(hub, &args, &format!("{pin}\n"), &[])
 }
 
 fn mode(path: &Path, mode: u32) {
@@ -227,8 +231,9 @@ fn prm_04_with_no_terminal_a_prompt_is_unsupported() {
     let silent = Behaviour::exact().resolving(Resolve::Silent);
     scene.stand_in.next(silent);
     let (pin, address) = (scene.relay.mint(), scene.relay.listen().to_string());
+    let hub = &scene.hub;
     let output = std::thread::scope(|scope| {
-        let command = scope.spawn(|| scene.piped(&address, "foo", &pin));
+        let command = scope.spawn(|| through(hub, &address, "foo", &pin));
         let run = scene.stand_in.wait_for_run(1);
         run.wait_for_message("resolve");
         run.notify("state", &json!({"state": "sign-in-needed"}));

@@ -274,12 +274,17 @@ fn tlk_11_a_plugin_that_prompts_signs_in_and_is_dialled_through() {
 
 /// PRM-04 and PRM-06: a hidden answer is drawn as one dot for each
 /// character, and only the plugin gets it: the terminal and the log never
-/// do. A plain one is echoed as it is typed.
+/// do. A plain one is echoed as it is typed, and a character two cells wide
+/// is taken back from both.
 #[test]
 fn prm_06_a_hidden_answer_goes_to_the_plugin_and_nowhere_else() {
     for (hidden, question, echo) in [
-        (true, "Answer (hidden): ", "••••••\u{8} \u{8}•"),
-        (false, "Answer: ", "s3cres\u{8} \u{8}t"),
+        (true, "Answer (hidden): ", "••••••\u{8} \u{8}•\u{8} \u{8}•"),
+        (
+            false,
+            "Answer: ",
+            "s3cres\u{8} \u{8}\u{65e5}\u{8} \u{8}\u{8} \u{8}t",
+        ),
     ] {
         let hub = Hub::new();
         let (relay, pin) = invited("buildbox");
@@ -289,6 +294,8 @@ fn prm_06_a_hidden_answer_goes_to_the_plugin_and_nowhere_else() {
         console
             .once(hub.asked(1), hub.sends(&ask(41, hidden)))
             .types(question, "s3cres")
+            .then(|_| Some(Look::Typed(b"\x7f".to_vec())))
+            .then(|_| Some(Look::Typed("\u{65e5}".as_bytes().to_vec())))
             .then(|_| Some(Look::Typed(b"\x7f".to_vec())))
             .then(|_| Some(Look::Typed(b"t".to_vec())))
             .then(|_| Some(Look::Typed(b"\r".to_vec())));
@@ -328,6 +335,36 @@ fn prm_04_escape_cancels_and_the_pairing_goes_on_without_the_plugin() {
     assert_eq!(console.warnings, [warning]);
     assert!(hub.asked(1)(), "it was not asked again");
     assert_eq!(hub.transport().as_deref(), Some("foo"), "it stays named");
+}
+
+/// TLK-11: a plugin that prompts before it answers where the relay is
+/// answers knowing what its user said, so it is not asked a second time: one
+/// that prompts at every question would never let its user go.
+#[test]
+fn tlk_11_a_plugin_that_prompts_before_it_answers_is_asked_once() {
+    let hub = Hub::new();
+    hub.plugins.script("foo", &[Says::Silent]);
+    let mut console = Scripted::terminal();
+    let plugins = hub.plugins.clone();
+    let answered = move || {
+        let heard = plugins.heard("foo");
+        heard.iter().any(|message| message["id"] == 41)
+    };
+    let plugins = hub.plugins.clone();
+    console
+        .once(hub.asked(1), hub.sends(&ask(41, false)))
+        .types("Answer: ", "yes\r")
+        .once(answered, move || plugins.offer::<&str>("foo", &[]));
+    hub.pair(
+        TRANSPORT_ADDRESS,
+        Some("foo"),
+        &pin("12345678"),
+        &mut console,
+    )
+    .unwrap_err();
+    assert!(hub.asked(1)(), "it was asked again");
+    let warning = "transport foo: it offers no address";
+    assert_eq!(console.warnings, [warning]);
 }
 
 /// PRM-04: Ctrl+C at a prompt stops the command with its status. The plugin
