@@ -5433,6 +5433,13 @@ in `climon2-platform`.
 - **It restarts for an upgrade** as [described above](#the-restart-on-windows)
   (WLIFE-03-W, [#1438](https://github.com/jackgeek/climon2/issues/1438)).
 
+- **Everything else holds as elsewhere**
+  ([#1440](https://github.com/jackgeek/climon2/issues/1440)). Every scenario of
+  the Web layer runs on Windows, or a Windows form of it does; the
+  [acceptance documents](../../docs/for-humans/behaviour/web-monitor/acceptance.md#windows)
+  say which test file shows each. A log that Windows does not let it write is
+  told of once, as a full one is.
+
 No test selects text in a real console, nor signs a user out or shuts the
 machine down.
 
