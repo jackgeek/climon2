@@ -57,8 +57,9 @@ pub struct RelayView {
     pub relay: PublicKey,
     pub name: String,
     /// `Linked`, `Link lost`, `On hold`, `Relay full`, `Upgrade`,
-    /// `Disconnected` or `Pair again`; `Dialling` until the first dial since the monitor
-    /// started or its user acted says how it went.
+    /// `Disconnected`, `Pair again` or `No transport`; `Dialling` until the
+    /// first dial since the monitor started or its user acted says how it
+    /// went.
     pub state: &'static str,
     /// The state `state` shows (#848), which its STATE column is drawn in:
     /// none while `Linked`, which takes the default colours.
@@ -106,7 +107,10 @@ pub(crate) fn view(
 ) -> RelayView {
     let name = literal(&known.name);
     let down = match standing {
-        Standing::Down { ending, next } => Some(crate::down::reason(&name, ending, next, now)),
+        Standing::Down { ending, next } => {
+            let why = transport_line::known_down(known, ending, stands);
+            Some(crate::down::reason(&name, (ending, &why), next, now))
+        }
         _ => None,
     };
     RelayView {
@@ -138,10 +142,17 @@ fn value(standing: Standing) -> Option<SessionState> {
     match standing {
         Standing::Dialling => Some(SessionState::Dialling),
         Standing::Linked => None,
-        Standing::Down { ending, .. } if ending == redial::NOT_PAIRED => {
-            Some(SessionState::PairAgain)
-        }
-        Standing::Down { ending, .. } => Some(ending.label.state()),
+        Standing::Down { ending, .. } => Some(downed(ending)),
+    }
+}
+
+/// The state of a relay whose link is down after `ending`: the label its
+/// rows show, but for the two endings only a relay's own state names.
+fn downed(ending: redial::Ending) -> SessionState {
+    match ending {
+        redial::NOT_PAIRED => SessionState::PairAgain,
+        redial::NO_TRANSPORT => SessionState::NoTransport,
+        _ => ending.label.state(),
     }
 }
 
@@ -228,7 +239,7 @@ mod tests {
         );
     }
 
-    /// #474, item 2, and spec #705, A4: the seven states, and Dialling
+    /// #474, item 2, and spec #705, A4: the eight states, and Dialling
     /// until a dial says how it went.
     #[test]
     fn each_standing_shows_its_state() {
@@ -269,6 +280,11 @@ mod tests {
                 Some(SessionState::Upgrade),
             ),
             (
+                down(redial::NO_TRANSPORT, None),
+                "No transport",
+                Some(SessionState::NoTransport),
+            ),
+            (
                 down(redial::FORGOTTEN, None),
                 "Disconnected",
                 Some(SessionState::LinkDisconnected),
@@ -305,6 +321,11 @@ mod tests {
         assert_eq!(
             offered(&known, down(redial::LOST, soon)),
             (true, true, false)
+        );
+        assert_eq!(
+            offered(&known, down(redial::NO_TRANSPORT, soon)),
+            (true, true, false),
+            "reconnecting looks for the plugin at once"
         );
         assert_eq!(
             offered(&known, down(redial::LOST, None)),

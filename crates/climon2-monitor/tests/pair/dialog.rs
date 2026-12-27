@@ -258,6 +258,34 @@ fn tlk_08_a_plugin_that_offers_nothing_leaves_the_typed_address_or_says_why() {
     }
 }
 
+/// TLK-08 for the dialog (#2403): a pairing with an address only a plugin
+/// that is not loaded could use says so and dials nothing, so it spends
+/// no attempt of the PIN. Tried again once the plugin is installed, in the
+/// same monitor, it pairs by that PIN.
+#[test]
+fn tlk_08_a_dialog_pairing_works_once_its_plugin_is_installed() {
+    let mut hub = Hub::prepared(&[], &[]);
+    let (mut relay, pin) = invited("buildbox");
+    hub.plugins.script("foo", &[Says::dial(&[relay.address])]);
+    for _ in 0..2 {
+        hub.pair(TRANSPORT_ADDRESS, Some("foo"), &pin);
+        let why = format!(
+            "transport foo not loaded: not installed; cannot reach the relay at \
+             {TRANSPORT_ADDRESS}: only its transport can use this address"
+        );
+        assert_eq!(hub.came_to(), Err(why));
+        assert!(relays(&hub.home).is_empty());
+        assert_eq!(hub.plugins.starts("foo"), 0);
+    }
+    Plugins::install(hub.home.root(), "foo");
+    hub.pair(TRANSPORT_ADDRESS, Some("foo"), &pin);
+    assert_eq!(hub.came_to(), Ok("buildbox".to_owned()));
+    let kept = (TRANSPORT_ADDRESS.to_owned(), Some("foo".to_owned()));
+    assert_eq!(hub.record(), kept);
+    relay.seen();
+    hub.leave();
+}
+
 /// #2405: a plugin that is not ready is waited for: it is asked again once
 /// it says that it is, or that its transport is up, and is given up 30
 /// seconds after its first answer.

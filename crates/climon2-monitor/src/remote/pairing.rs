@@ -16,7 +16,7 @@ use super::{LinkClock, Remote};
 use crate::{
     Greeting, System,
     links::{self, Planned, warned},
-    transports::{Asking, Ready, Standings, Stood},
+    transports::{Asking, Offered, Ready, Standings, Stood, Whereabouts},
 };
 use climon2_core::plugin::{Condition, PluginName, TransportChoice};
 use climon2_link::Pin;
@@ -318,15 +318,23 @@ impl Route {
     /// The candidates of the plugin `name`, asked until it has some, or why
     /// it has none.
     fn found(&self, name: &PluginName, planned: &Planned) -> Result<Vec<HostPort>, String> {
-        let (address, label) = (planned.address(), planned.label());
+        // Its user starts it now, so a plugin installed or mended since the
+        // monitor last looked is found.
+        let whereabouts = Whereabouts {
+            address: planned.address(),
+            recheck: true,
+        };
+        let label = planned.label();
         let ready = Ready::default();
         let mut until = None;
         while !self.given_up() {
             let up = self.stood(name).is_some_and(|stood| up(&stood));
             ready.take();
             let resolve = &self.transports;
-            let answer = resolve.resolve(name, self.number, address, label, &ready);
-            let found = answer.recv().unwrap_or_default();
+            let answer = resolve.resolve(name, self.number, whereabouts, label, &ready);
+            // Why a plugin is not loaded is in how it stands by now.
+            let found = answer.recv().map(Offered::unwrap_or_default);
+            let found = found.unwrap_or_default();
             if !found.is_empty() {
                 return Ok(found);
             }
@@ -470,6 +478,7 @@ fn next(name: &PluginName, known: Known<'_>) -> Next {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_core::layout::HomeLayout;
     use std::sync::{Arc, atomic::AtomicBool};
 
     /// A pairing whose thread ended without an outcome ends as "the
@@ -492,6 +501,26 @@ mod tests {
         assert_eq!(ended.unwrap_err(), "the pairing ended");
         assert!(remote.pairing.is_none());
         assert!(remote.paired().is_none());
+    }
+
+    /// TLK-08 (pure supplement, #2403 and #2405): a pairing its user starts
+    /// has a plugin that is not loaded looked at again.
+    #[test]
+    fn tlk_08_a_pairing_has_its_plugin_looked_at_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = HomeLayout::at(&std::fs::canonicalize(directory.path()).unwrap()).unwrap();
+        let foo = PluginName::parse("foo").unwrap();
+        let chosen = Some(TransportChoice::Plugin(foo.clone()));
+        let planned = links::plan(&home, "tunnel-7f3a.euw", None, chosen).unwrap();
+        let given = serde_json::json!({"host": "100.64.0.7", "port": 7420});
+        let candidates = vec![HostPort::read(&given).unwrap()];
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        let offered = candidates.clone();
+        let (asking, asked) = Asking::answering(move |_| Some(Ok(offered.clone())));
+        remote.shared.transports = asking;
+        assert_eq!(remote.route().found(&foo, &planned), Ok(candidates));
+        let resolve = "resolve foo 100 tunnel-7f3a.euw tunnel-7f3a.euw, looked at again";
+        assert_eq!(asked.recv().unwrap(), resolve);
     }
 
     /// #2405: once a pairing dials it can't be given up, and one given up is

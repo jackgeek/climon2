@@ -127,8 +127,10 @@ can turn into candidates. The messages are `hello`, `start`, `state`,
 Every scenario runs on x86-64 GNU/Linux, both macOS architectures and
 Windows, except where its row or the [Windows](#windows) section says
 otherwise. No climon2 source decides their outcome differently on macOS, so a
-pull request runs none of them there; a push to `main` and release
-qualification do. On Windows a pull request runs none of them either, since
+pull request runs them there only when its change affects macOS, and then the
+Host layer and the Plugin layer
+([Quality runners](../../quality-runners.md#the-transport-plugins-on-macos));
+a push to `main` and release qualification always do. On Windows a pull request runs none of them either, since
 the Windows switch ([#1663](https://github.com/jackgeek/climon2/issues/1663)):
 the full Windows test job on a push to `main`, a tag and a release does. That covers the whole Host layer, the hostile catalogue, the
 conformance kit's own tests, and every Plugin-layer scenario against provider
@@ -204,7 +206,7 @@ once and treat it as crashed.
 | ID | Setup and action | Required observable result | Decisions | Layers |
 |---|---|---|---|---|
 | TLK-01 | Dial a relay through a hub-end stand-in that records everything it is sent. | It receives the relay's stored address, the user's label for it, a handle and its own options. It never receives the relay's public key, a link identifier, the PIN, an invitation or any link traffic. | T11, T14, F3, W20 | Host, Pair |
-| TLK-02 | Dial a relay whose record names a transport when the stand-in returns candidates; returns none; answers `not-ready`; is `Not loaded`; has crashed. Repeat with a stored address that is a transport address. | With candidates the hub dials only those. With none contributed it dials the stored address when that is a host and port. A transport address is never dialled directly. | R1-3 | Host, Pair |
+| TLK-02 | Dial a relay whose record names a transport when the stand-in returns candidates; returns none; answers `not-ready`; is `Not loaded`; has crashed. Repeat with a stored address that is a transport address, and with host names that hold an underscore or end with a dot. | With candidates the hub dials only those. With none contributed it dials the stored address when that is a host and port, whatever name a resolver may know. A transport address is never dialled directly. | R1-3 | Host, Pair |
 | TLK-03 | Return three candidates of which the second leads to the paired relay, the first refuses and the third would also work. Return one that accepts the connection and never speaks. | Candidates are tried one at a time in the plugin's order, never raced. The first to complete the pinned-key handshake wins and the third is never dialled. Each candidate gets its own 10-second connect bound and 30-second handshake deadline on the test's clock. | R4-6, R amended | Host, Pair |
 | TLK-04 | Fail two passes in a row with a stand-in that counts its `resolve` requests and changes its answer. Answer one pass at 30 seconds plus a millisecond. | The plugin is asked afresh at every pass and no candidate is reused. The late answer is discarded and the pass goes on as if nothing were contributed. | R7-9 | Host |
 | TLK-05 | Make every candidate of a pass fail without an authenticated answer (refused, timed out, wrong key, garbage). In another pass make the first candidate reach the relay, which answers busy. | Each unauthenticated failure moves to the next candidate, and the whole pass counts once on the ordinary per-relay backoff. The relay's authenticated answer ends the pass at once, sets the slow pace, and no further candidate is dialled. | R10-13 | Host, Pair, Fault |

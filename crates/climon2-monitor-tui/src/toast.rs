@@ -827,6 +827,7 @@ pub(crate) mod tests {
             SessionState::RelayFull,
             SessionState::Upgrade,
             SessionState::PairAgain,
+            SessionState::NoTransport,
         ];
         let mut tui = TuiSettings::default();
         let toasts = tui.theme.toast;
@@ -837,7 +838,10 @@ pub(crate) mod tests {
         };
         let defaults = of(&tui, None);
         let (gray, white) = (Color::DarkGray, Color::Gray);
-        assert_eq!(defaults, [Color::Red, gray, gray, Color::Magenta, white]);
+        assert_eq!(
+            defaults,
+            [Color::Red, gray, gray, Color::Magenta, white, white]
+        );
         let status = &mut tui.theme.status;
         for (index, label) in [
             &mut status.link_lost,
@@ -845,6 +849,7 @@ pub(crate) mod tests {
             &mut status.relay_full,
             &mut status.upgrade,
             &mut status.pair_again,
+            &mut status.no_transport,
         ]
         .into_iter()
         .enumerate()
@@ -852,9 +857,9 @@ pub(crate) mod tests {
             label.color = Setting::Rgb(1, 2, index as u8);
             (label.bold, label.inverted) = (true, true);
         }
-        let set = [0, 1, 2, 3, 4].map(|index| Color::Rgb(1, 2, index));
+        let set = [0, 1, 2, 3, 4, 5].map(|index| Color::Rgb(1, 2, index));
         assert_eq!(of(&tui, None), set);
-        assert_eq!(of(&tui, Some("1")), [Color::Reset; 5]);
+        assert_eq!(of(&tui, Some("1")), [Color::Reset; 6]);
     }
 
     /// The text rows of `buffer`.

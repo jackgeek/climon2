@@ -4,7 +4,9 @@
 //! which starts again from its first delay only once a link has stayed up
 //! 15 seconds. Against a relay that is alive but refusing (on hold, cut,
 //! busy, replaced, relay full, incompatible, protocol violation) it waits
-//! 60 seconds, varied by the same jitter, with no growth. After
+//! 60 seconds, varied by the same jitter, with no growth. So does a relay
+//! that only a transport plugin can reach while that plugin is not loaded,
+//! though nothing is dialled for it (#2403). After
 //! "forgotten" and after its own user's disconnect it never dials. There
 //! is no attempt-count cutoff. Each ending also says what the relay's rows
 //! show while its link is down (#511, `down.rs`).
@@ -92,6 +94,18 @@ pub(crate) const FORGOTTEN: Ending = ending(
     Cause::Forgotten,
     Pace::Never,
     "forgotten",
+    Label::Disconnected,
+);
+
+/// Only the relay's transport plugin can use its stored address, and that
+/// plugin is not loaded, so nothing was dialled (#2403; resolution #901,
+/// items 18 and 19). Each pass looks at the plugin's files again. The
+/// surfaces that name the plugin say more than this ending does
+/// (`transport_line.rs`).
+pub(crate) const NO_TRANSPORT: Ending = ending(
+    Cause::NoTransport,
+    Pace::Slow,
+    "no transport",
     Label::Disconnected,
 );
 
@@ -261,7 +275,8 @@ pub(crate) fn caused(cause: Cause, behind: Option<Behind>) -> Option<Ending> {
         return behind.map(incompatible);
     }
     let relays = RELAY_CLOSES.iter().map(|(_, ending)| *ending);
-    let mut every = relays.chain(HUB_CLOSES.iter().map(|(_, ending)| *ending));
+    let ours = HUB_CLOSES.iter().map(|(_, ending)| *ending);
+    let mut every = relays.chain(ours).chain([NO_TRANSPORT]);
     every.find(|ending| ending.cause == cause)
 }
 
@@ -607,6 +622,7 @@ mod tests {
         for (ending, next) in [
             (closed(RelayClose::Busy), next),
             (incompatible(Behind::Relay), next),
+            (NO_TRANSPORT, next),
             (NOT_PAIRED, None),
         ] {
             skips.waits(LOST, next);
@@ -729,7 +745,7 @@ mod tests {
         let mut every: Vec<_> = relays
             .chain(HUB_CLOSES.iter().map(|(_, ending)| *ending))
             .collect();
-        every.extend([LOST, DISCONNECTED, NOT_PAIRED, FORGOTTEN]);
+        every.extend([LOST, DISCONNECTED, NOT_PAIRED, FORGOTTEN, NO_TRANSPORT]);
         for ending in every {
             assert_eq!(caused(ending.cause, None), Some(ending), "{ending:?}");
         }

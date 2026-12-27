@@ -30,6 +30,10 @@ mod redial;
 #[path = "transport_candidates/shown.rs"]
 mod shown;
 
+/// #2403: a relay only its plugin can reach (TLK-08 and TLK-13).
+#[path = "transport_candidates/unloaded.rs"]
+mod unloaded;
+
 use climon2_plugin_stand_in::{Behaviour, EVERYTHING, PluginStandIn, Resolve, Run};
 use climon2_test_term::{Terminal, give_up, refusing::Refusing};
 use serde_json::{Value, json};
@@ -37,7 +41,7 @@ use std::{fs, io::Read, net::TcpListener, os::unix::fs::PermissionsExt, path::Pa
 use support::{
     Package,
     pair::{RelayHome, StillLinks, hub_monitor_in, leave, links, links_file, lists, rename, says},
-    proxy::Proxy,
+    proxy::{Direction, Proxy},
     remote::RELAYED,
 };
 

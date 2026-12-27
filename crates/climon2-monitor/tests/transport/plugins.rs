@@ -19,9 +19,15 @@ use std::{
 const USER: u32 = 1000;
 
 /// The file facts this layer supplies: whatever exists is its user's own,
-/// and only they may write it.
-#[derive(Debug)]
-struct Owned;
+/// and only they may write it, but for an executable a test left
+/// [`Plugins::exposed`].
+struct Owned(Plugins);
+
+impl std::fmt::Debug for Owned {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Owned")
+    }
+}
 
 impl Source for Owned {
     fn user(&self) -> u32 {
@@ -42,10 +48,14 @@ impl Source for Owned {
         } else {
             Kind::File
         };
+        let file = path.file_stem().unwrap_or_default().to_string_lossy();
+        let name = file.strip_prefix("climon2-transport-");
+        let whole = path.extension().is_none_or(|kind| kind != "toml");
+        let exposed = name.is_some_and(|name| self.0.with(name, |plugin| plugin.exposed));
         Ok(Facts {
             kind,
             owner: USER,
-            mode: 0o755,
+            mode: if whole && exposed { 0o777 } else { 0o755 },
         })
     }
 }
@@ -102,6 +112,8 @@ struct Plugin {
     stubborn: bool,
     /// Whether it breaks the contract in answer to `hello`.
     garbled: bool,
+    /// Whether others than its user may write its executable.
+    exposed: bool,
     /// How often its host found it saying `ready` again, while it says so
     /// without end.
     flood: Option<u16>,
@@ -208,20 +220,21 @@ impl Plugins {
     /// What a monitor of the home at `root` is given: these plugins, found
     /// where the home's are, with the home's options as they are now.
     pub fn transports(&self, root: &Path) -> Transports {
-        let (places, options) = Self::found(root);
+        let (places, options) = self.found(root);
         Transports::launching(self.clone(), places, options)
     }
 
     /// What a command of the home at `root` that dials by itself is given
     /// (#2402): the same.
     pub fn hosting(&self, root: &Path) -> Hosting<Self> {
-        let (places, options) = Self::found(root);
+        let (places, options) = self.found(root);
         Hosting::launching(self.clone(), places, options)
     }
 
-    fn found(root: &Path) -> (Places, Snapshot) {
+    fn found(&self, root: &Path) -> (Places, Snapshot) {
         let home = HomeLayout::at(root).unwrap();
-        let places = Places::new(&root.join("version"), &home).checked_by(Check::unix(Owned));
+        let places =
+            Places::new(&root.join("version"), &home).checked_by(Check::unix(Owned(self.clone())));
         (places, Snapshot::take(&home))
     }
 
@@ -284,6 +297,12 @@ impl Plugins {
     /// contract's.
     pub fn garbles(&self, name: &str) {
         self.with(name, |plugin| plugin.garbled = true);
+    }
+
+    /// Whether others than its user may write the executable of the plugin
+    /// `name`, from now on.
+    pub fn exposed(&self, name: &str, exposed: bool) {
+        self.with(name, |plugin| plugin.exposed = exposed);
     }
 
     /// Whether a process of the plugin `name` runs.

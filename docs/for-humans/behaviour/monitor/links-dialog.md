@@ -100,12 +100,16 @@ shown as inert text, cut with `…` at a cell-safe width. The table keeps its
 order, which the links slot follows (LNK-07).
 
 **States.** The STATE column shows `Linked`, `Link lost`, `On hold`,
-`Relay full`, `Upgrade`, `Disconnected`, `Pair again` or `Dialling`, with
+`Relay full`, `Upgrade`, `Disconnected`, `Pair again`, `No transport` or
+`Dialling`, with
 the meanings of the [selector's labels](selector.md#selector). `Pair again`
 marks a relay that no longer remembers this home, and shows in every monitor
-of the home at once. Each state but `Linked` is drawn in its
+of the home at once. `No transport` marks a relay that is not dialled because
+only its transport plugin could use its address, and the plugin is not loaded
+([below](#a-relay-that-needs-its-transport)). Each state but `Linked` is drawn in its
 [state's colour and style](../session-status.md#how-the-labels-are-drawn):
-`Relay full` as ST-19 and `Pair again` as ST-20. `Linked` is in the default
+`Relay full` as ST-19, `Pair again` as ST-20 and `No transport` as ST-21.
+`Linked` is in the default
 foreground.
 
 **The highlight.** Up, Down, PageUp, PageDown, Home and End move it,
@@ -154,6 +158,31 @@ Transport mytunnel · Not loaded: its metadata file is missing · dialling the s
   rest of the line is cut to leave this whole.
 - **Too long for its row**, the line is cut in the reason and keeps its
   ending. `c2 monitor list --json` gives the whole reason.
+
+### A relay that needs its transport
+
+A stored address is either a host and a port, which climon2 can dial, or a
+**transport address**: 1 to 255 printable ASCII characters without spaces,
+which means something only to the relay's plugin. climon2 checks that form,
+hands the address to the plugin, and never dials it. A host is any name the
+machine's resolver might know, so `build_box:7222` can be dialled.
+
+While the plugin is not loaded, a relay with a transport address shows
+`No transport`, and nothing is dialled. The reason names the plugin and says
+why it is not loaded, in the detail strip and, after `○ <relay>: `, in the
+selector's status strip:
+
+```text
+needs transport mytunnel: not installed; checking again every minute
+```
+
+The monitor looks at the plugin's files again every minute, and at once on
+Reconnect. Once the plugin is installed, or the permission it was refused for
+is fixed, it starts and the relay is dialled, with no monitor restart and no
+new pairing. In every other case the relay's ordinary state stands. A relay
+whose stored address can be dialled is dialled there, and its plugin is looked
+at again only on Reconnect. One whose plugin is loaded but gave no address
+shows `Link lost` and is tried again after the backoff.
 
 ### Buttons
 
@@ -321,7 +350,10 @@ be read, the form says why.
 
 A pairing with a transport chosen asks this monitor's own process of that
 plugin where the relay is and dials there. The plugin is never given the PIN.
-A plugin that is not ready is waited for, at most 30 seconds. With a plugin
+One that is
+not loaded is looked at again first, so a plugin installed or mended since is
+found without a restart of the monitor. A plugin that is not ready is waited
+for, at most 30 seconds. With a plugin
 that gives no address, the typed address is dialled if it is a host and a
 port. If the pairing then fails, the form says first what was wrong with the
 plugin, in the words of `c2 monitor pair`.

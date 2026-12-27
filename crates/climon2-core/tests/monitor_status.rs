@@ -129,6 +129,7 @@ fn every_cause_has_its_own_code() {
         (Cause::Disconnected, "disconnected"),
         (Cause::Forgotten, "forgotten"),
         (Cause::Stopped, "stopped"),
+        (Cause::NoTransport, "no_transport"),
     ];
     for retry in [
         (Retry::Backoff, "backoff"),

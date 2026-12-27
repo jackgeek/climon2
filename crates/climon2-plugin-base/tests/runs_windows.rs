@@ -3,7 +3,7 @@
 //! own streams alone, Ctrl+Break reaches one run alone, and no script is ever
 //! run.
 #![cfg(windows)]
-#[path = "checks/held.rs"]
+#[path = "checks/held_windows.rs"]
 mod held;
 mod runner;
 
