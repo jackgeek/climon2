@@ -221,6 +221,7 @@ flowchart TB
     cli -.->|"dev: the relay's Windows tests' stand-in hub monitor"| link_peers
     e2e -.->|"dev"| link_peers
     e2e -.->|"dev"| plugin_stand_in
+    e2e -.->|"dev"| provider_stand_in
     e2e -.->|"dev"| core
     e2e -.->|"dev"| embed
     e2e -.->|"dev"| fixtures

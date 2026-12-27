@@ -645,6 +645,35 @@ mod tests {
         }
     }
 
+    /// An answer about a relay that no question waits for any more is
+    /// dropped: the question open for another relay stays open, and is
+    /// answered by its own.
+    #[test]
+    fn a_late_answer_answers_no_other_question() {
+        let foo = PluginName::parse("foo").unwrap();
+        let (answer, candidates) = mpsc::channel();
+        let users = BTreeMap::new();
+        let mut open = vec![Question {
+            plugin: foo.clone(),
+            relay: 8,
+            address: "desk:7420".to_owned(),
+            label: "desk".to_owned(),
+            ready: Ready::default(),
+            put: true,
+            answer,
+        }];
+        let late = |relay| Event::Resolved {
+            relay,
+            answer: Err(Unresolved::Late),
+        };
+        heard(&foo, late(7), &users, &mut open);
+        assert_eq!(open.len(), 1);
+        assert!(candidates.try_recv().is_err());
+        heard(&foo, late(8), &users, &mut open);
+        assert!(open.is_empty());
+        assert_eq!(candidates.try_recv(), Ok(Vec::new()));
+    }
+
     /// #2401: the plugins' thread waits as long as its plugins let it: 10
     /// milliseconds while one runs, and the whole of a restart's delay.
     /// Once every link thread is gone it stops the plugins, though nobody
