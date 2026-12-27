@@ -387,6 +387,50 @@ test("#2582: a finger that slips on a button of the strip stays the browser's to
   expect(taken).toEqual([false, false, true, false]);
 });
 
+// An iPhone makes no click of two quick taps, or of a finger that slipped too
+// far. Playwright's WebKit makes one. So only the finger is told of here.
+test("#2582: a finger lifted from a Keyboard button brings up the keyboard with no click, and one lifted elsewhere does not @all", async ({ page, web }) => {
+  await device(page);
+  await fed(page, web, [PREFERENCES, sessions(titled("alpha")), selection("alpha")]);
+  await expect(page.locator("#load-screen")).toBeHidden();
+  const lifts = (button: string, from: number, right: number, down: number, held = 0, more = 0) =>
+    page.locator(button).evaluate(
+      (element, [from, right, down, held, more]) => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        const box = element.getBoundingClientRect();
+        const place = { clientX: box.left + box.width * from + right, clientY: box.top + box.height * from + down };
+        const event = new Event("touchend", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "changedTouches", { value: Array(1 + more).fill(place) });
+        Object.defineProperty(event, "touches", { value: Array(held).fill(place) });
+        const taken = !element.dispatchEvent(event);
+        return [taken, document.activeElement?.matches("input, textarea") === true];
+      },
+      [from, right, down, held, more] as const,
+    );
+  for (const [size, button] of [
+    [PHONE, "#strip-keyboard"],
+    [{ width: WIDE_FROM, height: WIDE_FROM }, "#touch-keyboard"],
+  ] as const) {
+    await resizeWindow(page, size.width, size.height);
+    await expect(page.locator(button)).toBeVisible();
+    // In its middle, twice, and at each of its corners.
+    for (const from of [0.5, 0.5, 0, 1]) {
+      expect(await lifts(button, from, 0, 0)).toEqual([true, true]);
+    }
+    // Just past each edge, while another finger is down, and two at once.
+    for (const [from, right, down] of [
+      [0, -1, 0],
+      [0, 0, -1],
+      [1, 1, 0],
+      [1, 0, 1],
+    ] as const) {
+      expect(await lifts(button, from, right, down)).toEqual([false, false]);
+    }
+    expect(await lifts(button, 0.5, 0, 0, 1)).toEqual([false, false]);
+    expect(await lifts(button, 0.5, 0, 0, 0, 1)).toEqual([false, false]);
+  }
+});
+
 test("WUI-04: a session is searched for and chosen in the sheet, and swiped to", async ({ page, web, clocks, used }) => {
   const other = await Program.start(web, "Other", used);
   await other.writes("other");
