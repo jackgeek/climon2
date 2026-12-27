@@ -9,6 +9,7 @@
 mod account;
 mod apps;
 mod conpty;
+pub mod held;
 mod host;
 mod host_timing;
 mod isolation;

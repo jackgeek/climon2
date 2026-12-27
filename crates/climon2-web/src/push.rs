@@ -352,7 +352,7 @@ pub(crate) mod tests {
 
     /// What these tests give notifications that may go to `hosts`: their clock
     /// stands still.
-    pub(super) fn given(hosts: Hosts) -> Given {
+    pub(crate) fn given(hosts: Hosts) -> Given {
         Given {
             hosts,
             hold: HOLD,

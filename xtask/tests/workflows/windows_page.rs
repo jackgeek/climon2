@@ -1,4 +1,4 @@
-//! #1432, #1433, #1435, #1436, #1437: what check.yml proves of the web monitor on Windows. The page built
+//! #1432, #1433, #1435, #1436, #1437, #1438: what check.yml proves of the web monitor on Windows. The page built
 //! there is the page the Page tests test on Linux, byte for byte, and a small
 //! set of those tests runs there, in Chromium, against the packaged programs.
 use super::{job, workflow};
@@ -106,10 +106,10 @@ fn web_layer(files: &[&str]) -> String {
 /// after it in its step.
 const ZIP: &str = r#"CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")""#;
 
-/// #1433, #1435, #1436, #1437: the Windows Test job builds the web monitor's
-/// program, and then runs the Web layer against the exact zip: what `c2 web`
-/// serves, pairing, signing in and its commands, sessions in web views, and
-/// its public addresses.
+/// #1433, #1435, #1436, #1437, #1438: the Windows Test job builds the web
+/// monitor's program, and then runs the Web layer against the exact zip: what
+/// `c2 web` serves, pairing, signing in and its commands, sessions in web
+/// views, the upgrade restart and its public addresses.
 #[test]
 fn the_windows_test_job_runs_the_web_layer_against_the_zip() {
     let check = workflow("check.yml");
@@ -122,6 +122,7 @@ fn the_windows_test_job_runs_the_web_layer_against_the_zip() {
             "- name: Test the packaged web monitor",
             "- name: Test pairing and the web commands of the package",
             "- name: Test sessions in the package's web views",
+            "- name: Test the upgrade restart of the package's web monitor",
             "- name: Test the public addresses of the package",
         ],
     );
@@ -152,15 +153,39 @@ fn the_windows_test_job_runs_the_web_layer_against_the_zip() {
         "web_resume",
     ]);
     let addresses = web_layer(&["web_addresses", "web_start", "web_close_codes"]);
+    let restart = web_layer(&["web_restart"]);
     for (name, line) in [
         ("Test the packaged web monitor", served),
         ("Test pairing and the web commands of the package", commands),
         ("Test sessions in the package's web views", sessions),
+        (
+            "Test the upgrade restart of the package's web monitor",
+            restart,
+        ),
         ("Test the public addresses of the package", addresses),
     ] {
         let step = step(&test, name);
         in_order(step, &[ZIP, "export CLIMON2_E2E_ARCHIVE", &line]);
     }
+}
+
+/// #1438: the web monitor restarts into the second-release fixture, which a
+/// dependent's tests do not build, on the zip's programs and on a test build.
+#[test]
+fn the_windows_test_job_runs_the_upgrade_restart_with_the_second_release() {
+    let check = workflow("check.yml");
+    let test = job(&check, "windows-test");
+    let build = "cargo build --locked -p climon2-second-release";
+    let restart = web_layer(&["web_restart"]);
+    let hooked = "Test the web monitor's upgrade restart on a test build";
+    for name in [
+        "Test the upgrade restart of the package's web monitor",
+        hooked,
+    ] {
+        in_order(step(&test, name), &[build, &restart]);
+    }
+    let archive = |line: &&str| line.contains("CLIMON2_E2E_ARCHIVE");
+    assert!(!step(&test, hooked).iter().any(archive));
 }
 
 /// #1435, #1436, #1437: a scenario that needs a test hook passes against the zip without

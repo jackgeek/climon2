@@ -710,9 +710,9 @@ Built by
 [The web monitor restarts itself in place when a new version is installed](https://github.com/jackgeek/climon2/issues/1415).
 When a new version of climon2 is installed, a running web monitor starts
 that version's web monitor in its own place, at once. What follows holds on
-macOS and Linux. On Windows the restart is
-[#1438](https://github.com/jackgeek/climon2/issues/1438)'s to build and to
-test, and nothing is promised of it yet.
+macOS, Linux and Windows. On Windows the new web monitor is another process,
+which the old one starts and waits for
+([#1438](https://github.com/jackgeek/climon2/issues/1438)).
 
 - The port never closes and the home stays locked. The new web monitor is
   handed the two listeners and the lock of the old one, and no other
@@ -740,6 +740,10 @@ test, and nothing is promised of it yet.
 - What passes stays in the operating system's memory between the two
   programs. It is never in a file, a command line or the value of an
   environment variable.
+- On Windows a process that waits serves nobody, sends no notification and
+  holds neither a listener nor the lock. It ends with the web monitor that
+  serves. [THR-14](#thr-14)'s one action stops the one that serves and never
+  one that waits, and stops nothing while it is not certain which that is.
 - The web monitor believes its own environment as it believes its own
   command line. Whoever can set either already acts as the user
   ([Who is trusted](#who-is-trusted)). A control period that is wrong gains
@@ -768,6 +772,9 @@ A user must accept these limits:
   user takes control of a session again.
 - The control periods of at least 100 sessions pass. A web monitor that
   controlled more may leave the rest to the user to take again.
+- On Windows the old web monitor must still run when the new one takes over.
+  When something ends it in that moment, the web monitor has stopped, and the
+  user starts it again.
 
 ## What the web monitor records
 

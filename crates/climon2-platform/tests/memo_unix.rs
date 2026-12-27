@@ -1,12 +1,12 @@
 //! The memo seam on macOS and Linux (spec #1300; resolution #915, item 9):
 //! what a program remembers reaches the program a command runs, and no
-//! other; it is nowhere but in memory, and the environment names only a
-//! descriptor; it is taken once, whole and in order; what does not fit is
-//! left out by whole parts; and a value that names anything else is
-//! refused and leaves what it named alone.
+//! other; the environment names only a descriptor, which is closed once the
+//! memo is taken; and a value that names anything else is refused and leaves
+//! what it named alone. What is the same on every platform is in
+//! `seam_memo.rs`.
 #![cfg(unix)]
 
-use climon2_platform::memo::{self, MOST, Memo, PART_MOST, VARIABLE};
+use climon2_platform::memo::{self, MOST, Memo, VARIABLE};
 use std::{
     ffi::OsString,
     fs::File,
@@ -25,10 +25,6 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
     ALONE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn pair(name: &str, value: &str) -> (OsString, OsString) {
-    (OsString::from(name), OsString::from(value))
 }
 
 /// What `command`'s environment names the memo as.
@@ -63,43 +59,6 @@ fn holding(parts: &[&[u8]]) -> Memo {
     memo
 }
 
-/// The value that names `memo`, passed to a program that is never run.
-fn passed(memo: Memo) -> OsString {
-    let mut command = Command::new("climon2-no-such-program");
-    memo.pass(&mut command).unwrap();
-    named(&command)
-}
-
-/// A program restarted for an upgrade finds the memo in its environment,
-/// the last one set winning, by the variable's exact name; any other
-/// program finds none.
-#[test]
-fn the_memo_is_the_last_value_of_its_variable() {
-    let _alone = alone();
-    let environment = [
-        pair(VARIABLE, "first"),
-        pair("PATH", "bin"),
-        pair(VARIABLE, "second"),
-        pair("climon2_web_memo", "another name"),
-    ];
-    assert_eq!(memo::handed(&environment), Some(&OsString::from("second")));
-    assert_eq!(memo::handed(&environment[..1]), Some(&environment[0].1));
-    assert_eq!(memo::handed(&environment[1..2]), None);
-    assert_eq!(memo::handed(&environment[3..]), None);
-    assert_eq!(memo::handed(&[]), None);
-}
-
-/// A memo passed is taken whole, its parts in order, and once: nothing of
-/// it is left, and the descriptor that held it is closed.
-#[test]
-fn a_memo_passed_is_taken_whole_and_once() {
-    let _alone = alone();
-    let value = passed(holding(&[b"one\n", b"", b"two\n"]));
-    assert_eq!(Memo::take(&value).unwrap(), b"one\ntwo\n");
-    assert!(!open(number(&value)), "nothing of it is left");
-    assert_eq!(Memo::take(&passed(holding(&[]))).unwrap(), b"");
-}
-
 /// The environment names a descriptor and nothing of what the memo holds.
 #[test]
 fn the_environment_names_only_a_descriptor() {
@@ -112,6 +71,17 @@ fn the_environment_names_only_a_descriptor() {
     assert!(number(&value) > 2, "{value:?}");
     assert_eq!(command.get_args().count(), 0);
     assert_eq!(Memo::take(&value).unwrap(), b"remembered");
+    assert!(!open(number(&value)), "nothing of it is left");
+}
+
+/// The variable is found by its exact name.
+#[test]
+fn the_variable_is_found_by_its_exact_name() {
+    let pair = |name: &str| (OsString::from(name), OsString::from("value"));
+    let other = pair("climon2_web_memo");
+    assert_eq!(memo::handed(std::slice::from_ref(&other)), None);
+    let environment = [pair(VARIABLE), other];
+    assert_eq!(memo::handed(&environment), Some(&environment[0].1));
 }
 
 /// The program a command runs can read the memo, and a program that
@@ -139,46 +109,6 @@ fn only_the_program_its_command_runs_gets_the_memo() {
     assert!(closes_on_exec(descriptor), "in this process it still does");
     // SAFETY: `pass` gave the descriptor up; nothing in this process owns it.
     drop(unsafe { File::from_raw_fd(descriptor) });
-}
-
-/// Parts are held whole and in order for as long as there is room for the
-/// next: a memo holds `MOST` bytes at most, and says how many parts it
-/// holds.
-#[test]
-fn what_does_not_fit_is_left_out_by_whole_parts() {
-    let _alone = alone();
-    let part = |number: usize| vec![b'a' + (number % 26) as u8; PART_MOST];
-    let whole = MOST / PART_MOST;
-    let parts: Vec<_> = (0..whole + 3).map(part).collect();
-    let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
-    let (memo, held) = Memo::holding(&parts).unwrap();
-    assert_eq!(held, whole);
-    assert_eq!(Memo::take(&passed(memo)).unwrap(), parts[..whole].concat());
-
-    // A part that would pass the bound is left out with all behind it,
-    // though a later, smaller one would fit.
-    let short = vec![b'z'; PART_MOST - 1];
-    let mut parts = parts[..whole - 1].to_vec();
-    parts.extend([&short[..], b"xx", b"x"]);
-    let (memo, held) = Memo::holding(&parts).unwrap();
-    assert_eq!(held, whole, "a byte short of `MOST`");
-    let taken = Memo::take(&passed(memo)).unwrap();
-    assert_eq!(taken.len(), MOST - 1);
-    assert_eq!(taken, parts[..whole].concat());
-}
-
-/// A part over `PART_MOST` bytes is refused, whatever else there is.
-#[test]
-fn a_part_that_is_too_long_is_refused() {
-    let _alone = alone();
-    let long = vec![b'a'; PART_MOST + 1];
-    let error = Memo::holding(&[b"a", &long]).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-    assert_eq!(
-        error.to_string(),
-        "a part of a memo has 513 bytes, and may have 512"
-    );
-    assert!(Memo::holding(&[&long[..PART_MOST]]).is_ok());
 }
 
 /// A pipe of the test's own, as a memo is held: its reading end's number

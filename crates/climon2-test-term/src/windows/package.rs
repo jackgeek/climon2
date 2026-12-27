@@ -52,6 +52,41 @@ impl Package {
     pub fn version(&self) -> PathBuf {
         self.folder.join(VERSION)
     }
+
+    /// Installs a release `version` beside this one, as a release archive
+    /// lays one out: a version folder of this release's files, with
+    /// `daemon` and `library` in place of its session daemon and its client
+    /// library. `current` still names the release that it named.
+    ///
+    /// # Panics
+    ///
+    /// When a file cannot be copied.
+    pub fn install_beside(&self, version: &str, daemon: &Path, library: &Path) {
+        let folder = self.folder.join(version);
+        fs::create_dir_all(&folder).unwrap();
+        for entry in fs::read_dir(self.version()).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_owned();
+            let source = match name.to_str() {
+                Some("climon2-daemon.exe") => daemon,
+                Some("climon2_client.dll") => library,
+                _ => &path,
+            };
+            fs::copy(source, folder.join(&name)).unwrap();
+        }
+    }
+
+    /// Makes `version` the current version, as an installer does: a new
+    /// `current` renamed over the old one.
+    ///
+    /// # Panics
+    ///
+    /// When it cannot be written.
+    pub fn make_current(&self, version: &str) {
+        let staged = self.folder.join("current.new");
+        fs::write(&staged, format!("{version}\n")).unwrap();
+        fs::rename(staged, self.folder.join("current")).unwrap();
+    }
 }
 
 /// The zip's one folder, unpacked into `root` with Windows' own `tar`.

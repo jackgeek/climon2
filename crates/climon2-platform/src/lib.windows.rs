@@ -3,7 +3,11 @@
 //! UTF-16 string, a failed call's error, and the handles of a started
 //! process. `pty`, `daemon`, `command` and `handover` reach them as
 //! `crate::windows::…` (#1659). They are no seam's interface, so they stay
-//! crate-private.
+//! crate-private. [`giving`] is what `handover` and `memo` share.
+
+#[path = "lib.giving.windows.rs"]
+pub(crate) mod giving;
+
 use std::{
     ffi::OsStr,
     io,

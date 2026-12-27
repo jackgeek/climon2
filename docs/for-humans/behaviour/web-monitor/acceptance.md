@@ -279,11 +279,13 @@ form with its reason, agreed with the developer, and is never skipped
 silently.
 
 Pairing, signing in and the commands of `c2 web`
-([#1435](https://github.com/jackgeek/climon2/issues/1435)), and real sessions
-in web views ([#1436](https://github.com/jackgeek/climon2/issues/1436)), run
-there against the release zip. The scenarios that move a clock or change the
-version a `c2` states need a build with test hooks, which the zip is not, so
-the same job runs those on such a build.
+([#1435](https://github.com/jackgeek/climon2/issues/1435)), real sessions
+in web views ([#1436](https://github.com/jackgeek/climon2/issues/1436)), and
+the upgrade restart
+([#1438](https://github.com/jackgeek/climon2/issues/1438)), run there against
+the release zip. The scenarios that move a clock or change the version a `c2`
+states need a build with test hooks, which the zip is not, so the same job
+runs those on such a build.
 
 Public addresses, `WREQ-02`, `WREQ-05`, `WREQ-06`, `WSIGN-12`, `WCMD-09`,
 `WLOSS-13` and `WMSG-07`, run there at Web with the same tests as on macOS
