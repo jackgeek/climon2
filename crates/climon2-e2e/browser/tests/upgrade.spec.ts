@@ -42,7 +42,7 @@ const LOOK = 500;
 const KEPT = 600_000;
 const RESTARTING = 4001;
 const UPGRADED = "climon2 was upgraded. Reload to continue.";
-const NOT_CONTROLLED = "This session is not controlled here.";
+const ELSEWHERE = "This session is being viewed elsewhere.";
 
 const reload = (page: Page) => page.locator("#upgraded").getByRole("button", { name: "Reload" });
 /** What is left of a text that the user typed, by the name of its field. */
@@ -137,7 +137,7 @@ test("WLOSS-11, WLIFE-03: after an upgrade a page reloads itself once and has it
   expect(said.hellos.at(-1)).toMatchObject({ opened: "user", session: null });
 });
 
-test("WLOSS-11: a page that reloads itself after an upgrade takes its session from nobody", async ({ page, context, web, clocks, used }) => {
+test("WLOSS-11: a page that its user sees as it reloads itself after an upgrade takes its session back", async ({ page, context, web, clocks, used }) => {
   let refused = false;
   await page.routeWebSocket(/\/socket/, (socket) => {
     if (refused) {
@@ -164,10 +164,13 @@ test("WLOSS-11: a page that reloads itself after an upgrade takes its session fr
 
   await expect.poll(() => said.loads).toBe(loads + 1);
   await signedIn(page);
-  await expect(page.locator("#take-control-says")).toHaveText(NOT_CONTROLLED);
+  // The page says that nobody opened it, and takes the session by itself (WSEL-03).
   expect(said.hellos.at(-1)).toMatchObject({ opened: "itself", session: program.session });
-  await expect(second.locator("#take-control")).toBeHidden();
-  await second.keyboard.type("a");
+  await shows(page, clocks, "ready");
+  await expect(page.locator("#take-control")).toBeHidden();
+  await expect(second.locator("#take-control-says")).toHaveText(ELSEWHERE);
+  await page.locator("#terminal textarea").focus();
+  await page.keyboard.type("a");
   await program.gets("a");
 });
 

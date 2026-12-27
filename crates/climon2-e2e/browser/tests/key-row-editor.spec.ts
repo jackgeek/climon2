@@ -17,7 +17,7 @@ import { lettered, widensText } from "../wider-text";
 
 /** The default row (docs/for-humans/behaviour/web-monitor/preferences.md, "The key row"). */
 const DEFAULT = [
-  ..."Esc Tab Ctrl Alt Shift Left Down Up Right PageUp PageDown Home End Delete prefix".split(" "),
+  ..."Esc Tab Ctrl Alt Shift Enter Left Down Up Right PageUp PageDown Home End Delete prefix".split(" "),
   ..."web.compose web.copy web.font_smaller web.font_larger web.full_screen web.settings".split(" "),
 ];
 const OUTSIDE = [...Array.from({ length: 12 }, (_, at) => `F${at + 1}`), "|", "/", "-", "~", ":"];

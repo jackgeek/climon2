@@ -27,6 +27,7 @@ test("each key of the row is the press of that key", () => {
     ["PageDown", press("PageDown", 34)],
     ["End", press("End", 35)],
     ["Home", press("Home", 36)],
+    ["Enter", press("Enter", 13)],
     ["Delete", press("Delete", 46)],
     ...Array.from({ length: 12 }, (_, at): [string, Chord] => [`F${at + 1}`, press(`F${at + 1}`, 112 + at)]),
     ["|", press("|", 220, "S")],

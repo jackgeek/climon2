@@ -109,7 +109,7 @@ const KEYS = {
 /** The preferences of a user who has all of the buttons in the key row, and some keys. */
 const TASTE = {
   ...PREFERENCES,
-  key_row: "Esc Tab Ctrl Alt Shift Up Down PageUp Delete F5 web.compose web.copy web.font_smaller web.font_larger web.full_screen web.settings".split(" "),
+  key_row: "Esc Tab Ctrl Alt Shift Enter Up Down PageUp Delete F5 web.compose web.copy web.font_smaller web.font_larger web.full_screen web.settings".split(" "),
 };
 
 /** What the web monitor tells of a user who has used all that there is. */
