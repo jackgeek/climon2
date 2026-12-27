@@ -27,8 +27,11 @@ pub struct Watch {
 /// What one look at Tailscale showed.
 pub enum Seen {
     Status(Status),
-    /// No status: what is wrong, for the state `retrying`.
-    Nothing(Trouble),
+    /// The program is there and gave no status: what is wrong, for the state
+    /// `retrying`, as in the next.
+    Unanswered(Trouble),
+    /// There is no program to ask.
+    Missing(Trouble),
 }
 
 impl Watch {
@@ -96,7 +99,7 @@ impl Watch {
                 self.ask(now, host);
                 None
             }
-            Found::Missing(trouble) => Some(Seen::Nothing(trouble)),
+            Found::Missing(trouble) => Some(Seen::Missing(trouble)),
         }
     }
 
@@ -127,15 +130,15 @@ fn seen(answer: &Answer) -> Seen {
             || "Tailscale did not answer".to_owned(),
             |said| format!("Tailscale did not answer: {said}"),
         );
-        return nothing(message);
+        return unanswered(message);
     }
     let status = Status::read(&answer.output);
     status.map_or_else(
-        || nothing("Tailscale's status is not in a form this plugin knows".to_owned()),
+        || unanswered("Tailscale's status is not in a form this plugin knows".to_owned()),
         Seen::Status,
     )
 }
 
-fn nothing(message: String) -> Seen {
-    Seen::Nothing(Trouble::new(Code::ProviderError, message))
+fn unanswered(message: String) -> Seen {
+    Seen::Unanswered(Trouble::new(Code::ProviderError, message))
 }

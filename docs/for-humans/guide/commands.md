@@ -767,7 +767,9 @@ was not read, otherwise an object such as
 
 Like `c2 config`, the command needs no `--force` on a home another computer
 owns and creates nothing in it. If `config.toml` cannot be read or is not valid
-TOML, it prints why and exits 125.
+TOML, it prints why and exits 125. If the relays this machine's monitors
+remember cannot be read, it prints a warning and lists the plugins without the
+`link <name>` uses.
 
 **Setting a plugin's options.** Each plugin has its own options file,
 `transport-<name>.toml` in the climon2 home. climon2 never creates or changes

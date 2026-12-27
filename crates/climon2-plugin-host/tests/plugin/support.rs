@@ -8,7 +8,7 @@ use climon2_plugin_host::{
     Event, Places, Plugin, Programs, Report, Serving, Snapshot, Standing, State,
 };
 use climon2_plugin_stand_in::{EVERYTHING, PluginStandIn, Run, wait_for};
-use climon2_provider_stand_in::{Program, ProviderStandIn};
+use climon2_provider_stand_in::{Call, Program, ProviderStandIn};
 use std::{
     cell::RefCell,
     env, fs,
@@ -221,6 +221,49 @@ impl Scenario {
         events
     }
 
+    /// Takes turns until the sentence the user reads of the packaged plugin
+    /// `name` begins with `begins`, and gives it whole. A packaged plugin
+    /// runs on the system's clock: on a slow machine it may first say that
+    /// its provider's program did not answer in time, and asks it again.
+    pub fn says(&self, plugin: &mut Kept, name: &str, begins: &str) -> String {
+        let name = PluginName::parse(name).unwrap();
+        let mut says = None;
+        self.until(
+            plugin,
+            &format!("the plugin to say {begins:?}"),
+            |plugin, _| {
+                let Standing::Running(report) = plugin.standing() else {
+                    panic!("the plugin is {:?}", plugin.standing());
+                };
+                says = report.why(&name).filter(|why| why.starts_with(begins));
+                says.is_some()
+            },
+        );
+        says.unwrap()
+    }
+
+    /// Takes turns until a plugin at the hub end has said that candidates
+    /// are ready and is up: between the two it may have missed an answer.
+    pub fn ready(&self, plugin: &mut Kept) {
+        self.until(plugin, "the plugin to be ready", |plugin, events| {
+            let up = matches!(plugin.standing(), Standing::Running(Report::Up(_)));
+            up && events.contains(&Event::Ready)
+        });
+    }
+
+    /// Waits until the packaged plugin at `executable` runs, once, as its
+    /// host starts it. A process it is just starting still has its name, and
+    /// its provider's program may run beside it.
+    pub fn runs_once(&self, executable: &Path) {
+        let executable = executable.to_str().unwrap();
+        let serves = format!("{executable} serve");
+        wait_for("the plugin to run once", || {
+            let mut processes = self.processes();
+            processes.retain(|process| process.starts_with(executable));
+            (processes == [serves.as_str()]).then_some(())
+        });
+    }
+
     /// Moves the clock on by `time` with no turn taken.
     pub fn later(&mut self, time: Duration) {
         self.now += time;
@@ -243,6 +286,22 @@ impl Scenario {
     pub fn never_started(&self) -> bool {
         self.stand_in.runs().is_empty()
     }
+}
+
+/// The calls of `provider` that begin with `words` and still play, waited
+/// for until there are `count`. A test finds a call this way and not by its
+/// number: a packaged plugin whose provider's program answered late may have
+/// ended an earlier one and begun again.
+pub fn playing(provider: &ProviderStandIn, words: &[&str], count: usize) -> Vec<Call> {
+    wait_for(&format!("{count} calls of {words:?} to play"), || {
+        let mut calls = provider.calls();
+        calls.retain(|call| call.end().is_none() && call.arguments().starts_with(&owned(words)));
+        (calls.len() == count).then_some(calls)
+    })
+}
+
+fn owned(words: &[&str]) -> Vec<String> {
+    words.iter().map(|&word| word.to_owned()).collect()
 }
 
 /// The blanket checks, after every scenario that did not already fail. A

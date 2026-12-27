@@ -114,7 +114,8 @@ Tailscale takes it down when the command ends, so it is gone with the plugin.
   and goes on looking every 5 seconds. When a name appears it withdraws the
   prompt and serves, with no restart. Once the prompt is dismissed, and on a
   host with nowhere to show it, the state is `retrying` with the same words.
-  The plugin never enables them itself.
+  The plugin never enables them itself. A status that does not come leaves the
+  prompt as it is.
 - **Funnel not allowed.** `funnel = true` in a tailnet whose policy does not
   allow this machine Funnel is `retrying`, with a message that says so. The
   plugin then serves nothing: it does not fall back to the tailnet.
@@ -152,6 +153,11 @@ stores nothing, and writes nothing about it to its standard error.
   Tailscale runs, however the sign-in was completed, and when the machine
   stops needing one for another reason. Tailscale's state decides, not the
   user dismissing the prompt.
+- **A status that does not come.** One or two in a row change nothing: the
+  state is `retrying` until the next answer, the prompt and
+  `tailscale login` stay, and the user is not asked again. The third in a row
+  ends the sign-in. So does the `tailscale` program being gone, at once. The
+  next sign-in begins when Tailscale says that it is signed out.
 - **Backing out.** If the user backs out of the address, the plugin ends
   `tailscale login` at once and begins again at the first status 60 seconds
   later. A run that fails is tried again in the same way.

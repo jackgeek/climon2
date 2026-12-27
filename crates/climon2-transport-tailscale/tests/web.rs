@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use support::{
     Bare, CERTIFICATES, CERTIFICATES_PAGE, NAME, NOTHING, SERVES, STATUS, TARGET, dismissed, done,
-    needed, not_the_operator, refused, retrying, show, state, uncertified, up_on,
+    needed, not_the_operator, refused, retrying, show, silent, state, uncertified, up_on,
 };
 
 const EXITED: RunEnd = RunEnd::Exited(Some(1));
@@ -237,8 +237,7 @@ fn what_is_served_ends_with_tailscale_and_not_with_a_lost_status() {
     bare.acts(support::POLL);
     let look = bare.asked(STATUS);
     bare.ends(look, EXITED);
-    let silent = retrying("provider-error", "Tailscale did not answer");
-    assert_eq!(bare.said(), [silent]);
+    assert_eq!(bare.said(), [silent()]);
     bare.rests();
     assert_eq!(bare.poll(&certified()), [up_on(ORIGIN, "open")]);
     bare.rests();
@@ -247,6 +246,38 @@ fn what_is_served_ends_with_tailscale_and_not_with_a_lost_status() {
     bare.rests();
     assert_eq!(bare.poll(&certified()), [starting()]);
     bare.asked(FUNNEL);
+}
+
+/// #2536: a status that does not come in its 15 seconds says nothing of what
+/// is served, nor of the certificates. However many do not, the command goes
+/// on, the prompt stays, and the user is not asked again.
+#[test]
+fn ts_05_a_status_that_does_not_come_ends_neither_the_command_nor_the_prompt() {
+    let (mut bare, serve) = served(json!({}), SERVE, ORIGIN, "gated");
+    three_missed(&mut bare);
+    assert_eq!(bare.poll(&certified()), [up_on(ORIGIN, "gated")]);
+    bare.rests();
+
+    // The same command, and the prompt it is ended for.
+    assert_eq!(bare.poll(&uncertified_status()), [asks(1), starting()]);
+    assert_eq!(bare.ended(), serve);
+    three_missed(&mut bare);
+    assert_eq!(bare.poll(&uncertified_status()), [starting()]);
+    bare.rests();
+
+    // One the user has read is not shown again either.
+    assert_eq!(bare.hears(&dismissed(1)), [uncertified()]);
+    three_missed(&mut bare);
+    assert_eq!(bare.poll(&uncertified_status()), [uncertified()]);
+    bare.rests();
+}
+
+/// Three statuses in a row do not come. The state alone says so, once.
+fn three_missed(bare: &mut Bare) {
+    for said in [vec![silent()], NOTHING.to_vec(), NOTHING.to_vec()] {
+        assert_eq!(bare.misses(), said);
+        bare.rests();
+    }
 }
 
 /// TS-06: a user whom Tailscale lets serve nothing is told what to do, and

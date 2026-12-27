@@ -13,6 +13,11 @@ use std::{env::consts::OS, path::Path, time::Duration};
 /// of, the next one may begin.
 const AGAIN: Duration = Duration::from_secs(60);
 
+/// How many statuses in a row that do not come end a sign-in. One that is
+/// late, as on a busy machine, says nothing of the sign-in the user is in the
+/// middle of.
+const MISSED: u32 = 3;
+
 /// The host of every address Tailscale signs a machine in at.
 const SIGN_IN_HOST: &str = "login.tailscale.com";
 
@@ -81,6 +86,8 @@ pub struct SignIn {
     denied: bool,
     /// When the next run may begin, after one that did not work.
     again: Option<Duration>,
+    /// How many statuses did not come since the last one that did.
+    missed: u32,
     /// What the user was last told, by a prompt that is open or that they
     /// have read.
     told: Option<Notice>,
@@ -99,6 +106,7 @@ impl SignIn {
         program: Option<&Path>,
         host: &mut Host,
     ) {
+        self.missed = 0;
         match standing {
             Standing::SignedOut => self.signed_out(now, program, host),
             Standing::Unapproved => {
@@ -107,6 +115,15 @@ impl SignIn {
                 self.tell(Notice::Unapproved, host);
             }
             _ => self.over(host),
+        }
+    }
+
+    /// Takes that Tailscale gave no status. The sign-in goes on until it has
+    /// given none [`MISSED`] times in a row.
+    pub fn unanswered(&mut self, host: &mut Host) {
+        self.missed += 1;
+        if self.missed == MISSED {
+            self.over(host);
         }
     }
 
@@ -160,7 +177,7 @@ impl SignIn {
     }
 
     /// The sign-in is not needed, or cannot go on: nothing of it is left.
-    fn over(&mut self, host: &mut Host) {
+    pub fn over(&mut self, host: &mut Host) {
         self.end_login(host);
         self.forget(host);
         self.again = None;

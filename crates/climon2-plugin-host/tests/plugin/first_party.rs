@@ -3,19 +3,20 @@
 //! version folder. The host's real start code runs the executable a release
 //! ships from a version folder, and only the provider's program is a
 //! stand-in. The plugin runs on the system's
-//! clock, so a test here waits for what it says and never for a time;
-//! the times are held to in the plugin's own tests.
+//! clock, so a test here waits for what it says and never for a time, and
+//! bears an answer that comes too late: it finds a run of the provider's
+//! program by its state and never by its number. The times are held to in
+//! the plugin's own tests.
 use crate::{
     host_gone::{HUB, Host},
-    support::{Kept, PORT, Scenario, sentence},
+    support::{Kept, PORT, Scenario, playing, sentence},
 };
-use climon2_core::plugin::PluginName;
 use climon2_plugin_host::{
-    Address, Event, Facts, HostPort, PromptKind, Reach, Reads, Reply, Report, Serving, Snapshot,
-    Standing, WebAddress,
+    Address, Candidates, Event, Facts, HostPort, PromptKind, Reach, Reads, Reply, Report, Serving,
+    Snapshot, Standing, Unresolved, WebAddress,
 };
 use climon2_plugin_stand_in::{EVERYTHING, wait_for};
-use climon2_provider_stand_in::{Program, ProviderStandIn, Script};
+use climon2_provider_stand_in::{Call, Program, ProviderStandIn, Script};
 use serde_json::json;
 use std::{
     env, fs,
@@ -74,51 +75,10 @@ impl Tailscale {
         self.scenario.start_named("tailscale", &snapshot, serving)
     }
 
-    /// Takes turns until the plugin has said that it gave up or tries
-    /// again, and gives the sentence its user reads.
-    fn reported(&self, plugin: &mut Kept) -> String {
-        let name = PluginName::parse("tailscale").unwrap();
-        let mut why = None;
-        self.scenario
-            .until(plugin, "the plugin to report", |plugin, _| {
-                let standing = plugin.standing();
-                if let Standing::Running(report) = &standing {
-                    why = report.why(&name);
-                }
-                assert!(matches!(standing, Standing::Running(_)), "{standing:?}");
-                why.is_some()
-            });
-        why.unwrap()
-    }
-
     /// Takes turns until the sentence its user reads begins with `begins`,
-    /// and gives it whole. On a slow machine the plugin may first say that
-    /// `tailscale` did not answer in time, and asks it again.
+    /// and gives it whole.
     fn says(&self, plugin: &mut Kept, begins: &str) -> String {
-        loop {
-            let why = self.reported(plugin);
-            if why.starts_with(begins) {
-                return why;
-            }
-            self.scenario
-                .until(plugin, "the plugin to say it", |plugin, _| {
-                    let name = PluginName::parse("tailscale").unwrap();
-                    let Standing::Running(report) = plugin.standing() else {
-                        panic!("the plugin is {:?}", plugin.standing());
-                    };
-                    report.why(&name).as_ref() != Some(&why)
-                });
-        }
-    }
-
-    /// Takes turns until the plugin says that candidates are ready.
-    fn ready(&self, plugin: &mut Kept) {
-        self.scenario
-            .until(plugin, "the plugin to be ready", |_, events| {
-                events.contains(&Event::Ready)
-            });
-        let standing = plugin.standing();
-        assert!(matches!(standing, Standing::Running(Report::Up(_))));
+        self.scenario.says(plugin, "tailscale", begins)
     }
 
     /// Takes turns until the plugin is up at the relay end or in the web
@@ -148,66 +108,95 @@ impl Tailscale {
         arguments.filter(serves).collect()
     }
 
-    /// Takes turns until a prompt of the plugin's waits, and gives its
-    /// words and its address. The state beside it is `Sign-in needed`.
-    fn prompted(&self, plugin: &mut Kept) -> (String, Option<String>) {
-        let shown = self.shown(plugin);
-        assert_eq!(plugin.standing(), SIGN_IN_NEEDED);
+    /// Takes turns until the plugin's prompt that waits, beside the state
+    /// `Sign-in needed`, has the words `text` and the address `url`.
+    fn prompted(&self, plugin: &mut Kept, text: &str, url: Option<&str>) {
+        self.scenario.until(plugin, "the prompt", |plugin, _| {
+            plugin.standing() == SIGN_IN_NEEDED && shows(plugin, text, url)
+        });
+    }
+
+    /// The one sign-in that goes on.
+    fn login(&self) -> Call {
+        playing(&self.provider, LOGIN, 1).remove(0)
+    }
+
+    /// The candidates for `address` once Tailscale runs, as `host port`.
+    /// Whenever a status came late the plugin answers `not-ready`, and is
+    /// asked again.
+    fn dialled(&self, plugin: &mut Kept, address: &str) -> Vec<String> {
+        let mut asked = 0;
+        let mut dialled = None;
+        self.scenario
+            .until(plugin, "the relay to be answered for", |plugin, events| {
+                let answers: Vec<_> = events.iter().filter_map(answer).collect();
+                match answers.last() {
+                    Some(Ok(candidates)) => dialled = Some(candidates.clone()),
+                    Some(Err(why)) => assert!(format!("{why:?}").contains("NotReady"), "{why:?}"),
+                    None => {}
+                }
+                let up = matches!(plugin.standing(), Standing::Running(Report::Up(_)));
+                if dialled.is_none() && up && answers.len() == asked {
+                    asked += 1;
+                    self.ask(plugin, address);
+                }
+                dialled.is_some()
+            });
+        let candidates = dialled.unwrap();
+        assert!(!candidates.unusable);
+        let shown = candidates.addresses.iter();
         shown
+            .map(|to| format!("{} {}", to.host(), to.port()))
+            .collect()
     }
 
-    /// The same, beside any state.
-    fn shown(&self, plugin: &mut Kept) -> (String, Option<String>) {
-        self.scenario
-            .until(plugin, "the plugin to prompt", |_, events| {
-                let prompted = |event: &Event| matches!(event, Event::Prompted(_));
-                events.iter().any(prompted)
+    /// Why the plugin gives no candidates for `address`.
+    fn refused(&self, plugin: &mut Kept, address: &str) -> String {
+        self.ask(plugin, address);
+        let events = self
+            .scenario
+            .until(plugin, "the relay to be refused", |_, events| {
+                events.iter().any(|event| answer(event).is_some())
             });
-        let host = plugin.host().unwrap();
-        let prompt = host.prompt().expect("a prompt that waits");
-        let heading = "From the transport plugin tailscale, not from climon2:";
-        assert_eq!(prompt.heading(), heading);
-        let PromptKind::Show { url, code: None } = prompt.kind() else {
-            panic!("the prompt is {prompt:?}");
-        };
-        (prompt.text().to_owned(), url.clone())
+        let refusal = events.iter().find_map(answer).unwrap();
+        format!("{:?}", refusal.as_ref().expect_err("no relay is reached"))
     }
 
-    /// Takes turns until the plugin has withdrawn its prompt and, after
-    /// that, `done` says so.
-    fn withdrawn(&self, plugin: &mut Kept, mut done: impl FnMut(&mut Kept, &[Event]) -> bool) {
-        self.scenario
-            .until(plugin, "the prompt to be withdrawn", |plugin, events| {
-                let unprompted = |event: &Event| matches!(event, Event::Unprompted(_));
-                events.iter().any(unprompted) && done(plugin, events)
-            });
-        assert!(plugin.host().unwrap().prompt().is_none());
-    }
-
-    /// The candidates for `address`, as `host:port`, or none and why.
-    fn resolved(&self, plugin: &mut Kept, address: &str) -> Result<Vec<String>, String> {
+    /// Asks where the relay at `address` is, and no longer for an earlier
+    /// one.
+    fn ask(&self, plugin: &mut Kept, address: &str) {
         const RELAY: u64 = 7;
-        let mut asked = plugin.host().unwrap();
-        assert!(asked.resolve(self.scenario.now, RELAY, address, "my box"));
-        let mut resolved = None;
-        self.scenario
-            .until(plugin, "the relay to be resolved", |_, events| {
-                resolved = events.iter().find_map(|event| match event {
-                    Event::Resolved { answer, .. } => Some(answer.clone()),
-                    _ => None,
-                });
-                resolved.is_some()
-            });
-        plugin.host().unwrap().release(RELAY);
-        let shown = |answer| format!("{answer:?}");
-        resolved.unwrap().map_err(shown).map(|candidates| {
-            assert!(!candidates.unusable);
-            let shown = candidates.addresses.iter();
-            shown
-                .map(|to| format!("{} {}", to.host(), to.port()))
-                .collect()
-        })
+        let mut host = plugin.host().unwrap();
+        host.release(RELAY);
+        assert!(host.resolve(self.scenario.now, RELAY, address, "my box"));
     }
+}
+
+/// The answer to a question about a relay, if `event` is one.
+fn answer(event: &Event) -> Option<&Result<Candidates, Unresolved>> {
+    match event {
+        Event::Resolved { answer, .. } => Some(answer),
+        _ => None,
+    }
+}
+
+/// Whether the plugin's prompt that waits has the words `text` and the
+/// address `url`.
+fn shows(plugin: &mut Kept, text: &str, url: Option<&str>) -> bool {
+    let host = plugin.host().unwrap();
+    let Some(prompt) = host.prompt() else {
+        return false;
+    };
+    let heading = "From the transport plugin tailscale, not from climon2:";
+    assert_eq!(prompt.heading(), heading);
+    let PromptKind::Show {
+        url: shown,
+        code: None,
+    } = prompt.kind()
+    else {
+        panic!("the prompt is {prompt:?}");
+    };
+    prompt.text() == text && shown.as_deref() == url
 }
 
 const SIGN_IN_NEEDED: Standing = Standing::Running(Report::SignInNeeded);
@@ -241,14 +230,10 @@ fn fp_01_the_packaged_plugin_is_loaded_in_every_role_and_end() {
         packaged.serves_with("status-certified");
         let mut plugin = packaged.start(serving);
         match serving {
-            Serving::Hub => packaged.ready(&mut plugin),
+            Serving::Hub => packaged.scenario.ready(&mut plugin),
             _ => drop(packaged.reached(&mut plugin)),
         }
-        let program = format!("{} serve", packaged.executable.display());
-        // It may be running `tailscale` just now.
-        let mut processes = packaged.scenario.processes();
-        processes.retain(|process| process.starts_with(packaged.executable.to_str().unwrap()));
-        assert_eq!(processes, [program]);
+        packaged.scenario.runs_once(&packaged.executable);
         plugin.stop(packaged.scenario.now);
         packaged.scenario.finish(&mut plugin);
     }
@@ -316,17 +301,16 @@ fn ts_01_fp_06_the_web_monitor_is_served_to_the_tailnet_unless_funnel_is_true() 
         let mut plugin = packaged.start(Serving::Web { port: PORT });
         assert_eq!(packaged.reached(&mut plugin), on_the_web(origin, reach));
         assert!(plugin.host().unwrap().prompt().is_none());
-        let serve = packaged.provider.wait_for_call(&[command], 1);
-        assert_eq!(serve.end(), None);
+        playing(&packaged.provider, &[command], 1);
         plugin.stop(packaged.scenario.now);
         packaged.scenario.finish(&mut plugin);
-        serve.wait_for_end();
+        playing(&packaged.provider, &[command], 0);
         let expected = [
             command,
             &format!("--https={port}"),
             &format!("http://127.0.0.1:{PORT}"),
         ];
-        assert_eq!(packaged.serves(), [expected]);
+        assert!(packaged.serves().iter().all(|serve| *serve == expected));
     }
 }
 
@@ -342,8 +326,10 @@ fn ts_05_the_web_role_asks_for_certificates_and_serves_once_there_are() {
         let packaged = Tailscale::new("");
         packaged.serves_with("status-running");
         let mut plugin = packaged.start(Serving::Web { port: PORT });
-        let shown = packaged.shown(&mut plugin);
-        assert_eq!(shown, (says.to_owned(), Some(page.to_owned())));
+        let scenario = &packaged.scenario;
+        scenario.until(&mut plugin, "the prompt", |plugin, _| {
+            shows(plugin, says, Some(page))
+        });
         if dismissed {
             let mut host = plugin.host().unwrap();
             let number = host.prompt().unwrap().number();
@@ -356,9 +342,12 @@ fn ts_05_the_web_role_asks_for_certificates_and_serves_once_there_are() {
         let reached = on_the_web("https://my-laptop.tail0a1b2.ts.net", Reach::Gated);
         assert_eq!(packaged.reached(&mut plugin), reached);
         assert!(plugin.host().unwrap().prompt().is_none());
-        plugin.stop(packaged.scenario.now);
-        packaged.scenario.finish(&mut plugin);
-        assert_eq!(packaged.serves().len(), 1);
+        playing(&packaged.provider, &["serve"], 1);
+        plugin.stop(scenario.now);
+        scenario.finish(&mut plugin);
+        playing(&packaged.provider, &["serve"], 0);
+        let serve = ["serve", "--https=443", &format!("http://127.0.0.1:{PORT}")];
+        assert!(packaged.serves().iter().all(|run| *run == serve));
     }
 }
 
@@ -425,15 +414,15 @@ fn ts_03_the_hub_end_resolves_a_machine_of_the_tailnet_once_tailscale_runs() {
                    turn it on in its app or with: tailscale up\"";
     assert_eq!(packaged.says(&mut plugin, stopped), stopped);
     let my_pc = "my-pc.tail0a1b2.ts.net:7222";
-    let refused = packaged.resolved(&mut plugin, my_pc).unwrap_err();
+    let refused = packaged.refused(&mut plugin, my_pc);
     assert!(refused.contains("NotReady"), "{refused}");
 
     packaged.plays("status-running-no-magicdns");
-    packaged.ready(&mut plugin);
+    packaged.scenario.ready(&mut plugin);
     let addresses = ["100.64.0.7 7222", "fd7a:115c:a1e0::7 7222"];
-    assert_eq!(packaged.resolved(&mut plugin, my_pc).unwrap(), addresses);
-    let elsewhere = packaged.resolved(&mut plugin, "relay.example:7420");
-    assert_eq!(elsewhere.unwrap(), ["relay.example 7420"]);
+    assert_eq!(packaged.dialled(&mut plugin, my_pc), addresses);
+    let elsewhere = packaged.dialled(&mut plugin, "relay.example:7420");
+    assert_eq!(elsewhere, ["relay.example 7420"]);
     plugin.stop(packaged.scenario.now);
     packaged.scenario.finish(&mut plugin);
     for call in packaged.provider.calls() {
@@ -466,17 +455,16 @@ fn ts_02_a_relay_on_loopback_is_forwarded_on_the_tailnet_alone() {
         let mut plugin = packaged.start(Serving::Relay { port });
         assert_eq!(packaged.reached(&mut plugin), in_the_tailnet(port));
         assert!(plugin.host().unwrap().prompt().is_none());
-        let serve = packaged.provider.wait_for_call(&["serve"], 1);
-        assert_eq!(serve.end(), None);
+        playing(&packaged.provider, &["serve"], 1);
         plugin.stop(packaged.scenario.now);
         packaged.scenario.finish(&mut plugin);
-        serve.wait_for_end();
+        playing(&packaged.provider, &["serve"], 0);
         let forward = [
             "serve",
             &format!("--tcp={port}"),
             &format!("tcp://127.0.0.1:{port}"),
         ];
-        assert_eq!(packaged.serves(), [forward]);
+        assert!(packaged.serves().iter().all(|serve| *serve == forward));
     }
 }
 
@@ -530,55 +518,44 @@ fn ts_04_a_signed_out_machine_is_signed_in_through_a_prompt() {
     packaged.plays("status-running");
     packaged.provider.answer(LOGIN, script("login"));
     let mut plugin = packaged.start(Serving::Hub);
-    packaged.ready(&mut plugin);
+    packaged.scenario.ready(&mut plugin);
 
     packaged.plays("status-needs-login");
-    let shown = packaged.prompted(&mut plugin);
-    assert_eq!(shown, (SIGN_IN.to_owned(), Some(ADDRESS.to_owned())));
-    let login = packaged.provider.wait_for_call(LOGIN, 1);
-    assert_eq!(login.arguments(), LOGIN);
+    packaged.prompted(&mut plugin, SIGN_IN, Some(ADDRESS));
+    assert_eq!(packaged.login().arguments(), LOGIN);
 
-    // An expired key: no sign-in is run for it, and the state stays.
+    // An expired key: the sign-in ends, none is run for it, and the state
+    // stays.
     packaged.plays("status-expired-key");
-    packaged.withdrawn(&mut plugin, |_, _| true);
-    login.wait_for_end();
-    assert_eq!(plugin.standing(), SIGN_IN_NEEDED);
+    let scenario = &packaged.scenario;
+    scenario.until(&mut plugin, "the prompt to go", |plugin, _| {
+        let prompts = plugin.host().unwrap().prompt().is_some();
+        !prompts && plugin.standing() == SIGN_IN_NEEDED
+    });
+    playing(&packaged.provider, LOGIN, 0);
 
     packaged.plays("status-needs-approval");
     let waits =
         "Tailscale is waiting for an administrator of your tailnet to approve this machine.";
-    assert_eq!(packaged.prompted(&mut plugin), (waits.to_owned(), None));
+    packaged.prompted(&mut plugin, waits, None);
 
-    let name = PluginName::parse("tailscale").unwrap();
-    let why = |plugin: &mut Kept| match plugin.standing() {
-        Standing::Running(report) => report.why(&name),
-        other => panic!("the plugin is {other:?}"),
-    };
     packaged.plays("status-stopped");
-    packaged.withdrawn(&mut plugin, |plugin, _| why(plugin).is_some());
-    let stopped = why(&mut plugin).unwrap();
-    assert!(stopped.contains("Tailscale is turned off on this machine"));
+    let begins = "its provider reported a fault; the plugin says \"Tailscale ";
+    let stopped = format!("{begins}is turned off on this machine");
+    packaged.says(&mut plugin, &stopped);
+    assert!(plugin.host().unwrap().prompt().is_none());
     packaged.plays("status-no-service");
-    let scenario = &packaged.scenario;
-    scenario.until(&mut plugin, "the next state", |plugin, _| {
-        why(plugin).as_ref() != Some(&stopped)
-    });
-    let silent = why(&mut plugin).unwrap();
-    assert!(silent.contains("the plugin says \"Tailscale did not answer: "));
+    packaged.says(&mut plugin, &format!("{begins}did not answer: "));
 
     // Signed out again, and this time the login completes.
     packaged.plays("status-needs-login");
-    let shown = packaged.prompted(&mut plugin);
-    assert_eq!(shown, (SIGN_IN.to_owned(), Some(ADDRESS.to_owned())));
-    let login = packaged.provider.wait_for_call(LOGIN, 2);
+    packaged.prompted(&mut plugin, SIGN_IN, Some(ADDRESS));
+    let login = packaged.login();
     login.release("signed-in");
     login.wait_for_end();
     packaged.plays("status-running");
-    packaged.withdrawn(&mut plugin, |_, events| events.contains(&Event::Ready));
-    assert!(matches!(
-        plugin.standing(),
-        Standing::Running(Report::Up(_))
-    ));
+    scenario.ready(&mut plugin);
+    assert!(plugin.host().unwrap().prompt().is_none());
 
     plugin.stop(scenario.now);
     scenario.finish(&mut plugin);
@@ -603,29 +580,26 @@ fn fp_07_two_instances_for_one_home_and_a_sign_in_completed_by_one() {
     packaged.provider.answer(LOGIN, script("login"));
     let mut plugins = [(); 2].map(|()| packaged.start(Serving::Hub));
     for plugin in &mut plugins {
-        let shown = packaged.prompted(plugin);
-        assert_eq!(shown, (SIGN_IN.to_owned(), Some(ADDRESS.to_owned())));
+        packaged.prompted(plugin, SIGN_IN, Some(ADDRESS));
     }
-    let logins = [1, 2].map(|nth| packaged.provider.wait_for_call(LOGIN, nth));
-    logins[0].release("signed-in");
-    logins[0].wait_for_end();
+    let login = playing(&packaged.provider, LOGIN, 2).remove(0);
+    login.release("signed-in");
+    login.wait_for_end();
     packaged.plays("status-running");
+    let scenario = &packaged.scenario;
     for plugin in &mut plugins {
-        packaged.withdrawn(plugin, |_, events| events.contains(&Event::Ready));
+        scenario.ready(plugin);
+        assert!(plugin.host().unwrap().prompt().is_none());
     }
-    logins[1].wait_for_end();
+    playing(&packaged.provider, LOGIN, 0);
 
     // Signed out again: each starts a sign-in, which ends with its plugin.
     packaged.plays("status-needs-login");
     for plugin in &mut plugins {
-        packaged.prompted(plugin);
+        packaged.prompted(plugin, SIGN_IN, Some(ADDRESS));
     }
-    let scenario = &packaged.scenario;
     // Which sign-in is whose is not known: both go on until either stops.
-    for nth in [3, 4] {
-        let login = packaged.provider.wait_for_call(LOGIN, nth);
-        assert_eq!(login.end(), None);
-    }
+    playing(&packaged.provider, LOGIN, 2);
     for plugin in &mut plugins {
         plugin.stop(scenario.now);
         scenario.finish(plugin);
@@ -648,7 +622,7 @@ fn fp_04_a_program_that_is_too_old_is_told_with_what_to_do() {
                   the plugin says \"tailscale is version 1.104.1, older than 1.104.2; install";
     let why = packaged.says(&mut plugin, begins);
     assert!(why.contains("set the option program"), "{why}");
-    let refused = packaged.resolved(&mut plugin, "my-pc:7222").unwrap_err();
+    let refused = packaged.refused(&mut plugin, "my-pc:7222");
     assert!(refused.contains("NotReady"), "{refused}");
     plugin.stop(packaged.scenario.now);
     packaged.scenario.finish(&mut plugin);
@@ -736,7 +710,7 @@ fn a_packaged_plugin_ends_with_a_host_that_is_killed() {
     let packaged = Tailscale::new("");
     let host = Host::start(Host::command(&packaged.scenario, &["tailscale"]));
     assert_eq!(host.said, ["tailscale: loaded"]);
-    assert_eq!(packaged.scenario.processes().len(), 1);
+    packaged.scenario.runs_once(&packaged.executable);
     host.signal("-KILL");
     wait_for("the plugin to be gone", || {
         packaged.scenario.processes().is_empty().then_some(())

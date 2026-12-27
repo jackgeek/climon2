@@ -390,24 +390,35 @@ fn a_malformed_config_file_is_an_error() {
     assert!(stderr.starts_with(expected), "{stderr}");
 }
 
-/// #2399: a link store that is damaged leaves the relays' uses unknown, so
-/// the command fails and names the file rather than show a plugin as
-/// unused. It prints nothing of the file.
+/// #2536: a file of relays that is damaged leaves only the relays' uses
+/// unknown. Both forms list every plugin all the same, with the uses
+/// `config.toml` names, and a warning says what is missing and names the
+/// file, but prints nothing of it.
 #[test]
 #[cfg_attr(windows, ignore = "the test cannot make a Windows key folder by hand")]
-fn a_damaged_link_store_is_an_error() {
+fn a_damaged_file_of_relays_is_a_warning_and_the_plugins_are_listed() {
     let setup = Setup::new();
-    remember(
-        &setup,
-        "{\"version\":1,\"relays\":[{\"name\":\"secret box\"}]}\n",
-    );
-    let output = setup.run(&["plugin", "list"]);
-    assert_eq!(output.status.code(), Some(125), "{output:?}");
-    assert!(output.stdout.is_empty());
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    let expected = "climon2: error: damaged pairing file relays.json: malformed at ";
-    assert!(stderr.starts_with(expected), "{stderr}");
-    assert!(!stderr.contains("secret"), "{stderr}");
+    let config = "[relay]\ntransport = \"ssh\"\n";
+    fs::write(setup.home().join("config.toml"), config).unwrap();
+    for arguments in [&["plugin", "list"][..], &["plugin", "list", "--json"]] {
+        // As it is listed with no relay remembered.
+        let listed = setup.printed(arguments);
+        assert!(listed.contains("ssh") && listed.contains("relay"));
+        remember(
+            &setup,
+            "{\"version\":1,\"relays\":[{\"name\":\"secret box\"}]}\n",
+        );
+        let output = setup.run(arguments);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), listed);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let expected = "climon2: warning: the relays that use a plugin are not shown: \
+                        damaged pairing file relays.json: malformed at ";
+        assert!(stderr.starts_with(expected), "{stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(!stderr.contains("secret"), "{stderr}");
+        fs::remove_dir_all(setup.home().join("links")).unwrap();
+    }
 }
 
 /// Every path under `folder`, with what each file holds.

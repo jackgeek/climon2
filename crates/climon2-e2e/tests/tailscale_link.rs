@@ -8,7 +8,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_provider_stand_in::{Program, ProviderStandIn, Script};
+use climon2_provider_stand_in::{Call, Program, ProviderStandIn, Script};
 use serde_json::json;
 use std::{
     fs,
@@ -54,6 +54,13 @@ fn drives(package: &Package, provider: &ProviderStandIn) -> PathBuf {
     home
 }
 
+/// Every run of `provider` that was asked to serve, the oldest first.
+fn serves(provider: &ProviderStandIn) -> Vec<Call> {
+    let mut calls = provider.calls();
+    calls.retain(|call| call.arguments()[0] == "serve");
+    calls
+}
+
 /// TS-02 and TS-03 (Pair): a relay on loopback has Tailscale forward its
 /// port and shows its machine's tailnet name. A hub monitor pairs with that
 /// address, which only its own plugin can turn into one to dial, and lists
@@ -85,7 +92,9 @@ fn ts_03_a_hub_monitor_links_at_the_address_the_relays_tailscale_reports() {
     let port = relay.listen().port();
     let address = format!("{MACHINE}:{port}");
     relay.wait_for(&format!(" transport tailscale: up at {address}"));
-    let serve = relays.wait_for_call(&["serve"], 1);
+    // The last one is what serves: the plugin runs on the system's clock, and
+    // on a slow machine it may have given up on one before it.
+    let serve = serves(&relays).pop().unwrap();
     let forward = [
         "serve".to_owned(),
         format!("--tcp={port}"),
@@ -111,13 +120,11 @@ fn ts_03_a_hub_monitor_links_at_the_address_the_relays_tailscale_reports() {
     leave(monitor);
     relay.press_stop();
     assert_eq!(relay.exited().0, 0);
-    serve.wait_for_end();
-    let served = |provider: &ProviderStandIn| {
-        let calls = provider.calls();
-        let serves = calls.iter().filter(|call| call.arguments()[0] == "serve");
-        serves.count()
-    };
-    assert_eq!((served(&relays), served(&hubs)), (1, 0));
+    for serve in serves(&relays) {
+        serve.wait_for_end();
+        assert_eq!(serve.arguments(), forward);
+    }
+    assert!(serves(&hubs).is_empty());
     relay.finish();
     hub.assert_clean();
 }

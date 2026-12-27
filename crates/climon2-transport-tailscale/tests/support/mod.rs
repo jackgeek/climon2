@@ -159,6 +159,10 @@ pub fn uncertified() -> Value {
     retrying("provider-error", &message)
 }
 
+pub fn silent() -> Value {
+    retrying("provider-error", "Tailscale did not answer")
+}
+
 /// The plugin at the hub end, driving `provider`.
 pub struct Hub {
     pub served: Served,
@@ -382,6 +386,16 @@ impl Bare {
     pub fn poll(&mut self, status: &Value) -> Vec<Value> {
         self.acts(POLL);
         self.status(status)
+    }
+
+    /// The status it asks for 5 seconds from now does not come in its 15
+    /// seconds. Gives what it says to that.
+    pub fn misses(&mut self) -> Vec<Value> {
+        self.acts(POLL);
+        let asked = self.asked(STATUS);
+        self.acts(PATIENCE);
+        assert_eq!(self.ended(), asked);
+        self.said()
     }
 
     /// Has `run` print `line` on its standard error.

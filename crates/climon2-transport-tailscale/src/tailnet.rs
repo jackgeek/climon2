@@ -55,10 +55,20 @@ impl Tailnet {
 
     fn take(&mut self, now: Duration, seen: Seen, host: &mut Host) {
         let (standing, status) = match seen {
-            Seen::Status(status) => (status.standing(), Some(status)),
-            Seen::Nothing(trouble) => (Standing::NotUp(trouble), None),
+            Seen::Status(status) => {
+                let standing = status.standing();
+                self.sign_in.saw(now, &standing, self.watch.program(), host);
+                (standing, Some(status))
+            }
+            Seen::Unanswered(trouble) => {
+                self.sign_in.unanswered(host);
+                (Standing::NotUp(trouble), None)
+            }
+            Seen::Missing(trouble) => {
+                self.sign_in.over(host);
+                (Standing::NotUp(trouble), None)
+            }
         };
-        self.sign_in.saw(now, &standing, self.watch.program(), host);
         self.status = status;
         self.standing = Some(standing);
     }

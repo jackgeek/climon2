@@ -95,26 +95,14 @@ impl Packaged {
         why.unwrap()
     }
 
-    /// Takes turns until the plugin says that candidates are ready. It is
-    /// `Up` then.
-    pub fn ready(&self, plugin: &mut Kept) {
-        self.scenario
-            .until(plugin, "the plugin to be ready", |_, events| {
-                events.contains(&Event::Ready)
-            });
-        let standing = plugin.standing();
-        assert!(matches!(standing, Standing::Running(Report::Up(_))));
-    }
-
-    /// Takes turns until a `show` of the plugin's waits, and gives it with
-    /// its number. The state beside it is `Sign-in needed`.
+    /// Takes turns until a `show` of the plugin's waits beside the state
+    /// `Sign-in needed`, and gives it with its number.
     pub fn prompted(&self, plugin: &mut Kept) -> (PromptNumber, Shown) {
         self.scenario
-            .until(plugin, "the plugin to prompt", |_, events| {
-                let prompted = |event: &Event| matches!(event, Event::Prompted(_));
-                events.iter().any(prompted)
+            .until(plugin, "the plugin to prompt", |plugin, _| {
+                let prompts = plugin.host().unwrap().prompt().is_some();
+                prompts && plugin.standing() == SIGN_IN_NEEDED
             });
-        assert_eq!(plugin.standing(), SIGN_IN_NEEDED);
         let host = plugin.host().unwrap();
         let prompt = host.prompt().expect("a prompt that waits");
         let heading = format!("From the transport plugin {}, not from climon2:", self.name);
@@ -128,17 +116,6 @@ impl Packaged {
             code: code.clone(),
         };
         (prompt.number(), shown)
-    }
-
-    /// Takes turns until the plugin has withdrawn its prompt and, after
-    /// that, `done` says so.
-    pub fn withdrawn(&self, plugin: &mut Kept, mut done: impl FnMut(&mut Kept, &[Event]) -> bool) {
-        self.scenario
-            .until(plugin, "the prompt to be withdrawn", |plugin, events| {
-                let unprompted = |event: &Event| matches!(event, Event::Unprompted(_));
-                events.iter().any(unprompted) && done(plugin, events)
-            });
-        assert!(plugin.host().unwrap().prompt().is_none());
     }
 
     /// Why the hub end gives no candidates for `address`, as the host
