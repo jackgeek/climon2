@@ -59,7 +59,7 @@ runs only what tests that system's own code:
 |---|---|---|
 | Release artifact (Windows: Dist) | builds the system's archive; on macOS also checks the published native header against it | always |
 | Smoke | the [smoke test](../../GLOSSARY.md) against that archive: `climon2-e2e/tests/smoke_macos.rs`, `climon2-cli/tests/smoke_windows.rs` | always |
-| Platform | the tests of the `climon2-platform` package, the launcher, the installer and `climon2-plugin-base` | when the change affects the system |
+| Platform | the tests of the `climon2-platform` package, the launcher, the installer and `climon2-plugin-base`; on macOS also those of the first-party transport plugins and `climon2-plugin-host`, which starts them | when the change affects the system |
 | Scenarios | the platform scenarios against that archive: `climon2-e2e/tests/scenarios_macos.rs`; `climon2-cli/tests/scenarios_windows.rs` and `scenarios_windows_relays.rs` | when the change affects the system |
 
 A **platform scenario** is a whole-product scenario only one operating system
