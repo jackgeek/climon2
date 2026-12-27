@@ -179,8 +179,9 @@ pub struct WebMonitor {
     /// The process the test started. On macOS and Linux it is the web
     /// monitor itself, because the launcher and the CLI become it without
     /// starting a new process. On Windows it is the launcher, which waits
-    /// for the web monitor and ends with its status. Locked, so that a check can ask whether it has ended while the
-    /// test only borrows the web monitor.
+    /// for the web monitor and ends with its status. Locked, so that a
+    /// check can ask whether it has ended while the test only borrows the
+    /// web monitor.
     child: Mutex<Child>,
     stdout: JoinHandle<Vec<u8>>,
     stderr: JoinHandle<Vec<u8>>,
@@ -302,7 +303,8 @@ impl WebMonitor {
         self.state.port
     }
 
-    /// What its state file said when it began to serve.
+    /// What its state file said when it began to serve, or when it served
+    /// again after a restart that [`Self::restarted`] saw.
     pub fn state(&self) -> &State {
         &self.state
     }
@@ -328,6 +330,36 @@ impl WebMonitor {
             .try_wait()
             .expect("poll the web monitor")
             .is_none()
+    }
+
+    /// Returns once its home's state file says what `new` knows as the web
+    /// monitor that took this one's place in an upgrade restart. From then on
+    /// that one is meant by everything here: its process, its port, its log.
+    /// On macOS and Linux it runs in the same process, and on Windows in one
+    /// that the old one started and waits for. What the old one's file said.
+    ///
+    /// # Panics
+    ///
+    /// When the web monitor ends first, or does not restart within the
+    /// give-up limit.
+    pub fn restarted(&mut self, new: impl Fn(&State) -> bool) -> State {
+        let read = || State::parse(&fs::read_to_string(&self.state_file).ok()?);
+        let found = give_up::wait_for("the web monitor to serve again after a restart", || {
+            let ended = self.has_ended().then_some(None);
+            read().filter(|state| new(state)).map(Some).or(ended)
+        });
+        let Some(state) = found else {
+            let (stdout, stderr) = self.printed();
+            let [stdout, stderr] = [stdout, stderr].map(|text| lines(&text));
+            panic!("the web monitor ended in its restart: {stdout:?} {stderr:?}");
+        };
+        std::mem::replace(&mut self.state, state)
+    }
+
+    /// The process that the test started: the web monitor's own on macOS and
+    /// Linux, and on Windows the launcher, which waits for it.
+    pub fn root(&self) -> u32 {
+        self.child.lock().expect("the web monitor's process").id()
     }
 
     /// Moves `clock`, this web monitor's, to `millis` past its start, and

@@ -33,10 +33,9 @@ fn second_release_artifacts() -> (PathBuf, PathBuf) {
 }
 
 /// Installs the second-release fixture in `package` as release 0.0.97, as a
-/// release archive lays one out: a version folder of the installed release's
-/// files with the fixture's daemon and client library in place of its own,
-/// after checking that the library carries no test-hook marker. `current`
-/// still names the release under test.
+/// release archive lays one out ([`Package::install_beside`]), after checking
+/// that the library carries no test-hook marker. `current` still names the
+/// release under test.
 pub fn install_second_release(package: &Package) {
     let (daemon, library) = second_release_artifacts();
     let bytes = fs::read(&library).unwrap();
@@ -47,18 +46,7 @@ pub fn install_second_release(package: &Package) {
         "{} carries the test-hook marker",
         library.display()
     );
-    let folder = package.folder.join(SECOND);
-    fs::create_dir_all(&folder).unwrap();
-    for entry in fs::read_dir(package.version()).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_owned();
-        let source = match name.to_str() {
-            Some("climon2-daemon.exe") => daemon.clone(),
-            Some("climon2_client.dll") => library.clone(),
-            _ => path,
-        };
-        fs::copy(&source, folder.join(&name)).unwrap();
-    }
+    package.install_beside(SECOND, &daemon, &library);
     assert_eq!(
         fs::read_to_string(package.folder.join("current"))
             .unwrap()
@@ -67,10 +55,7 @@ pub fn install_second_release(package: &Package) {
     );
 }
 
-/// Makes `version` the current version of `package`, as an installer does:
-/// a new `current` renamed over the old one.
+/// Makes `version` the current version of `package`, as an installer does.
 pub fn make_current(package: &Package, version: &str) {
-    let staged = package.folder.join("current.new");
-    fs::write(&staged, format!("{version}\n")).unwrap();
-    fs::rename(staged, package.folder.join("current")).unwrap();
+    package.make_current(version);
 }

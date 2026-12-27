@@ -17,16 +17,19 @@ use climon2_platform::{
     home_lock::{self, Held, Taken},
     link_socket::{self, LinkListener},
 };
+use climon2_test_term::held::{self as held_handles, Object};
 use std::{
     env, fs,
     io::{self, BufRead, Write},
     net::TcpStream,
-    os::windows::io::{AsRawHandle, RawHandle},
+    os::windows::io::{AsHandle, AsRawHandle, OwnedHandle, RawHandle},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
 };
-use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT};
+use windows_sys::Win32::Foundation::{
+    GetHandleInformation, HANDLE_FLAG_INHERIT, SetHandleInformation,
+};
 
 /// Set in a copy of this binary: `old`, `new` or `other`.
 const PART: &str = "CLIMON2_TEST_HANDOVER_PART";
@@ -115,6 +118,68 @@ fn new(folder: &Path) -> ! {
     }
     fs::write(folder.join("let go"), "let go").unwrap();
     std::process::exit(STATUS as i32)
+}
+
+/// The new relay, before it takes anything: writes which of the old relay's
+/// files, sockets and pipes it holds beside its own standard handles, and
+/// how many the old one has. Then it takes the hand-over and ends.
+fn new_that_looks(folder: &Path) {
+    let own = held_handles::files(std::process::id());
+    let value = env::var_os(VARIABLE).expect("the hand-over is named");
+    let old = value.to_str().unwrap().split(':').next().unwrap();
+    let old = held_handles::files(old.parse().unwrap());
+    let standard = [
+        io::stdin().as_handle().try_clone_to_owned().unwrap(),
+        io::stdout().as_handle().try_clone_to_owned().unwrap(),
+        io::stderr().as_handle().try_clone_to_owned().unwrap(),
+    ];
+    let among = |all: &[OwnedHandle], one| all.iter().any(|other| held_handles::same(one, other));
+    let shared = own.iter().filter(|one| among(&old, one));
+    let shared: Vec<_> = shared
+        .filter(|one| !among(&standard, one))
+        .map(held_handles::object)
+        .collect();
+    let objects: Vec<_> = old.iter().map(held_handles::object).collect();
+    let decoy = folder.join("decoy");
+    let is_decoy = |one: &Object| matches!(one, Object::File(path) if path.ends_with("decoy"));
+    assert!(objects.iter().any(is_decoy), "{decoy:?}: {objects:?}");
+    let listens = |one: &&Object| matches!(one, Object::Listener(_));
+    assert_eq!(objects.iter().filter(listens).count(), 2, "{objects:?}");
+    drop(old);
+    Handover::take(&value, &lock_path(folder)).unwrap();
+    fs::write(folder.join("shared"), format!("{shared:?}")).unwrap();
+}
+
+/// REV-08-W, WLIFE-03-W (#1438): the program that is started holds nothing
+/// of the process that hands over but the standard handles, by a look at
+/// what each of the two holds: neither a listener nor the lock before it
+/// takes them, nor another file, though that one could be inherited.
+#[test]
+fn the_program_that_is_started_inherits_nothing_but_the_standard_handles() {
+    let name = "the_program_that_is_started_inherits_nothing_but_the_standard_handles";
+    if let (Ok(part), Some(folder)) = (env::var(PART), env::var_os(FOLDER)) {
+        let folder = PathBuf::from(folder);
+        if part == "new" {
+            return new_that_looks(&folder);
+        }
+        let decoy = fs::File::create(folder.join("decoy")).unwrap();
+        // The handle is open; only its inheritance flag changes.
+        let set = unsafe {
+            SetHandleInformation(
+                decoy.as_raw_handle(),
+                HANDLE_FLAG_INHERIT,
+                HANDLE_FLAG_INHERIT,
+            )
+        };
+        assert_ne!(set, 0);
+        assert!(inherits(decoy.as_raw_handle() as usize));
+        return old(name, &folder);
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let ended = copy(name, "old", folder.path()).output().unwrap();
+    assert!(ended.status.success(), "{ended:?}");
+    let shared = fs::read_to_string(folder.path().join("shared")).unwrap();
+    assert_eq!(shared, "[]");
 }
 
 /// Another program: runs until it is told a line.

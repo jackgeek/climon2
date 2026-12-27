@@ -59,13 +59,6 @@ fn holding(parts: &[&[u8]]) -> Memo {
     memo
 }
 
-/// The value that names `memo`, passed to a program that is never run.
-fn passed(memo: Memo) -> OsString {
-    let mut command = Command::new("climon2-no-such-program");
-    memo.pass(&mut command).unwrap();
-    named(&command)
-}
-
 /// The environment names a descriptor and nothing of what the memo holds.
 #[test]
 fn the_environment_names_only_a_descriptor() {
