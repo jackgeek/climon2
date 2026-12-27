@@ -27,7 +27,7 @@ While the pairing waits for the new browser to enter the
 | Field of `pairing` | Type | Meaning |
 |---|---|---|
 | `state` | text | `code` |
-| `address` | text | The [address](README.md#shared-terms) the pairing is for. |
+| `address` | text | The [address](README.md#shared-terms) the pairing is for. Its code is good there and nowhere else. |
 | `code` | text | The pairing code: 8 characters, to be shown as two groups of four. |
 | `expires_ms` | whole number | The milliseconds the code had left when this message was made. |
 

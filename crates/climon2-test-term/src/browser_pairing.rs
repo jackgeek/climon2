@@ -103,6 +103,18 @@ impl Browser {
         Self::open_at(address, "http://", &local)
     }
 
+    /// Opens the page of the web monitor that listens at `address`, as
+    /// `localhost` on the port `port`: what a browser names that reaches
+    /// it through a forward from that local port. It makes a new key.
+    ///
+    /// # Panics
+    ///
+    /// When the page is not served, or states no build.
+    #[must_use]
+    pub fn open_forwarded(address: SocketAddr, port: u16) -> Self {
+        Self::open_at(address, "http://", &format!("localhost:{port}"))
+    }
+
     /// Opens the page of a web monitor at the public address
     /// `https://<host>`, through `door`: the port of a client that
     /// reaches that address, such as the transport stand-in's door. It

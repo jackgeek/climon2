@@ -1,8 +1,8 @@
 //! #1359 (spec #1300): a pairing that a paired browser starts, approves
 //! and cancels in a web view, at the Web layer: the packaged web monitor
 //! and browser stand-ins, real programs, no browser. The scenarios are
-//! WSIGN-04, for a pairing started in a web view, and WSIGN-08 of the web
-//! monitor acceptance documents
+//! WSIGN-04 and WCON-01, for a pairing started in a web view, and WSIGN-08
+//! of the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`). Every expectation is
 //! written here from those rows, from the web view protocol's Pairing
 //! another browser and from the pages of its messages, never taken from
@@ -28,7 +28,9 @@ use serde_json::{Value, json};
 use support::{
     Package,
     library::archive,
-    web::{announced, next, pair, paired, quiet, stopped_clock, terminal, unhurried},
+    web::{
+        announced, listing, next, pair, pair_at, paired, quiet, stopped_clock, terminal, unhurried,
+    },
 };
 
 #[cfg(windows)]
@@ -199,6 +201,61 @@ fn wsign_04_a_paired_web_view_pairs_another_browser() {
     assert!(quiet(&mut view));
     assert_eq!(web.log().matches(started).count(), 3);
     assert_eq!(names(&package).len(), 3);
+    web.stopped();
+    package.isolation.assert_clean();
+}
+
+/// WCON-01 (stories 104 to 106), for a pairing started in a web view: it
+/// is for the address the web view is at, `localhost` through a forward
+/// from another local port here, which the web view shows. Its code is
+/// refused as a wrong one at a public address, and pairs a browser at
+/// `localhost` on the web monitor's own port. A pairing for an address
+/// that is not served is refused as ever: the socket closes.
+#[test]
+fn wcon_01_a_web_views_code_is_good_only_at_its_own_address() {
+    let package = Package::new();
+    let web = unhurried(&package, &listing(&["https://one.example".to_owned()]));
+    let door = web.addresses()[0];
+    let laptop = Browser::open_forwarded(door, 9000);
+    pair_at(&package, &laptop, "Laptop", &laptop.origin());
+    let mut view = idle(&laptop);
+    let start =
+        |address: &str| json!({ "type": "pairing_start", "id": 1, "address": address }).to_string();
+    view.say(&start(&laptop.origin()));
+    assert_eq!(next(&mut view), done(1));
+    let pairing = next(&mut view)["pairing"].clone();
+    assert_eq!(pairing["address"], laptop.origin());
+    let code = pairing["code"].as_str().expect("a code").to_owned();
+    climon2_test_term::blanket::web::pairing_code(&code);
+
+    let public = Browser::open_public(door, "one.example");
+    let wrong = public.enter_bytes("", "Phone");
+    assert_eq!(public.enter_bytes(&code, "Phone"), wrong);
+    assert_eq!(public.status(), "ended");
+    assert!(quiet(&mut view), "nobody waits for approval");
+    let phone = Browser::open(door);
+    assert_eq!(phone.enter(&code, "Phone")["result"], "waiting");
+    assert_eq!(next(&mut view), check(&web, &phone, "Phone"));
+    assert_eq!(approve(&mut view, 2, ""), done(2));
+    assert_eq!(names(&package), ["Laptop", "Phone"]);
+    let record = "wrong pairing code address=https://one.example\n";
+    let log = logged(&web, record);
+    assert_eq!(log.matches(record).count(), 2, "{log}");
+
+    let started = log.matches("pairing started address=").count();
+    for foreign in [
+        "https://other.example",
+        "https://localhost:9000",
+        "http://127.0.0.1:9000",
+    ] {
+        let mut view = idle(&laptop);
+        view.say(&start(foreign));
+        assert_eq!(view.closed().close_code(), Some(VIOLATION), "{foreign}");
+    }
+    assert_eq!(
+        web.log().matches("pairing started address=").count(),
+        started
+    );
     web.stopped();
     package.isolation.assert_clean();
 }

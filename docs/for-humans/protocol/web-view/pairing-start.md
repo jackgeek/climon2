@@ -17,7 +17,7 @@ At any time after [`hello`](hello.md). It is one text message that holds a
 |---|---|---|
 | `type` | text | `pairing_start` |
 | `id` | whole number from 0 | The [request's](README.md#requests) number, above that of every earlier request on the connection. |
-| `address` | text | The [address](README.md#shared-terms) the new browser will use. It must be one the web monitor is served at. |
+| `address` | text | The [address](README.md#shared-terms) the new browser will use. It must be one the web monitor is served at: a public address exactly as it is listed, or `http://localhost` with any port or none. The code is good at this address alone ([POST /pair](post-pair.md)). climon2's page sends the address its own browser was paired at. |
 
 ## The web monitor answers
 

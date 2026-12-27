@@ -31,14 +31,21 @@ Status 200 with `Cache-Control: no-store` and one JSON object:
 
 | Answer | When |
 |---|---|
-| `{"result":"waiting","started_by":null}` | The code is the outstanding one. The browser now waits for approval. `started_by` is null for a pairing the serving machine started. For one that a paired browser started it is that browser's name, as text, so that the page can say where the approval is waited for. |
-| `{"result":"refused"}` | Anything else: a wrong code, a used one, an expired one, or none outstanding. The answer does not say which. |
+| `{"result":"waiting","started_by":null}` | The code is the outstanding one, and the request came to the address its pairing was started for. The browser now waits for approval. `started_by` is null for a pairing the serving machine started. For one that a paired browser started it is that browser's name, as text, so that the page can say where the approval is waited for. |
+| `{"result":"refused"}` | Anything else: a wrong code, a used one, an expired one, none outstanding, or the right one at another address. The answer does not say which. |
 
 ## Rules
 
 - `waiting` admits nobody. The browser is paired only when the place that
   started the pairing approves it, and learns of that from
   [POST /pair/status](post-pair-status.md).
+- A code is good only at the address its pairing was started for
+  ([#2335](https://github.com/jackgeek/climon2/issues/2335)): the same
+  [public address](../../../../GLOSSARY.md#web-monitor), or `localhost` for
+  a pairing at `localhost`, each on any port. The address is the one the
+  request was sent to, by its `Host`. At any other address the right code is
+  a wrong code in every respect: it gets the same `refused`, counts as one of
+  the five, and is recorded with the address it came to.
 - A code is taken by the first key that enters it. That key gets the same
   `waiting` again if it repeats the request while it waits, and the repeat
   counts as no wrong code and gives it no more time; any other key is

@@ -318,6 +318,23 @@ and recorded in
 - Pairing uses a **pairing code**: a one-time code started on the serving
   machine or in a paired browser, valid for two minutes, cancelled after five
   wrong guesses, typed or scanned as a QR code.
+- A code is accepted only at the address its pairing was started for, and
+  `localhost` on any port is one address
+  ([#2335](https://github.com/jackgeek/climon2/issues/2335)). At any other
+  address the right code is a wrong one: it gets the same answer, spends one
+  of the five guesses, and is recorded with the address it came to. So the
+  code of a pairing at `localhost` is of no use to a browser that cannot
+  reach a loopback port of the serving machine, directly or through the
+  user's forward.
+- **Stated limit:** the address is the one the browser's request names. A
+  browser names it truthfully and a page cannot change it; a program that is
+  no browser can name another. What decides who is paired is the check number
+  and the approval, not the address.
+- **Stated limit:** on a device other than the serving machine, `localhost`
+  is whatever answers on that device's port. Where other OS users share the
+  device, that may be a page of theirs, and neither the address nor the check
+  number tells the user so. Pair through an SSH forward only from a device
+  whose other users you trust.
 - Each pairing is confirmed where it was started by comparing a **check
   number**: a short number derived from the new key that both sides show.
   Someone who only saw the code cannot complete the pairing. The place that

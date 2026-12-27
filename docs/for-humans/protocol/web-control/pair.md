@@ -22,7 +22,7 @@ Allowed once, after [hello](hello.md), when the builds are the same.
 | Field | Type | Meaning |
 |---|---|---|
 | `type` | text | `pair` |
-| `address` | text | The address the pairing is for: `http://localhost:<port>`, with the web monitor's own port, or a public address that the `web.addresses` setting lists, as that setting holds it, such as `https://buildbox.example.net`. |
+| `address` | text | The address the pairing is for: `http://localhost:<port>`, or a public address the web monitor is served at, as the `web.addresses` setting would hold it, such as `https://buildbox.example.net`. `localhost` is one address on every port; `c2 web pair` sends the web monitor's own. The code is good at this address alone. |
 
 An `address` the web monitor is not served at closes the connection, and
 nothing is started.
@@ -57,7 +57,7 @@ code's own two minutes no longer count.
 | `type` | text | `check` |
 | `check_number` | text | The [check number](../../../../GLOSSARY.md#web-monitor) of the browser's key: six digits, without the space it is shown with. |
 | `suggested_name` | text | The name the browser gave itself, without control characters and at most 64 [bytes](../TERMS.md#byte). `Browser` when it gave none. |
-| `address` | text | The address the browser's request came to, which need not be the one the pairing was started for. The browser is paired at this address and can sign in at no other. |
+| `address` | text | The address the browser's request came to: the one the pairing was started for, or `localhost` with the port the browser used. The browser is paired at this address and can sign in at no other. |
 
 `suggested_name` and `address` come from the browser. The web monitor cleans
 them, and a command should still show them as data, never as part of its own
