@@ -10,7 +10,7 @@
 // the page, so the browser's answers about its workers are set, and say
 // that the notification worker is registered.
 import type { Page } from "@playwright/test";
-import { cut, made, watched } from "../attempts";
+import { goesOffline, made, watched } from "../attempts";
 import { expect, test } from "../harness";
 import { cards, settings } from "../paired";
 import {
@@ -252,8 +252,7 @@ test("WSIGN-13 Forget this browser deletes the key while the connection is lost,
   await expect.poll(() => did).toEqual(["unregistered /notify/"]);
   did.length = 0;
   await settings(page, "This browser");
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await expect(page.locator("#lost")).toBeVisible();
   const forget = page.getByRole("tabpanel", { name: "This browser" }).getByRole("button", { name: "Forget this browser" });
   await expect(forget).toBeEnabled();

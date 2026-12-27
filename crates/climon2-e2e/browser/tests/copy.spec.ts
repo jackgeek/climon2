@@ -9,7 +9,7 @@
 // finger is Chromium's alone: no real phone has a part in it. That a page
 // which is emptied keeps nothing of a snapshot is emptied.spec.ts's.
 import type { Page } from "@playwright/test";
-import { connected, cut, waits, watched } from "../attempts";
+import { connected, goesOffline, waits, watched } from "../attempts";
 import { box, copies, copyPanel, grid, keepsCopies, opensCopy, push, snaps, text } from "../copying";
 import { FRAME, shows } from "../drawn";
 import { PREFERENCES, asked, tell } from "../fed";
@@ -289,8 +289,7 @@ test("WLOSS-03: while the connection is lost the snapshot can be copied and none
   await shown(page, web, clocks, used);
   await opensCopy(page);
   await expect(text(page)).toHaveValue(/ready$/);
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await waits(page);
   await expect(says(page)).toHaveText("Not connected. Refresh works again once connected.");
   await expect(push(page, "Refresh")).toHaveAttribute("aria-disabled", "true");

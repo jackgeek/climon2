@@ -11,7 +11,7 @@
 // part in it. That a page which is emptied keeps the draft, and one that is
 // left does not, is emptied.spec.ts's and leaving.spec.ts's.
 import type { Page } from "@playwright/test";
-import { connected, cut, waits, watched } from "../attempts";
+import { connected, goesOffline, waits, watched } from "../attempts";
 import { NOT_CONNECTED, NOT_DRIVEN, composer, composes, field, press } from "../composing";
 import { choose, shows } from "../drawn";
 import { PREFERENCES, asked, fed, feed, row, sessions, tell } from "../fed";
@@ -321,8 +321,7 @@ test("WLOSS-04: the draft and the earlier inserts survive a loss and are changed
   await page.keyboard.type("draft");
   await press(page, "Insert").focus();
 
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await waits(page);
   await expect(composer(page)).toContainText(NOT_CONNECTED);
   await expect(press(page, "Insert")).toBeDisabled();
@@ -355,8 +354,7 @@ test("WLOSS-04: the draft and the earlier inserts survive a loss and are changed
   // Another browser takes the session while this one is away.
   await composes(page);
   await page.keyboard.type("second draft");
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await waits(page);
   const second = await another(browser, clocks);
   await pair(second, web, clocks, used);

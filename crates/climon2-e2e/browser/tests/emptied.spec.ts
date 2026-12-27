@@ -15,7 +15,7 @@
 // once the connection is lost it goes when its three seconds are over, and
 // has a test of its own.
 import type { BrowserContext, Page } from "@playwright/test";
-import { STEADY, connected, cut, hellos, lastHeard, made, waits, watched } from "../attempts";
+import { STEADY, connected, goesOffline, hellos, lastHeard, made, waits, watched } from "../attempts";
 import type { Used } from "../blanket";
 import { composer, composes, field, press } from "../composing";
 import { box, opensCopy, snaps } from "../copying";
@@ -69,8 +69,7 @@ async function emptied(page: Page, says: string): Promise<void> {
 
 /** The connection of `page` is lost, and none can be made. Returns when something last came on it, in ms of the page's clock. */
 async function loses(page: Page, context: BrowserContext): Promise<number> {
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await waits(page);
   return lastHeard(page);
 }

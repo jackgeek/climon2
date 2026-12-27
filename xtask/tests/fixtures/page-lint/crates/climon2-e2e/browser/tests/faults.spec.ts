@@ -47,6 +47,15 @@ test("lets the page's clock run", async ({ page }) => {
   await page.clock.resume(); // fault: real-page
 });
 
+test("goes offline while a connection is open", async ({ page, context }) => {
+  await context.setOffline(true); // fault: offline-first
+  await page.context().setOffline(true); // fault: offline-first
+  for (const offline of [true, false]) {
+    await context.setOffline(offline); // fault: offline-first
+  }
+  await context.setOffline(false);
+});
+
 test("a comment turns no rule off", async () => {
   // eslint-disable-next-line -- fault: eslint
   Date.now(); // fault: real-clock

@@ -561,6 +561,12 @@ cargo xtask page-gate
   limits, each at least 60 seconds and written as a number. The rules are in
   `tools/page-gate/eslint.config.js`, and no comment turns one off. For Rust
   tests, `cargo test -p xtask --test test_timing` does the same.
+- **Offline by a helper:** ESLint fails on a page test that calls Playwright's
+  `setOffline(true)` itself. Once Chromium is offline it may hold back the end
+  of an open connection for a minute. Call `goesOffline` from
+  `crates/climon2-e2e/browser/attempts.ts`, which ends the page's connection
+  first. Where a test needs the connection left as it is, call `onlyOffline`
+  from the same file and give it the reason.
 - **Types:** Bun ignores types, so TypeScript's own compiler checks them,
   strictly. Each part is checked against what it has where it runs:
 
