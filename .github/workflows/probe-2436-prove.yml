@@ -1,0 +1,55 @@
+name: Probe 2436 prove
+on:
+  push:
+    branches: [probe/tp-2436-prove]
+permissions:
+  contents: read
+concurrency:
+  group: probe-2436-prove
+  cancel-in-progress: true
+jobs:
+  prove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    env:
+      CLIMON2_MUTATION_BASE: d3f4f1164b1b22e7142b5f7f523b1a8cf9b85462
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git checkout HEAD^ -- .github
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: probe-tp-2436-prove
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: "3.13"
+      - env:
+          CLIMON2_QUALITY_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: cargo xtask setup-quality
+      - if: ${{ !cancelled() }}
+        run: |
+          cargo fmt --check
+      - if: ${{ !cancelled() }}
+        run: |
+          cargo clippy --locked -p climon2-cli -p climon2-core -p climon2-plugin-host --all-targets -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: |
+          cargo build --locked -p climon2-plugin-stand-in; cargo test --locked --no-fail-fast -p climon2-cli --test plugin_check
+      - if: ${{ !cancelled() }}
+        run: |
+          eval "$(cargo llvm-cov show-env --export-prefix 2>/dev/null)"; cargo llvm-cov clean --workspace; cargo test --workspace --no-run --locked; cargo test --locked --no-fail-fast -p climon2-core -p climon2-plugin-host -p climon2-cli; mkdir -p target/coverage/rust; cargo llvm-cov report --failure-mode all --lcov --output-path target/coverage/rust/lcov.info; test -s target/coverage/rust/lcov.info && .metrics/tools/venv/bin/python -m crapper --use-existing-coverage --threshold 5 crates/climon2-cli/src/plugin/check.rs crates/climon2-cli/src/plugin/check/live.rs crates/climon2-cli/src/plugin/check/report.rs crates/climon2-cli/src/plugin/check/tap.rs crates/climon2-core/src/cli.rs crates/climon2-plugin-host/src/facts.rs
+      - if: ${{ !cancelled() }}
+        run: |
+          rm -f target/coverage/rust/lcov.info; cargo build --locked -p climon2-plugin-stand-in; .metrics/tools/venv/bin/python -m mutator --no-coverage --mutate-all --max-workers 4 --timeout-factor 10 --verbose --test-command "cargo test -q --locked -p climon2-cli --test plugin_check" crates/climon2-cli/src/plugin/check.rs crates/climon2-cli/src/plugin/check/live.rs crates/climon2-cli/src/plugin/check/tap.rs
+      - if: ${{ !cancelled() }}
+        run: |
+          .metrics/tools/venv/bin/python -m mutator --no-coverage --mutate-all --max-workers 4 --timeout-factor 10 --verbose --test-command "cargo test -q --locked -p climon2-core" crates/climon2-core/src/cli.rs
+      - if: ${{ !cancelled() }}
+        run: |
+          .metrics/tools/venv/bin/python -m mutator --no-coverage --mutate-all --max-workers 4 --timeout-factor 10 --verbose --test-command "cargo test -q --locked -p climon2-plugin-host --lib --test host" crates/climon2-plugin-host/src/facts.rs
