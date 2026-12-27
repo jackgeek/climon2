@@ -121,8 +121,7 @@ with the plugin's state:
 The events pane says why, as in `warning: transport mytunnel not loaded: not
 installed`. Whatever happens to the plugin, the relay runs on, and no link is
 closed for it, though a link that came through its service can lose its
-connection. On Windows climon2 starts no plugin yet, so one is always `not
-loaded` there.
+connection.
 
 #### Sign in to the plugin's service
 
@@ -308,8 +307,7 @@ climon2: warning: transport mytunnel not loaded: not installed
 
 The command then dials the address itself. If only the plugin can use that
 address, the command says so and exits 125. climon2 waits 30 seconds for a
-plugin that is not ready, not counting the time a question is open. On Windows
-climon2 starts no plugin yet, so one is always `not loaded` there.
+plugin that is not ready, not counting the time a question is open.
 
 A PIN is tried on one machine only. If pairing starts at one of the plugin's
 addresses and fails there, the command stops, and you run it again.

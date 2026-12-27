@@ -859,8 +859,7 @@ answers: press Ctrl+C.
 
 The command exits 0 when nothing failed and 1 when a check failed. It prints
 why and exits 125 when it cannot check at all: the kind is unknown, the name
-is no plugin's name, there is no climon2 home, or this is Windows, where
-climon2 cannot start a plugin yet.
+is no plugin's name, or there is no climon2 home.
 
 ## On Windows
 
