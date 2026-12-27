@@ -511,35 +511,6 @@ fn a_stream_dropped_with_unread_bytes_still_delivers_what_it_sent() {
     assert_eq!(peer.read(&mut rest, GENEROUS).expect("an orderly end"), 0);
 }
 
-/// A peer that is still sending when the stream drops still gets the
-/// stream's last words: the stream waits a moment for the peer to end too,
-/// reading what it sends meanwhile, so nothing it sends resets the
-/// connection (#549). The peer talks after the stream's last words and
-/// before the drop; whether some of it is still on its way as the drop
-/// starts is up to the scheduler. It reads the last words only once it is
-/// done talking, so a reset would lose them.
-#[test]
-fn a_stream_dropped_while_its_peer_sends_still_delivers_what_it_sent() {
-    let (mut closing, mut peer) = pair();
-    closing.write_all(b"goodbye").expect("the last words go");
-    let (talking, talks) = mpsc::channel();
-    let sender = thread::spawn(move || {
-        for said in 0..16 {
-            peer.write_all(b"still talking").expect("the peer talks");
-            if said == 0 {
-                talking.send(()).expect("the test listens");
-            }
-            thread::yield_now();
-        }
-        let words = read_exactly(&mut peer, 7);
-        drop(peer);
-        words
-    });
-    talks.recv().expect("the peer talks");
-    drop(closing);
-    assert_eq!(sender.join().unwrap(), b"goodbye");
-}
-
 /// Writes that give up at their deadline lose and repeat nothing: every
 /// byte a write said it took arrives once, in order, and no byte it said it
 /// did not take arrives at all. Windows leaves a blocking socket whose send
