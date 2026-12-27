@@ -7090,7 +7090,6 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
         lines[0] == gone("Disconnected") && history(&lines, "line13") && tabbed(&lines, GONE)
     });
     let monitor = monitor_process(&package).0;
-    let logs = instances(&package, &lost, monitor);
     let scheduled = retry_delays(&package, &lost);
     terminal.send(WHEEL_UP).unwrap();
     whole_frame_shows(&terminal, "the scrolled history", |screen| {
@@ -7159,12 +7158,16 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     // Retries of Lost stopped once discovery proved it gone, and Ended was
     // never retried: the supervisor schedules a retry, and logs it, as it
     // takes a loss, so once the monitor has exited its log holds every
-    // retry it ever scheduled, and a retry is only ever made once scheduled.
+    // retry it ever scheduled. A retry scheduled before that proof can still
+    // have been starting as it came (#2478), so Lost has at most a client for
+    // each one scheduled, beside its first.
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     assert_eq!(retry_delays(&package, &lost), scheduled, "Lost retried");
     assert!(retry_delays(&package, &ended).is_empty(), "Ended retried");
-    assert_eq!(instances(&package, &lost, monitor), logs);
+    let made = instances(&package, &lost, monitor);
+    let most = 1 + scheduled.len();
+    assert!(made <= most, "{made} clients of Lost, {most} accounted for");
     assert_eq!(instances(&package, &ended, monitor), 1);
     // A real listing reclaims the killed daemon's stale metadata.
     package.list();

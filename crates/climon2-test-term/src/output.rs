@@ -14,6 +14,13 @@ pub fn output(command: &mut std::process::Command) -> Output {
     finished(command, |exited| give_up::poll_for(exited))
 }
 
+/// [`output`] of a whole run elsewhere, such as a test run again in a
+/// process of its own: that run's own waits give up first
+/// ([`give_up::poll_for_run`]).
+pub fn output_of_run(command: &mut std::process::Command) -> Output {
+    finished(command, |exited| give_up::poll_for_run(exited))
+}
+
 /// [`output`], waiting for the child's exit as `wait` does: it polls
 /// `exited` and gives the status, or `None` once it gives up.
 fn finished(
@@ -58,14 +65,16 @@ mod tests {
 
     #[test]
     fn a_command_that_exits_gives_its_status_and_output() {
-        let mut echo = Command::new("sh");
-        echo.args(["-c", "echo out; echo err >&2; exit 3"]);
-        let output = output(&mut echo);
-        assert_eq!(output.status.code(), Some(3));
-        assert_eq!(
-            (&output.stdout[..], &output.stderr[..]),
-            (&b"out\n"[..], &b"err\n"[..])
-        );
+        for run in [output, output_of_run] {
+            let mut echo = Command::new("sh");
+            echo.args(["-c", "echo out; echo err >&2; exit 3"]);
+            let output = run(&mut echo);
+            assert_eq!(output.status.code(), Some(3));
+            assert_eq!(
+                (&output.stdout[..], &output.stderr[..]),
+                (&b"out\n"[..], &b"err\n"[..])
+            );
+        }
     }
 
     /// #75 bounded waits: a command still running when its wait gives up is
