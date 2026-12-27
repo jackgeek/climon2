@@ -20,10 +20,13 @@
 //! What differs. On macOS and Linux (`memo.unix.rs`) the memo is in a pipe
 //! that nobody writes to any more, and the value is the number of the
 //! descriptor that reads it, which stays open across the exec that makes
-//! this process the new program and closes on every other. Windows
-//! (`memo.windows.rs`) has no memo yet: the upgrade restart of the web
-//! monitor, the one program that gives one, is
-//! [#1438](https://github.com/jackgeek/climon2/issues/1438)'s to build there.
+//! this process the new program and closes on every other. On Windows
+//! (`memo.windows.rs`) it is in such a pipe too, which no program inherits:
+//! the value names the process that gives it, by its process ID and start
+//! time, and its handle on the pipe, and the new program reads the pipe
+//! through a copy that it makes of that handle. So the program that gives a
+//! memo must still run when it is taken, as one that hands over must
+//! ([`crate::handover`]).
 
 use std::{
     ffi::{OsStr, OsString},
@@ -32,7 +35,9 @@ use std::{
 };
 
 /// The environment variable that names the memo. On macOS and Linux its
-/// value is the descriptor that reads it, in decimal.
+/// value is the descriptor that reads it; on Windows it is the process ID of
+/// the program that gives it, a colon, its start time in microseconds since
+/// the Unix epoch, a colon, then its handle. Every number is in decimal.
 pub const VARIABLE: &str = "CLIMON2_WEB_MEMO";
 
 /// The most bytes a memo holds.
@@ -82,6 +87,30 @@ pub fn handed(environment: &[(OsString, OsString)]) -> Option<&OsString> {
         .rev()
         .find(|(name, _)| os::names_variable(name))?;
     Some(value)
+}
+
+/// The refusal of a part of `length` bytes.
+fn too_long(length: usize) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("a part of a memo has {length} bytes, and may have {PART_MOST}"),
+    )
+}
+
+/// The refusal of a `value` that names no memo.
+fn no_memo(value: &OsStr) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("{VARIABLE} does not name a memo: {value:?}"),
+    )
+}
+
+/// The refusal of a memo that has more than [`MOST`] bytes.
+fn too_much() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{VARIABLE} names more than a memo holds"),
+    )
 }
 
 #[cfg(unix)]

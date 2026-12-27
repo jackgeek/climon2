@@ -283,7 +283,9 @@ fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
     let error = refused(&earlier, &lock);
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
     assert!(
-        error.to_string().contains("does not name a running relay"),
+        error
+            .to_string()
+            .contains("does not name a running program"),
         "{error}"
     );
 
