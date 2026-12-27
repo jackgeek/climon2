@@ -155,9 +155,9 @@ pub fn listed(package: &Package) -> Vec<String> {
 }
 
 /// A kept session running the program `script` ([`super::program`]) on
-/// `package`'s machine,
-/// its daemon reading a turn clock nothing advances ([`T0`]): its status
-/// never times out, and it never loses a reader for taking no progress.
+/// `package`'s machine, its daemon reading a turn clock nothing advances
+/// ([`T0`]): its status never times out, and it never loses a reader for
+/// taking no progress.
 pub fn kept(package: &Package, script: &str) -> String {
     kept_with(package, &[], script)
 }

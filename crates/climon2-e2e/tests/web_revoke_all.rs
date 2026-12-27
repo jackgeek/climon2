@@ -51,6 +51,8 @@ use support::{
 climon2_test_term::console_interrupter!();
 #[cfg(windows)]
 climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The one frame a browser that is not paired gets: a close with code
 /// 4003 and nothing more.

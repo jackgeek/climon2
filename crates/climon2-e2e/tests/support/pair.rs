@@ -501,7 +501,9 @@ impl RelayHome {
     /// what is left on its screen.
     pub fn exited(&mut self) -> (i32, String) {
         let status = self.terminal.wait_exit().unwrap();
-        (i32::try_from(status).unwrap(), self.terminal.screen())
+        #[cfg(windows)]
+        let status = i32::try_from(status).unwrap();
+        (status, self.terminal.screen())
     }
 
     /// Ends the home's session, once the relay has ended, and checks that
