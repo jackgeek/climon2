@@ -9,6 +9,7 @@ use common::give_up::wait_for;
 
 /// The notices the copy command ends with.
 const NO_COPY: &str = "This session has no copy";
+const WENT: &str = "The copy went with the session";
 const UNREACHABLE: &str = "Cannot reach the session";
 const LOST: &str = "The copy did not arrive";
 const OVERRAN: &str = "Copy too large: more arrived than its size";
@@ -353,6 +354,50 @@ fn str_07_the_hub_monitor_bounds_the_size_stated_and_the_bytes_received() {
     bytes(&served, &[b"Hello"]);
     assert_eq!(&*hub.written(), b"Hello");
     assert_eq!(hub.leave(), Verdict::Clean);
+}
+
+/// STR-07 (ADR 0023, #2575): a session's outcome comes before its client
+/// ends. A pull under way that ends with that client says that the copy
+/// went with the session. A run between the two says so at once, and
+/// asks the relay for nothing.
+#[test]
+fn str_07_a_copy_goes_with_its_session_once_the_outcome_is_known() {
+    for asked_before in [true, false] {
+        let (mut hub, served) = playing_stepped();
+        hub.until(taking);
+        made(&served, 1, 5);
+        hub.toasted();
+        if asked_before {
+            assert_eq!(hub.copy(), []);
+            hub.until(|_| !pulls(&served).is_empty());
+        }
+        let data = client::Data::Final(client::Final {
+            command: common::exited(0),
+            status: client::AvailableStatus {
+                available: 0,
+                status: client::Status {
+                    state: 0,
+                    episode_present: 0,
+                    episode_id: 0,
+                    changed_at: [0; 24],
+                },
+            },
+        });
+        event(&served, data);
+        hub.until(|monitor| monitor.rows()[0].status == "Succeeded");
+        assert_eq!(hub.notice(), None);
+        if asked_before {
+            served.drop_link();
+            assert_eq!(copies(&hub.said(WENT)), 0);
+        } else {
+            assert_eq!(hub.copy(), []);
+            assert_eq!(hub.notice(), Some(WENT));
+            assert_eq!(pulls(&served), []);
+        }
+        let went = (climon2_monitor::Uncopied::Went, WENT.to_owned());
+        assert_eq!(hub.monitor.uncopied(), Some(went));
+        assert_eq!(hub.leave(), Verdict::Clean);
+    }
 }
 
 /// How far the test moves the clock for the relay to be dialled again:
