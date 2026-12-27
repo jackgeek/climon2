@@ -157,9 +157,18 @@ impl Package {
         self.isolation.assert_clean();
     }
 
-    /// `executable` in the test's home, with the product first on `PATH`.
+    /// `executable` in the test's home, with the product first on `PATH`. A
+    /// launcher named alone is the product's, by its whole path: Windows
+    /// looks a program up beside the test binary and on the test's own
+    /// `PATH`, and not on the one that the command is given.
     pub fn command(&self, executable: impl AsRef<std::ffi::OsStr>) -> CommandBuilder {
-        let mut command = self.isolation.command(executable);
+        let installed = self.executable_home().join(executable.as_ref());
+        let installed = installed.with_extension(env::consts::EXE_EXTENSION);
+        let mut command = if installed.is_file() {
+            self.isolation.command(installed)
+        } else {
+            self.isolation.command(executable)
+        };
         let path = command.get_env("PATH").expect("a PATH").to_owned();
         let folders = [self.executable_home()].into_iter();
         let folders = folders.chain(env::split_paths(&path));
