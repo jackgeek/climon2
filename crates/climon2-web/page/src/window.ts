@@ -70,10 +70,11 @@ export function hears({ arranges, sizes, draws }: Changes, queries: MediaQueryLi
     },
     { signal },
   );
+  // The page makes the presses of its key row itself, and those are of no keyboard.
   document.addEventListener(
     "keydown",
-    ({ key }) => {
-      if (turned.pressed(key)) {
+    ({ key, isTrusted }) => {
+      if (isTrusted && turned.pressed(key)) {
         moves();
       }
     },
