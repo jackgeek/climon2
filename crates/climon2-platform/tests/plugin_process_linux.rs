@@ -12,9 +12,9 @@ use scripts::{DEAF, Folder, ready, said_to_the_end};
 use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
-    os::fd::{FromRawFd, OwnedFd},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::PathBuf,
-    process::{Child, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
 /// Names, to the host this test program runs as, the plugin it starts.
@@ -26,8 +26,9 @@ const DOES: &str = "CLIMON2_TEST_PLUGIN_HOST_DOES";
 /// The host closes its standard input before it starts the plugin.
 const NO_INPUT: &str = "no-input";
 
-/// The host closes its standard output and error once the plugin runs.
-const NO_OUTPUT: &str = "no-output";
+/// The host closes its standard input, output and error once the plugin
+/// runs.
+const NO_STREAMS: &str = "no-streams";
 
 /// The host exits once the plugin runs, without a word to it.
 const EXITS: &str = "exits";
@@ -52,9 +53,9 @@ fn a_host_of_one_plugin() {
     if does == EXITS {
         std::process::exit(0);
     }
-    if does == NO_OUTPUT {
-        // Descriptors 1 and 2 are this process's own and are used no more.
-        drop(unsafe { [OwnedFd::from_raw_fd(1), OwnedFd::from_raw_fd(2)] });
+    if does == NO_STREAMS {
+        // Descriptors 0 to 2 are this process's own and are used no more.
+        drop(unsafe { [0, 1, 2].map(|stream| OwnedFd::from_raw_fd(stream)) });
     }
     loop {
         std::thread::park();
@@ -118,6 +119,18 @@ impl Drop for Host {
     }
 }
 
+/// Whether no process can read what is written to `pipe` any more.
+fn unread(pipe: &ChildStdin) -> bool {
+    let mut look = libc::pollfd {
+        fd: pipe.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    // poll writes to the one entry it is given, and does not wait.
+    unsafe { libc::poll(&raw mut look, 1, 0) };
+    look.revents & libc::POLLERR != 0
+}
+
 #[test]
 fn linux_ends_a_plugin_with_its_host() {
     const { assert!(ENDS_WITH_HOST) };
@@ -164,15 +177,19 @@ fn a_host_without_standard_input_takes_its_plugins_group_with_it() {
 }
 
 /// What the host closes is closed: the guard, a copy of the host, keeps
-/// none of the host's descriptors open. Here the host closes its output
-/// while it and its plugin run, and the test reads that output's end.
+/// none of the host's descriptors open. Here the host closes its standard
+/// streams while it and its plugin run: the test reads the output's end, and
+/// nothing is left that reads the input.
 #[test]
 fn the_guard_holds_nothing_of_its_hosts_open() {
     let folder = Folder::new();
     let mut alive = folder.alive();
-    let mut host = Host::start(&folder, DEAF, NO_OUTPUT);
+    let mut host = Host::start(&folder, DEAF, NO_STREAMS);
     let mut rest = Vec::new();
     host.output.read_to_end(&mut rest).unwrap();
+    let input = host.child.stdin.take().unwrap();
+    let unread = climon2_fixtures::poll_for(|| unread(&input).then_some(()));
+    unread.expect("the guard holds its host's standard input");
     host.signal(libc::SIGKILL);
     alive.gone();
 }

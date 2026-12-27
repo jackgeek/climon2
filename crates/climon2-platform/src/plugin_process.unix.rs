@@ -23,14 +23,14 @@ pub(in crate::plugin_process) struct Process {
     /// its number names nothing else.
     child: Child,
     /// The plugin's process group, whose leader is waited for only by the
-    /// kill too.
-    group: libc::pid_t,
+    /// kill too: none once that is done, as the number may then be another
+    /// group's.
+    group: Option<libc::pid_t>,
     guard: Guard,
     /// The plugin's standard input, until it is closed.
     input: Option<ChildStdin>,
     output: ChildStdout,
     diagnostics: ChildStderr,
-    killed: bool,
 }
 
 pub(in crate::plugin_process) fn start(program: &Path, home: &Path) -> io::Result<Process> {
@@ -54,13 +54,12 @@ pub(in crate::plugin_process) fn start(program: &Path, home: &Path) -> io::Resul
 /// The started `child` as its host holds it, with `guard` over it.
 fn owned(mut child: Child, guard: Guard) -> io::Result<Process> {
     let process = Process {
-        group: guard.group().unwrap_or(child.id().cast_signed()),
+        group: guard.group().or(Some(child.id().cast_signed())),
         guard,
         input: child.stdin.take(),
         output: child.stdout.take().expect("a piped standard output"),
         diagnostics: child.stderr.take().expect("a piped standard error"),
         child,
-        killed: false,
     };
     // A failure drops the process, which kills it.
     process.never_wait()?;
@@ -78,7 +77,7 @@ fn command(program: &Path, home: &Path, group: Option<libc::pid_t>) -> Command {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(group.unwrap_or(0));
+        .process_group(group.unwrap_or_default());
     // The hook makes only async-signal-safe calls. Spawn's own error pipe
     // is already close-on-exec, so it still reports a failed exec.
     unsafe {
@@ -130,13 +129,13 @@ impl Process {
     }
 
     pub(in crate::plugin_process) fn kill(&mut self) {
-        if std::mem::replace(&mut self.killed, true) {
+        let Some(group) = self.group.take() else {
             return;
-        }
+        };
         self.input = None;
         // killpg takes no pointers. The group's leader has not been waited
         // for, so the number is still this group's.
-        unsafe { libc::killpg(self.group, libc::SIGKILL) };
+        unsafe { libc::killpg(group, libc::SIGKILL) };
         // A plugin that left the group is killed by its own number, so the
         // wait below always ends. An error says that it has exited.
         let _ = self.child.kill();
@@ -161,7 +160,7 @@ fn not_now(error: &io::Error) -> bool {
 }
 
 fn look(pipe: &mut impl Read) -> Output {
-    let mut bytes = [0; MOST_READ];
+    let mut bytes = [u8::default(); MOST_READ];
     match pipe.read(&mut bytes) {
         Ok(0) => Output::Closed,
         Ok(read) => Output::Bytes(bytes[..read].to_vec()),
