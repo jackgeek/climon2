@@ -20,6 +20,7 @@ use windows_sys::{
         },
         Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
     },
+    core::BOOL,
 };
 
 /// The Windows file system ignores the case of a name.
@@ -95,7 +96,8 @@ fn who(security: &Local) -> io::Result<(Sid, Option<Vec<Grant>>)> {
 }
 
 fn owner(security: &Local) -> io::Result<Sid> {
-    let (mut owner, mut defaulted) = (ptr::null_mut(), 0);
+    // Whether the owner was given by default says nothing here.
+    let (mut owner, mut defaulted) = (ptr::null_mut(), BOOL::default());
     // The descriptor is valid, and the owner points into it.
     succeeded(unsafe { GetSecurityDescriptorOwner(security.0, &mut owner, &mut defaulted) })?;
     let mut text = ptr::null_mut();
@@ -106,7 +108,9 @@ fn owner(security: &Local) -> io::Result<Sid> {
 
 /// What the access list of `security` grants, or `None` when it has none.
 fn access_list(security: &Local) -> io::Result<Option<Vec<Grant>>> {
-    let (mut present, mut list, mut defaulted) = (0, ptr::null_mut::<ACL>(), 0);
+    // An absent list leaves `list` null, so the two answers are never read.
+    let mut list = ptr::null_mut::<ACL>();
+    let (mut present, mut defaulted) = (BOOL::default(), BOOL::default());
     // The descriptor is valid, and the list points into it.
     succeeded(unsafe {
         GetSecurityDescriptorDacl(security.0, &mut present, &mut list, &mut defaulted)
@@ -132,7 +136,8 @@ fn known_name(account: &Sid) -> io::Result<String> {
     let sid = Local(sid);
     let (mut name, mut domain) = ([0u16; LONGEST_NAME], [0u16; LONGEST_NAME]);
     let (mut name_length, mut domain_length) = (LONGEST_NAME as u32, LONGEST_NAME as u32);
-    let mut kind = 0;
+    // Written by the call and never read.
+    let mut kind = i32::default();
     // Each buffer is as long as its length says.
     succeeded(unsafe {
         LookupAccountSidW(
