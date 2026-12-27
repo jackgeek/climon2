@@ -7,7 +7,7 @@ use climon2_plugin_base::{Ask, Run, RunEnd, Stopping};
 use serde_json::{Value, json};
 use support::{
     ADDRESS, BY_HAND, Bare, NOTHING, POLL, SIGN_IN, UNAPPROVED, denied, dismissed, done, needed,
-    ready, refused, retrying, show, up,
+    ready, refused, retrying, show, silent, up,
 };
 
 fn status(backend: &str) -> Value {
@@ -63,16 +63,6 @@ impl Bare {
         assert_eq!(bare.said(), [show(1, SIGN_IN, Some(ADDRESS))]);
         bare.rests();
         (bare, login)
-    }
-
-    /// The status it asks for 5 seconds from now does not come in its 15
-    /// seconds. Gives what it says to that.
-    fn misses(&mut self) -> Vec<Value> {
-        self.acts(POLL);
-        let asked = self.asked(support::STATUS);
-        self.acts(support::PATIENCE);
-        assert_eq!(self.ended(), asked);
-        self.said()
     }
 
     /// Signed out for the 60 seconds from now, in which no sign-in
@@ -376,10 +366,6 @@ fn ts_04_a_sign_in_is_over_when_tailscale_stops() {
     let login = bare.login();
     bare.prints(login, ADDRESS);
     assert_eq!(bare.said(), [show(3, SIGN_IN, Some(ADDRESS))]);
-}
-
-fn silent() -> Value {
-    retrying("provider-error", "Tailscale did not answer")
 }
 
 /// #2536: a status that does not come in its 15 seconds is `retrying`, and

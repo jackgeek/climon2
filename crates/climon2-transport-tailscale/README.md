@@ -114,7 +114,8 @@ Tailscale takes it down when the command ends, so it is gone with the plugin.
   and goes on looking every 5 seconds. When a name appears it withdraws the
   prompt and serves, with no restart. Once the prompt is dismissed, and on a
   host with nowhere to show it, the state is `retrying` with the same words.
-  The plugin never enables them itself.
+  The plugin never enables them itself. A status that does not come leaves the
+  prompt as it is.
 - **Funnel not allowed.** `funnel = true` in a tailnet whose policy does not
   allow this machine Funnel is `retrying`, with a message that says so. The
   plugin then serves nothing: it does not fall back to the tailnet.
