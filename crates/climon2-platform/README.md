@@ -752,7 +752,9 @@ A plugin is a third party's program, so the start promises the following.
   with a host that is gone. The host must ignore `SIGPIPE`, as every Rust program
   does, or a write to a plugin that has gone would end it. On Windows a
   program that a plugin asks another process to start, such as a service, is
-  not in the job and does not end with it.
+  not in the job and does not end with it. There a program that the plugin
+  starts can also inherit the plugin's own three pipes, as Windows lets every
+  child do, unless the plugin prevents it.
 
 `tests/seam_plugin_process.rs` is the neutral contract.
 `tests/plugin_process_unix.rs` covers the start, the pipes and the kill on
