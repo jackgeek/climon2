@@ -610,7 +610,11 @@ fn hresult(result: i32) -> io::Result<()> {
 mod tests {
     use super::*;
     use climon2_test_term::give_up;
-    use std::{ffi::OsString, os::windows::process::CommandExt, process::Child};
+    use std::{
+        ffi::OsString,
+        os::windows::{io::FromRawHandle, process::CommandExt},
+        process::Child,
+    };
     use windows_sys::Win32::{
         Foundation::STILL_ACTIVE,
         System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
