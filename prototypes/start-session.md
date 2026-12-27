@@ -22,3 +22,7 @@ Try the command `nope` (not found) or `ls | wc` (needs a shell), the directory
 `/missing`, and Detached unticked on `yak` (no desktop).
 
 Code: `web-view-look/start.js` and `start.css`; `look1284/start.py`.
+
+**Decided 2026-12-27:** variant A. In the TUI the `+` shows only while the
+sessions drawer has the keys. The Start session button of the TUI's sessions
+list is not drawn here. The ticket has the whole answer.

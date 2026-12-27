@@ -160,8 +160,9 @@ def band(ui, L):
         hx = dw + 1
     elif dw:
         cv.put(1, 0, "c2", BOLD)
-        cv.put(dw - 6, 0, "+", BOLD)
-        ui.hit(dw - 7, 0, 2, 1, ("startb",))
+        if app.focus == "drawer" and not app.modal():  # owner, 2026-12-27: only while the drawer has the keys
+            cv.put(dw - 6, 0, "+", BOLD)
+            ui.hit(dw - 7, 0, 2, 1, ("startb",))
         cv.put(dw - 4, 0, "⌕", "")
         cv.put(dw - 2, 0, "≪", "")
         ui.hit(dw - 5, 0, 3, 1, ("large",))
