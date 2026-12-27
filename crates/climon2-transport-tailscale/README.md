@@ -25,7 +25,8 @@ out, [beside a relay](#beside-a-relay) `tailscale serve`, and
   then on macOS
   `/Applications/Tailscale.app/Contents/MacOS/Tailscale` and on Windows
   `%ProgramFiles%\Tailscale\tailscale.exe`. It never looks in the working
-  directory. A program that is missing, will not run or is too old is
+  directory, and on Windows it runs only an `.exe`, also when the option
+  names another file. A program that is missing, will not run or is too old is
   `retrying` with `provider-missing`, and is looked for again every 60 seconds.
 - **State.** `up` when Tailscale runs, and beside a relay or the web monitor
   once that can be reached. `sign-in-needed` when it is signed out,

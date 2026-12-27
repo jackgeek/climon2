@@ -76,7 +76,7 @@ build. `cargo test --workspace` builds it; for one package, run
 |---|---|
 | `program` | `tailscale`, `devtunnel`, `ngrok` or `ssh`. |
 | `source` | Where the script comes from: `recorded`, with the program's version, the platform and the arguments of the run, or `{ "by-hand": "<where its texts were measured>" }`. A script without one is refused. |
-| `run` | The steps, in order. `stdout` and `stderr` write exactly their text, line ending included. `starts` starts the stand-in once more, as a program that starts another does: its text is the one argument of that call, which is recorded and answered like any other and outlives this one. `wait` holds the run until the test releases that name, which stands once in a script. |
+| `run` | The steps, in order. `stdout` and `stderr` write exactly their text, line ending included. `starts` starts the stand-in once more, as a program that starts another does: its text is the one argument of that call, which is recorded and answered like any other and can outlive this one. `wait` holds the run until the test releases that name, which stands once in a script. |
 | `then` | `{ "exit": <0 to 255> }`, or `"stays"` for a program that runs until it is stopped. |
 | `signals` | What SIGHUP, SIGINT or SIGTERM does, or on Windows `CTRL_BREAK`: an optional `run`, then `{ "exit": <code> }`, `"dies"` (the signal ends it) or `"goes-on"` (it ignores the signal). A signal that is not named ends the program. |
 
