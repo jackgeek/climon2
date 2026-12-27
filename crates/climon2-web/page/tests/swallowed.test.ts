@@ -34,6 +34,7 @@ function started() {
     made: () => true,
     awaits: () => false,
     pasted: (text) => said.push(["paste", text]),
+    breaks: () => said.push("break"),
     reads: (place) => said.push(place),
   });
   const { terminal } = emulator;

@@ -314,6 +314,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
       made: (text) => shown?.view.typed(text) ?? true,
       awaits: () => shown?.view.awaits ?? false,
       pasted: (text) => link?.showing.pasted(text),
+      breaks: () => link?.showing.breaks(),
       reads(place) {
         told.back = place.back;
         history.shows(place);
@@ -536,6 +537,7 @@ export function webView({ bar, outage, violations, forgets, tapped, resumed }: A
     unsays: (texts: string[]) => parts.said.unsay(texts),
     announces: (text: string) => parts.announced.says(text),
     types: (keys: string) => parts.emulator.types(keys),
+    breaks: () => parts.emulator.breaks(),
     presses: (press: KeyboardEvent) => parts.emulator.presses(press),
     passes: (press: KeyboardEvent) => (parts.emulator.terminal.textarea as HTMLTextAreaElement).dispatchEvent(new KeyboardEvent(press.type, press)),
     focus: () => parts.emulator.terminal.focus(),

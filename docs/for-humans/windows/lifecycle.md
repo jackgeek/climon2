@@ -397,6 +397,12 @@ ignoring key-up records keeps it from arriving as Ctrl+C.
 Injecting a win32-input-mode Ctrl+Break record into ConPTY input was set
 aside, because it may hold back a later lone Esc.
 
+The [web monitor](../behaviour/web-monitor/README.md) passes Ctrl+Break on to
+the session that has the keyboard in its page
+([#2373](https://github.com/jackgeek/climon2/issues/2373)). The browser tells
+the page of the key, so it works from a browser on another system too, on a
+keyboard that has the key.
+
 The VS Code terminal delivers nothing for Ctrl+Break, neither an event nor a
 record, so Ctrl+Break does not work there.
 

@@ -1,8 +1,8 @@
 //! #1339 (spec #1300): a web view shows one session over its socket, at
 //! the Web layer: the packaged web monitor beside real sessions, and a
 //! browser stand-in, with no browser. The scenarios are WTERM-04, for a
-//! switch and a change of size, WTERM-05 for a paste, and WTERM-02 of the
-//! web monitor acceptance documents
+//! switch and a change of size, WTERM-05 for a paste, WMSG-03 for
+//! Ctrl+Break, and WTERM-02 of the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`). Every expectation is written
 //! here from those rows, from ADR 0012 and from the web view
 //! protocol's pages of `session_select`, `paste`, `show`, `ack`, `report` and
@@ -26,14 +26,14 @@ mod support;
 use climon2_test_term::{
     blanket::web::session_text,
     browser_signin::{Heard, VIOLATION},
-    rerun_outside,
+    give_up, rerun_outside,
 };
 use serde_json::{Value, json};
 use std::fs;
 use support::{
     Package,
     remote::{finish, kept, watched},
-    view::{Page, gets, got, says},
+    view::{Page, broken, gets, got, says},
     web::{pair, unhurried},
 };
 
@@ -43,6 +43,10 @@ climon2_test_term::console_interrupter!();
 climon2_test_term::outside_relay!();
 #[cfg(windows)]
 climon2_test_term::session_program!(support::programs::run);
+
+/// What a program says of one Ctrl+Break: nothing where a session's
+/// terminal has none (`broken`).
+const ONE_BREAK: &str = if cfg!(windows) { "break " } else { "" };
 
 /// WTERM-04 (B, BH) for a choice, a change of size and a switch, with
 /// the painting of each restoration delayed and keys typed throughout.
@@ -158,6 +162,57 @@ fn wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session() {
     ] {
         assert!(!log.contains(text), "{text}: {log}");
     }
+    web.stopped();
+    finish(&package);
+    package.assert_clean();
+}
+
+/// WMSG-03 and WTERM-04 for Ctrl+Break (#2373). Pressed on the picture that
+/// a web view shows, it reaches that session's program once on Windows,
+/// between the keys before and after it, and as no byte. Made before the
+/// picture is whole, or for the `show` of a session shown before, it reaches
+/// no program, then or later. A session on macOS or Linux has no Ctrl+Break:
+/// nothing happens there, and the session goes on.
+#[test]
+fn wmsg_03_ctrl_break_reaches_the_program_of_the_session_shown_once() {
+    if rerun_outside() {
+        return;
+    }
+    let package = Package::new();
+    let alpha = watched(&package, "Alpha");
+    let beta = watched(&package, "Beta");
+    let web = unhurried(&package, "");
+    let browser = pair(&package, &web, "Phone");
+    let mut page = Page::open(&browser, 120, 40);
+    assert_eq!(page.selects(1, &alpha), Value::Null);
+    page.shown(1, &alpha, (120, 40), "SIZE 40 120");
+    page.breaks(1);
+    page.acks();
+    page.controls();
+    page.types(1, "a");
+    gets(&package, "Alpha", "a");
+    assert_eq!(broken(&package, "Alpha"), "", "made before it was drawn");
+    page.breaks(1);
+    give_up::wait_for("the program's Ctrl+Break", || {
+        (broken(&package, "Alpha") == ONE_BREAK).then_some(())
+    });
+    page.types(1, "b");
+    gets(&package, "Alpha", "ab");
+
+    assert_eq!(page.selects(2, &beta), Value::Null);
+    page.breaks(1);
+    page.shown(2, &beta, (120, 40), "SIZE 40 120");
+    page.breaks(1);
+    page.acks();
+    page.controls();
+    page.breaks(1);
+    page.types(2, "c");
+    gets(&package, "Beta", "c");
+    assert_eq!(broken(&package, "Beta"), "");
+    assert_eq!(broken(&package, "Alpha"), ONE_BREAK);
+    assert_eq!(got(&package, "Alpha"), "ab");
+    assert_eq!(page.discarded, 0, "what is dropped is not said");
+
     web.stopped();
     finish(&package);
     package.assert_clean();

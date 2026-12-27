@@ -1,7 +1,7 @@
 # input_discarded
 
 The session could not take some of what the user of a web view typed, pasted
-or did with the mouse. It is lost. See the [shared rules](README.md), the
+or did with the mouse, or a Ctrl+Break. It is lost. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
 
 **Status: implemented
