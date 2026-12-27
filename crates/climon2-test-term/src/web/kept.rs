@@ -18,8 +18,9 @@
 //!
 //! On macOS and Linux it reads each one's owner and permissions. On Windows
 //! it reads each one's descriptor, which has to be the private one
-//! (ADR 0013), but not the command socket's: that has what its folder gives
-//! it, and the folder is checked.
+//! (ADR 0013). The command socket has the access list that its folder gives
+//! it, the user's alone. Its owner is not judged: the system names one for
+//! an administrator's program that need not be the user.
 //!
 //! **What it does not show.** A test cannot be a second user. That another
 //! user gets nothing rests on the permissions seen here and on the
@@ -94,7 +95,12 @@ impl Kept {
     /// What is at `path`, itself and not what a link there names. None
     /// when nothing is: a file that is being replaced has a name for a
     /// moment only.
-    fn at(path: &Path) -> Option<Self> {
+    ///
+    /// # Panics
+    ///
+    /// When what is there cannot be looked at.
+    #[must_use]
+    pub fn at(path: &Path) -> Option<Self> {
         let metadata = match fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
@@ -119,8 +125,8 @@ impl Kept {
     }
 
     /// Why this is not the test's user's alone, in words. None when it is:
-    /// a file or a folder with the private descriptor, or a socket, whose
-    /// folder keeps everybody else out.
+    /// a file or a folder with the private descriptor, or a socket with the
+    /// access list of its private folder.
     #[cfg(windows)]
     #[must_use]
     pub fn exposed(&self) -> Option<String> {
@@ -128,7 +134,7 @@ impl Kept {
         let kind = match self.kind {
             Kind::File => descriptor::Kind::File,
             Kind::Folder => descriptor::Kind::Folder,
-            Kind::Socket => return None,
+            Kind::Socket => return self.socket_exposed(),
             Kind::Other => {
                 return Some(format!(
                     "{place} is not a file, a folder or a socket of its own"
@@ -139,6 +145,19 @@ impl Kept {
         (self.descriptor != private).then(|| {
             let found = &self.descriptor;
             format!("{place} has the descriptor {found}, and the private one is {private}")
+        })
+    }
+
+    /// As [`Kept::exposed`], for a socket.
+    #[cfg(windows)]
+    fn socket_exposed(&self) -> Option<String> {
+        let found = descriptor::access_list(&self.descriptor);
+        let inherited = descriptor::inherited().expect("the access list of a private folder");
+        (found != inherited).then(|| {
+            format!(
+                "{} has the access list {found}, and its private folder gives {inherited}",
+                self.path.display()
+            )
         })
     }
 
@@ -440,9 +459,10 @@ mod tests {
         }
     }
 
-    /// A socket is told from a file, and its folder is what is judged.
+    /// A socket is told from a file, and has to have the access list that a
+    /// private folder gives it: one with another is said with its name.
     #[test]
-    fn a_socket_is_judged_by_its_folder() {
+    fn a_socket_has_the_access_list_of_its_private_folder() {
         let folder = tempfile::tempdir().unwrap();
         let runtime = folder.path().join("r");
         create_private(&runtime, Made::Folder, b"");
@@ -452,5 +472,14 @@ mod tests {
         let kinds: Vec<Kind> = found.iter().map(|kept| kept.kind).collect();
         assert_eq!(kinds, [Kind::Folder, Kind::Socket]);
         assert_eq!(exposed_to_others(&found), [""; 0]);
+
+        let open = folder.path().join("open");
+        fs::create_dir(&open).unwrap();
+        let socket = open.join("web.sock");
+        let _listener = climon2_platform::runtime::bind(&socket).unwrap();
+        let found = Kept::at(&socket).expect("the socket");
+        let said = found.exposed().expect("it is not the user's alone");
+        let named = format!("{} has the access list D:", socket.display());
+        assert!(said.starts_with(&named), "{said}");
     }
 }

@@ -86,6 +86,18 @@ pub(crate) fn private(kind: Kind) -> io::Result<String> {
     sddl(&descriptor(&private_sddl(kind)?)?)
 }
 
+/// The access list that a private folder gives what is made in it without a
+/// descriptor of its own, as a socket is, in SDDL: the user's full control,
+/// marked as inherited.
+pub(crate) fn inherited() -> io::Result<String> {
+    sddl(&descriptor(&format!("D:(A;ID;FA;;;{})", user_sid()?))?)
+}
+
+/// The access list alone of `sddl`, an owner and an access list.
+pub(crate) fn access_list(sddl: &str) -> &str {
+    sddl.find("D:").map_or("", |at| &sddl[at..])
+}
+
 /// The private descriptor for `kind` as the product spells it (ADR 0003).
 fn private_sddl(kind: Kind) -> io::Result<String> {
     let user = user_sid()?;

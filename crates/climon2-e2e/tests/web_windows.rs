@@ -1,30 +1,46 @@
-//! #1433 (spec #1300, ADR 0025): what the packaged web monitor promises on
-//! Windows alone, at the Web layer: `c2 web` in a test home, real programs,
-//! no browser. The scenarios are the Windows form of WREQ-01, WREQ-01-W,
-//! and the ways a console stops the web monitor (WLIFE-02-W, the part with
-//! no web view). Every other scenario is written once for every platform,
-//! in `web.rs`, `web_requests.rs` and `web_page.rs`.
+//! #1433 and #1434 (spec #1300, ADR 0025): what the packaged web monitor
+//! promises on Windows alone, at the Web layer: `c2 web` in a test home,
+//! real programs, no browser. The scenarios are the Windows form of
+//! WREQ-01, WREQ-01-W, the ways a console stops the web monitor
+//! (WLIFE-02-W, the part with no web view), and that another account of the
+//! machine gets nothing (WREV-07-W, WCMD-07-W; THR-15). Every other scenario
+//! is written once for every platform, in `web.rs`, `web_requests.rs` and
+//! `web_page.rs`.
+//!
+//! WREV-07-W and WCMD-07-W read each descriptor with the harness's own
+//! reader (`climon2_test_term::web::Kept`), and reach for each file as a
+//! second account. Their browser stand-in is written into the file of paired
+//! browsers by the test: pairing in a Windows console is not what they show.
 #![cfg(windows)]
 
 #[allow(dead_code)]
 #[path = "windows/mod.rs"]
 mod support;
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use climon2_platform::{private, runtime::SocketStream};
 use climon2_test_term::{
     Terminal, as_account,
     browser::{Request, Visitor},
-    give_up, second_account,
-    web::{self, Signal, WebMonitor},
+    browser_pairing::Browser,
+    browser_passkey::Device,
+    browser_signin::{NOT_PAIRED, Socket as View},
+    give_up, second_account, sign_in,
+    web::{self, Kept, Kind, Signal, WebMonitor},
 };
+use serde_json::{Value, json};
 use socket2::{Domain, Socket, Type};
 use std::{
     fs, io,
+    io::{Read as _, Write as _},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
     os::windows::io::AsRawSocket,
+    path::{Path, PathBuf},
+    process::Command,
 };
 use support::{
-    Package,
-    web::{c2, config, started},
+    Package, scripted,
+    web::{c2, config, next, paired, pairings, quiet, refusal, refused, started, unhurried},
 };
 use windows_sys::Win32::Networking::WinSock::{
     SO_EXCLUSIVEADDRUSE, SO_REUSEADDR, SOCKET, SOL_SOCKET, setsockopt,
@@ -222,4 +238,411 @@ fn wlife_02_w_closing_the_console_stops_c2_web_with_129() {
     drop(terminal);
     started(&package, "").stopped();
     package.isolation.assert_clean();
+}
+
+/// Lets every account read what is at `path`: what a user might do by hand.
+fn let_everyone_read(path: &Path) {
+    let done = Command::new("icacls.exe")
+        .arg(path)
+        .args(["/grant", "*S-1-1-0:R"])
+        .output()
+        .expect("icacls runs");
+    assert!(done.status.success(), "{done:?}");
+}
+
+/// What is at `path`, which is there.
+fn at(path: &Path) -> Kept {
+    Kept::at(path).unwrap_or_else(|| panic!("nothing is at {}", path.display()))
+}
+
+/// A file at `path` that is the user's alone, as climon2 makes one.
+fn private_file(path: &Path, text: &str) {
+    let mut file = private::create_private_file(path).expect("a private file");
+    file.write_all(text.as_bytes()).expect("its text");
+}
+
+/// A browser stand-in that `web` knows as one paired under `name`, in a
+/// home where none was: the test writes the file that a pairing leaves.
+fn known(package: &Package, web: &WebMonitor, name: &str) -> Browser {
+    let browser = Browser::open(web.addresses()[0]);
+    let entry = json!({
+        "address": browser.origin(), "key": browser.key_text(), "name": name,
+        "paired": now(), "shown": null, "used": now(),
+    });
+    let file = json!({ "browsers": [entry], "version": 1 });
+    let path = package.isolation.climon2_home().join(r"web\browsers.json");
+    private_file(&path, &format!("{file}\n"));
+    browser
+}
+
+/// The seconds since the epoch: a pairing's date, by which no pairing here
+/// has ended.
+fn now() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.expect("a time after the epoch").as_secs()
+}
+
+/// The `result` of `request`, which `view` sends.
+fn answered(view: &mut View, request: &Value) -> Value {
+    view.say(&request.to_string());
+    loop {
+        let message = next(view);
+        if message["type"] == "result" {
+            return message;
+        }
+    }
+}
+
+/// What a program gets that opens `kept` as what it is.
+fn opened(kept: &Kept) -> io::Result<()> {
+    match kept.kind {
+        Kind::File => fs::File::open(&kept.path).map(drop),
+        Kind::Folder => fs::read_dir(&kept.path).map(drop),
+        Kind::Socket => SocketStream::connect(&kept.path).map(drop),
+        Kind::Other => panic!("{}", kept.path.display()),
+    }
+}
+
+/// The names of `kept`: the path inside the home, or `runtime` and the name
+/// in the folder of the command socket, `runtime`. The log of the run is
+/// named `web.log`.
+fn names(kept: &[Kept], home: &Path, runtime: &Path) -> Vec<String> {
+    let name = |path: &Path| {
+        let name = match path.strip_prefix(runtime) {
+            Ok(inside) => Path::new("runtime").join(inside),
+            Err(_) => path.strip_prefix(home).expect("in the home").to_owned(),
+        };
+        let name = name.to_str().expect("Unicode").replace('\\', "/");
+        if name.starts_with("logs/general/web-") {
+            return "logs/general/web.log".to_owned();
+        }
+        name.trim_end_matches('/').to_owned()
+    };
+    let mut names: Vec<_> = kept.iter().map(|kept| name(&kept.path)).collect();
+    names.sort();
+    names
+}
+
+/// WREV-07-W (THR-15): a web monitor that knows a browser and has added a
+/// passkey, given the notification key, saved a preference and written its
+/// log keeps each of those, its state file, its locks and the folders that
+/// hold them with exactly the private descriptor, and its command socket
+/// with the access list of its folder. The list is found by listing, and
+/// holds nothing else. The user opens each. A second account opens none,
+/// though it opens a file beside them that everyone may read.
+#[test]
+fn wrev_07_w_a_second_account_opens_nothing_the_web_monitor_keeps() {
+    let package = Package::new();
+    let home = package.isolation.climon2_home();
+    let web = unhurried(&package, "");
+    let runtime = web.state().socket.parent().expect("a folder").to_owned();
+    let phone = known(&package, &web, "Phone");
+    let mut view = phone.view();
+    while next(&mut view)["type"] != "pairing" {}
+
+    let begun = answered(&mut view, &json!({ "type": "passkey_begin", "id": 1 }));
+    let challenge = begun["challenge"].as_str().expect("a challenge");
+    let challenge = URL_SAFE_NO_PAD.decode(challenge).expect("base64url");
+    let device = Device {
+        verifies_user: true,
+    };
+    let made = device.create(&challenge, &phone.origin());
+    let done = |id: u64| json!({ "type": "result", "id": id, "error": null });
+    assert_eq!(answered(&mut view, &made.request(2, "A key")), done(2));
+    let key = answered(&mut view, &json!({ "type": "notifications_key", "id": 3 }));
+    assert!(key["key"].is_string(), "{key}");
+    let set = json!({ "type": "preference_set", "id": 4, "name": "bell", "value": true });
+    assert_eq!(answered(&mut view, &set), done(4));
+
+    let mut kept = web.kept();
+    let expected = [
+        "logs",
+        "logs/general",
+        "logs/general/web.log",
+        "runtime",
+        "runtime/web.sock",
+        "web",
+        "web/browsers.json",
+        "web/browsers.lock",
+        "web/notification.key",
+        "web/passkeys.json",
+        "web/passkeys.lock",
+        "web/state.json",
+        "web/web.lock",
+    ];
+    assert_eq!(names(&kept, &home, &runtime), expected);
+    // Beside the folder, where the user may also write it by hand: the web
+    // monitor wrote this one.
+    kept.push(at(&home.join("web-preferences.toml")));
+    for kept in &kept {
+        assert_eq!(kept.exposed(), None);
+        opened(kept).unwrap_or_else(|error| panic!("{}: {error}", kept.path.display()));
+    }
+
+    if let Some((account, password)) = second_account() {
+        let shared = home.join("shared.txt");
+        fs::write(&shared, "everyone may read this").unwrap();
+        let_everyone_read(&shared);
+        let (read, denied) = as_account(&account, &password, || {
+            let denied: Vec<_> = kept.iter().map(opened).collect();
+            (fs::read(&shared), denied)
+        });
+        read.expect("the account reads what everyone may");
+        for (kept, denied) in kept.iter().zip(denied) {
+            let place = kept.path.display();
+            let error = denied.err().unwrap_or_else(|| panic!("it opened {place}"));
+            assert_eq!(
+                error.kind(),
+                io::ErrorKind::PermissionDenied,
+                "{place}: {error}"
+            );
+        }
+    }
+    drop(view);
+    web.stopped();
+    package.isolation.assert_clean();
+}
+
+/// A package whose web monitor ran and was stopped, which leaves its `web`
+/// folder, with the text that each of `files` holds there.
+fn used(files: &[(&str, &str)]) -> (Package, PathBuf) {
+    let package = Package::new();
+    started(&package, "").stopped();
+    let folder = package.isolation.climon2_home().join("web");
+    for (name, text) in files {
+        private_file(&folder.join(name), text);
+    }
+    (package, folder)
+}
+
+/// Holds that `said`, on stderr, names `path`, and that what is there has
+/// the descriptor of `changed` still.
+fn assert_refused(said: &str, changed: &Kept) {
+    let path = changed.path.to_str().expect("Unicode");
+    assert!(said.contains(path), "{path} is not named: {said}");
+    assert_eq!(&at(&changed.path), changed);
+}
+
+/// Lets everyone read what is at `path`: what is there then.
+fn changed(path: &Path) -> Kept {
+    let_everyone_read(path);
+    let changed = at(path);
+    assert!(changed.exposed().is_some(), "{changed:?}");
+    changed
+}
+
+/// WREV-07-W: a file of the `web` folder, or the folder, whose access list
+/// was changed is refused by its name by whatever uses it, and left as it
+/// was: by `c2 web`, which does not start, and by the commands, whether a
+/// web monitor runs or not.
+#[test]
+fn wrev_07_w_a_changed_file_or_folder_is_refused_and_left_as_it_was() {
+    let nobody = "{\"browsers\":[],\"version\":1}\n";
+    let command =
+        |package: &Package, verb: &str| refusal_of(&scripted(package, "c2", &["web", verb]));
+
+    for (name, text) in [("browsers.json", nobody), ("passkeys.json", "{}")] {
+        let (package, folder) = used(&[(name, text)]);
+        let changed = changed(&folder.join(name));
+        assert_refused(&command(&package, "list"), &changed);
+    }
+
+    for name in ["", "web.lock"] {
+        let (package, folder) = used(&[("browsers.json", nobody)]);
+        let path = if name.is_empty() {
+            folder
+        } else {
+            folder.join(name)
+        };
+        let changed = changed(&path);
+        let (port, held) = web::taken_port();
+        drop(held);
+        let said = refusal(&refused(&package, &["web"], &config(port, "")));
+        assert_refused(&said, &changed);
+        if name.is_empty() {
+            assert_refused(&command(&package, "list"), &changed);
+        }
+        package.isolation.assert_clean();
+    }
+
+    // While it runs. The file is the web monitor's again before it stops,
+    // which the harness holds of everything it keeps.
+    let package = Package::new();
+    let web = started(&package, "");
+    let state = web::state_file(&package.isolation.climon2_home());
+    let text = fs::read_to_string(&state).unwrap();
+    let changed = changed(&state);
+    for verb in ["status", "list"] {
+        assert_refused(&command(&package, verb), &changed);
+    }
+    fs::remove_file(&state).unwrap();
+    private_file(&state, &text);
+    let status = scripted(&package, "c2", &["web", "status"]);
+    assert_eq!(status.status.code(), Some(0), "{status:?}");
+    web.stopped();
+    package.isolation.assert_clean();
+}
+
+/// What a command that failed with the climon2 error code said on stderr.
+fn refusal_of(failed: &std::process::Output) -> String {
+    assert_eq!(failed.status.code(), Some(125), "{failed:?}");
+    String::from_utf8(failed.stderr.clone()).expect("UTF-8 on stderr")
+}
+
+/// WREV-07-W: with a `logs` folder whose access list was changed the web
+/// monitor writes no log, says so with the folder's name, and serves. The
+/// folder is left as it was.
+#[test]
+fn wrev_07_w_no_log_is_written_in_a_changed_folder() {
+    let package = Package::new();
+    let logs = package.isolation.climon2_home().join("logs");
+    private::private_directory(&logs).unwrap();
+    let changed = changed(&logs);
+    let web = started(&package, "");
+    stated_build(web.addresses()[0]);
+    let stopped = web.stop(Signal::CtrlC);
+    let said = String::from_utf8(stopped.stderr).expect("UTF-8 on stderr");
+    assert!(said.contains("this run has no log ("), "{said}");
+    assert_refused(&said, &changed);
+    package.isolation.assert_clean();
+}
+
+/// WREV-07-W: the browser stand-in that is given the whole file of paired
+/// browsers, and no browser's key, signs in as none of them. The browser
+/// itself signs in before and after.
+#[test]
+fn wrev_07_w_what_the_file_of_paired_browsers_holds_signs_no_browser_in() {
+    let package = Package::new();
+    let web = unhurried(&package, "");
+    let phone = known(&package, &web, "Phone");
+    assert!(phone.sign_in().is_open_and_quiet());
+    let before = pairings(&package);
+    let file = fs::read(package.isolation.climon2_home().join(r"web\browsers.json")).unwrap();
+
+    let reader = Browser::open(web.addresses()[0]);
+    let mut socket = reader.socket();
+    let nonce = socket.challenge();
+    let all = sign_in::posed_from_file(&file, &nonce, socket.address());
+    assert!(all.len() > 2, "{}", all.len());
+    for posed in all {
+        let mut socket = reader.socket();
+        let nonce = socket.challenge();
+        let again = sign_in::posed_from_file(&file, &nonce, socket.address());
+        let same = again.into_iter().find(|one| one.how == posed.how);
+        socket.say(&same.expect("the same answer for this challenge").answer);
+        let closed = socket.closed();
+        assert_eq!(closed.close_code(), Some(NOT_PAIRED), "{}", posed.how);
+    }
+    assert_eq!(pairings(&package), before);
+    assert!(phone.sign_in().is_open_and_quiet());
+    web.stopped();
+    package.isolation.assert_clean();
+}
+
+/// A connection to the command socket at `path`, whose reads end at the
+/// give-up limit.
+fn command_socket(path: &Path) -> SocketStream {
+    let stream = SocketStream::connect(path).expect("the user connects");
+    give_up::limit_socket_reads(&stream);
+    stream
+}
+
+/// Everything the web monitor sends on `stream` until it closes it.
+fn until_closed(mut stream: SocketStream) -> Vec<u8> {
+    let mut sent = Vec::new();
+    match stream.read_to_end(&mut sent) {
+        Ok(_) => sent,
+        Err(error) if error.kind() == io::ErrorKind::ConnectionReset => sent,
+        Err(error) => panic!("the web monitor did not close the connection: {error}"),
+    }
+}
+
+/// WCMD-07-W: the command socket has the access list of its folder, which
+/// has exactly the private descriptor, so a second account cannot connect.
+/// Nothing that a browser asks for is the socket. A message that is not of
+/// the web-control protocol, sent by a program of the user, closes that
+/// connection with no answer, and it alone: another that has said nothing
+/// is still held, a web view is told nothing, and the next command is
+/// served.
+#[test]
+fn wcmd_07_w_only_the_user_reaches_the_command_socket() {
+    let package = Package::new();
+    let web = unhurried(&package, "");
+    let phone = known(&package, &web, "Phone");
+    let mut view = phone.view();
+    while next(&mut view)["type"] != "pairing" {}
+    let path = web.state().socket.clone();
+    let folder = at(path.parent().expect("a folder"));
+    let socket = at(&path);
+    assert_eq!((folder.kind, folder.exposed()), (Kind::Folder, None));
+    assert_eq!((socket.kind, socket.exposed()), (Kind::Socket, None));
+    assert_eq!(web.listeners(), web.addresses());
+
+    if let Some((account, password)) = second_account() {
+        let denied = as_account(&account, &password, || opened(&socket));
+        let error = denied.expect_err("a second account does not connect");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+    }
+
+    let host = format!("localhost:{}", web.port());
+    let encoded = path.to_str().expect("Unicode").replace('\\', "%5C");
+    for target in [&format!("/{encoded}"), "/web.sock", "/control"] {
+        let visitor = Visitor::at(web.addresses()[0]);
+        let answer = visitor.ask(&Request::new("GET", target).host(&host));
+        assert_eq!(answer.status, "404 Not Found", "{target}");
+        assert_eq!(answer.text(), "Not found\n", "{target}");
+    }
+
+    let mut silent = command_socket(&path);
+    for line in ["{\"type\":\"launch\"}", "[\"hello\"]", "GET / HTTP/1.1", ""] {
+        let mut stream = command_socket(&path);
+        writeln!(stream, "{line}").expect("send");
+        let sent = until_closed(stream).escape_ascii().to_string();
+        assert_eq!(sent, "", "{line}");
+        silent.set_nonblocking(true).unwrap();
+        let held = silent.read(&mut [u8::default(); 16]).unwrap_err();
+        assert_eq!(held.kind(), io::ErrorKind::WouldBlock, "{line}");
+    }
+    assert!(quiet(&mut view));
+    assert_eq!(paired(&package).len(), 1);
+    let status = scripted(&package, "c2", &["web", "status"]);
+    assert_eq!(status.status.code(), Some(0), "{status:?}");
+    drop((silent, view));
+    web.stopped();
+    package.isolation.assert_clean();
+}
+
+/// WCMD-07-W: a runtime directory whose access list was changed is refused
+/// by its name and left as it was: `c2 web` does not start there, and a
+/// command does not connect to a web monitor whose socket is in one.
+#[test]
+fn wcmd_07_w_a_changed_runtime_directory_is_refused_and_left_as_it_was() {
+    let package = Package::new();
+    let first = started(&package, "");
+    let runtime = first.state().socket.parent().expect("a folder").to_owned();
+    first.stopped();
+    let before = changed(&runtime);
+    let (port, held) = web::taken_port();
+    drop(held);
+    let said = refusal(&refused(&package, &["web"], &config(port, "")));
+    assert_refused(&said, &before);
+    package.isolation.assert_clean();
+
+    // A state file as a web monitor leaves it that runs there: this test
+    // listens on its socket, and nobody connects.
+    let socket = runtime.join("web.sock");
+    let listener = climon2_platform::runtime::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let state = json!({
+        "addresses": [], "pid": std::process::id(), "port": port, "since": now(),
+        "socket": socket, "version": "1",
+    });
+    let home = package.isolation.climon2_home();
+    private_file(&web::state_file(&home), &format!("{state}\n"));
+    for verb in ["status", "list"] {
+        let said = refusal_of(&scripted(&package, "c2", &["web", verb]));
+        assert_refused(&said, &before);
+    }
+    let nobody = listener.accept().map(drop).unwrap_err();
+    assert_eq!(nobody.kind(), io::ErrorKind::WouldBlock);
 }
