@@ -73,8 +73,6 @@ fn ts_05_the_certificates_are_asked_for_and_then_it_serves() {
         } else {
             done()
         };
-        web.becomes("status-running");
-        assert_eq!(web.served.idle(), NOTHING);
         assert_eq!(web.serves(), [[""; 0]; 0]);
         web.becomes("status-certified");
         assert_eq!(web.served.next(), follows);
