@@ -323,10 +323,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
 - `loopback::Loopback` is one of the machine's two loopback addresses, for
   the web monitor (#1325). `Loopback::listen(port)` binds and listens there,
   on exactly that port, as `link_socket` binds: exclusively on Windows. A
-  machine without the address gives no listener. `loopback::served()` is false
-  on Windows until #1433, so the web monitor refuses to run there. Tests:
-  `tests/seam_loopback.rs`, `tests/loopback_unix.rs` and
-  `tests/loopback_windows.rs`.
+  machine without the address gives no listener. Tests:
+  `tests/seam_loopback.rs`, and `tests/loopback_windows.rs`, which shows on
+  both addresses that no other socket binds a port while a listener has it.
 - `upgrade::Watch` is the watch on the installation's `current` that the
   relay shares with the web monitor (#1324). It reads `current` every half
   second and says when a restart into another version is due: at once,
@@ -391,6 +390,13 @@ link code uses none of them: its callers do, and pass time and randomness in.
 - `private::open_plain_file` opens a file to read only when it is a plain
   file: never through a symlink (`O_NOFOLLOW`) or reparse point, and not a
   directory or FIFO.
+- `private::open_private_file` opens one so and only when it is also private,
+  in a private folder: a file that only climon2 writes and then goes by
+  (#1434). The folder is refused as `private_directory` refuses it, and the
+  file by its name. `private::require_private_directory` asks the folder's
+  part alone, of the folder that holds a socket to connect to. Neither makes
+  or repairs anything. A file the user may write by hand is opened with
+  `open_plain_file`.
 - `process::unix::{wait,try_wait}` own reaping by PID and return core `ExitStatus`
   without portable-pty's lossy signal mapping. Do not also wait through
   portable-pty or `std::process::Child`.
@@ -541,7 +547,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
 - `takes_output(&File)` says whether an output takes something now, without
   waiting: false for a terminal that is stopped or full. On Unix it is one
   `poll` with no wait; a lost terminal counts as taking, since a write to it
-  fails at once. On Windows it is always true (#1433).
+  fails at once. On Windows it is false while the user selects text in the
+  console, and that is all a console can be asked: one paused by Ctrl+S
+  counts as taking.
 - `RawModeGuard::new(&File)` enters raw mode only after Attached.
   Drop and a chained panic hook restore termios only. One raw-mode
   owner is permitted in a process. No screen reset sequences are emitted.
@@ -591,6 +599,16 @@ link code uses none of them: its callers do, and pass time and randomness in.
   for its reader, so `src/terminal.linux.rs` waits for nothing.
 - `terminal::hung_up(&io::Error)` is true for a read that failed because the
   terminal was lost (EIO). Callers treat it like end of file.
+- `terminal::discard_input(&File)` drops what was typed and not yet read, by
+  the call `Prompt` uses for it.
+- `terminal::LineInput::new(input)` is a terminal that a command asks for one
+  line on, without raw mode (#1435): the system echoes the line and lets the
+  user correct it. What was typed before is discarded. A read gives
+  `WouldBlock` until a line is there, and 0 bytes at the end of the input. On
+  Unix it is a `Bridged`; on Windows a thread reads the console.
+- `terminal::Utf8Output::new(&File)` has a terminal show UTF-8 text and
+  escape sequences while it lives (#1435). On Windows it sets the output code
+  page and VT processing and puts both back; on Unix it does nothing.
 - `terminal::Bridged::new(input)` is the terminal a client bridges (#321):
   stdin and an owned duplicate of stdout made nonblocking, read and written
   through `Read` and `Write`, with `watch_input()` and `watch_output()` as
@@ -872,7 +890,8 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
 "Hand-offs" and "Client console"):
 
 - `src/terminal.windows.rs`, with its parts `src/terminal.bridge.windows.rs`
-  (`Bridged`, its threads and the decoding of key records) and
+  (`Bridged`, its threads and the decoding of key records),
+  `src/terminal.line.windows.rs` (`LineInput`) and
   `src/terminal.prompt.windows.rs` (`Prompt`): `require_ttys` needs console handles for stdin
   and stdout; `input` duplicates the console input; `size` is the console
   window's. `RawModeGuard` clears processed, line and echo input and quick
@@ -964,6 +983,13 @@ is read only when the name itself is a plain file
 (`a_plain_file_is_opened_and_read`,
 `a_link_to_a_plain_file_is_never_opened_for_its_target`,
 `a_folder_is_not_opened_as_a_plain_file`).
+A file that only climon2 writes is read only while it and its folder are
+private
+(`a_private_file_in_a_private_folder_is_opened_and_read`,
+`a_private_file_whose_access_was_changed_is_refused_by_name_and_never_repaired`,
+`a_private_file_in_a_folder_others_could_use_is_refused_and_the_folder_kept`,
+`a_missing_private_file_or_folder_is_not_found_and_not_made`,
+`a_link_to_a_private_file_is_not_opened_as_one`).
 `tests/private_unix.rs` (Unix only) holds the Unix facts:
 `issue18_private_directory_refuses_symlink_file_and_permissive_mode_without_repair`,
 `issue18_private_directory_refuses_existing_root_owned_directory_without_repair`,
@@ -1273,8 +1299,11 @@ shared Unix code (`src/library.unix.rs`). What one of the two alone decides
 
 `tests/seam_terminal.rs` holds what every platform's terminal does: a
 failure that is no hang-up is returned by `ask`, a client stops on a hang-up
-and an interrupt, and a screen output writes all it is given.
-`tests/terminal_unix.rs`: `issue20_real_pty_raw_mode_restores_on_drop_and_panic_without_screen_sequences`,
+and an interrupt, a screen output writes all it is given, and a line is typed
+only on a terminal (`a_line_is_typed_only_on_a_terminal`, #1435).
+`tests/terminal_unix.rs`:
+`a_line_that_answers_is_the_one_typed_after_the_question` (#1435),
+`issue20_real_pty_raw_mode_restores_on_drop_and_panic_without_screen_sequences`,
 `issue20_real_pty_size_and_zero_fallback`,
 `issue20_signals_coalesce_resize_and_report_exit_signal`,
 `a_prompt_flushes_type_ahead_reads_bytes_singly_and_ends_on_signals`,
@@ -1288,7 +1317,10 @@ tests' lock, and the program runs no tests but its own
 `this_program_runs_only_this_files_tests`, #1818). `tests/terminal_windows.rs`
 adds `a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_break`,
 `a_hang_up_opening_a_prompt_answers_gone`
-(#139).
+(#139), and for `c2 web pair` (#1435)
+`what_was_typed_before_the_input_is_discarded_never_arrives`,
+`a_line_answers_under_windows_terminal`, `a_line_answers_under_vs_code` and
+`utf8_text_and_sequences_are_shown_while_the_guard_lives`.
 
 `tests/seam_waiting.rs` is the waiting contract suite on every platform (#310):
 `issue310_one_wait_reports_each_ready_handle_until_the_timeout`,

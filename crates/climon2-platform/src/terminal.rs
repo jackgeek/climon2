@@ -8,7 +8,10 @@
 //! - [`RawModeGuard`] holds it raw; [`Signals`] hears what would end or
 //!   resize the program; [`Bridged`] reads and writes it without blocking;
 //!   [`ScreenOutput`] draws whole screens on it.
-//! - [`Prompt`] and [`ask`] wait for one answer on it.
+//! - [`Prompt`] and [`ask`] wait for one answer on it, and [`LineInput`]
+//!   for one line; [`discard_input`] drops what was typed before.
+//! - [`Utf8Output`] has it show UTF-8 text and terminal sequences while it
+//!   is not raw.
 //!
 //! How each platform does it is its platform file's: `terminal.unix.rs`,
 //! with `terminal.linux.rs` and `terminal.macos.rs` for what only one of
@@ -68,8 +71,8 @@ pub fn output() -> io::Result<File> {
 /// not. One that is lost does, since a write to it fails at once. It is a
 /// moment's answer and no promise: a blocking write can still wait, for
 /// more room than there is or because the output stopped since. On Windows
-/// it is always true: a console has no such state to ask for, though a
-/// write to one waits while its user selects text.
+/// a console does not while its user selects text in it, which is all it
+/// can be asked: one that Ctrl+S paused counts as taking.
 pub fn takes_output(output: &File) -> bool {
     os::takes_output(output)
 }
@@ -221,6 +224,63 @@ impl Write for Bridged {
 
     fn flush(&mut self) -> io::Result<()> {
         self.0.flush()
+    }
+}
+
+/// Discards everything typed on `terminal` that nobody has read yet, a
+/// line that has not ended among it. What a [`Bridged`] on it has read
+/// already is not in it, since on Windows its thread reads at once, so
+/// call this before bridging.
+pub fn discard_input(terminal: &File) -> io::Result<()> {
+    os::discard_input(terminal)
+}
+
+/// The one line that answers a question, typed on a terminal that is not
+/// raw: the terminal echoes it and lets the user correct it, and gives it
+/// once Enter ends it. What was typed before is discarded. Ctrl+C is the
+/// interrupt it is anywhere else ([`Signals`]).
+///
+/// On Unix the line is read as [`Bridged`] reads, and stdin and stdout are
+/// non-blocking for as long as this lives. On Windows a thread waits for
+/// it, which a program that ends sooner leaves behind: nothing else may
+/// read stdin until the line came.
+pub struct LineInput(os::LineInput);
+
+impl LineInput {
+    /// Waits for a line on `input`, the terminal's input.
+    pub fn new(input: File) -> io::Result<Self> {
+        discard_input(&input)?;
+        os::LineInput::new(input).map(Self)
+    }
+
+    /// Ready once the line may be read.
+    pub fn watch_input(&self) -> Watch<'_> {
+        self.0.watch_input()
+    }
+}
+
+impl Read for LineInput {
+    /// The line, with what ended it. `WouldBlock` until it came; 0 bytes
+    /// when the terminal hung up or the user ended its input, with Ctrl+D
+    /// on Unix and Ctrl+Z on Windows.
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.0.read(bytes)
+    }
+}
+
+/// While this lives, a terminal shows the UTF-8 text written to it as that
+/// text, and carries out the terminal sequences in it, though it is not
+/// raw. Terminals on Unix always do. On Windows a console does when its
+/// output's code page is UTF-8 and VT processing is on: both are set, and
+/// put back on drop as they were.
+pub struct Utf8Output {
+    _held: os::Utf8Output,
+}
+
+impl Utf8Output {
+    /// Has `output`, the terminal's output, show UTF-8 text.
+    pub fn new(output: &File) -> io::Result<Self> {
+        os::Utf8Output::new(output).map(|held| Self { _held: held })
     }
 }
 

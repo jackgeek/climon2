@@ -18,7 +18,7 @@
 //! links dialog (#512) gives it one.
 
 #[cfg(windows)]
-mod descriptor;
+pub(crate) mod descriptor;
 pub mod web;
 
 use base64::{

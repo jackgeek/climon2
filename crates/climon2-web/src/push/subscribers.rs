@@ -1101,7 +1101,7 @@ mod tests {
         offered.hosts = listing(&["push.example.net", "gone.example.org"]);
         assert_eq!(standing(&home)["on"], 2);
         assert_eq!(standing(&home)["not_working"], json!([]));
-        fs::write(home.web.join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(home.web.join("browsers.json"), "{");
         assert_eq!(standing(&home)["on"], 0, "who is paired is not known");
 
         let none = Subscribers::none("Notifications are turned off on the serving machine.");

@@ -3,7 +3,9 @@
 //! `logs` folder (docs/for-humans/windows/quality.md, "Facts only CI can show"),
 //! and `links/` and every key file in it (spec #488, SEC-07-W; ADR 0013),
 //! and a hub monitor's `links/status/` folder with its status file and the
-//! lock it holds (#792).
+//! lock it holds (#792). A socket in the runtime directory is not one it
+//! can connect to (#1434): Windows reports nobody at a socket's other end,
+//! so the directory's descriptor is what keeps the account out.
 //!
 //! CI's Windows jobs create that account and name it in
 //! `CLIMON2_SECOND_ACCOUNT` and `CLIMON2_SECOND_ACCOUNT_PASSWORD`. Without
@@ -42,7 +44,6 @@ const PASSWORD: &str = "CLIMON2_SECOND_ACCOUNT_PASSWORD";
 /// Set in the child that runs the test's body.
 const CHILD: &str = "CLIMON2_TEST_CROSS_ACCOUNT_CHILD";
 const ID: &str = "12345678-1234-4234-8234-123456789abc";
-const ERROR_ACCESS_DENIED: i32 = 5;
 /// The pairing store's files in `links/`.
 const KEY_FILES: [&str; 3] = ["relay-identity.json", "hub-monitors.json", "relays.json"];
 /// A running hub monitor's status file in `links/status/`, and its lock.
@@ -137,6 +138,7 @@ fn denied_everything_private(account: &str, password: &str) {
                 "file in the runtime directory",
                 create(&runtime.path().join("planted")),
             ),
+            ("socket", connect(&socket)),
             ("session log", read(log.path())),
             ("metadata file", read(&metadata)),
             ("logs folder", list(&home.join("logs"))),
@@ -162,8 +164,8 @@ fn denied_everything_private(account: &str, password: &str) {
             .err()
             .unwrap_or_else(|| panic!("the account opened the {what}"));
         assert_eq!(
-            error.raw_os_error(),
-            Some(ERROR_ACCESS_DENIED),
+            error.kind(),
+            io::ErrorKind::PermissionDenied,
             "{what}: {error}"
         );
     }
@@ -190,6 +192,10 @@ fn read(path: &Path) -> io::Result<()> {
 
 fn list(path: &Path) -> io::Result<()> {
     fs::read_dir(path).map(drop)
+}
+
+fn connect(path: &Path) -> io::Result<()> {
+    runtime::SocketStream::connect(path).map(drop)
 }
 
 fn create(path: &Path) -> io::Result<()> {

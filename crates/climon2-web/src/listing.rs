@@ -605,7 +605,7 @@ pub(crate) mod tests {
     /// it.
     #[test]
     fn a_file_that_cannot_be_read_takes_nothing_from_the_other() {
-        let parent = tempfile::tempdir().unwrap();
+        let parent = crate::key_files::private_tempdir();
         let missing = parent.path().join("web");
         let stored = Stored::read(&missing, age());
         assert_eq!(stored.browsers(|_| Live::Away, &UNKNOWN), Some(Vec::new()));
@@ -620,7 +620,7 @@ pub(crate) mod tests {
         assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
 
         let folder = home();
-        fs::write(folder.path().join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("browsers.json"), "{");
         let stored = Stored::read(folder.path(), age());
         assert_eq!(stored.browsers(|_| Live::Away, &UNKNOWN), None);
         assert_eq!(stored.passkeys().unwrap().len(), 1);

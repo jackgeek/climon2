@@ -1396,8 +1396,10 @@ mod tests {
                         // No browser waits, and the one that waits cannot be saved.
                         ("unavailable", |hall| assert!(hall.site.cancel(&place()))),
                         ("unavailable", |hall| {
-                            std::fs::write(hall.home.path().join("browsers.json"), "damaged")
-                                .unwrap();
+                            crate::key_files::owner_only_file_anew(
+                                hall.home.path().join("browsers.json"),
+                                "damaged",
+                            );
                         }),
                     ],
                 },
@@ -1424,7 +1426,10 @@ mod tests {
                                 .unwrap();
                         }),
                         ("unavailable", |hall| {
-                            std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
+                            crate::key_files::owner_only_file_anew(
+                                hall.home.path().join("browsers.json"),
+                                "{",
+                            );
                         }),
                     ],
                 },
@@ -1442,7 +1447,10 @@ mod tests {
                                 .unwrap();
                         }),
                         ("unavailable", |hall| {
-                            std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
+                            crate::key_files::owner_only_file_anew(
+                                hall.home.path().join("browsers.json"),
+                                "{",
+                            );
                         }),
                     ],
                 },

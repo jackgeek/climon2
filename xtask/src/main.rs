@@ -9,6 +9,9 @@ use std::{
     process::{Command, ExitCode},
 };
 
+#[allow(dead_code, reason = "the page's build uses the rest")]
+#[path = "../../crates/climon2-web/builder/bun.rs"]
+mod bun;
 mod coverage;
 #[cfg(unix)]
 mod dist;
@@ -29,9 +32,15 @@ mod mutant_runs;
 mod mutation_plan;
 mod mutation_record;
 mod mutation_slice;
+#[allow(dead_code, reason = "the page's build uses the rest")]
+#[path = "../../crates/climon2-web/builder/page.rs"]
+mod page;
+mod page_build;
 mod page_gate;
+mod page_smoke;
 #[cfg(unix)]
 mod page_tests;
+mod page_tools;
 // Only the Windows dist reads PE files; the reader's tests run everywhere.
 #[cfg_attr(unix, allow(dead_code))]
 mod pe;
@@ -81,6 +90,10 @@ fn main() -> ExitCode {
         qualify::run(workspace_root(), &args[1..])
     } else if args == ["uncovered-platform-mutants"] {
         quality::uncovered_platform_worklist(workspace_root())
+    } else if args.first().is_some_and(|command| command == "page-build") {
+        page_build::run(workspace_root(), &args[1..])
+    } else if args.first().is_some_and(|command| command == "page-smoke") {
+        page_smoke::run(workspace_root(), &args[1..])
     } else if args == ["page-gate"] {
         quality::check_page(workspace_root(), quality::Scope::Ticket)
     } else if args == ["fixtures-check"] {
@@ -429,6 +442,8 @@ const WINDOWS_TESTS: &[&[&str]] = &[
         "climon2-monitor-tui",
         "-p",
         "climon2-relay",
+        "-p",
+        "climon2-web",
         "--no-run",
     ],
     &["build", "--locked", "-p", "climon2-second-release"],

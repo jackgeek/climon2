@@ -23,7 +23,7 @@ use std::fs;
 use support::{
     Package,
     remote::{enter, finish, kept, local_monitor, shows},
-    view::{Page, gets, got},
+    view::{Page, got},
     web::{pair, unhurried},
 };
 
@@ -62,8 +62,9 @@ const HISTORY: [&str; 3] = ["older-1", "older-2", "older-3"];
 /// each hold them.
 const FILLED: usize = 10;
 const CELLS: usize = 70;
-/// About how many bytes the session writes at once.
-const AT_ONCE: usize = 1 << 21;
+/// The most bytes of cells that the session writes at once: half of what
+/// may wait for a web view, which with their places stays well below that.
+const AT_ONCE: usize = 1 << 19;
 
 /// The session, as the test has it draw. Its normal screen, which a
 /// restoration holds too, takes the bytes. Over it is the alternate screen
@@ -96,9 +97,9 @@ impl Large<'_> {
     }
 
     /// Has it put [`HISTORY`] in its history, and then fill cells with
-    /// `each` marks while `page` shows it. It writes no more at once than its
-    /// daemon may have waiting for a client that is slow to read: 16 MiB,
-    /// past which it lets go of that client.
+    /// `each` marks while `page` shows it. It writes no more at once than may
+    /// wait for a web view that is slow to draw, 1 MiB: past that the page
+    /// would have a `show` that it did not ask for (#2548).
     fn fills(&mut self, page: &mut Page, each: usize) {
         // The rows that the line feeds scroll off are the first ones.
         let history = HISTORY.join("\r\n") + "\x1b[24;1H" + &"\n".repeat(HISTORY.len());
@@ -108,7 +109,7 @@ impl Large<'_> {
         let cells: Vec<_> = (0..FILLED * CELLS)
             .map(|at| format!("\x1b[{};{}H{filled}", 2 + at / CELLS, 1 + at % CELLS))
             .collect();
-        for part in cells.chunks(AT_ONCE.div_ceil(filled.len())) {
+        for part in cells.chunks((AT_ONCE / filled.len()).max(1)) {
             self.writes(&part.concat());
             self.followed(page);
         }
@@ -141,9 +142,12 @@ impl Large<'_> {
     }
 
     /// Waits until `page` drew the step as something that its session
-    /// wrote, not as a `show`.
+    /// wrote, not as a `show`. So each `show` is one that the test asked
+    /// for, and what it types names the one that the page is at.
     fn followed(&self, page: &mut Page) {
+        let show = page.show.clone();
         page.receives(&self.text());
+        assert_eq!(page.show, show, "a show that nobody asked for");
         page.bytes.clear();
     }
 }
@@ -223,8 +227,7 @@ fn at(limit: usize, rest: &str, also: impl FnOnce(&Package, &str)) {
     let alone = large.shown(&mut page, 5, 5);
     assert_eq!((alone.len(), history(&alone)), (limit, vec![]));
     assert_eq!(page.selection, live(&session, true));
-    page.types(5, "a");
-    gets(&package, "Large", "a");
+    page.reaches(&package, "Large", (5, "a"), "a");
 
     // One byte over: nothing of it is sent, the web view is told why, and
     // what is typed and pasted there reaches no session.
@@ -249,8 +252,7 @@ fn at(limit: usize, rest: &str, also: impl FnOnce(&Package, &str)) {
     let again = large.drawn(&mut page, 6);
     assert_eq!(again.len(), limit);
     assert_eq!(page.selection, live(&session, true));
-    page.types(6, "b");
-    gets(&package, "Large", "ab");
+    page.reaches(&package, "Large", (6, "b"), "ab");
 
     // It is too large once more.
     large.stretches(room + older + 1);

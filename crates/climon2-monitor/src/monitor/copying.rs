@@ -46,12 +46,13 @@ impl Monitor {
         }
     }
 
-    /// Whether `id` can be asked for its copy.
-    fn reach(&self, id: &SessionAt) -> Reach {
-        if self.registry.connected(id) {
-            Reach::Connected
-        } else if self.registry.finished(id) {
+    /// Whether `id` can be asked for its copy. A session's outcome is known
+    /// a moment before its client ends, and its copy goes with it (#2575).
+    pub(super) fn reach(&self, id: &SessionAt) -> Reach {
+        if self.registry.finished(id) {
             Reach::Finished
+        } else if self.registry.connected(id) {
+            Reach::Connected
         } else {
             Reach::Unreachable
         }

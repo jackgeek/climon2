@@ -81,7 +81,8 @@ number.
 
 Windows has four kinds of job, as macOS has
 ([#1612](https://github.com/jackgeek/climon2/issues/1612),
-[#1663](https://github.com/jackgeek/climon2/issues/1663)). Two always run;
+[#1663](https://github.com/jackgeek/climon2/issues/1663)), and two jobs for
+the web monitor's page. Dist, Smoke and the page jobs always run;
 two run only when the change affects Windows (see
 [When a change affects Windows](#when-a-change-affects-windows)). The full
 tests, in the Test and Test hooks jobs, run on `main`, and on a pull request that
@@ -90,8 +91,10 @@ as `exec_windows.rs`:
 
 | Job | When | What it does |
 | --- | --- | --- |
-| Dist | Always | Builds the release zip with `cargo xtask dist`, after testing that command's own checks and `cargo xtask install`; also the mutation runner's Windows tests, `xtask/tests/mutation_runner_windows.rs` ([#2043](https://github.com/jackgeek/climon2/issues/2043)) |
+| Dist | Always | Builds the release zip with `cargo xtask dist`, after testing that command's own checks and `cargo xtask install`; also the mutation runner's Windows tests, `xtask/tests/mutation_runner_windows.rs` ([#2043](https://github.com/jackgeek/climon2/issues/2043)). Then builds the [web monitor's page](#the-web-monitors-page) |
 | Smoke | Always | The smoke test, `smoke_windows.rs`, against that exact zip |
+| Page equality, on Ubuntu | Always | Compares the page that Dist built with one built on Linux |
+| Windows page | Always | The page tests that run on Windows, in Chromium, against that exact zip |
 | Platform | When affected | The whole `climon2-platform` package, the launcher's and the installer's tests, and clippy over those three packages |
 | Scenarios | When affected | The platform scenarios, `scenarios_windows.rs` and `scenarios_windows_relays.rs`, against that exact zip |
 | Archive | When affected and packaging changed | The installer's archive tests and an `install.ps1` smoke test on that exact zip, under Windows PowerShell 5.1 and PowerShell 7 |
@@ -136,10 +139,52 @@ log and the archive jobs are skipped. With no earlier commit to compare
 against, they run.
 
 A pull request into a feature branch, `feature/*`, runs Platform and
-Scenarios (with Dist and Smoke, whose zip Scenarios tests) only when its
-change affects Windows, and no Windows job otherwise. Quality never runs on
+Scenarios (with Dist, Smoke and the page jobs) only when its
+change affects Windows, and no Windows job otherwise. One from a branch
+`web-monitor/win-*` runs every Windows job but Quality, whatever it changes. Quality never runs on
 such a pull request (see
 [Quality runners](../quality-runners.md#feature-branches)).
+
+### The web monitor's page
+
+The [web monitor](../../../GLOSSARY.md#web-monitor) serves a page to browsers.
+Its [page tests](../development.md#page-tests) run in full on Linux only. Two
+jobs carry their result to Windows
+([#1432](https://github.com/jackgeek/climon2/issues/1432)):
+
+- **Page equality.** The Dist job builds the page on Windows with the Bun
+  release that `pins/bun.txt` pins for Windows, by
+  `cargo xtask page-build <folder>`. This job builds the page on
+  Linux and fails unless both are the same files, byte for byte. It names each
+  file that differs. So what the page tests prove on Linux holds for the page
+  built on Windows.
+- **Windows page.** `cargo xtask page-smoke --archive <zip>` installs the zip
+  and runs the tests of `crates/climon2-e2e/browser/windows` against it, in
+  Chromium. Node, Playwright and Chromium are pinned by hash in
+  `pins/page-tests.txt`, at the versions Linux has.
+
+So far one test runs there: the zip's web monitor serves its page, and the
+page's script runs. The
+[Windows set](../behaviour/web-monitor/acceptance.md#windows) comes beside it
+([#1441](https://github.com/jackgeek/climon2/issues/1441)).
+
+What `c2 web` does with no browser is tested in the Test job, against the same
+zip, by these files of `crates/climon2-e2e/tests`:
+
+- `web.rs`, `web_requests.rs` and `web_page.rs`: what it serves. They run on
+  macOS and Linux too.
+- `web_windows.rs`: what is promised on Windows alone.
+- `web_signin.rs`, `web_pairing.rs`, `web_pair_from_view.rs`,
+  `web_pairing_code.rs`, `web_passkey_pairing.rs`, `web_passkeys.rs`,
+  `web_status.rs`, `web_pair_address.rs`, `web_list.rs`, `web_revoke.rs` and
+  `web_revoke_all.rs`: pairing, signing in and the commands of `c2 web`
+  ([#1435](https://github.com/jackgeek/climon2/issues/1435)). They run on
+  macOS and Linux too.
+
+Some scenarios of the last group move a clock or have a `c2` state another
+version. The zip's programs have no test hooks, so these scenarios pass there
+without running, and the job runs their files a second time on a test build.
+No other test file of that package builds on Windows.
 
 ### When a change affects Windows
 

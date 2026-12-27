@@ -175,7 +175,7 @@ fn connected(reply: Reply) -> Result<Option<Vec<Value>>, Error> {
     match reply {
         Reply::NoneRuns => Ok(None),
         Reply::Said(answer) => rows(&answer).map(Some),
-        Reply::Silent => Err(failure(UNANSWERED)),
+        Reply::Silent(why) => Err(failure(why.as_deref().unwrap_or(UNANSWERED))),
         Reply::Other(version) => Err(other(&version, "who is connected")),
     }
 }
@@ -507,6 +507,7 @@ PASSKEY  ID        ADDED       LAST USED
             pid: std::process::id(),
             port: 7280,
             since: THEN.as_secs(),
+            started: 5,
             socket: folder.path().join("web.sock").to_str().unwrap().to_owned(),
         };
         let _state = crate::state::StateFile::write(folder.path(), &running, &[]).unwrap();
@@ -736,9 +737,14 @@ PASSKEY  ID        ADDED       LAST USED
         assert_eq!(read(&said), rows([unknown(), unknown(), unknown()]));
         web.asked();
 
-        fs::write(folder.path().join("state.json"), "{").unwrap();
+        let state = folder.path().join("state.json");
+        crate::key_files::owner_only_file_anew(&state, "{");
         let (ended, said) = run(&folder, false, &mut Stepping::by(SECOND));
-        assert_eq!(ended, Err(unanswered.to_owned()));
+        let damaged = format!(
+            "cannot tell whether a web monitor runs: {}: the state file is damaged",
+            state.display()
+        );
+        assert_eq!(ended, Err(damaged));
         assert_eq!(said, not_known);
     }
 
@@ -777,7 +783,7 @@ PASSKEY  ID        ADDED       LAST USED
         listed["passkeys"] = json!(null);
         assert_eq!(read(&said), listed);
 
-        fs::write(folder.path().join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("browsers.json"), "{");
         let both = "browsers.json is damaged: no browser was added or removed";
         assert_eq!(
             run(&folder, false, &mut clock),
@@ -790,7 +796,7 @@ PASSKEY  ID        ADDED       LAST USED
         );
 
         let folder = used();
-        fs::write(folder.path().join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("browsers.json"), "{");
         let (ended, said) = run(&folder, false, &mut clock);
         assert_eq!(ended, Err(both.to_owned()));
         assert_eq!(said, passkeys);

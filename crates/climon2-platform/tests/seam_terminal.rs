@@ -46,6 +46,15 @@ fn a_screen_output_writes_all_it_is_given() {
     );
 }
 
+/// Input that is no terminal has nothing typed to discard, so no line is
+/// waited for on it (#1435).
+#[test]
+fn a_line_is_typed_only_on_a_terminal() {
+    let file = || tempfile::tempfile().unwrap();
+    assert!(terminal::discard_input(&file()).is_err());
+    assert!(terminal::LineInput::new(file()).is_err());
+}
+
 /// An output that always has room is never answered as stopped.
 #[test]
 fn an_output_with_room_takes_output() {

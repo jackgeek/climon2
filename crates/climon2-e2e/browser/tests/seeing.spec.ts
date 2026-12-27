@@ -54,7 +54,10 @@ for (const { device, wider } of LOOKED) {
         await lettered(page);
         const small = (await tiny(page)).filter((part) => device.touch || !EDGES.test(part));
         // The room of a session is as good as none there, and so is that of what lies over it.
-        const gone = place === "a window that is too small for a session" ? [] : await unreachable(page);
+        const none = place === "a window that is too small for a session";
+        // An on-screen keyboard can leave it none either, but the page is still heard there.
+        const low = place === "an on-screen keyboard that leaves room for the key row alone";
+        const gone = none ? [] : (await unreachable(page)).filter((part) => !low || !part.startsWith("live "));
         const zooming = device.phone ? await smallFields(page) : [];
         const keys = await tiny(page, "#key-row button", 40, false);
         for (const [fault, parts] of Object.entries({ "too little contrast": await faint(page), "too small": small, "key too small": keys, "out of reach": gone, "zoomed in on": zooming })) {

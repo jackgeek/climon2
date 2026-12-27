@@ -367,7 +367,7 @@ pub(crate) mod tests {
     /// pairing is told why it ended.
     #[test]
     fn an_unanswered_pairing_ends_at_five_minutes_with_nobody_paired() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         pair(&mut site, "22222222", BASE_POINT, "Phone");
@@ -397,7 +397,7 @@ pub(crate) mod tests {
     /// it told that it is paired.
     #[test]
     fn a_started_pairing_admits_the_browser_once_it_is_approved_and_saved() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         let (code, begun) = site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         let fresh = Begun {
@@ -452,7 +452,7 @@ pub(crate) mod tests {
     /// not be the one the pairing was started for.
     #[test]
     fn the_browser_is_paired_at_the_address_its_request_came_to() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         let body =
@@ -470,7 +470,7 @@ pub(crate) mod tests {
     /// served at, and randomness that fails starts none.
     #[test]
     fn a_pairing_is_started_only_for_the_served_address() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         for other in [
             "http://localhost:7281",
@@ -501,7 +501,7 @@ pub(crate) mod tests {
     /// each of them, written as a browser names it, and for no other.
     #[test]
     fn a_pairing_is_started_for_a_listed_public_address() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let listed = ["https://web.example.com", "https://tunnel.example.net:8443"];
         let origins = listed.map(|origin| Origin::parse(origin).unwrap());
         let mut site = Site::new(folder.path(), Addresses::new(7280, &origins), zeros, LIFE);
@@ -533,7 +533,7 @@ pub(crate) mod tests {
     /// code with none outstanding, a used one and an expired one.
     #[test]
     fn every_refusal_of_a_code_is_the_same_answer() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         let refused = ok("{\"result\":\"refused\"}");
         assert_eq!(pair(&mut site, "22222222", BASE_POINT, "Phone"), refused);
@@ -558,7 +558,7 @@ pub(crate) mod tests {
     /// such a request spends no guess and cannot take the code.
     #[test]
     fn a_body_that_is_not_the_expected_object_gets_the_400() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         site.events();
@@ -616,7 +616,7 @@ pub(crate) mod tests {
     /// shows it, and members of the object may come in any order.
     #[test]
     fn a_supplied_name_is_cleaned_before_anything_shows_it() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         let body = format!(
@@ -643,11 +643,11 @@ pub(crate) mod tests {
     /// the pairing ends as failed, with the reason for the log.
     #[test]
     fn a_browser_that_cannot_be_saved_is_not_admitted() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         pair(&mut site, "22222222", BASE_POINT, "Phone");
-        fs::write(folder.path().join("browsers.json"), "damaged").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("browsers.json"), "damaged");
         site.events();
         assert_eq!(
             site.approve(&COMMAND, "Phone", AT),
@@ -684,7 +684,7 @@ pub(crate) mod tests {
     /// no challenge.
     #[test]
     fn each_challenge_draws_its_own_32_bytes() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), counted, LIFE);
         let mut desk = site.at(AT);
         let first = desk.challenge(HERE).unwrap();
@@ -713,7 +713,7 @@ pub(crate) mod tests {
     #[test]
     fn an_answer_is_judged_against_the_file_as_it_is_now() {
         use crate::signin::tests::{NONCE, answer, paired_at};
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         let challenge = Challenge::new(NONCE, HERE);
         let good = answer(&NONCE, HERE);
@@ -750,7 +750,7 @@ pub(crate) mod tests {
     #[test]
     fn wrev_03_an_ended_pairing_signs_in_no_more_though_the_file_holds_it() {
         use crate::signin::tests::{NONCE, answer, paired_at};
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let (challenge, good) = (Challenge::new(NONCE, HERE), answer(&NONCE, HERE));
         let paired = paired_at(HERE, "Phone");
         browsers::add(folder.path(), &paired.browser, AT.wall).unwrap();
@@ -777,7 +777,7 @@ pub(crate) mod tests {
     /// answered as at that turn's time.
     #[test]
     fn the_desk_of_a_turn_answers_a_pairing_request_at_its_time() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         let body = serde_json::json!({
@@ -795,7 +795,7 @@ pub(crate) mod tests {
         };
         let (_, _, waiting) = parts(&site.at(AT).post(&posting, body.as_bytes()));
         assert_eq!(waiting, b"{\"result\":\"waiting\",\"started_by\":null}");
-        let other = tempfile::tempdir().unwrap();
+        let other = crate::key_files::private_tempdir();
         let mut site = self::site(&other);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         let (_, _, refused) = parts(&site.at(late).post(&posting, body.as_bytes()));
@@ -809,7 +809,7 @@ pub(crate) mod tests {
     /// after its pairing, and what the desk is told by the visitors.
     #[test]
     fn a_code_with_none_outstanding_and_a_wrong_body_are_counted() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         let counted = |site: &mut Site| {
             let counts = *site.refused();
@@ -860,7 +860,7 @@ pub(crate) mod tests {
     /// other's.
     #[test]
     fn a_pairing_is_cancelled_by_its_own_place() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         assert!(!site.cancel(&COMMAND));
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
@@ -898,7 +898,7 @@ pub(crate) mod tests {
     /// same request again gets the same answer in every byte.
     #[test]
     fn the_new_browser_is_told_the_name_of_the_paired_browser_that_waits_to_approve() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         let by_command = String::from_utf8(sent_for(&mut site, "22222222")).unwrap();
@@ -928,7 +928,7 @@ pub(crate) mod tests {
     #[test]
     fn a_paired_browsers_pairing_is_counted_as_a_commands_is() {
         use crate::log::tests::{Held, logged};
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         let held = Held::with_room(usize::MAX);
         logged(&held, |_| {
@@ -963,7 +963,7 @@ pub(crate) mod tests {
     /// nobody was paired. Another place is shown neither.
     #[test]
     fn a_paired_browser_is_shown_how_its_own_pairing_stands() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         let (starter, name) = laptop();
         let message = |standing: &Standing| -> serde_json::Value {
@@ -1010,7 +1010,7 @@ pub(crate) mod tests {
     /// such turn. Who else is there does not count.
     #[test]
     fn a_pairing_is_cancelled_five_minutes_after_its_browser_was_last_there() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         let (starter, name) = laptop();
         let after = |seconds: u64, millis: u64| Now {

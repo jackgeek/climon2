@@ -15,9 +15,13 @@
 //! A passkey is removed by a web view (`passkey_revoke`) and by the
 //! packaged `c2 web revoke`, by its passkey ID (resolution #1142, items
 //! 2, 4 and 5), with the web monitor running and stopped.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -28,13 +32,15 @@ use climon2_test_term::{
     browser_signin::{Socket, VIOLATION},
     web::WebMonitor,
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Output};
+use std::{fs, path::PathBuf, process::Output};
 use support::{
     Package, scripted,
-    web::{announced, listing, next, pair, pair_at, paired, quiet, unhurried},
+    web::{announced, assert_owner_only, listing, next, pair, pair_at, paired, quiet, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// A device that verifies its user, and one that does not.
 const VERIFYING: Device = Device {
@@ -177,8 +183,7 @@ fn wsign_10_a_web_view_adds_a_passkey_only_when_its_device_verified_the_user() {
     let all = kept(&package);
     assert_eq!(all.len(), 1);
     assert_eq!(all, [entry_of(&made, "Phone's key", &here, &all[0])]);
-    let mode = fs::metadata(file(&package)).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    assert_owner_only(&web, &file(&package));
     // The challenge added one passkey, and adds no second.
     let second = VERIFYING.create(&challenge, &here);
     let added = answered(&mut view, &second.request(6, "Second"));
@@ -219,7 +224,7 @@ fn wsign_10_a_web_view_adds_a_passkey_only_when_its_device_verified_the_user() {
         phone.browser_id()
     );
     assert!(records[0].ends_with(&record), "{log}");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -265,7 +270,7 @@ fn wlim_03_a_33rd_passkey_is_refused_when_it_is_begun() {
     let expected: Vec<String> = (0..32).map(|count| format!("\"Key {count}\"")).collect();
     assert_eq!(names, expected);
     assert!(quiet(&mut view));
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -430,7 +435,7 @@ fn a_passkey_is_removed_by_a_web_view_and_by_the_command_at_once() {
     assert!(records[0].ends_with(&record), "{log}");
 
     // With the web monitor stopped.
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     assert_removed(&revoke(&package, &third.passkey_id()), "Third", &third);
     assert_eq!(names(&package), [] as [&str; 0]);
     package.isolation.assert_clean();
@@ -490,6 +495,6 @@ fn a_passkey_is_added_at_a_listed_public_address_for_that_address_alone() {
     let added = answered(&mut near, &made.request(1, "Phone's key"));
     assert_eq!(added, refused(1, "invalid"));
     assert_eq!(kept(&package), all);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }

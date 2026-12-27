@@ -14,9 +14,13 @@
 //! A row states what is defended and what must be seen. Nothing here is
 //! more than a request a browser, a proxy or a mistyped address could
 //! send.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -24,9 +28,11 @@ use climon2_test_term::{
     browser_pairing,
     web::WebMonitor,
 };
-use nix::sys::signal::Signal;
 use std::collections::{BTreeMap, BTreeSet};
 use support::{Package, web::started};
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 const OK: &str = "200 OK";
 const REDIRECT: &str = "307 Temporary Redirect";
@@ -125,7 +131,7 @@ impl Served {
     }
 
     fn stop(self) {
-        assert_eq!(self.web.stop(Signal::SIGTERM).status.code(), Some(143));
+        self.web.stopped();
         self.package.isolation.assert_clean();
     }
 }

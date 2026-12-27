@@ -23,13 +23,17 @@
 //!
 //! The bridge's threads and the decoding of key records are
 //! `terminal.bridge.windows.rs`; the nested-start prompt is
-//! `terminal.prompt.windows.rs`.
+//! `terminal.prompt.windows.rs`, and the wait for one line
+//! `terminal.line.windows.rs`.
 #[path = "terminal.bridge.windows.rs"]
 mod bridge;
+#[path = "terminal.line.windows.rs"]
+mod line;
 #[path = "terminal.prompt.windows.rs"]
 mod prompt;
 
 pub(super) use bridge::Bridged;
+pub(super) use line::LineInput;
 pub(super) use prompt::Prompt;
 
 use climon2_core::protocol::TerminalSize;
@@ -50,12 +54,13 @@ use windows_sys::{
         Foundation::{ERROR_BROKEN_PIPE, ERROR_INVALID_HANDLE, FALSE, HANDLE, TRUE},
         System::{
             Console::{
-                CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT,
-                DISABLE_NEWLINE_AUTO_RETURN, ENABLE_ECHO_INPUT, ENABLE_EXTENDED_FLAGS,
-                ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_QUICK_EDIT_MODE,
-                ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-                ENABLE_WINDOW_INPUT, GetConsoleCP, GetConsoleMode, GetConsoleOutputCP,
-                GetConsoleScreenBufferInfo, SetConsoleCP, SetConsoleCtrlHandler, SetConsoleMode,
+                CONSOLE_SCREEN_BUFFER_INFO, CONSOLE_SELECTION_IN_PROGRESS, CONSOLE_SELECTION_INFO,
+                CTRL_BREAK_EVENT, CTRL_C_EVENT, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_ECHO_INPUT,
+                ENABLE_EXTENDED_FLAGS, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT,
+                ENABLE_QUICK_EDIT_MODE, ENABLE_VIRTUAL_TERMINAL_INPUT,
+                ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT, FlushConsoleInputBuffer,
+                GetConsoleCP, GetConsoleMode, GetConsoleOutputCP, GetConsoleScreenBufferInfo,
+                GetConsoleSelectionInfo, SetConsoleCP, SetConsoleCtrlHandler, SetConsoleMode,
                 SetConsoleOutputCP,
             },
             Threading::{GetCurrentProcess, TerminateProcess},
@@ -355,6 +360,57 @@ unsafe extern "system" fn console_event(event: u32) -> BOOL {
     1
 }
 
+/// Drops every record that waits in the console's input.
+pub(super) fn discard_input(terminal: &File) -> io::Result<()> {
+    // SAFETY: a handle the caller owns.
+    check(unsafe { FlushConsoleInputBuffer(raw(terminal.as_handle())) })
+}
+
+/// The console's output with UTF-8 as its code page and with VT
+/// processing, until it is dropped.
+pub(super) struct Utf8Output {
+    output: File,
+    mode: u32,
+    page: u32,
+}
+
+impl Utf8Output {
+    /// What is changed only in part is put back, by the drop.
+    pub(super) fn new(output: &File) -> io::Result<Self> {
+        let held = Self::found(output.try_clone()?)?;
+        held.shows_utf8()?;
+        Ok(held)
+    }
+
+    /// The console of `output` as it is now.
+    fn found(output: File) -> io::Result<Self> {
+        Ok(Self {
+            mode: mode(output.as_handle())?,
+            output,
+            // SAFETY: no arguments; it only reads the console.
+            page: unsafe { GetConsoleOutputCP() },
+        })
+    }
+
+    fn shows_utf8(&self) -> io::Result<()> {
+        set_mode(
+            self.output.as_handle(),
+            self.mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+        )?;
+        // SAFETY: a code page only.
+        check(unsafe { SetConsoleOutputCP(UTF8) })
+    }
+}
+
+impl Drop for Utf8Output {
+    /// Best effort: there is no one to report a failure to.
+    fn drop(&mut self) {
+        let _ = set_mode(self.output.as_handle(), self.mode);
+        // SAFETY: a code page only.
+        unsafe { SetConsoleOutputCP(self.page) };
+    }
+}
+
 /// An owned duplicate of the console's output; closing it never closes the
 /// process's stdout.
 pub(super) fn output() -> io::Result<File> {
@@ -363,10 +419,21 @@ pub(super) fn output() -> io::Result<File> {
     Ok(File::from(stdout.as_handle().try_clone_to_owned()?))
 }
 
-/// A console cannot be asked. The web monitor, which is what asks, is not
-/// built here yet (#1433).
+/// A console takes no output while its user selects text in it, and says
+/// when that is. It does not say that its output is paused, as Ctrl+S
+/// pauses it: such a console, and one whose host never tells it of a
+/// selection, counts as taking output.
 pub(super) fn takes_output(_output: &File) -> bool {
-    true
+    let mut selection = CONSOLE_SELECTION_INFO::default();
+    // SAFETY: the call writes one CONSOLE_SELECTION_INFO. One that fails
+    // writes nothing, and then nobody selects text.
+    unsafe { GetConsoleSelectionInfo(&mut selection) };
+    !selecting(selection.dwFlags)
+}
+
+/// Whether the selection flags `flags` say that text is being selected.
+fn selecting(flags: u32) -> bool {
+    flags & CONSOLE_SELECTION_IN_PROGRESS != 0
 }
 
 /// The console's output, which a write already waits for (#1032).
@@ -385,6 +452,23 @@ pub(super) fn hung_up(error: &io::Error) -> bool {
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Console::{CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT};
+
+    /// A console takes output unless its user is selecting text in it,
+    /// whatever else its flags say of the selection. With no console
+    /// nobody is.
+    #[test]
+    fn an_output_takes_a_line_unless_text_is_being_selected() {
+        use windows_sys::Win32::System::Console::{
+            CONSOLE_MOUSE_SELECTION, CONSOLE_NO_SELECTION, CONSOLE_SELECTION_NOT_EMPTY,
+        };
+        assert!(takes_output(&tempfile::tempfile().unwrap()));
+        assert!(!selecting(CONSOLE_NO_SELECTION));
+        assert!(!selecting(CONSOLE_SELECTION_NOT_EMPTY));
+        assert!(selecting(CONSOLE_SELECTION_IN_PROGRESS));
+        assert!(selecting(
+            CONSOLE_SELECTION_IN_PROGRESS | CONSOLE_MOUSE_SELECTION
+        ));
+    }
 
     /// Only Ctrl+C and Ctrl+Break end a waiting prompt's process; a close,
     /// sign-out or shutdown goes on to the next handler.

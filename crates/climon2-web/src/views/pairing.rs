@@ -597,7 +597,7 @@ mod tests {
                          log says why.";
         let mut hall = Hall::new();
         let mut view = entered(&mut hall);
-        std::fs::write(hall.home.path().join("browsers.json"), "damaged").unwrap();
+        crate::key_files::owner_only_file_anew(hall.home.path().join("browsers.json"), "damaged");
         asks(&mut hall, 0, &view, approve(2, ""), AT);
         assert_eq!(told(&mut view), unavailable(2, not_saved));
         assert_eq!(told(&mut view), none());

@@ -163,14 +163,15 @@ fn status_exits_1_with_no_web_monitor_and_125_when_it_cannot_tell() {
     }
     let web = home.climon2_home().join("web");
     assert!(!web.exists());
-    fs::create_dir(&web).unwrap();
-    fs::write(web.join("state.json"), "").unwrap();
+    climon2_platform::private::private_directory(&web).unwrap();
+    climon2_platform::private::create_private_file(&web.join("state.json")).unwrap();
     let asked = refused(&home, &["status"]);
     assert_eq!(asked.status.code(), Some(125));
     assert_eq!(text(&asked.stdout), "");
     let said = text(&asked.stderr);
     let why = "climon2: error: cannot tell whether a web monitor runs: ";
     assert!(said.starts_with(why), "{said}");
+    assert!(said.ends_with("the state file is damaged\n"), "{said}");
 }
 
 /// `list` and `edit`, by their names or their shortcuts, need no web

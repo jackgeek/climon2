@@ -8,20 +8,27 @@
 //! - The home's web monitor lock is held, and the note on it names a
 //!   process ([`crate::state::holder`]). The note is text in a file, so
 //!   it decides nothing by itself.
-//! - The home's state file names a command socket, a connection to it is
-//!   taken, and the system says that the user at its other end is this
-//!   user and that the process there is the one the note names
-//!   ([`climon2_platform::peer`]). That is the system's word: nothing a
-//!   file holds, and nothing the other end sends.
+//! - The home's state file, which only its user can write, names a
+//!   command socket in a folder that is this user's alone, and a
+//!   connection to it is taken.
+//! - The system says which process that is, and it is the one the note
+//!   names. On macOS and Linux the system names the user and the process
+//!   at the other end of the connection ([`climon2_platform::peer`]), and
+//!   nothing that a file says of the process is used. Windows names
+//!   nobody there. There the state file names the process, by its process
+//!   ID and the moment it was created, and the system is asked whether
+//!   the process with that ID was created then (ADR 0025, decision 3): a
+//!   later process with the same ID was not. A system that could name the
+//!   process and failed to is not such a system, and nobody is known.
 //! - That process runs, and its start time is known, so that it is
 //!   stopped as the process it is and never as a later one with its
 //!   number ([`climon2_platform::process::stop`]).
 //! - The connection is still open at that moment: the process that
 //!   listened there has not ended since.
-//!
-//! Where the system names no process at the other end of a socket, as on
-//! Windows, none of this can be shown and nothing is ever stopped.
-use crate::{clock::Clock, state};
+use crate::{
+    clock::Clock,
+    state::{self, Found},
+};
 use climon2_platform::{
     peer, process,
     runtime::SocketStream,
@@ -60,32 +67,37 @@ pub(crate) fn known(folder: &Path, note: &str) -> Option<Known> {
     identified(folder, note).filter(Known::runs)
 }
 
-/// The process that the note names and the system finds at the other end
-/// of the home's command socket.
+/// The process that the note names and that listens on the home's command
+/// socket.
 fn identified(folder: &Path, note: &str) -> Option<Known> {
     let noted = state::noted_pid(note)?;
-    let held = reached(folder)?;
-    let (pid, started) = listening(&held)?;
+    let found = state::found(folder).ok().flatten()?;
+    let (held, reported) = reached(&found)?;
+    let (pid, started) = listening(reported, &found)?;
     (pid == noted).then_some(Known { pid, started, held })
 }
 
-/// A connection to the command socket that the state file of `folder`
-/// names, whose other end is this user's. Nothing is sent on it, and a
-/// read of it does not wait.
-fn reached(folder: &Path) -> Option<SocketStream> {
-    let found = state::found(folder).ok().flatten()?;
-    let held = SocketStream::connect(&found.socket).ok()?;
+/// A connection to the command socket that the state file `found` names,
+/// whose other end is this user's, and the process that the system reports
+/// there, when it reports any. Nothing is sent on it, and a read of it does
+/// not wait.
+fn reached(found: &Found) -> Option<(SocketStream, Option<u32>)> {
+    let held = found.connect().ok()?;
     peer::authenticate(&held).ok()?;
     held.set_nonblocking(true).ok()?;
-    Some(held)
+    let reported = peer::process(&held).ok()?;
+    Some((held, reported))
 }
 
-/// The process at the other end of `held`, as the system reports it, and
-/// when it started.
-fn listening(held: &SocketStream) -> Option<(u32, u64)> {
-    let pid = peer::process(held).ok().flatten()?;
+/// The process that listens on the command socket that the state file
+/// `found` names, and when it started: the one the system `reported`
+/// there, or, where the system reports nobody, the one the file names, as
+/// long as the system says that it runs and started when the file says.
+fn listening(reported: Option<u32>, found: &Found) -> Option<(u32, u64)> {
+    let pid = reported.unwrap_or(found.pid);
     let started = process::start_time(pid).ok().flatten()?;
-    Some((pid, started))
+    let certain = reported.is_some() || started == found.started;
+    certain.then_some((pid, started))
 }
 
 /// Whether what a read without waiting gave, `read`, says that the other
@@ -139,6 +151,7 @@ mod tests {
     use super::*;
     use crate::{
         clock::Now,
+        key_files,
         revoke::tests::{Folder, THEN},
         state::{Running, StateFile},
     };
@@ -157,6 +170,7 @@ mod tests {
             pid: std::process::id(),
             port: 7280,
             since: THEN.as_secs(),
+            started: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
         let state = StateFile::write(folder.path(), &running, &[]).unwrap();
@@ -186,6 +200,37 @@ mod tests {
         }
     }
 
+    /// Where the system names a process at the other end of the command
+    /// socket, that one is meant, whatever the state file says of it.
+    /// Where it names nobody, as on Windows, the state file names the
+    /// process, and only the one that has its process ID and started when
+    /// it says: a later process with the same ID, and one that has ended,
+    /// are not known.
+    #[test]
+    fn wcmd_05_a_process_the_system_does_not_name_is_known_by_its_id_and_start() {
+        let folder = Folder::new();
+        let (_state, _listener) = stand_in(&folder);
+        let own = std::process::id();
+        let started = process::start_time(own).unwrap().unwrap();
+        let says = |pid, started| Found {
+            pid,
+            started,
+            ..state::found(folder.path()).unwrap().unwrap()
+        };
+        let known = Some((own, started));
+        assert_eq!(listening(None, &says(own, started)), known);
+        for other in [started - 1, started + 1, 0] {
+            assert_eq!(listening(None, &says(own, other)), None, "{other}");
+            assert_eq!(listening(Some(own), &says(own, other)), known, "{other}");
+        }
+        assert_eq!(listening(Some(own), &says(1, 5)), known);
+        // No process has this ID: it is above the highest that any system
+        // gives.
+        let nobody = u32::MAX / 2;
+        assert_eq!(listening(None, &says(nobody, started)), None);
+        assert_eq!(listening(Some(nobody), &says(own, started)), None);
+    }
+
     /// Without a state file, with one that is damaged and with a socket
     /// that nobody listens on, nobody is known. A process whose end of
     /// the connection is gone is known no longer.
@@ -200,8 +245,31 @@ mod tests {
         assert!(!web.runs(), "its end is gone");
         assert!(known(folder.path(), &own).is_none(), "nobody listens");
         drop(state);
-        std::fs::write(folder.path().join("state.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("state.json"), "{");
         assert!(known(folder.path(), &own).is_none(), "a damaged state file");
+    }
+
+    /// WCMD-07: whoever listens on a socket in a folder that others than
+    /// the user can reach is not known, so nobody is stopped for it.
+    #[test]
+    fn wcmd_07_nobody_is_known_by_a_socket_in_a_folder_others_can_reach() {
+        let (folder, chosen) = (Folder::new(), key_files::private_tempdir());
+        let socket = chosen.path().join("web.sock");
+        let _listener = runtime::bind(&socket).unwrap();
+        let running = Running {
+            pid: std::process::id(),
+            port: 7280,
+            since: THEN.as_secs(),
+            started: 5,
+            socket: socket.to_str().unwrap().to_owned(),
+        };
+        let _state = StateFile::write(folder.path(), &running, &[]).unwrap();
+        let found = state::found(folder.path()).unwrap().unwrap();
+        assert!(reached(&found).is_some(), "it is private");
+        key_files::expose_folder(chosen.path());
+        assert!(reached(&found).is_none(), "it is not");
+        let own = note(std::process::id());
+        assert!(known(folder.path(), &own).is_none());
     }
 
     /// The other end is there while it sends or has nothing to send, and

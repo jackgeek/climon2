@@ -203,3 +203,101 @@ fn a_folder_is_not_opened_as_a_plain_file() {
 
     assert!(opened.is_err(), "a folder opened as a plain file");
 }
+
+/// #1434: a file that only climon2 writes is read while only its user can
+/// reach it and its folder.
+#[test]
+fn a_private_file_in_a_private_folder_is_opened_and_read() {
+    let folder = key_files::private_tempdir();
+    let path = folder.path().join("kept");
+    key_files::owner_only_file(&path, b"contents");
+
+    let mut contents = Vec::new();
+    private::open_private_file(&path)
+        .unwrap()
+        .read_to_end(&mut contents)
+        .unwrap();
+
+    assert_eq!(contents, b"contents");
+}
+
+/// #1434: one whose access was changed, in any way that lets another in or
+/// gives it to another, is refused by its name and left as it is.
+#[test]
+fn a_private_file_whose_access_was_changed_is_refused_by_name_and_never_repaired() {
+    for (change, expose) in key_files::exposures() {
+        let folder = key_files::private_tempdir();
+        let path = folder.path().join("kept");
+        key_files::owner_only_file(&path, b"contents");
+        expose(&path);
+        let exposed = key_files::access(&path);
+
+        let error = private::open_private_file(&path).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{change}");
+        assert_eq!(
+            error.to_string(),
+            format!("{} is not private to its user", path.display()),
+            "{change}"
+        );
+        assert_eq!(key_files::access(&path), exposed, "{change}");
+        assert_eq!(fs::read(&path).unwrap(), b"contents", "{change}");
+    }
+}
+
+/// #1434: a private file is not opened in a folder that others could use,
+/// and a folder that is there is held to the same rule by itself.
+#[test]
+fn a_private_file_in_a_folder_others_could_use_is_refused_and_the_folder_kept() {
+    let folder = key_files::private_tempdir();
+    let path = folder.path().join("kept");
+    key_files::owner_only_file(&path, b"contents");
+    private::require_private_directory(folder.path()).unwrap();
+    key_files::expose_folder(folder.path());
+    let exposed = key_files::access(folder.path());
+
+    for error in [
+        private::open_private_file(&path).unwrap_err(),
+        private::require_private_directory(folder.path()).unwrap_err(),
+    ] {
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "unsafe runtime directory {}: {}",
+                folder.path().display(),
+                key_files::LOOSE
+            )
+        );
+    }
+    assert_eq!(key_files::access(folder.path()), exposed);
+}
+
+/// #1434: what is missing is not found, and nothing is made by looking.
+#[test]
+fn a_missing_private_file_or_folder_is_not_found_and_not_made() {
+    let folder = key_files::private_tempdir();
+    let missing = folder.path().join("missing");
+
+    for error in [
+        private::open_private_file(&missing).unwrap_err(),
+        private::open_private_file(&missing.join("kept")).unwrap_err(),
+        private::require_private_directory(&missing).unwrap_err(),
+    ] {
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+    assert!(!missing.exists());
+}
+
+/// #1434: a link at the name is refused, though it leads to a private file.
+#[test]
+fn a_link_to_a_private_file_is_not_opened_as_one() {
+    let folder = key_files::private_tempdir();
+    let target = folder.path().join("target");
+    key_files::owner_only_file(&target, b"contents");
+    let link = folder.path().join("kept");
+    key_files::file_link(&target, &link);
+
+    assert!(private::open_private_file(&link).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"contents");
+}

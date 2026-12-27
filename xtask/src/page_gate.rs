@@ -22,10 +22,7 @@ mod faults;
 mod lint;
 mod types;
 
-#[allow(dead_code, reason = "the page's build uses the rest")]
-#[path = "../../crates/climon2-web/builder/bun.rs"]
-mod bun;
-
+use crate::bun;
 use serde_json::{Value, json};
 use std::{
     env,

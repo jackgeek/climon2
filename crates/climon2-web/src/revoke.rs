@@ -478,6 +478,7 @@ pub(crate) mod tests {
             pid: std::process::id(),
             port: 7280,
             since: THEN.as_secs(),
+            started: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
         let state = StateFile::write(folder.path(), &running, &[]).unwrap();
@@ -542,6 +543,7 @@ pub(crate) mod tests {
             pid: 1,
             port: 7280,
             since: 5,
+            started: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
         let _left = StateFile::write(folder.path(), &running, &[]).unwrap();
@@ -605,7 +607,7 @@ pub(crate) mod tests {
     #[test]
     fn a_damaged_file_fails_the_command() {
         let folder = Folder::new();
-        fs::write(folder.path().join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("browsers.json"), "{");
         let (ended, said) = run(&folder, "Phone", &mut Stepping::by(SECOND));
         assert_eq!(
             ended,
@@ -887,7 +889,7 @@ pub(crate) mod tests {
 
         let folder = Folder::new();
         keyed(&folder);
-        fs::write(folder.path().join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("browsers.json"), "{");
         assert_eq!(
             run(&folder, PASSKEY_OF_DOUBLED, &mut clock),
             (Ok(0), removed_line())
@@ -1022,7 +1024,7 @@ pub(crate) mod tests {
             assert!(sent.ends_with("{\"type\":\"reread\"}\n"), "{sent}");
         }
         let folder = paired();
-        fs::write(folder.path().join("state.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("state.json"), "{");
         let (ended, said) = run(&folder, "Phone", &mut Stepping::by(SECOND));
         unconfirmed(ended);
         assert_eq!(said, revoked_line());

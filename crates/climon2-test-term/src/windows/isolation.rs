@@ -163,14 +163,22 @@ impl Isolation {
 }
 
 impl Drop for Isolation {
-    /// Makes the blanket checks of a monitor-link scenario (SEC-10) on a
-    /// home with `links/`, unless the test has already failed. The job's
-    /// last handle goes with the isolation, or with its last terminal,
-    /// ending whatever is still in it.
+    /// Makes the blanket checks unless the test has already failed: those of
+    /// a monitor-link scenario (SEC-10) on a home with `links/`, and the
+    /// search for secrets and session text of a web monitor scenario (spec
+    /// #1300) on a home a web monitor ran in. The job's last handle goes
+    /// with the isolation, or with its last terminal, ending whatever is
+    /// still in it.
     fn drop(&mut self) {
         let home = self.climon2_home();
-        if !thread::panicking() && home.join("links").exists() {
+        if thread::panicking() {
+            return;
+        }
+        if home.join("links").exists() {
             crate::blanket::check(&home);
+        }
+        if crate::blanket::web::ran_in(&home) {
+            crate::blanket::web::check(&home);
         }
     }
 }

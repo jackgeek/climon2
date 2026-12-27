@@ -7,7 +7,6 @@
 //! - [`Loopback::listen`] binds and listens there, on exactly the port
 //!   given. A port another listener holds is an `AddrInUse` error: the seam
 //!   tries no other.
-//! - [`served`] says whether climon2 serves there on this system yet.
 //!
 //! The listener is bound as [`crate::link_socket`] binds one: on macOS and
 //! Linux as the standard library does, and on Windows holding its port
@@ -20,14 +19,6 @@ use std::{
     io,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
 };
-
-/// Whether climon2 serves on loopback on this system yet. It does on macOS
-/// and Linux. On Windows it does not until
-/// [#1433](https://github.com/jackgeek/climon2/issues/1433) builds the web
-/// monitor there, so a program that would serve refuses instead.
-pub fn served() -> bool {
-    os::SERVED
-}
 
 /// One of the two loopback addresses: `127.0.0.1` or `::1`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

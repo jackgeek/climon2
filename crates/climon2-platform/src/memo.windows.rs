@@ -1,8 +1,6 @@
-//! The memo on Windows: none yet. The web monitor, the one program that
-//! gives a memo, does not run on Windows
-//! ([#1433](https://github.com/jackgeek/climon2/issues/1433)), and its
-//! upgrade restart there is
-//! [#1438](https://github.com/jackgeek/climon2/issues/1438)'s to build.
+//! The memo on Windows: none yet. The upgrade restart of the web monitor,
+//! the one program that gives a memo, is
+//! [#1438](https://github.com/jackgeek/climon2/issues/1438)'s to build here.
 //! Until then nothing is held, passed or taken, and each says so.
 
 use super::VARIABLE;

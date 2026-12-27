@@ -225,7 +225,7 @@ mod tests {
     }
 
     fn home() -> Home {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let web = folder.path().join("web");
         climon2_platform::private::private_directory(&web).unwrap();
         Home {
@@ -773,7 +773,7 @@ mod tests {
         let mut home = home();
         let made = home.listed();
         let challenge = home.challenge();
-        fs::write(home.web.join("browsers.json"), "damaged").unwrap();
+        crate::key_files::owner_only_file_anew(home.web.join("browsers.json"), "damaged");
         assert_eq!(home.returns(&used(&made, &challenge)), REFUSED_BODY);
         let reason = "browsers.json is damaged: no browser was added or removed";
         let events = home.site.events();

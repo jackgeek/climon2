@@ -15,7 +15,8 @@ once and passes or fails on its own (owner decision, 2026-12-21,
 Windows gate waited for the run's Linux gate and was skipped when that failed
 ([#1262](https://github.com/jackgeek/climon2/issues/1262)); a run now takes as
 long as its slowest gate, and a Linux failure no longer hides the Windows
-result. A skipped gate is never taken for a pass:
+result. One kind of branch differs:
+[a Windows ticket of the web monitor](#windows-tickets-of-the-web-monitor). A skipped gate is never taken for a pass:
 [merge readiness](development.md#merge-readiness) needs each gate a change
 selects to have succeeded.
 
@@ -50,7 +51,9 @@ request also runs none of the hosted checks until it is marked ready.
 For each run, a GitHub-hosted job selects the machines before asking for
 them. On `main` it compares the push with the previous head. On a topic
 branch it compares the whole branch with its last common commit with
-`main` (the **merge base**), not just the latest push.
+`main` (the **merge base**), not just the latest push. A Windows ticket of the
+web monitor is compared with
+[its feature branch](#windows-tickets-of-the-web-monitor) instead.
 
 - Changes confined to `docs/research/`, `probes/`, `LICENSE` and Markdown
   outside `docs/for-humans/protocol/` need no private runner. Moving code
@@ -226,16 +229,17 @@ and more:
 
 | Tier | Runs | Which runs get it |
 | --- | --- | --- |
-| `smoke` | Release artifact (on Windows the Dist job: the archive, and on macOS the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive) | A pull request into `main` whose change does not affect the system |
+| `smoke` | Release artifact (on Windows the Dist job: the archive, and on macOS the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive); on Windows also the two [page jobs](windows/quality.md#the-web-monitors-page) | A pull request into `main` whose change does not affect the system |
 | `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher and the installer) and Scenarios (the system's platform scenarios against that archive: on macOS Apple's vim and `less` in a session, on Windows the console, shell, relay and hub monitor scenarios only Windows has); on Windows also the installer's archive tests when packaging changed | A pull request whose change affects the system, as `tools/affected.py` decides |
-| `full` | Also the full test suite on the system, on Windows with the [Test hooks job](windows/quality.md#pull-request-jobs) beside it, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release; and a pull request into `main` that changes a test file only this system compiles, when no `platform` job runs it ([One system's test files](#one-systems-test-files)) |
-| `off` | Nothing on the system | On macOS, every pull request into a feature branch, and a push to a feature branch that does not affect macOS; on Windows, a pull request into a feature branch whose change does not affect Windows, and every push to a feature branch |
+| `full` | Also the full test suite on the system, on Windows with the [Test hooks job](windows/quality.md#pull-request-jobs) beside it, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release; and a pull request into `main` that changes a test file only this system compiles, when no `platform` job runs it ([One system's test files](#one-systems-test-files)); on Windows also a pull request from a [Windows ticket of the web monitor](#windows-tickets-of-the-web-monitor) |
+| `off` | Nothing on the system | On macOS, every pull request into a feature branch, and a push to a feature branch that does not affect macOS; on Windows, a pull request into a feature branch whose change does not affect Windows, unless it is such a ticket, and every push to a feature branch |
 
 `tools/check-platforms.sh` names each system's tier, and every macOS and
 Windows job asks for it. The macOS jobs run on `macos-15`, or on another of
 GitHub's machines after a rerun
 ([When GitHub has no macOS runner](#when-github-has-no-macos-runner)). `merge-ready` requires each system's Release
-artifact (Windows dist) and Smoke of every pull request into `main`, and
+artifact (Windows dist) and Smoke of every pull request into `main`, the two
+page jobs, and
 Platform and Scenarios (and on Windows its archive job, when packaging
 changed) of one whose change affects that system, and the full tests' jobs too
 of one with the `full` tier.
@@ -391,7 +395,36 @@ when its change affects Windows
 [#1663](https://github.com/jackgeek/climon2/issues/1663)). The pull request
 that merges a feature branch into `main` is where its platform changes are
 proved, as any pull request into `main` is. `feature/web-monitor` follows
-this rule.
+this rule, but for the branches below.
+
+### Windows tickets of the web monitor
+
+The tickets that bring the web monitor to Windows land on
+`feature/web-monitor` from branches named `web-monitor/win-<ticket>-<name>`
+([#1432](https://github.com/jackgeek/climon2/issues/1432)). Their work shows
+only on Windows, so the name of the branch asks for more of it:
+
+- **Hosted checks.** A pull request from such a branch has Windows's `full`
+  tier, whatever it changes. Its Linux and macOS jobs follow the rules above.
+- **What the gates mutate.** Both gates compare the branch with
+  `feature/web-monitor`, not with `main`: against `main` they would mutate the
+  whole feature. A branch more than 100 commits behind the feature branch is
+  stopped as one behind `main` is.
+- **Which gates.** A run started by hand without `changed_paths` has the Linux
+  gate and the Windows gate, and no macOS gate. A push, or a run with
+  `changed_paths`, selects them by the paths the branch changes.
+- **One after the other.** The Windows gate starts when the Linux gate has
+  ended, passed or failed, so one run never loads the PC with both. The run
+  shows it as `Windows-only CRAP and mutation after Linux`, a second job with
+  the first one's steps, and shows the usual Windows job as skipped.
+
+```sh
+gh workflow run quality.yml --ref web-monitor/win-1432-ci
+```
+
+A push to `main` never relies on such a run to
+[skip its own gates](#skipping-a-squash-merges-gates-on-main), because the run
+did not mutate what the feature changes against `main`.
 
 ### macOS runs after the merge
 

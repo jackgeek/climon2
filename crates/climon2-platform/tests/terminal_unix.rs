@@ -17,6 +17,10 @@ use std::{
 /// test beside it waiting for bytes a cooked terminal never gives (#1818).
 static RAW_TEST: Mutex<()> = Mutex::new(());
 
+/// How long a wait for something that must come lasts before the test
+/// fails.
+const GIVE_UP: std::time::Duration = std::time::Duration::from_secs(300);
+
 fn pty() -> (File, File) {
     let (mut master, mut slave) = (-1, -1);
     let _allocation = climon2_platform::pty::allocation().unwrap();
@@ -175,6 +179,35 @@ fn a_prompt_flushes_type_ahead_reads_bytes_singly_and_ends_on_signals() {
         drop(prompt);
         assert_eq!(flags(&slave), original);
     });
+}
+
+/// #1435: what was typed before is discarded, a line that has not ended
+/// among it, so the line that answers a question is the one typed after it
+/// was asked, given once Enter ends it. No byte of it waits before that.
+/// An end of the input is an empty read.
+#[test]
+fn a_line_that_answers_is_the_one_typed_after_the_question() {
+    use std::io::{ErrorKind, Read, Write};
+    let (mut master, slave) = pty();
+    let original = flags(&slave);
+    master.write_all(b"early\rhalf").unwrap();
+    read_until(&mut master, b"early\r\nhalf");
+    let mut line = terminal::LineInput::new(slave.try_clone().unwrap()).unwrap();
+    let mut read = [0u8; 64];
+    let none = line.read(&mut read).unwrap_err();
+    assert_eq!(none.kind(), ErrorKind::WouldBlock);
+    let wait = |line: &terminal::LineInput, limit| {
+        waiting::wait(&mut [line.watch_input()], limit).unwrap()
+    };
+    assert_eq!(wait(&line, std::time::Duration::ZERO), 0);
+    master.write_all(b"2\r").unwrap();
+    assert_eq!(wait(&line, GIVE_UP), 1);
+    assert_eq!(line.read(&mut read).unwrap(), 2);
+    assert_eq!(read[..2], *b"2\n");
+    master.write_all(b"\x04").unwrap();
+    assert_eq!(wait(&line, GIVE_UP), 1);
+    assert_eq!(line.read(&mut read).unwrap(), 0);
+    assert_eq!(flags(&slave), original, "the terminal is never raw");
 }
 
 /// #1818 (the cause): a panic on another thread hands the prompt's terminal

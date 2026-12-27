@@ -124,7 +124,7 @@ mod tests {
     /// byte.
     #[test]
     fn wlim_03_a_33rd_pairing_is_refused_when_it_is_started() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         fill(folder.path(), 31, AT.wall);
         assert!(site.start(COMMAND, None, HERE, AT).unwrap().is_some());
@@ -153,7 +153,7 @@ mod tests {
     /// under way goes on, with its code and its browser.
     #[test]
     fn a_pairing_refused_as_full_leaves_the_one_under_way() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         fill(folder.path(), 31, AT.wall);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
@@ -178,7 +178,7 @@ mod tests {
     /// admitted, its pairing ends as full, and nobody is removed.
     #[test]
     fn wlim_03_a_browser_approved_when_32_are_paired_is_not_paired() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         fill(folder.path(), 31, AT.wall);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
@@ -204,7 +204,7 @@ mod tests {
     /// when it is approved: it takes its own place.
     #[test]
     fn one_of_the_32_is_paired_anew_in_its_own_place() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
         fill(folder.path(), 31, AT.wall);
         site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
@@ -244,7 +244,7 @@ mod tests {
     /// its browser is paired, from the bound on and not a second before.
     #[test]
     fn a_pairing_that_ended_makes_room_without_being_removed() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let day = Duration::from_secs(86_400);
         let life = Life::days(2);
         let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros, life);
@@ -273,9 +273,9 @@ mod tests {
     /// it is a failure, with its reason.
     #[test]
     fn a_damaged_file_starts_no_pairing() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = site(&folder);
-        fs::write(folder.path().join("browsers.json"), "damaged").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("browsers.json"), "damaged");
         let failed = site.start(COMMAND, None, HERE, AT);
         let reason = "browsers.json is damaged: no browser was added or removed";
         assert!(

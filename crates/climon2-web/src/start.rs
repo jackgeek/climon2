@@ -239,6 +239,7 @@ pub(crate) fn start(
         pid: std::process::id(),
         port: config.web().port,
         since: now.as_secs(),
+        started: ready.started,
         socket: ready.socket,
     };
     let settings = settings::effective(&config)?;
@@ -254,6 +255,8 @@ struct Ready {
     transport: Option<Chosen>,
     /// Where the command socket goes.
     socket: String,
+    /// When this process started.
+    started: u64,
 }
 
 impl Given<'_> {
@@ -262,10 +265,12 @@ impl Given<'_> {
         let config = self.replaced.applied(configuration(home)?);
         let transport = transport::chosen(&config.web().transport, self.plugins)?;
         let socket = socket(home, &config)?;
+        let started = state::own_start()?;
         Ok(Ready {
             config,
             transport,
             socket,
+            started,
         })
     }
 
@@ -511,6 +516,12 @@ pub(crate) mod tests {
         let state: Value = serde_json::from_str(&state(&home)).unwrap();
         assert_eq!(state["port"], port);
         assert_eq!(state["since"], NOW.as_secs());
+        let started = climon2_platform::process::start_time(pid).unwrap();
+        assert_eq!(
+            state["started"].as_u64(),
+            started,
+            "its process, not its serving"
+        );
         SocketStream::connect(&socket).expect("its command socket listens");
         let lock = serving.closes();
         let third = refusal(start(home.path(), &any_port, NOW));
@@ -652,11 +663,13 @@ pub(crate) mod tests {
             format!("process {pid}, port 7280")
         );
         let socket = home.runtime().join("web.sock");
+        let started = climon2_platform::process::start_time(pid).unwrap();
+        let started = started.expect("this process runs");
         assert_eq!(
             state(&home),
             format!(
                 "{{\"addresses\":[],\"pid\":{pid},\"port\":7280,\"since\":1797498720,\
-                 \"socket\":{:?},\"version\":\"{}\"}}\n",
+                 \"socket\":{:?},\"started\":{started},\"version\":\"{}\"}}\n",
                 socket.to_str().unwrap(),
                 env!("CARGO_PKG_VERSION")
             )
@@ -1008,11 +1021,15 @@ pub(crate) mod tests {
             plugins: &NoPlugins,
             handed: None,
         };
+        let exposed = key_files::access(&chosen);
         let next = given.serves_next(home.path(), &[]).unwrap_err();
-        assert_eq!(
-            next.to_string(),
-            refusal(start(home.path(), &any_port, NOW))
-        );
+        let refused = refusal(start(home.path(), &any_port, NOW));
+        assert_eq!(next.to_string(), refused);
+        // WCMD-07: it is named, left as it is, and nothing is made in it.
+        assert!(refused.contains(chosen.to_str().unwrap()), "{refused}");
+        assert!(refused.contains(key_files::LOOSE), "{refused}");
+        assert_eq!(key_files::access(&chosen), exposed);
+        assert_eq!(fs::read_dir(&chosen).unwrap().count(), 0);
     }
 
     /// The transport is started only once the web monitor holds its port:
@@ -1147,8 +1164,12 @@ pub(crate) mod tests {
         let web = home.path().join("web");
         key_files::owner_only_folder(&web);
         key_files::expose_folder(&web);
+        let exposed = key_files::access(&web);
         let refused = refusal(start(home.path(), &any_port, NOW));
         assert!(refused.contains("unsafe"), "{refused}");
+        // WREV-07: it is named, and left as it is.
+        assert!(refused.contains(web.to_str().unwrap()), "{refused}");
+        assert_eq!(key_files::access(&web), exposed);
         assert!(!web.join("web.lock").exists());
     }
 }

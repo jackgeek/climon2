@@ -6,6 +6,7 @@
 //! This is test code: it must pass its own tests in the Windows Test job and
 //! is outside CRAP and mutation (docs/for-humans/windows/quality.md).
 
+mod account;
 mod apps;
 mod conpty;
 mod host;
@@ -15,9 +16,11 @@ mod job;
 mod keys;
 mod local_app_data;
 mod outside;
+mod package;
 mod pwsh;
 mod session;
 
+pub use account::{as_account, second_account};
 pub use apps::App;
 pub use conpty::ConPty;
 pub use host::{HostModel, HostSettings, Terminal};
@@ -28,6 +31,7 @@ pub use local_app_data::{
     LocalAppData, SHORT_ROOT, end_process, local_app_data, sweep_local_app_data,
 };
 pub use outside::{Finished, Outside, relay_outside, rerun_outside};
+pub use package::Package;
 pub use pwsh::{PWSH_PROMPT, controlled_pwsh, pwsh};
 pub use session::{SESSION_VARIABLES, outside_any_session, process_outside_any_session};
 

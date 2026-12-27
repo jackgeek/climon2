@@ -10,6 +10,8 @@ Gates and tests
   test [--workspace]                  ShellCheck, fmt, clippy and the workspace tests
   page-tests [<playwright argument>...]
                                       Test the web monitor's page in real browsers
+  page-smoke --archive <zip>          Test the Windows web monitor in Chromium
+  page-build <dir> [--same-as <dir>]  Build the web monitor's page and compare it
 
 Quality tools
   setup-quality                       Install the pinned quality tools

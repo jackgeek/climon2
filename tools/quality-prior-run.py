@@ -6,7 +6,8 @@ the merge loop started by hand (#1733), since a draft's push runs no gate. This
 script looks for such a run: a successful `quality.yml` run on a branch other
 than main whose head commit has the given tree and which passed every enabled
 gate selected for this push to main. Both kinds mutate what the branch changes
-against main (`tools/quality-scope.sh`).
+against main (`tools/quality-scope.sh`), but for a branch `web-monitor/win-*`,
+whose runs mutate less and are never relied on.
 
 When no run has the tree at all, the script asks GitHub which pull
 request the push merged, takes the latest passed run on that pull request's
@@ -82,6 +83,12 @@ def merged_branch(repo, commit, api):
     return None
 
 
+def counts(branch):
+    """Whether a run on `branch` gated what main's push would: not main's own run, and not
+    one on web-monitor/win-*, which mutates against feature/web-monitor alone (#1432)."""
+    return branch != "main" and not (branch or "").startswith("web-monitor/win-")
+
+
 def described(run):
     return f"{run['html_url']} ({run['head_branch']} at {run['head_sha']})"
 
@@ -98,7 +105,7 @@ def find(tree, commit, repo, api, required):
         runs = [
             run
             for run in api("GET", RUNS.format(repo=repo))["workflow_runs"]
-            if run.get("head_branch") != "main"
+            if counts(run.get("head_branch"))
             and run.get("event") in EVENTS
             and run.get("status") == "completed"
             and run.get("conclusion") == "success"

@@ -144,11 +144,12 @@ them out. A scenario that has already failed is not checked.
   each log of a web monitor with the folders it is in. A file that the web
   monitor comes to keep later is therefore checked without a scenario naming
   it. `web-preferences.toml` is not in the list, because the user may write
-  it by hand: WREV-07 shows how the web monitor writes it. No test can be a
-  second user, so the check reads each owner and each permission, and rests
-  on the operating system holding to them. The
-  [Windows forms](#windows) of WREV-07 and WCMD-07 read owners and access
-  lists in its place.
+  it by hand: WREV-07 shows how the web monitor writes it. On macOS and Linux
+  no test can be a second user, so the check reads each owner and each
+  permission, and rests on the operating system holding to them. On Windows
+  it reads owners and access lists in their place, and the
+  [Windows forms](#windows) of WREV-07 and WCMD-07 also try each as a second
+  account.
 
 Each check has tests of its own at each layer it is made at, which leave a
 secret, a stored value, a request or a file that others may open where the
@@ -264,7 +265,9 @@ changed an earlier one, the scenario states the later rule.
 
 The specification first left Windows out. The owner brought it in on
 2026-12-18: `c2 web` and each of its verbs must work on the Windows that
-climon2 supports. Nothing of it is built there yet. The Windows work comes
+climon2 supports. The Windows release holds the web monitor, and `c2 web`
+serves its page there
+([#1433](https://github.com/jackgeek/climon2/issues/1433)). The Windows work comes
 after Linux and macOS, and the web monitor is released only once it passes on
 Windows too.
 
@@ -274,6 +277,12 @@ table as its scenario: `WREQ-01-W`, `WREV-07-W`, `WCMD-07-W`, `WLIFE-02-W`
 and `WLIFE-03-W`. A scenario later found unable to hold on Windows gets a
 form with its reason, agreed with the developer, and is never skipped
 silently.
+
+Pairing, signing in and the commands of `c2 web`
+([#1435](https://github.com/jackgeek/climon2/issues/1435)) run there against
+the release zip. The scenarios that move a clock or change the version a `c2`
+states need a build with test hooks, which the zip is not, so the same job
+runs those on such a build.
 
 Where a row says that only the user can read or open a file, on Windows that
 means the [private descriptor](README.md#shared-terms).
@@ -286,6 +295,12 @@ lose the connection and come back to the same session, and be revoked and
 see only the pairing page. The page built on Windows must be byte for byte
 the page built on Linux, and a test fails when it is not. So the full run on
 Linux stands for the page a Windows web monitor serves.
+
+The Windows Page job and that test
+[are built](../../windows/quality.md#the-web-monitors-page)
+([#1432](https://github.com/jackgeek/climon2/issues/1432)). The Windows set
+is not ([#1441](https://github.com/jackgeek/climon2/issues/1441)): so far the
+job holds only that the packaged web monitor serves its page to Chromium.
 
 `WMEAS-01` to `WMEAS-03` are recorded as not run on Windows.
 

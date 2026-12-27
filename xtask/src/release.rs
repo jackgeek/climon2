@@ -34,6 +34,7 @@ pub(crate) const WINDOWS_PACKAGES: &[(&str, &str)] = &[
     ("climon2-client", "climon2-client"),
     ("climon2-monitor-tui", "climon2-monitor"),
     ("climon2-relay", "climon2-relay"),
+    ("climon2-web", "climon2-web"),
 ];
 /// What each archive is built for. Either Mac builds both slices of the
 /// universal binaries.

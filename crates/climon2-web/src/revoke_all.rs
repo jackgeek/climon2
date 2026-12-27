@@ -334,6 +334,7 @@ mod tests {
             pid,
             port: 7280,
             since: THEN.as_secs(),
+            started: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
         let Taken::Held(mut lock) = home_lock::take(&folder.join(LOCK)).unwrap() else {
@@ -444,11 +445,12 @@ mod tests {
             pid: std::process::id(),
             port: 7280,
             since: 5,
+            started: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
         let _left = StateFile::write(folder.path(), &running, &[]).unwrap();
         drop(runtime::bind(&socket).unwrap());
-        fs::write(folder.path().join(LOCK), running.note()).unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join(LOCK), running.note());
         fill(folder.path());
         assert_eq!(run(folder.path(), &mut clock, &mut never), done);
         assert_eq!(left(folder.path()), [] as [&str; 0]);
@@ -624,7 +626,7 @@ mod tests {
         assert_eq!(left(folder.path()), [] as [&str; 0]);
 
         fill(folder.path());
-        fs::write(folder.path().join("state.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(folder.path().join("state.json"), "{");
         assert_eq!(run(folder.path(), &mut clock, &mut never), unknown);
         assert_eq!(left(folder.path()), [] as [&str; 0]);
 

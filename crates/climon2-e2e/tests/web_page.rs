@@ -7,25 +7,34 @@
 //! code under test. The files are found as a browser finds them: from
 //! what the document, the stylesheet and the manifest name. The copies
 //! are decoded by decoders the web monitor's build does not use.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     give_up,
     web::{self, Answer},
 };
-use nix::sys::signal::Signal;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
+};
+#[cfg(unix)]
+use std::{
+    fs,
     path::{Path, PathBuf},
 };
 use support::{Package, web::started};
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 const OK: &str = "HTTP/1.1 200 OK";
 const MANIFEST: &str = "/manifest.webmanifest";
@@ -109,6 +118,7 @@ fn page(address: SocketAddr) -> BTreeMap<String, Vec<u8>> {
 
 /// Makes the folder `folder` and all that is in it the user's alone: mode
 /// 700 for a folder and 600 for a file.
+#[cfg(unix)]
 fn private(folder: &Path) {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
@@ -224,7 +234,7 @@ fn wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_ke
             assert_eq!(head.body, b"", "HEAD {path}");
         }
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -298,7 +308,7 @@ fn wreq_15_each_file_comes_plain_or_as_a_compressed_copy_that_decodes_to_it() {
         text, 5,
         "the document, the manifest, the script, the stylesheet and the notification worker"
     );
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -332,7 +342,7 @@ fn a_client_that_ends_its_side_once_it_has_asked_gets_its_whole_answer() {
     let refused = asked_and_ended("/nothing");
     assert_eq!(refused.status, "HTTP/1.1 404 Not Found");
     assert_eq!(refused.body, b"Not found\n");
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -376,11 +386,12 @@ fn wreq_18_no_source_map_is_served_and_no_file_names_one() {
     ] {
         assert_refused(address, path);
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.isolation.assert_clean();
 }
 
 /// Every file below `folder`.
+#[cfg(unix)]
 fn files_below(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut folders = vec![folder.to_owned()];
@@ -397,6 +408,7 @@ fn files_below(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
+#[cfg(unix)]
 fn holds(all: &[u8], part: &[u8]) -> bool {
     let first = &part[..part.len().min(32)];
     all.windows(first.len())
@@ -410,6 +422,7 @@ fn holds(all: &[u8], part: &[u8]) -> bool {
 /// a program might look for them, change no answer, and a file put beside
 /// them is not served. The document states its build, which a second web
 /// monitor of the same package states too.
+#[cfg(unix)]
 #[test]
 fn wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it() {
     let package = Package::private();
@@ -462,7 +475,7 @@ fn wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it() {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
         "{build}"
     );
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
 
     let home = package.isolation.home();
     let climon2 = package.isolation.climon2_home();
@@ -515,6 +528,6 @@ fn wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it() {
     ] {
         assert_refused(address, path);
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     package.isolation.assert_clean();
 }

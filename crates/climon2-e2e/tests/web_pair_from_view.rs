@@ -9,9 +9,13 @@
 //! the code under test: the stand-in reckons the check number from its
 //! own key with its own code. Time passes only on the clock the test
 //! moves.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -20,13 +24,15 @@ use climon2_test_term::{
     give_up,
     web::WebMonitor,
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
     library::archive,
     web::{announced, next, pair, paired, quiet, stopped_clock, terminal, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// The characters a pairing code is made of.
 const ALPHABET: &str = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -193,7 +199,7 @@ fn wsign_04_a_paired_web_view_pairs_another_browser() {
     assert!(quiet(&mut view));
     assert_eq!(web.log().matches(started).count(), 3);
     assert_eq!(names(&package).len(), 3);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -238,7 +244,7 @@ fn wsign_04_a_web_views_unanswered_pairing_ends_at_five_minutes() {
     assert_eq!(phone.enter(&code, "Phone"), json!({ "result": "refused" }));
     assert_eq!(names(&package), ["Laptop"]);
     logged(&web, "pairing ended result=\"unanswered\"");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -295,7 +301,7 @@ fn wsign_08_a_pairing_survives_its_web_view_and_returns_in_its_browser_alone() {
     assert_eq!(next(&mut back), none());
     assert_eq!(phone.status(), "paired");
     assert_eq!(names(&package), ["Laptop", "Tablet", "Phone"]);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -354,7 +360,7 @@ fn wsign_08_a_pairing_is_cancelled_when_its_browser_was_away_five_minutes() {
     assert!(command.screen().contains("[> Cancel <]"));
     command.send([3]).unwrap();
     command.wait_exit().unwrap();
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -390,6 +396,6 @@ fn wsign_08_a_web_view_cancels_its_browsers_pairing_and_each_of_its_web_views_is
     let log = web.log();
     assert_eq!(log.matches("pairing started address=").count(), 2, "{log}");
     assert_eq!(names(&package), ["Laptop"]);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }

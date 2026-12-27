@@ -127,7 +127,7 @@ mod tests {
             let error = untold().carry(&post()).unwrap_err();
             assert_eq!(error.to_string(), "host not found", "{address:?}");
         }
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let missing = folder.path().join("missing").into_os_string();
         let other = PushService::start();
         let others = other.certificate_file().as_os_str().to_owned();

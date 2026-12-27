@@ -543,7 +543,7 @@ mod tests {
     }
 
     fn desk() -> Desk {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let control = Control::listen(&folder.path().join("web.sock")).unwrap();
         let site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros, LIFE);
         Desk {
@@ -828,7 +828,7 @@ mod tests {
         let mut desk = desk();
         let mut command = desk.sent(&[HELLO, PAIR]);
         desk.enter("22222222");
-        std::fs::write(desk.folder.path().join("browsers.json"), "damaged").unwrap();
+        crate::key_files::owner_only_file_anew(desk.folder.path().join("browsers.json"), "damaged");
         command.say("{\"type\":\"approve\",\"name\":\"\"}");
         desk.turn();
         let heard: Vec<_> = std::iter::from_fn(|| command.heard()).collect();

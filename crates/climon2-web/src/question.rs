@@ -6,7 +6,11 @@
 //!
 //! - No state file, no socket and nobody listening all mean that no web
 //!   monitor runs. That is an answer of its own, and no failure.
-//! - A socket whose other end is not this user's process is sent nothing.
+//! - A socket whose other end is not this user's process is sent nothing,
+//!   and one in a folder that others than the user can reach is not
+//!   connected to.
+//! - What leads to the web monitor, its state file and its socket, and
+//!   cannot be used is named in the answer.
 //! - A web monitor that does not answer is left as it is: nothing here
 //!   stops a process.
 //! - A web monitor of another build answers `reread` alone, which is the
@@ -69,7 +73,7 @@ pub(crate) const STATUS: Question = Question {
 pub(crate) fn read_again(folder: &Path, clock: &mut dyn Clock) -> bool {
     match put(folder, REREAD, clock) {
         Reply::NoneRuns | Reply::Said(_) => true,
-        Reply::Silent | Reply::Other(_) => false,
+        Reply::Silent(_) | Reply::Other(_) => false,
     }
 }
 
@@ -79,7 +83,7 @@ pub(crate) fn read_again(folder: &Path, clock: &mut dyn Clock) -> bool {
 pub(crate) fn confirmed(folder: &Path, clock: &mut dyn Clock, until: Duration) -> bool {
     match put_until(folder, REREAD, clock, Some(until)) {
         Reply::Said(_) => true,
-        Reply::NoneRuns | Reply::Silent | Reply::Other(_) => false,
+        Reply::NoneRuns | Reply::Silent(_) | Reply::Other(_) => false,
     }
 }
 
@@ -109,8 +113,10 @@ pub(crate) enum Reply {
     NoneRuns,
     /// The web monitor's answer.
     Said(Value),
-    /// A web monitor may run, and gave no answer.
-    Silent,
+    /// A web monitor may run, and gave no answer. It was not asked when a
+    /// reason is held here: why its state file or its socket could not be
+    /// used.
+    Silent(Option<String>),
     /// A web monitor of another build runs, and gave no answer: the
     /// version it says it is.
     Other(String),
@@ -131,10 +137,11 @@ fn put_until(
     clock: &mut dyn Clock,
     until: Option<Duration>,
 ) -> Reply {
-    let Ok(found) = state::found(folder) else {
-        return Reply::Silent;
-    };
-    found.map_or(Reply::NoneRuns, |found| ask(&found, question, clock, until))
+    match state::found(folder) {
+        Ok(None) => Reply::NoneRuns,
+        Ok(Some(found)) => ask(&found, question, clock, until),
+        Err(error) => Reply::Silent(Some(state::unreadable(folder, &error))),
+    }
 }
 
 /// Asks the web monitor that `found` says is running `question`, as
@@ -146,20 +153,21 @@ pub(crate) fn ask(
     clock: &mut dyn Clock,
     until: Option<Duration>,
 ) -> Reply {
-    match SocketStream::connect(&found.socket) {
+    match found.connect() {
         // A failure on the way is no answer.
-        Ok(stream) => asked(stream, question, clock, until).unwrap_or(Reply::Silent),
+        Ok(stream) => asked(stream, question, clock, until).unwrap_or(Reply::Silent(None)),
         Err(error) => nobody(&error),
     }
 }
 
 /// What a socket that could not be connected to, for `error`, says of a
-/// web monitor: none runs when nobody listens there.
+/// web monitor: none runs when nobody listens there, and why it was not
+/// asked otherwise.
 fn nobody(error: &io::Error) -> Reply {
     if connection::nobody_listening(error) {
         Reply::NoneRuns
     } else {
-        Reply::Silent
+        Reply::Silent(Some(state::unreached(error)))
     }
 }
 
@@ -214,7 +222,7 @@ impl Hearing {
     /// What no answer comes to: a web monitor of another build, when its
     /// opening said so, and one that is silent otherwise.
     fn unanswered(&self) -> Reply {
-        self.other.clone().map_or(Reply::Silent, Reply::Other)
+        self.other.clone().map_or(Reply::Silent(None), Reply::Other)
     }
 
     /// What one message of the web monitor says of the question: its
@@ -309,8 +317,8 @@ mod tests {
     // Each expectation is written from the web-control protocol's Opening
     // and Rules, and from resolution #1142, item 16.
     use super::*;
+    use crate::key_files;
     use crate::revoke::tests::{DONE, Folder, HELLO, SECOND, Stepping, monitor};
-    use std::fs;
 
     /// The opening of a web monitor of this command's own build.
     fn own() -> &'static str {
@@ -351,16 +359,22 @@ mod tests {
         let done = serde_json::from_str(DONE).unwrap();
         assert_eq!(reread.takes(&told(DONE)), Some(Reply::Said(done)));
         assert_eq!(reread.takes(&told(own())), None);
-        assert_eq!(reread.takes(&told("{\"type\":7}")), Some(Reply::Silent));
-        assert_eq!(reread.takes(&told("{}")), Some(Reply::Silent));
+        assert_eq!(
+            reread.takes(&told("{\"type\":7}")),
+            Some(Reply::Silent(None))
+        );
+        assert_eq!(reread.takes(&told("{}")), Some(Reply::Silent(None)));
         let asked = "{\"type\":\"reread\"}";
-        assert_eq!(reread.takes(&told(asked)), Some(Reply::Silent));
-        assert_eq!(reread.takes(&Input::Lost), Some(Reply::Silent));
+        assert_eq!(reread.takes(&told(asked)), Some(Reply::Silent(None)));
+        assert_eq!(reread.takes(&Input::Lost), Some(Reply::Silent(None)));
         let list = "{\"type\":\"list\",\"browsers\":[]}";
-        assert_eq!(reread.takes(&told(list)), Some(Reply::Silent));
+        assert_eq!(reread.takes(&told(list)), Some(Reply::Silent(None)));
         let said = Reply::Said(serde_json::from_str(list).unwrap());
         assert_eq!(hearing("list").takes(&told(list)), Some(said));
-        assert_eq!(hearing("list").takes(&told(DONE)), Some(Reply::Silent));
+        assert_eq!(
+            hearing("list").takes(&told(DONE)),
+            Some(Reply::Silent(None))
+        );
     }
 
     /// W, Opening: a web monitor whose opening states another build is
@@ -380,7 +394,7 @@ mod tests {
         assert_eq!(list.takes(&told(answer)), Some(said));
         // Its own build's opening after it takes the name back.
         assert_eq!(list.takes(&told(own())), None);
-        assert_eq!(list.unanswered(), Reply::Silent);
+        assert_eq!(list.unanswered(), Reply::Silent(None));
         let unnamed = "{\"type\":\"hello\",\"build\":\"0123456789abcdef\"}";
         assert_eq!(list.takes(&told(unnamed)), None);
         assert_eq!(list.unanswered(), Reply::Other(String::new()));
@@ -461,7 +475,7 @@ mod tests {
 
         let mut clock = Stepping::by(SECOND);
         let web = monitor(&folder, Box::leak(Box::new([own()])));
-        assert_eq!(put(folder.path(), LIST, &mut clock), Reply::Silent);
+        assert_eq!(put(folder.path(), LIST, &mut clock), Reply::Silent(None));
         // The start, and one reading for each second up to the fifth.
         assert_eq!((clock.read, clock.ended), (6, 4));
         web.asked();
@@ -479,8 +493,54 @@ mod tests {
         assert!(read_again(folder.path(), &mut still));
         web.asked();
 
-        fs::write(folder.path().join("state.json"), "{").unwrap();
-        assert_eq!(put(folder.path(), LIST, &mut still), Reply::Silent);
+        let state = folder.path().join("state.json");
+        crate::key_files::owner_only_file_anew(&state, "{");
+        let damaged = format!(
+            "cannot tell whether a web monitor runs: {}: the state file is damaged",
+            state.display()
+        );
+        assert_eq!(
+            put(folder.path(), LIST, &mut still),
+            Reply::Silent(Some(damaged))
+        );
         assert!(!read_again(folder.path(), &mut still));
+    }
+
+    /// WCMD-07: a socket in a folder that others than the user can reach is
+    /// not connected to, and the folder is named and left as it is. The
+    /// commands that ask say so.
+    #[test]
+    fn wcmd_07_a_socket_in_a_folder_others_can_reach_is_not_connected_to() {
+        let (folder, runtime) = (Folder::new(), key_files::private_tempdir());
+        let socket = runtime.path().join("web.sock");
+        let listener = climon2_platform::runtime::bind(&socket).unwrap();
+        let running = state::Running {
+            pid: std::process::id(),
+            port: 7280,
+            since: 5,
+            started: 5,
+            socket: socket.to_str().unwrap().to_owned(),
+        };
+        let _state = state::StateFile::write(folder.path(), &running, &[]).unwrap();
+        key_files::expose_folder(runtime.path());
+        let exposed = key_files::access(runtime.path());
+
+        let mut clock = Stepping::by(SECOND);
+        let why = format!(
+            "cannot reach the web monitor: unsafe runtime directory {}: {}",
+            runtime.path().display(),
+            key_files::LOOSE
+        );
+        for question in [LIST, STATUS, REREAD] {
+            let reply = put(folder.path(), question, &mut clock);
+            assert_eq!(reply, Reply::Silent(Some(why.clone())));
+        }
+        assert!(!read_again(folder.path(), &mut clock));
+        assert!(!confirmed(folder.path(), &mut clock, SECOND));
+
+        listener.set_nonblocking(true).unwrap();
+        let nobody = listener.accept().map(drop).unwrap_err();
+        assert_eq!(nobody.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(key_files::access(runtime.path()), exposed);
     }
 }

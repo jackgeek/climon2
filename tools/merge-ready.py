@@ -91,7 +91,10 @@ MACOS_ARCHIVE = "Final archive / {} / bash 5"
 # The hosted machines an attempt of check.yml's macOS jobs asks for, first
 # choice first, and each one's processor (tools/check-platforms.sh, #1914).
 MACOS_RUNNERS = {"macos-15": "Apple silicon", "macos-15-intel": "Intel", "macos-26": "Apple silicon"}
-WINDOWS_ALWAYS = ["Windows dist / windows-2025", "Smoke / windows-2025"]
+WINDOWS_ALWAYS = [
+    "Windows dist / windows-2025", "Smoke / windows-2025",
+    "Page equality", "Windows page / windows-2025",
+]
 WINDOWS_AFFECTED = ["Platform / windows-2025", "Scenarios / windows-2025"]
 WINDOWS_FULL = ["Windows test / windows-2025", "Windows test hooks / windows-2025"]
 

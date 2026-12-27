@@ -157,6 +157,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
@@ -423,12 +424,12 @@ jobs:
       - name: Test the relay and its fixture replay
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-relay --no-fail-fast
-      # Until #1433 builds the web monitor on Windows, its executable only
-      # says that it is not available there, and holds no page, which its unit
-      # tests ask for.
-      - name: Test the web monitor's Windows refusal
+      # Builds the climon2-web.exe that a test install without a zip holds
+      # (#1433). The package has no platform code, so its own tests run on
+      # Linux only (ADR 0026); the Web tests run the program here.
+      - name: Build the web monitor
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p climon2-web --test windows --no-fail-fast
+        run: cargo test --locked -p climon2-web --no-run
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
         if: ${{ !cancelled() }}
@@ -454,6 +455,38 @@ jobs:
           # its dependents' tests.
           cargo build --locked -p climon2-second-release
           cargo test --locked -p climon2-launcher -p climon2-cli --no-fail-fast
+      # The Web layer (#1433): `c2 web` of the zip, by the scenarios that run
+      # on macOS and Linux too, and by those of Windows alone. The package's
+      # other tests build on macOS and Linux only.
+      - name: Test the packaged web monitor
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: |
+          CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
+          export CLIMON2_E2E_ARCHIVE
+          cargo test --locked -p climon2-e2e --test web --test web_requests --test web_page --test web_windows --no-fail-fast
+      # Pairing, signing in and the `c2 web` commands (#1435), of the zip too.
+      - name: Test pairing and the web commands of the package
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: |
+          CLIMON2_E2E_ARCHIVE="$(cygpath -aw "$(ls target/dist-artifact/*.zip)")"
+          export CLIMON2_E2E_ARCHIVE
+          cargo test --locked -p climon2-e2e --test web_signin --test web_pairing --test web_pair_from_view --test web_pairing_code --test web_passkey_pairing --test web_passkeys --test web_status --test web_pair_address --test web_list --test web_revoke --test web_revoke_all --no-fail-fast
+      # The scenarios of those files that move a clock, give `c2` another build or
+      # stand in for a push service, which the zip's programs cannot (#1435):
+      # they pass without running above, and run here on the programs that
+      # the steps before built with their test hooks.
+      - name: Test pairing and revoking on a test build
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo test --locked -p climon2-e2e --test web_signin --test web_pairing --test web_pair_from_view --test web_pairing_code --test web_passkey_pairing --test web_revoke --test web_revoke_all --no-fail-fast
       # Without CLIMON2_E2E_ARCHIVE the archive tests pass without running;
       # the Windows Archive job runs them.
       - name: Test the installer
@@ -831,6 +864,84 @@ jobs:
           name: release-dist-windows-x86_64-msvc
           path: target/dist/*
           if-no-files-found: error
+      # The web monitor's page, which its Windows build serves, for the Page
+      # equality job below (#1432). Not in `target`, of which the Rust cache
+      # brings back pieces.
+      - name: Build the web monitor's page
+        run: cargo xtask page-build "$RUNNER_TEMP/page-windows"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: page-windows
+          path: ${{ runner.temp }}/page-windows
+          if-no-files-found: error
+  # The page built on Windows is byte for byte the page built on Linux, which
+  # the Page tests test (ADR 0021, #1432). A failure names each file that
+  # differs.
+  page-equality:
+    name: Page equality
+    needs: [platforms, windows-dist]
+    if: needs.platforms.outputs.windows != 'off'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: page-equality
+      - uses: actions/download-artifact@v4
+        with:
+          name: page-windows
+          path: ${{ runner.temp }}/page-windows
+      - name: Build the page here and compare it with the one built on Windows
+        run: cargo xtask page-build "$RUNNER_TEMP/page-linux" --same-as "$RUNNER_TEMP/page-windows"
+  # The Page tests that run on Windows, in Chromium, against the exact zip the
+  # Windows Dist job built (docs/for-humans/behaviour/web-monitor/acceptance.md,
+  # "Windows"). The full Page tests run on Ubuntu (#1432).
+  windows-page:
+    name: Windows page / windows-2025
+    needs: [platforms, windows-dist]
+    if: needs.platforms.outputs.windows != 'off'
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      # Restore the Rust cache before downloading the archive: a partial-match
+      # restore cleans target/, which would delete target/dist.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: page-windows-2025
+      # The pinned Node, Playwright and Chromium. xtask checks each archive it
+      # downloads against its pin; the cache only saves the downloads.
+      - uses: actions/cache@v4
+        with:
+          path: target/page-tools
+          key: page-tools-windows-${{ hashFiles('pins/page-tests.txt') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist-windows-x86_64-msvc
+          path: target/dist
+      - name: Verify the exact downloaded artifact
+        run: |
+          cd target/dist
+          sha256sum -c SHA256SUMS
+          archives=(climon2-*-windows-x86_64-msvc.zip)
+          test "${#archives[@]}" = 1
+          test -f "${archives[0]}"
+          echo "PAGE_ARCHIVE=target/dist/${archives[0]}" >> "$GITHUB_ENV"
+      - name: Test the packaged web monitor in Chromium
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo xtask page-smoke --archive "$PAGE_ARCHIVE"
+      - name: Upload failed tests' evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-page-windows-2025
+          path: ${{ runner.temp }}/test-evidence
+          if-no-files-found: ignore
   # Windows's smoke test, always, and its platform scenarios when the change
   # affects Windows, each on the exact zip the Windows Dist job built (#1588,
   # #1663). The scenarios job shares these steps and names its own tests.
@@ -979,7 +1090,7 @@ jobs:
         run: |
           cargo test --locked -p climon2-daemon --test windows --no-run
           cargo test --locked -p climon2-client --test library_windows --no-run
-          cargo test --locked -p climon2-launcher -p climon2-monitor-tui -p climon2-relay --no-run
+          cargo test --locked -p climon2-launcher -p climon2-monitor-tui -p climon2-relay -p climon2-web --no-run
       - *second-release
       - name: Test the suites with a branch only a test build takes
         env:

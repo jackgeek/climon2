@@ -65,7 +65,7 @@ mod tests {
     /// A home in which the browser of these tests is paired at each of
     /// `addresses`, and whose file of subscriptions holds `entries`.
     fn home(addresses: &[&str], entries: &[Value]) -> (tempfile::TempDir, std::path::PathBuf) {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let web = folder.path().join("web");
         let store = KeyStore::open(&web).unwrap();
         for address in addresses {
@@ -168,7 +168,7 @@ mod tests {
     fn wpush_07_a_damaged_file_of_paired_browsers_deletes_nothing() {
         let (_folder, web) = home(&[THERE], &[entry(HERE), entry(THERE)]);
         let before = fs::read(web.join(FILE)).unwrap();
-        fs::write(web.join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(web.join("browsers.json"), "{");
         assert!(follow(&web, &mut || false).is_err());
         assert!(mute(&web, &[paired(THERE)], &mut || false).is_err());
         assert_eq!(fs::read(web.join(FILE)).unwrap(), before);

@@ -42,6 +42,7 @@ fn the_pin_names_one_release_and_an_archive_for_each_platform() {
         ("linux", "aarch64", "linux-aarch64"),
         ("macos", "x86_64", "darwin-x64"),
         ("macos", "aarch64", "darwin-aarch64"),
+        ("windows", "x86_64", "windows-x64"),
     ] {
         let pin =
             Pin::parse(BUN_PIN, os, arch).unwrap_or_else(|error| panic!("{os} {arch}: {error}"));
@@ -54,16 +55,16 @@ fn the_pin_names_one_release_and_an_archive_for_each_platform() {
             )
         );
     }
-    // Four platforms, each with its own archive and its own program.
+    // Five platforms, each with its own archive and its own program.
     let hashes: BTreeSet<_> = BUN_PIN
         .lines()
         .filter(|line| !line.starts_with('#'))
         .flat_map(|line| line.split(' ').skip(1))
         .filter(|word| word.len() == 64)
         .collect();
-    assert_eq!(hashes.len(), 8);
+    assert_eq!(hashes.len(), 10);
     for (os, arch) in [
-        ("windows", "x86_64"),
+        ("windows", "aarch64"),
         ("linux", "riscv64"),
         ("freebsd", "x86_64"),
     ] {
@@ -222,6 +223,52 @@ fn the_pinned_program_is_fetched_once_and_kept() {
     assert_eq!(fetched.downloads.get(), 1);
 }
 
+/// The Windows program has a name of its own, in the archive and in the
+/// cache.
+#[test]
+fn the_windows_program_is_kept_under_its_own_name() {
+    let cache = scratch("windows");
+    let text = format!(
+        "version 1.2.3\nwindows-x64 {} {}\n",
+        sha256(b"the archive"),
+        sha256(b"the program")
+    );
+    let pin = Pin::parse(&text, "windows", "x86_64").unwrap();
+    let tools = Tools {
+        download: &|url, to| {
+            assert!(url.ends_with("/bun-v1.2.3/bun-windows-x64.zip"), "{url}");
+            fs::write(to, b"the archive")
+        },
+        unpack: &|_, folder| {
+            fs::create_dir(folder.join("bun-windows-x64"))?;
+            fs::write(folder.join("bun-windows-x64/bun.exe"), b"the program")
+        },
+    };
+    let program = bun::provide(&pin, None, &cache, tools).unwrap();
+    assert_eq!(program, cache.join("1.2.3-windows-x64/bun.exe"));
+    assert_eq!(bun::provide(&pin, None, &cache, NEVER).unwrap(), program);
+}
+
+/// Windows names its system folder, and its own `tar` there unpacks the
+/// archive: it has no `unzip`. Every other system has `unzip` do it.
+#[test]
+fn an_archive_is_unpacked_with_what_the_system_has() {
+    let command = |windows: Option<&str>| {
+        let windows = windows.map(OsString::from);
+        let command = bun::unpacking(windows, Path::new("/a.zip"), Path::new("/to"));
+        let args = command.get_args().map(|arg| arg.to_str().unwrap());
+        let mut words = vec![command.get_program().to_str().unwrap().to_owned()];
+        words.extend(args.map(str::to_owned));
+        words
+    };
+    assert_eq!(command(None), ["unzip", "-q", "-o", "/a.zip", "-d", "/to"]);
+    let tar = "/windows/System32/tar.exe";
+    assert_eq!(
+        command(Some("/windows")),
+        [tar, "-xf", "/a.zip", "-C", "/to"]
+    );
+}
+
 /// A download whose hash is not the pinned archive's is refused before it
 /// is unpacked, and a program whose hash is not the pinned program's is
 /// refused after. Neither leaves anything in the cache.
@@ -359,10 +406,14 @@ fn the_cache_is_the_users_unless_the_environment_names_one() {
     assert_eq!(root(&all), Path::new("/named"));
     assert_eq!(root(&all[1..]), Path::new("/xdg/climon2/bun"));
     assert_eq!(root(&all[2..]), Path::new("/home/user/.cache/climon2/bun"));
+    // Git Bash on Windows sets a HOME too.
+    let windows = [("HOME", "/home/user"), ("LOCALAPPDATA", "/local")];
+    assert_eq!(root(&windows), Path::new("/local/climon2/bun"));
     assert_eq!(root(&[]), Path::new("/fallback"));
     let empty = [
         ("CLIMON2_BUN_CACHE", ""),
         ("XDG_CACHE_HOME", ""),
+        ("LOCALAPPDATA", ""),
         ("HOME", ""),
     ];
     assert_eq!(root(&empty), Path::new("/fallback"));

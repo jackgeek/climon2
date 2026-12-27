@@ -17,9 +17,11 @@ price is a set of limits a Windows user must accept, stated below. The owner
 named three of them: an administrator, a roaming profile and the unchecked
 peer.
 
-This is a plan. No Windows code of the web monitor exists yet: tickets
-[#1432](https://github.com/jackgeek/climon2/issues/1432) to
-[#1442](https://github.com/jackgeek/climon2/issues/1442) build it.
+Tickets [#1432](https://github.com/jackgeek/climon2/issues/1432) to
+[#1442](https://github.com/jackgeek/climon2/issues/1442) build it. Since
+[#1433](https://github.com/jackgeek/climon2/issues/1433) `c2 web` runs on
+Windows, with decisions 5 and 7; the restart for an upgrade is still a plan
+([#1438](https://github.com/jackgeek/climon2/issues/1438)).
 
 #### What protects the web monitor on Windows
 
@@ -31,7 +33,10 @@ This is a plan. No Windows code of the web monitor exists yet: tickets
    the user and holding exactly the private access list. Otherwise it is
    refused with the "unsafe runtime directory" error, naming the path and
    the problem, and left as it is. Nothing is repaired (ADR 0013, decisions
-   1 and 2).
+   1 and 2). A file that only climon2 writes is held to the same before each
+   use. The preferences and the key bindings are not: the user may write
+   those by hand, with whatever access their editor gives them, and they let
+   nobody in.
 2. **The key that signs notifications** is a key file under ADR 0013's
    decisions 3 and 4. It is read only if it is a regular file, owned by the
    user, with exactly the private access list and not empty. It is replaced
@@ -46,12 +51,18 @@ This is a plan. No Windows code of the web monitor exists yet: tickets
    together with its creation time, which is how climon2 already tells a
    process from a later one with the same PID
    ([Windows lifecycle](../for-humans/windows/lifecycle.md#identity-and-liveness)).
+   `c2 web revoke --all` stops a web monitor that does not answer only when
+   the lock is held, its note and the state file name the same process, and
+   the system gives that process the creation time in the state file
+   ([#1435](https://github.com/jackgeek/climon2/issues/1435)). Otherwise it
+   stops nothing and says so.
 4. **The command socket** is a Unix domain socket in the private
    [runtime directory](../../GLOSSARY.md#sessions), the transport climon2
    uses on every platform (ADR 0003, "Transport"). There is no named pipe.
    Windows reports no peer for such a socket, so the web monitor checks none
    there. The directory's private descriptor is the only barrier, as it is
-   for a session daemon's socket.
+   for a session daemon's socket. It is checked when the web monitor starts,
+   and by each command before it connects.
 5. **The listeners.** The web monitor listens on 127.0.0.1 and on `::1`, and
    sets `SO_EXCLUSIVEADDRUSE` on each socket before it binds (ADR 0013,
    decision 6). It listens on no other address, and climon2 changes no

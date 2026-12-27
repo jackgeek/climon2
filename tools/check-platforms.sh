@@ -16,10 +16,12 @@
 #             base
 #   full      also the full test job and the final archive's end-to-end run:
 #             every run that is not a pull request, which is a push to main,
-#             a tag or a release; and a pull request, into any branch but a
+#             a tag or a release; a pull request, into any branch but a
 #             feature's, that changes a test file only that system compiles
 #             and no job of the platform tier runs, as tools/affected.py
-#             decides (#2009)
+#             decides (#2009); and on Windows a pull request from a branch
+#             web-monitor/win-*, whatever it changes and into any branch: the
+#             tickets that bring the web monitor to Windows (#1432)
 #
 # A pull request into a feature branch, feature/*, runs Windows's platform
 # tier when its change affects Windows, and no macOS job: it does not wait for
@@ -30,6 +32,7 @@
 #
 #   EVENT     the run's event (github.event_name)
 #   BASE_REF  a pull request's base branch (github.base_ref), or empty
+#   HEAD_REF  a pull request's own branch (github.head_ref), or empty
 #   BASE      a pull request's base commit (github.event.pull_request.base.sha)
 #   REF       the run's ref (github.ref)
 #   BEFORE    the commit a push replaced (github.event.before), or empty
@@ -55,6 +58,8 @@ if [[ "$EVENT" == pull_request ]]; then
   if [[ "$affected" == *windows_full=true* && "$BASE_REF" != feature/* ]]; then windows=full; fi
   # A pull request into a feature branch never waits for macOS (#1940).
   if [[ "$BASE_REF" == feature/* ]]; then macos=off; fi
+  # The web monitor's Windows tickets run every Windows job (#1432).
+  if [[ "${HEAD_REF:-}" == web-monitor/win-* ]]; then windows=full; fi
 fi
 # A push to a feature branch runs the macOS jobs its pull requests left out,
 # for what the push changed, and nothing the pull requests ran (#1940). A

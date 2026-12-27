@@ -335,6 +335,9 @@ What it promises:
 
 What it does not promise:
 
+- On Windows the system names nobody at the other end of a socket, so the
+  process is known by the state file, which only its user can write. When
+  the file is damaged or names another process, nothing is stopped.
 - On macOS and Linux a process is stopped in two steps, a look at its
   start time and then the signal, as every stop of a process by its ID is
   there. A process that ended and whose ID was given to a new process
@@ -355,7 +358,7 @@ of both ([#1413](https://github.com/jackgeek/climon2/issues/1413)). The parts:
 | File | What it holds |
 |---|---|
 | `src/status.rs` | The facts of a running web monitor, the [`status`](../../docs/for-humans/protocol/web-control/status.md) message made of them, and the command that asks for it and writes it as text or as one line of JSON. |
-| `src/state.rs` | The state file, which names the command socket, the process ID and the start. |
+| `src/state.rs` | The state file, which names the command socket, the process ID, when the system created that process, and the start. |
 | `src/question.rs` | The question, and the 5 seconds it waits for the answer. |
 | `src/views/counted.rs` | How many web views have a seat. |
 
@@ -711,7 +714,7 @@ Limits:
   hand, a page that comes back shows the take control screen.
 - Of several pages that showed or waited for one session, the first that is
   back has it.
-- On Windows the web monitor does not run yet, and its restart there is
+- Nothing of this is promised on Windows yet: the restart there is
   [#1438](https://github.com/jackgeek/climon2/issues/1438).
 
 #### Which settings the restarted web monitor has
@@ -2908,6 +2911,14 @@ What it promises:
   browser's visual viewport how much the on-screen keyboard covers. The
   session gets one new size when the movement has settled, and none for a
   sheet.
+- **The key row stays whole above the on-screen keyboard.** Safari on an
+  iPhone on its side leaves less than the key row and the strip need
+  ([#2559](https://github.com/jackgeek/climon2/issues/2559)). While that is so
+  the strip gives way, and the key row is directly above the keyboard. Where
+  not even the row fits, it has all the room there is. The strip comes back as
+  soon as there is room for both, and it stays while it has the keyboard focus.
+  The session gets no size for any of this. A low window without a keyboard
+  keeps the strip.
 
 - **A phone's page is not zoomed by accident.** Two fingers, a double tap and
   a field that takes the keyboard zoom nothing, unless the user turned on
@@ -2924,7 +2935,7 @@ tested.
 
 What the page decides is in `page/src/`: `layout.ts` which parts show and
 where the keyboard goes, `swipe.ts` what counts as a swipe, and
-`uncovered.ts` what an on-screen keyboard leaves, and `zoom.ts` which device is a phone and who may zoom.
+`uncovered.ts` what an on-screen keyboard leaves and whether the strip gives way, and `zoom.ts` which device is a phone and who may zoom.
 `strip.ts` draws the strip.
 The styles are in `phone.css`, and those of the rows in `rows.css`.
 
@@ -5342,41 +5353,54 @@ so there is none for a browser to take from it.
 
 ## On Windows
 
-The crate compiles, and its executable only says that the web monitor is
-not yet available on Windows, with status 125 (`src/run.rs`,
-`tests/windows.rs`): `climon2_platform::loopback::served` says that climon2
-serves nothing there yet, and the check comes before anything else. It is not
-in the Windows release. The crate holds no platform code
-([ADR 0003](../../docs/adr/0003-platform-and-shell-seams.md)).
+`c2 web` runs there as it does on macOS and Linux
+([#1433](https://github.com/jackgeek/climon2/issues/1433)), with the protection
+that [ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md) records.
+The crate holds no platform code
+([ADR 0003](../../docs/adr/0003-platform-and-shell-seams.md)): what differs is
+in `climon2-platform`.
 
-Three things about the terminal are left for when it serves there:
+- **Its addresses are its own.** While it runs, no other program binds
+  `127.0.0.1` or `::1` at its port, whatever the program asks for and whoever
+  runs it. When another program has one of them, `c2 web` does not start.
+- **How it stops.** Ctrl+C and Ctrl+Break in its console stop it with 130. A
+  console that closes, a sign-out and a shutdown stop it with 129. Windows has
+  no termination signal, so nothing gives 143. Windows ends a process that has
+  not stopped some seconds after the console closes. A web monitor ended so
+  leaves its state file, as a killed one does.
+- **Its output may go anywhere.** Windows says of a console alone whether it
+  takes a line, so a file or a pipe counts as taking every one. A console
+  takes none while its user selects text in it: the web monitor serves on
+  meanwhile, and does not wait for it when it stops. A console paused with
+  Ctrl+S does not say so, and can hold up the stop for 5 seconds.
 
-- `climon2_platform::terminal::takes_output` always answers yes, so a console
-  whose user is selecting text, which holds up a write, would hold up the stop
-  for the five seconds. It needs a real answer.
-- `climon2_platform::terminal::output` refuses output that is no console, so
-  `c2 web` with its output redirected would not start.
-- A process that ends while its thread waits in a console write has to be
-  shown to end.
+- **Another account gets nothing** (WREV-07-W, WCMD-07-W,
+  [#1434](https://github.com/jackgeek/climon2/issues/1434)). Each file the web
+  monitor keeps, and each folder that holds one, carries exactly the private
+  descriptor: the user as owner, and an access list that names the user alone.
+  The command socket has the access list of its folder, the runtime directory.
 
-No page is built for a Windows target: `pins/bun.txt` pins no Bun for
-Windows, and the table compiled in there is empty.
-[#1433](https://github.com/jackgeek/climon2/issues/1433) builds it there.
+No test selects text in a real console, nor signs a user out or shuts the
+machine down.
 
-That only the user reaches what the web monitor keeps (WREV-07, WCMD-07) is
-shown on macOS and Linux alone so far. Three things are left for Windows:
+What the web monitor keeps is looked at before each use, on every platform. A
+file of paired browsers, passkeys, subscriptions or the notification key, the
+state file, a lock, or a folder that others than its user can reach is
+refused by its name and left as it is, never repaired. A changed `logs` folder
+refuses `c2 web` too, because the CLI that starts it keeps a log there. Two
+things are not refused so:
 
-- The Windows forms of the two scenarios, `WREV-07-W` and `WCMD-07-W`: the
-  owner and the access list of each file, each folder and the command
-  socket are read, and a changed one is refused by name and left as it was
-  ([ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md)).
-- The harness's check of what a web monitor keeps
-  (`climon2_test_term::web::kept`) reads owners and file modes. On Windows it
-  has to read the private descriptor instead.
-- No connection's peer is checked on Windows, which reports none, so the
-  part of WCMD-07 that gives the web monitor another user's identity has no
-  Windows form: the runtime directory's descriptor is the only barrier
-  there.
+- `web-preferences.toml` and `keybindings.toml`, which the user may write by
+  hand and which let nobody in. What the web monitor writes there is private.
+- The command socket's connections, one by one. The runtime directory is
+  looked at when `c2 web` starts and each time a command connects, not at each
+  connection that the web monitor takes. On macOS and Linux it checks who
+  connected. Windows reports nobody, so there the directory's descriptor is
+  the only barrier, and the part of WCMD-07 that gives the web monitor another
+  user's identity has no Windows form.
+
+Whoever Windows lets past every access list, such as an administrator, is not
+kept out ([ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md)).
 
 ## Dependencies
 
@@ -5516,7 +5540,8 @@ The licences of the packages, the font and the icons are in
   run against one),
   `crates/climon2-e2e/tests/web_owner_only.rs` (WREV-07 and WCMD-07, with
   every program started under no umask; what another user is kept from is
-  shown by owners and permissions, since no test can be a second user),
+  shown by owners and permissions, since no test can be a second user
+  there; on Windows `crates/climon2-e2e/tests/web_windows.rs` is one),
   and `crates/climon2-e2e/tests/web_notifications.rs` (WPUSH-01, WPUSH-02,
   WPUSH-03, WPUSH-09 and WLOG-07), which runs on a test build alone: only one is told of the
   push service stand-in, and a release archive sends to real push services
@@ -5569,6 +5594,12 @@ The licences of the packages, the font and the icons are in
   phone or keyboard has a part in it. Key bindings that are
   view-only on a touch device, the last part of WUI-01, are in
   `key-bindings.spec.ts`.
+- `crates/climon2-e2e/browser/tests/keyboard-room.spec.ts` holds a part of
+  WUI-04 in Chromium, Firefox and WebKit: the strip that gives way to the key
+  row. The rooms that the on-screen keyboard leaves are those that Safari and
+  the web app of the Home Screen reported in the iOS Simulator with iOS 27.
+  That it costs a real session no size is Chromium's alone. The keyboard is the
+  test's, as in `phone.spec.ts`.
 - `crates/climon2-e2e/browser/tests/items.spec.ts` holds the Page layer of
   WUI-07 in Chromium, Firefox and WebKit, except for a pending prefix, which
   `keys.spec.ts` holds. It feeds the page each kind of list, and makes the window narrower five pixels at a time while it reads
@@ -6473,6 +6504,8 @@ scenario say `supplement` there instead of a layer.
 |---|---|
 | WREQ-01 Web: `c2 web` listens on TCP loopback only, IPv4 and IPv6, and speaks plain HTTP, whatever the other `web` settings say | `wreq_01_c2_web_listens_on_tcp_loopback_only_and_speaks_plain_http` (`climon2-e2e/tests/web.rs`) |
 | WREQ-01 Web: with the port taken on either loopback address, it refuses to start, says so, and tries no other port | `wreq_01_with_the_port_taken_c2_web_refuses_to_start_and_tries_no_other` (`climon2-e2e/tests/web.rs`) |
+| WREQ-01-W Web: no other program binds either address at the port of a running `c2 web`, with any socket option, as the same account and as a second one, and what connects to `localhost` still reaches it, also with another program on the machine's other addresses at that port. That it refuses to start with an address taken is WREQ-01's | `wreq_01_w_no_other_program_takes_an_address_of_c2_web` (`climon2-e2e/tests/web_windows.rs`) |
+| WLIFE-02-W Web, the part with no web view: Ctrl+C and Ctrl+Break stop it with 130 and a console that closes with 129; the state file and the port are gone, and the home starts another | `wlife_02_w_ctrl_c_and_ctrl_break_stop_c2_web_with_130`, `wlife_02_w_closing_the_console_stops_c2_web_with_129` (`climon2-e2e/tests/web_windows.rs`) |
 | WLIFE-01 Web: a second web monitor in a home, on the same port or another, fails with the climon2 error code naming the first's process and port, and changes nothing; two homes do not affect each other | `wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first` (`climon2-e2e/tests/web.rs`) |
 | WLIFE-02 Web: stopped by SIGINT, SIGTERM, SIGHUP and Ctrl+C while it controls a kept session, an ordinary one and one it took from a terminal, with a web view on each, one that shows none and one that said no `hello`: every web view is closed with 4002, the exit status is 130, 143 or 129, what was typed just before reached each session, the terminal controls its session again and the others run on with no controller, and the next web monitor shows them; the state file, the command socket and the port are gone, `c2 web list` works and `c2 web pair` says that none runs; no session text is in the log | `wlife_02_an_interrupt_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_termination_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_hang_up_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_ctrl_c_leaves_every_session_and_closes_every_web_view_with_4002` (`climon2-e2e/tests/web_stop.rs`) |
 | WLIFE-02 Web, on the test's clocks: web views that never answer keep the web monitor for 2 seconds and no longer, while its sessions are left, and further signals change nothing; a session kept for a web view that lost its connection is left as any other; a paste that was taken is handed over whole, and so are the keys of a session that answers late; a session whose daemon does not answer holds up no web view and no other session, no second web monitor starts meanwhile, and at the monitor's own deadline, not a millisecond before, the status is 125 with that session named; web views that read the history of a session that ended and of one that waits for its next retry are closed as any other, and neither session is waited for. That a web monitor which is killed leaves its sessions to the same rules is WSEL-06 | `wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2_seconds`, `wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other`, `wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop`, `wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_session`, `wlife_02_web_views_that_read_history_are_closed_and_no_session_is_waited_for` (`climon2-e2e/tests/web_stop.rs`) |
@@ -6629,7 +6662,7 @@ scenario say `supplement` there instead of a layer.
 | WREV-02 Web: with two paired browsers, a passkey, a pairing code out and three web views connected, one of which had not said `hello`, `c2 web revoke --all` closes every web view with 4003, the code is good no more, no pairing and no passkey is left, nothing either browser signs is accepted again and the web preferences file is as it was; the web monitor runs on; stopped, the command removes all the same. With notifications on and all 64 visitor connections in use: the command returns as without them, the subscription and the notification key are gone, nothing more is sent and the next key is a new one. With an event after it: it is told to nobody | `wrev_02_revoke_all_closes_every_web_view_ends_the_code_and_removes_everything`, `wrev_02_the_subscriptions_and_the_key_go_and_visitors_cannot_delay_it` (`climon2-e2e/tests/web_revoke_all.rs`), `wpush_07_a_pairing_that_ends_takes_its_subscription_with_it` (`climon2-e2e/tests/web_following.rs`) |
 | WREV-02 (supplement, #1357): the files go and nothing beside them, with no web monitor, twice, and in a home with no folder; the web monitor is asked once the files are gone; a reread that finds nobody paired cancels the pairing under way; the subscriptions and the key a web monitor held are held no more after a reread; each removal stands for itself; a lock that a hung web monitor or anybody else holds keeps no file, and one never let go is a failure after 5 seconds | `wrev_02_with_no_web_monitor_the_files_go_and_nothing_else`, `wrev_02_a_web_monitor_that_confirms_is_asked_once_the_files_are_gone`, `what_cannot_be_removed_is_a_failure_and_the_rest_goes`, `wrev_02_the_files_go_while_a_web_monitor_that_hangs_holds_their_locks`, `a_lock_that_is_never_let_go_fails_the_command_and_keeps_no_file`, `wrev_02_with_nobody_paired_the_pairing_under_way_is_cancelled`, `wrev_02_what_a_command_removed_is_held_no_more`, `wrev_02_after_a_reread_the_key_that_was_held_is_used_no_more`, `wrev_02_the_subscriptions_and_the_key_are_removed`, `revoke_all_removes_the_files_with_no_web_monitor` |
 | WCMD-05 Web, without the ordinary session, which ends with a web monitor that controlled it: the web monitor controls no session yet. A web monitor kept from answering has its files removed first, is not stopped at 4,999 ms on the test's clock and is killed at 5,000 ms; the command names the process and says that a session may have ended; the web view's connection ends; the kept session runs on and a terminal attaches to it; a new web monitor starts and refuses the browser. Revoking one browser kills nothing, exits 125 and names `--all` | `wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds` (`climon2-e2e/tests/web_revoke_all.rs`), `revoking_one_browser_stops_no_web_monitor_that_does_not_answer` (`climon2-e2e/tests/web_revoke.rs`) |
-| WCMD-05 (supplement, #1357): the process stopped is the one the lock's note names and the system finds at the command socket, by its process ID and start time; one that is not known for certain is not stopped and the command fails; the 5 seconds are counted once; what a web monitor wrote meanwhile goes and it is asked again; one that ended by itself was not killed; the executable's own run beside a web monitor its test started | `wcmd_05_a_web_monitor_that_does_not_confirm_is_stopped_at_5_seconds`, `wcmd_05_the_5_seconds_are_counted_once`, `wcmd_05_a_process_that_is_not_known_for_certain_is_not_stopped`, `thr_14_what_a_web_monitor_wrote_meanwhile_goes_and_it_is_asked_again`, `a_web_monitor_that_ended_by_itself_was_not_killed`, `wcmd_05_a_process_is_known_when_the_note_and_the_system_name_it`, `wcmd_05_a_process_that_cannot_be_reached_is_not_known`, `wcmd_05_a_stop_returns_once_the_process_is_gone`, `revoke_all_kills_a_web_monitor_that_does_not_confirm_at_5_seconds_and_not_before` |
+| WCMD-05 (supplement, #1357): the process stopped is the one the lock's note names and the system finds at the command socket, by its process ID and start time, or, where the system names nobody there as on Windows, the one the state file names by both; one that is not known for certain is not stopped and the command fails; the 5 seconds are counted once; what a web monitor wrote meanwhile goes and it is asked again; one that ended by itself was not killed; the executable's own run beside a web monitor its test started | `wcmd_05_a_web_monitor_that_does_not_confirm_is_stopped_at_5_seconds`, `wcmd_05_the_5_seconds_are_counted_once`, `wcmd_05_a_process_that_is_not_known_for_certain_is_not_stopped`, `thr_14_what_a_web_monitor_wrote_meanwhile_goes_and_it_is_asked_again`, `a_web_monitor_that_ended_by_itself_was_not_killed`, `wcmd_05_a_process_is_known_when_the_note_and_the_system_name_it`, `wcmd_05_a_process_the_system_does_not_name_is_known_by_its_id_and_start`, `wcmd_05_a_process_that_cannot_be_reached_is_not_known`, `wcmd_05_a_stop_returns_once_the_process_is_gone`, `revoke_all_kills_a_web_monitor_that_does_not_confirm_at_5_seconds_and_not_before` |
 | WCMD-06 Web: from a `c2` that states another build, revoking one browser and revoking everything both work, the web views close and the web monitor is not killed; `list` and `pair` are refused, naming the version that runs | `wcmd_06_a_c2_of_another_version_revokes_and_stops_nothing` (`climon2-e2e/tests/web_revoke_all.rs`) |
 | WCMD-06 (supplement, #1357): the bytes of the opening, of `reread` and of their answers, held on the command's side and on the web monitor's; a command of another build that asks at once is still told the version | `wcmd_06_the_bytes_of_the_opening_and_of_reread_never_change`, `wcmd_06_a_command_of_another_build_that_asks_at_once_is_told_the_version`, `revoke_all_from_another_build_is_confirmed_and_stops_nothing` |
 | WREV-05 Web: a web view and `c2 web list` give the same list, each browser with its name, browser ID, pairing date, last use, address, and how many web views it has and since when, with the passkeys beside them; the list in a web view follows a browser that connects, leaves, renames itself and shares a name | `wrev_05_a_web_view_and_the_command_list_the_same_browsers_live` (`climon2-e2e/tests/web_list.rs`) |
@@ -6654,6 +6687,7 @@ scenario say `supplement` there instead of a layer.
 | WCMD-03 Web, with several public addresses: the command lists them and asks for a number; a line typed before the question and an answer that is no number of the list choose nothing; the number of an address starts the pairing for it; in a terminal too small for the dialog no key approves, and enlarged it shows the dialog; Ctrl+C at the question exits 130 and input that ends there 125, and neither starts a pairing | `wcmd_03_pair_asks_which_of_several_public_addresses` (`climon2-e2e/tests/web_pair_address.rs`) |
 | WCMD-03 Web, `--address`: by its long or its short form it names the address and nothing is asked; an address the web monitor does not serve exits 125 with the addresses it does serve, and one that is no public address is a usage error; neither starts a pairing | `wcmd_03_address_skips_the_question` (`climon2-e2e/tests/web_pair_address.rs`) |
 | WCMD-03 Web, the end by expiry: at two minutes on the test's clock the command says that the code expired and exits 125 | `wsign_06_a_code_dies_at_two_minutes_and_not_a_millisecond_before` (`climon2-e2e/tests/web_pairing_code.rs`) |
+| WCMD-03 Web on Windows, Ctrl+Break (#1435): it ends `c2 web pair` with 130 as Ctrl+C does, while it waits for a browser and at its dialog; the code is refused afterwards and nobody is paired | `ctrl_break_ends_c2_web_pair_with_130_and_its_code_with_it` (`climon2-e2e/tests/web_windows.rs`) |
 | WCMD-03 (supplement, #1354): which address is chosen, and each refusal; the question and what answers it; the QR code of a known link, row for row, which a reader that is no part of climon2 read back; the sizes at which it is drawn and is not; the text of the QR code in the `code` message; the addresses in the state file; and the same in a real terminal at the executable | the tests of `src/pair/choice.rs` and `src/pair/invitation.rs`, `a_pairing_for_a_public_address_is_told_the_text_of_its_qr_code` (`src/control.rs`), `the_state_file_is_owner_only_and_goes_with_the_web_monitor` (`src/state.rs`), `tests/pair_address.rs` |
 | WLIM-07 Web: a web view stops acknowledging while its session writes 4 MiB twice: 512 KiB at most, and more than a message less than that, is unacknowledged; it is told its session's new title meanwhile, and stays while it answers pings for 20 seconds of the test's clock; another web view types into another session and sees what that shows; at the next acknowledgement one `show` comes, of the session as it is then, with a restoration larger than the window; keys typed while behind, on the picture before and on the new one before it is drawn, reach the session in order and once, and those for the picture before reach none once the new one is drawn (WTERM-04 for falling behind). The bell of a toast that it is shown while it is behind is dropped, and not made up | `wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else` (`climon2-e2e/tests/web_slow.rs`) |
 | WLIM-07 (supplement, #1382): the arithmetic of the window and of the queue at each limit and a byte past it; a violation; what an older `show` still counts; one new `show` for one falling behind, none meanwhile, and at once when nothing is unacknowledged; no wait that returns at once while a web view waits for an `ack`; only the newest state for a connection that takes nothing | `wlim_07_the_window_has_room_for_512_kib_that_are_not_acknowledged`, `wlim_07_what_an_older_show_was_sent_counts_until_the_new_one_is_acknowledged`, `wlim_07_a_restoration_is_whole_at_its_last_byte_and_once`, `wlim_07_an_ack_of_what_was_not_sent_or_that_falls_is_refused` (`src/views/window.rs`), `wlim_07_bytes_that_wait_are_held_in_whole_messages`, `wlim_07_a_message_is_said_when_the_window_has_room_for_all_of_it`, `wlim_07_over_1_mib_everything_that_waits_is_dropped_until_one_new_show` (`src/showing.rs`), `wlim_07_a_restoration_larger_than_the_window_is_sent_as_it_is_acknowledged`, `wlim_07_one_new_show_is_asked_for_when_acknowledgements_resume`, `wlim_07_a_new_show_waits_for_no_ack_and_its_bytes_do` (`src/views/showing.rs`), `wlim_07_a_web_view_that_is_behind_still_takes_keys_and_has_one_new_show`, `wlim_07_keys_while_behind_are_for_the_session_that_was_seen` (`src/library/viewers.rs`), `a_browser_that_takes_nothing_holds_one_message_and_slows_no_other` (`src/views.rs`) |
@@ -6720,5 +6754,9 @@ scenario say `supplement` there instead of a layer.
 | WREV-07 Contract: a web monitor that started, paired a browser, added a passkey, made its notification key, took a subscription, saved a preference and opened its log keeps each in a file that is its user's alone, in folders that are its user's alone, beside its locks and its state file, with its command socket alone in such a folder; the home and that folder are listed, and nothing else is there. The stand-in that holds the whole file of paired browsers and no browser's key is admitted with none of the answers it makes from it, and the browser's own answer is | `wrev_07_everything_a_web_monitor_keeps_is_its_users_alone` (`src/push.rs`), `wrev_07_what_the_file_of_paired_browsers_holds_signs_nobody_in` (`src/signin.rs`) |
 | WREV-07 Web: with no umask at all, the packaged web monitor keeps its pairings, passkeys, notification key, subscriptions, locks, state file and log in files with mode 600 that its user owns, in folders with mode 700, the folder of its command socket among them, and the preferences file it wrote is the same; the list is found by listing and holds nothing else; the user opens each; what `c2 web edit` writes while no web monitor runs is the same. The file of paired browsers holds a public key, a name, an address and two dates for each browser; the stand-in that is given all of it gets the one refusal for each answer it makes from it, and the browsers sign in before and after. Against a release archive no subscription is made | `wrev_07_only_the_user_can_open_what_the_web_monitor_keeps`, `wrev_07_what_the_file_of_paired_browsers_holds_signs_no_browser_in` (`climon2-e2e/tests/web_owner_only.rs`) |
 | WREV-07 (supplement, #1365): the harness's check, made as it ends the web monitor of every Web scenario: what is kept is found by listing; any permission of the group or of others, another owner and a link are each said with the name; a scenario whose web monitor keeps such a file, folder or socket fails. The stand-in that holds a file presents each value as a signature and as a key, and would sign in with a file that held a private key | `what_is_kept_is_found_by_listing`, `any_permission_of_another_is_said_with_the_name`, `another_users_file_and_a_link_are_said` (`climon2-test-term`, `src/web/kept.rs`), `what_others_than_the_user_may_open_fails_the_scenario` (`climon2-e2e/tests/web_checks.rs`), `a_file_holder_presents_each_value_as_a_signature_and_as_a_private_key` (`climon2-test-term`, `src/sign_in.rs`) |
+| WREV-07-W Contract: a file of paired browsers, a state file and a web monitor's lock whose access was changed, in each way a test can change it, is refused by its name and left as it was, and nothing is read or made in a `web` folder that was changed; `c2 web` does not start with one. Passkeys, subscriptions and the notification key are refused so by the platform's key storage. This crate's tests run on macOS and Linux (ADR 0026). On Windows `climon2-platform` shows that its one function for such a file refuses it when its access list, its owner or its folder was changed, and that a second account is denied what carries the private descriptor | `wrev_07_a_file_whose_access_was_changed_is_refused_and_left_as_it_was`, `wrev_07_a_folder_whose_access_was_changed_is_refused_and_left_as_it_was` (`src/browsers.rs`), `wrev_07_a_state_file_or_a_lock_whose_access_was_changed_is_refused`, `wrev_07_nothing_is_read_in_a_folder_whose_access_was_changed` (`src/state.rs`), `an_unsafe_web_folder_refuses_the_start` (`src/start.rs`), `a_private_file_whose_access_was_changed_is_refused_by_name_and_never_repaired`, `a_private_file_in_a_folder_others_could_use_is_refused_and_the_folder_kept` (`climon2-platform`, `tests/seam_private.rs`), `a_second_account_is_denied_the_runtime_directory_logs_and_metadata` (`climon2-platform`, `tests/cross_account_windows.rs`) |
+| WREV-07-W Web: the packaged web monitor's pairings, passkeys, notification key, locks, state file, log and preferences, and the folders that hold them, each carry exactly the private descriptor; the list is found by listing and holds nothing else. The user opens each, and a second account none, though it opens a file beside them that everyone may read. A changed file or folder is refused by its name and left as it was: by `c2 web`, and by the commands with a web monitor running and without. A changed `logs` folder refuses `c2 web` too. The stand-in that is given all of the file of paired browsers is refused with each answer it makes from it. The browser is one the test wrote into the file, and no subscription is made | `wrev_07_w_a_second_account_opens_nothing_the_web_monitor_keeps`, `wrev_07_w_a_changed_file_or_folder_is_refused_and_left_as_it_was`, `wrev_07_w_a_changed_logs_folder_refuses_the_start`, `wrev_07_w_what_the_file_of_paired_browsers_holds_signs_no_browser_in` (`climon2-e2e/tests/web_windows.rs`) |
 | WCMD-07 Contract: a web monitor that takes its peers for another user's closes a command's connection unread, and a command that takes its peer for another user's says so and sends nothing; neither starts a pairing. An unknown message closes its connection with no answer and no other: a pairing under way, a connection that said nothing and one that only opened go on and are served. A message of the web-control protocol from a web view that signed in closes its socket, the same lines sent to a listener get no answer, and the command socket holds no connection throughout | `wcmd_07_the_command_socket_is_for_this_users_processes_alone` (`tests/web.rs`), `wcmd_07_an_unknown_message_closes_its_own_connection_alone` (`src/control.rs`), `wcmd_07_nothing_a_browser_sends_reaches_the_command_socket` (`src/serve.rs`) |
 | WCMD-07 Web: the command socket is a socket its user owns with no permission for others, in a folder with mode 700, and the web monitor's internet listeners are its loopback ones alone. Each of eight unknown messages, sent by a program of the user, closes its connection with no answer; a pairing under way then pairs its browser, a silent connection is still held, a web view is told nothing and `c2 web list` is served. A request at the socket's path or with a command's lines gets the refusal of any unknown path; a web view that sends a command's message is closed as a protocol violation; no pairing starts and the file of paired browsers is as it was | `wcmd_07_an_unknown_message_on_the_command_socket_closes_that_connection_alone`, `wcmd_07_no_request_of_a_browser_reaches_the_command_socket` (`climon2-e2e/tests/web_owner_only.rs`) |
+| WCMD-07-W Contract, in this crate on macOS and Linux: a runtime directory whose access was changed refuses `c2 web` by its name and is left as it was, and no command connects to a socket in one: `c2 web status`, `c2 web list` and `c2 web pair` name the folder and fail, and `c2 web revoke --all` stops no process for it. On Windows a second account cannot connect to a socket in the runtime directory | `wlife_05_an_unsafe_runtime_directory_refuses_the_next_start_too` (`src/start.rs`), `wcmd_07_a_socket_in_a_folder_others_can_reach_is_not_connected_to` (`src/question.rs`), `wcmd_07_a_socket_folder_others_can_reach_fails_the_command_by_name` (`src/status.rs`), `no_web_monitor_and_no_terminal_are_each_refused_with_their_reason` (`src/pair.rs`), `wcmd_07_nobody_is_known_by_a_socket_in_a_folder_others_can_reach` (`src/holder.rs`), `a_second_account_is_denied_the_runtime_directory_logs_and_metadata` (`climon2-platform`, `tests/cross_account_windows.rs`) |
+| WCMD-07-W Web: the runtime directory carries exactly the private descriptor and the command socket its access list; a second account cannot connect, and no request of a browser is answered with the socket. Each of four unknown messages, sent by a program of the user, closes its connection with no answer; a silent connection is still held, a web view is told nothing and `c2 web status` is served. A changed directory refuses `c2 web`, `c2 web status` and `c2 web list` by its name and is left as it was, and nobody connects to a socket in it | `wcmd_07_w_only_the_user_reaches_the_command_socket`, `wcmd_07_w_a_changed_runtime_directory_is_refused_and_left_as_it_was` (`climon2-e2e/tests/web_windows.rs`) |

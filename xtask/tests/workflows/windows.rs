@@ -284,8 +284,9 @@ fn the_test_hooks_job_runs_every_suite_with_a_branch_only_a_test_build_takes() {
         .collect();
     assert_eq!(run, asking);
 
-    // What the suites share asks only which product to install. A helper that
-    // asked for more would give every suite that uses it such a branch.
+    // Which product to install is asked in the harness (`Package`). A helper
+    // that the suites share and that asked for more would give every suite
+    // that uses it such a branch.
     let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/climon2-cli/tests/support");
     let shared: Vec<_> = fs::read_dir(support)
         .unwrap()
@@ -293,7 +294,7 @@ fn the_test_hooks_job_runs_every_suite_with_a_branch_only_a_test_build_takes() {
         .filter(|file| asks_for_an_archive(file))
         .map(|file| file.file_name().unwrap().to_owned())
         .collect();
-    assert_eq!(shared, ["mod.rs"]);
+    assert_eq!(shared, [""; 0]);
 }
 
 /// #1827 (owner decision): a job of its own, beside the Windows test and
@@ -358,7 +359,7 @@ fn the_test_hooks_job_builds_the_programs_with_their_test_hooks_first() {
     for build in [
         "cargo test --locked -p climon2-daemon --test windows --no-run",
         "cargo test --locked -p climon2-client --test library_windows --no-run",
-        "cargo test --locked -p climon2-launcher -p climon2-monitor-tui -p climon2-relay --no-run",
+        "cargo test --locked -p climon2-launcher -p climon2-monitor-tui -p climon2-relay -p climon2-web --no-run",
         "- *second-release",
     ] {
         assert!(position(build) < suites, "{build}");

@@ -29,7 +29,7 @@
 //! monitor does ([`pair`], [`used`]) waits as a turn may. What a command
 //! does too ([`end`], [`remove`], [`rename`]) waits as its caller says.
 use crate::{json, key::PublicKey, lock, pairing::Browser, state, supplied::Supplied};
-use climon2_platform::private;
+use climon2_platform::{home_lock, private};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -79,6 +79,13 @@ impl Life {
 /// changed under it too ([`crate::push`]).
 pub(crate) fn lock(folder: &Path) -> std::path::PathBuf {
     folder.join(LOCK)
+}
+
+/// That lock of `folder`, waited for as `waits` says. Nothing is made in a
+/// folder that others than its user can reach: it is refused by its name.
+fn locked(folder: &Path, waits: &mut dyn FnMut() -> bool) -> io::Result<home_lock::Held> {
+    private::require_private_directory(folder)?;
+    lock::had(&lock(folder), waits)
 }
 
 /// A paired browser, as the file holds it.
@@ -190,9 +197,11 @@ fn parsed(text: &str) -> Option<Vec<Paired>> {
 }
 
 /// Every paired browser of the `web` folder `folder`, in the order they
-/// were paired.
+/// were paired. A file or a folder that others than its user can reach is
+/// a failure that names it, and nobody is paired by it: whoever could
+/// change it could have written who is.
 pub(crate) fn read(folder: &Path) -> io::Result<Vec<Paired>> {
-    let file = match private::open_plain_file(&folder.join(FILE)) {
+    let file = match private::open_private_file(&folder.join(FILE)) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
@@ -214,14 +223,13 @@ fn text(browsers: &[Paired]) -> String {
 /// browsers that `change` is given are those its result replaces. The file
 /// is written only when they are others than before: whole under a new
 /// name, owner-only, and renamed into place, so it is never seen half
-/// written. A lock that somebody holds is waited for as `waits` says
-/// ([`lock::had`]), and nothing is read or changed without it.
+/// written. Nothing is read or changed without the lock ([`locked`]).
 fn changed<T>(
     folder: &Path,
     waits: &mut dyn FnMut() -> bool,
     change: impl FnOnce(&mut Vec<Paired>) -> T,
 ) -> io::Result<T> {
-    let _alone = lock::had(&lock(folder), waits)?;
+    let _alone = locked(folder, waits)?;
     let were = read(folder)?;
     let mut browsers = were.clone();
     let made = change(&mut browsers);
@@ -469,7 +477,7 @@ pub(crate) mod tests {
     /// else. A folder with no file has no paired browser.
     #[test]
     fn the_file_holds_the_public_key_the_name_the_address_and_the_date() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         assert_eq!(read(folder.path()).unwrap(), []);
         assert!(!file(&folder).exists(), "reading makes no file");
         let phone = browser(BASE_POINT, "My \"phone\"");
@@ -517,7 +525,7 @@ pub(crate) mod tests {
     /// was, to its last byte: nothing is removed to make room.
     #[test]
     fn wlim_03_a_33rd_browser_is_not_paired_and_nothing_is_removed() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         fill(folder.path(), 31, THEN);
         assert!(!filled(folder.path(), LIFE, THEN).unwrap(), "31 paired");
         let last = numbered(32);
@@ -541,7 +549,7 @@ pub(crate) mod tests {
     /// dates and its place in the file.
     #[test]
     fn a_paired_browser_takes_its_own_place_among_32() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         fill(folder.path(), 32, THEN);
         let later = THEN + Duration::from_secs(60);
         let held = written(&folder);
@@ -567,7 +575,7 @@ pub(crate) mod tests {
     /// pairing ended is paired anew, approved or not.
     #[test]
     fn a_pairing_that_ended_does_not_count_against_the_32() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let day = Duration::from_secs(86_400);
         add(folder.path(), &numbered(1), THEN).unwrap();
         for number in 2..=32 {
@@ -615,8 +623,8 @@ pub(crate) mod tests {
     /// not: it is a failure, and is left as it was.
     #[test]
     fn a_damaged_file_pairs_nobody() {
-        let folder = tempfile::tempdir().unwrap();
-        fs::write(file(&folder), "damaged").unwrap();
+        let folder = crate::key_files::private_tempdir();
+        crate::key_files::owner_only_file_anew(file(&folder), "damaged");
         assert!(filled(folder.path(), LIFE, THEN).is_err());
         assert!(pair(folder.path(), &numbered(1), true, LIFE, THEN).is_err());
         assert_eq!(written(&folder), "damaged");
@@ -627,7 +635,7 @@ pub(crate) mod tests {
     /// same key at another address is another paired browser (P12).
     #[test]
     fn a_browser_paired_again_replaces_its_own_entry_alone() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let later = THEN + Duration::from_secs(60);
         let phone = browser(BASE_POINT, "Phone");
         let laptop = browser(DOUBLED, "Laptop");
@@ -650,7 +658,7 @@ pub(crate) mod tests {
     /// permissions, is replaced by the new one.
     #[test]
     fn a_half_written_file_is_replaced() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         key_files::hand_made_file(&folder.path().join(FRESH), b"left behind");
         add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).unwrap();
         assert_eq!(read(folder.path()).unwrap().len(), 1);
@@ -662,7 +670,7 @@ pub(crate) mod tests {
     /// nothing is added, and the file is left exactly as it was.
     #[test]
     fn a_damaged_file_is_a_failure_and_is_left_as_it_was() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let key = key_text(BASE_POINT);
         let entry = |key: &str, name: &str, address: &str, paired: &str| {
             format!(
@@ -671,7 +679,7 @@ pub(crate) mod tests {
             )
         };
         let good = entry(&key, "\"Phone\"", "\"http://localhost:7280\"", "5");
-        fs::write(file(&folder), &good).unwrap();
+        crate::key_files::owner_only_file_anew(file(&folder), &good);
         assert_eq!(read(folder.path()).unwrap().len(), 1, "the form is good");
         let damaged = [
             String::new(),
@@ -691,7 +699,7 @@ pub(crate) mod tests {
             entry(&key, "\"Phone\"", "\"http://localhost:7280\"", "-5"),
         ];
         for text in damaged {
-            fs::write(file(&folder), &text).unwrap();
+            crate::key_files::owner_only_file_anew(file(&folder), &text);
             let failed = read(folder.path()).unwrap_err();
             assert_eq!(failed.kind(), io::ErrorKind::InvalidData, "{text}");
             assert_eq!(
@@ -705,16 +713,66 @@ pub(crate) mod tests {
         }
     }
 
+    /// WREV-07: a file whose access was changed, however it was, pairs
+    /// nobody: it is refused by its name, nothing in it is changed, and it
+    /// is left as it is.
+    #[test]
+    fn wrev_07_a_file_whose_access_was_changed_is_refused_and_left_as_it_was() {
+        for (change, expose) in key_files::exposures() {
+            let folder = key_files::private_tempdir();
+            add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).unwrap();
+            let (path, was) = (file(&folder), written(&folder));
+            expose(&path);
+            let exposed = key_files::access(&path);
+
+            let refused = format!("{} is not private to its user", path.display());
+            let laptop = browser(DOUBLED, "Laptop");
+            for failed in [
+                read(folder.path()).map(drop),
+                add(folder.path(), &laptop, THEN).map(drop),
+                remove(folder.path(), ID_OF_BASE, &mut || false).map(drop),
+            ] {
+                assert_eq!(failed.unwrap_err().to_string(), refused, "{change}");
+            }
+            assert_eq!(key_files::access(&path), exposed, "{change}");
+            assert_eq!(written(&folder), was, "{change}");
+        }
+    }
+
+    /// WREV-07: in a folder whose access was changed no browser is paired
+    /// and nothing is made. The folder is named and left as it is.
+    #[test]
+    fn wrev_07_a_folder_whose_access_was_changed_is_refused_and_left_as_it_was() {
+        let folder = key_files::private_tempdir();
+        key_files::expose_folder(folder.path());
+        let exposed = key_files::access(folder.path());
+        let refused = format!(
+            "unsafe runtime directory {}: {}",
+            folder.path().display(),
+            key_files::LOOSE
+        );
+        let phone = browser(BASE_POINT, "Phone");
+        for failed in [
+            read(folder.path()).map(drop),
+            add(folder.path(), &phone, THEN).map(drop),
+            remove(folder.path(), ID_OF_BASE, &mut || false).map(drop),
+        ] {
+            assert_eq!(failed.unwrap_err().to_string(), refused);
+        }
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+        assert_eq!(key_files::access(folder.path()), exposed);
+    }
+
     /// A file larger than any that this web monitor writes is damage, and
     /// one of exactly the most bytes read is still read whole.
     #[test]
     fn a_file_over_the_most_bytes_read_is_damage() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let whole = "{\"version\":1,\"browsers\":[]}";
         let padded = |bytes: u64| format!("{whole}{}", " ".repeat(bytes as usize - whole.len()));
-        fs::write(file(&folder), padded(FILE_MOST)).unwrap();
+        crate::key_files::owner_only_file_anew(file(&folder), padded(FILE_MOST));
         assert_eq!(read(folder.path()).unwrap(), []);
-        fs::write(file(&folder), padded(FILE_MOST + 1)).unwrap();
+        crate::key_files::owner_only_file_anew(file(&folder), padded(FILE_MOST + 1));
         assert_eq!(
             read(folder.path()).unwrap_err().kind(),
             io::ErrorKind::InvalidData
@@ -725,7 +783,7 @@ pub(crate) mod tests {
     /// a folder that cannot be written fails the pairing.
     #[test]
     fn what_is_no_plain_file_is_never_read() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         fs::create_dir(file(&folder)).unwrap();
         assert!(read(folder.path()).is_err());
         assert!(add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).is_err());
@@ -734,7 +792,7 @@ pub(crate) mod tests {
         let failed = add(&missing, &browser(BASE_POINT, "Phone"), THEN).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::NotFound);
         // A folder where the new file goes cannot be cleared as a file.
-        let blocked = tempfile::tempdir().unwrap();
+        let blocked = crate::key_files::private_tempdir();
         fs::create_dir(blocked.path().join(FRESH)).unwrap();
         assert!(add(blocked.path(), &browser(BASE_POINT, "Phone"), THEN).is_err());
         assert!(!file(&blocked).exists());
@@ -754,7 +812,7 @@ pub(crate) mod tests {
     /// there removes nobody and writes nothing.
     #[test]
     fn revoking_removes_that_browser_alone_and_wherever_it_was_paired() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         assert_eq!(
             remove(folder.path(), ID_OF_BASE, &mut || false).unwrap(),
             []
@@ -794,7 +852,7 @@ pub(crate) mod tests {
     /// made.
     #[test]
     fn clearing_removes_the_file_whole_under_its_lock() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).unwrap();
         add(folder.path(), &browser(DOUBLED, "Laptop"), THEN).unwrap();
         assert!(clear(folder.path(), &mut || false).unwrap());
@@ -805,7 +863,7 @@ pub(crate) mod tests {
             "nothing was there"
         );
 
-        fs::write(file(&folder), "{").unwrap();
+        crate::key_files::owner_only_file_anew(file(&folder), "{");
         assert!(read(folder.path()).is_err(), "it is damaged");
         assert!(
             clear(folder.path(), &mut || false).unwrap(),
@@ -832,7 +890,7 @@ pub(crate) mod tests {
     /// nothing.
     #[test]
     fn renaming_changes_that_browsers_name_alone_and_wherever_it_was_paired() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let new = Supplied::name("Jack's phone").unwrap();
         assert_eq!(
             rename(folder.path(), ID_OF_BASE, &new, &mut || false).unwrap(),
@@ -886,7 +944,7 @@ pub(crate) mod tests {
         assert_eq!(fs::metadata(file(&folder)).unwrap().permissions(), was);
         assert_eq!(read(folder.path()).unwrap(), kept);
 
-        fs::write(file(&folder), "{").unwrap();
+        crate::key_files::owner_only_file_anew(file(&folder), "{");
         let failed = rename(folder.path(), ID_OF_BASE, &new, &mut || false).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::InvalidData);
         assert_eq!(written(&folder), "{");
@@ -898,7 +956,7 @@ pub(crate) mod tests {
     /// again starts anew: its pairing is its first use.
     #[test]
     fn a_last_use_is_saved_for_the_pairings_named_and_no_other() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let (phone, laptop) = (browser(BASE_POINT, "Phone"), browser(DOUBLED, "Laptop"));
         let forwarded = elsewhere("Phone");
         for added in [&phone, &laptop, &forwarded] {
@@ -950,10 +1008,10 @@ pub(crate) mod tests {
     /// only: where either fails, the file is left as it was.
     #[test]
     fn a_last_use_is_not_saved_to_a_damaged_file_or_without_the_lock() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let phone = Paired::at(browser(BASE_POINT, "Phone"), THEN.as_secs());
         let uses = [(&phone, THEN + Duration::from_secs(60))];
-        fs::write(file(&folder), "{").unwrap();
+        crate::key_files::owner_only_file_anew(file(&folder), "{");
         let failed = used(folder.path(), &uses).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::InvalidData);
         assert_eq!(written(&folder), "{");
@@ -971,7 +1029,7 @@ pub(crate) mod tests {
     /// whole number that is not negative is damage.
     #[test]
     fn an_entry_with_no_last_use_counts_from_its_pairing() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let entry = |used: &str| {
             format!(
                 "{{\"version\":1,\"browsers\":[{{\"key\":\"{}\",\"name\":\"Phone\",\
@@ -980,7 +1038,7 @@ pub(crate) mod tests {
             )
         };
         let last_used = |used: &str| {
-            fs::write(file(&folder), entry(used)).unwrap();
+            crate::key_files::owner_only_file_anew(file(&folder), entry(used));
             let read = read(folder.path());
             read.map(|read| (read[0].paired, read[0].last_used()))
         };
@@ -1012,7 +1070,7 @@ pub(crate) mod tests {
         }
         assert!(!paired.ended(Life::days(1), Duration::ZERO), "used later");
         // Counted from its last use, not from its pairing.
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         add(folder.path(), &paired.browser, THEN).unwrap();
         used(folder.path(), &[(&paired, start + day * 3)]).unwrap();
         let used = read(folder.path()).unwrap().remove(0);
@@ -1025,7 +1083,7 @@ pub(crate) mod tests {
     /// file is left as it was.
     #[test]
     fn the_pairings_that_end_go_from_the_file_and_no_other() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let nobody = end(folder.path(), &mut || false, |_| true).unwrap();
         assert_eq!(nobody, []);
         assert!(!file(&folder).exists(), "nothing to change makes no file");
@@ -1049,8 +1107,8 @@ pub(crate) mod tests {
     /// fails, and the file is left exactly as it was.
     #[test]
     fn revoking_from_a_damaged_file_fails_and_leaves_it() {
-        let folder = tempfile::tempdir().unwrap();
-        fs::write(file(&folder), "{").unwrap();
+        let folder = crate::key_files::private_tempdir();
+        crate::key_files::owner_only_file_anew(file(&folder), "{");
         let failed = remove(folder.path(), ID_OF_BASE, &mut || false).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::InvalidData);
         assert_eq!(written(&folder), "{");
@@ -1060,7 +1118,7 @@ pub(crate) mod tests {
     /// cannot be held, nothing is added and nothing removed.
     #[test]
     fn nothing_is_changed_without_the_lock() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).unwrap();
         key_files::assert_owner_only_file(&folder.path().join(LOCK));
         let was = written(&folder);
@@ -1077,7 +1135,7 @@ pub(crate) mod tests {
     /// up when its caller's wait says so.
     #[test]
     fn a_lock_that_is_never_let_go_fails_each_change_and_changes_nothing() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let phone = Paired::at(browser(BASE_POINT, "Phone"), THEN.as_secs());
         add(folder.path(), &phone.browser, THEN).unwrap();
         let was = written(&folder);

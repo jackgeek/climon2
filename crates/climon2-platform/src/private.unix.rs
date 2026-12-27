@@ -77,7 +77,9 @@ fn create_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn check_directory(path: &Path) -> io::Result<()> {
+/// A real directory, not a link, that this user owns and nobody else has any
+/// permission on; otherwise the "unsafe runtime directory" refusal.
+pub(super) fn check_directory(path: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() {
         return Err(unsafe_directory(path, "not a real directory"));

@@ -1387,7 +1387,7 @@ pub(crate) mod tests {
                 tests::{LIFE, zeros},
             },
         };
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros, LIFE);
         let post = |site: &mut Site, code: &str| {
             let body = json!({ "code": code, "key": text(BASE_POINT), "name": "Phone" });

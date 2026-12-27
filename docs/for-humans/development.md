@@ -61,10 +61,10 @@ bundler in one program
 You do not install Bun. The crate's build script does this instead:
 
 1. It downloads the one release that `pins/bun.txt` names, with `curl`, and
-   unpacks it with `unzip`. It checks the archive, and the program inside,
+   unpacks it with `unzip`, or on Windows with Windows's own `tar.exe`. It checks the archive, and the program inside,
    against the SHA-256 hashes pinned there.
 2. It keeps the program in `climon2/bun` under your cache folder
-   (`$XDG_CACHE_HOME`, or `~/.cache`), so later builds download nothing.
+   (`$XDG_CACHE_HOME`, `%LOCALAPPDATA%` on Windows, or `~/.cache`), so later builds download nothing.
    `CLIMON2_BUN_CACHE` names another folder.
 3. It checks the program's hash again before every use. A program that
    differs is never run.
@@ -75,13 +75,17 @@ You do not install Bun. The crate's build script does this instead:
 
 So building needs:
 
-- `curl` and `unzip`;
+- `curl`, and `unzip` except on Windows;
 - the network, the first time: `github.com` for Bun, and
   `registry.npmjs.org` for the packages, which Bun then keeps in its own
   cache;
 - Linux or macOS, on x86-64 or aarch64. Bun's Linux release needs glibc,
-  and on x86-64 a processor with AVX2. No page is built for a Windows
-  target yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)).
+  and on x86-64 a processor with AVX2. Or Windows, on x86-64.
+
+The page is the same bytes on every system. To compare two builds of it, run
+`cargo xtask page-build <dir> --same-as <other dir>`, which names each file
+that differs. CI compares a Windows build with a Linux one so
+([Windows quality](windows/quality.md#the-web-monitors-page)).
 
 To build with a Bun you already have, set `CLIMON2_BUN` to the program.
 Nothing is downloaded then. It must be the pinned release's program, byte
@@ -118,7 +122,7 @@ GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
 1. The first time, it downloads Node, Playwright, axe-core and Playwright's
    builds of the three browsers, about 400 MB, into `target/page-tools`. It checks each
    archive against the SHA-256 hash in `pins/page-tests.txt`, and unpacks
-   none that differs. Nothing goes to your home folder or your system, and no
+   none that differs. A line of that file names the system it is for. Nothing goes to your home folder or your system, and no
    other command needs these tools. A changed pin file fetches them all
    again and removes the old ones, and so does a file missing from them.
 2. It builds the workspace's programs with their test hooks, and installs
@@ -284,14 +288,17 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
 
 To upgrade, replace the addresses and hashes in `pins/page-tests.txt`. The
 browsers' build numbers are those that the new Playwright's `browsers.json`
-names. [The quality gate](#the-quality-gate) has the same Playwright and
+names. Node and Chromium have a line for Linux and one for Windows, and both
+systems must have the same version. [The quality gate](#the-quality-gate) has the same Playwright and
 axe-core, for their types.
 
 ## What CI runs
 
 On Linux, CI runs the full runtime tests, real-terminal tests, tests of the
 packaged build, and the [page tests](#page-tests). The page tests run in the
-job that has just built the programs, and on no other system.
+job that has just built the programs. On Windows a
+[small set](windows/quality.md#the-web-monitors-page) of them runs, in
+Chromium.
 
 On macOS arm64 (`macos-15`) and on Windows (`windows-2025`), a pull request
 runs only what tests that system's own code:

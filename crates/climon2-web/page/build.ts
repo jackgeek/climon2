@@ -229,6 +229,17 @@ async function write(path: string, bytes: Bytes | string): Promise<void> {
   await writeFile(path, bytes);
 }
 
+/**
+ * The gzip copy of `bytes`. Its header names the system that made it, in the
+ * byte at 9 (RFC 1952). Each system's Bun writes its own number there, so it
+ * is set to that of Unix: the page is the same wherever it is built.
+ */
+function gzipped(bytes: Bytes): Bytes {
+  const copy = new Uint8Array(gzipSync(bytes, { level: 9 }));
+  copy[9] = 3;
+  return copy;
+}
+
 /** Writes a served file and, for a text file, its compressed copies. */
 async function serve(site: string, path: string, bytes: Bytes): Promise<void> {
   const file = join(site, path === "/" ? "index.html" : path);
@@ -236,7 +247,7 @@ async function serve(site: string, path: string, bytes: Bytes): Promise<void> {
   if (TEXT.includes(extname(file))) {
     const quality = { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY };
     await write(`${file}.br`, brotliCompressSync(bytes, { params: quality }));
-    await write(`${file}.gz`, gzipSync(bytes, { level: 9 }));
+    await write(`${file}.gz`, gzipped(bytes));
   }
 }
 

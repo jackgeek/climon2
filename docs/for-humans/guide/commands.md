@@ -546,8 +546,8 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   terminal says why.
 - **What it keeps.** A folder named `web` in the climon2 home, which only
   your user can read. It holds a lock file and, while a web monitor runs,
-  `state.json`: the web monitor's process ID, its port, the public
-  addresses it serves, when it started, its version and where
+  `state.json`: the web monitor's process ID and when that process was
+  created, its port, the public addresses it serves, when it started, its version and where
   `c2 web pair` reaches it. Once a browser is paired
   it also holds `browsers.json`, the list of paired browsers: each one's
   name, its public key, the address it was paired at, when it was paired,
@@ -573,7 +573,11 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   cannot be written, the terminal says so once and the web monitor keeps
   running.
 
-On Windows the web monitor is not available yet, and `c2 web` fails there.
+On Windows Ctrl+Break stops the web monitor as Ctrl+C does, and closing its
+console window, signing out and shutting down stop it too. While you select
+text in the console window, Windows holds back what `c2 web` prints there;
+the web monitor keeps serving. Its files are open to you alone, by their
+owner and access list instead of a file mode.
 
 ### Using its page
 
@@ -948,9 +952,9 @@ The command ends with 0 once the browser is paired, and prints the
 **browser ID**: eight characters that tell this browser from the others in
 the web monitor's log. Ctrl+C ends it with 130 at any moment and leaves no
 code behind: the web monitor cancels the pairing, so the code that the
-terminal still shows works no longer, and the terminal is as it was. Every
-other ending pairs nobody, says why and exits with 125. That includes the
-two things the command needs:
+terminal still shows works no longer, and the terminal is as it was. On
+Windows Ctrl+Break does the same. Every other ending pairs nobody, says why
+and exits with 125. That includes the two things the command needs:
 
 ```text
 climon2: error: no web monitor is running; start one with c2 web
@@ -1288,7 +1292,8 @@ Start the web monitor again with `c2 web` when you want it back.
 
 The command kills a process only when it is sure that the process is this
 climon2 home's web monitor, running as you. When it cannot be sure, it
-kills nothing, says so and exits with 125:
+kills nothing, says so and exits with 125. A process that only has the
+process ID an earlier web monitor had is never killed:
 
 ```text
 climon2: error: a web monitor of this climon2 home runs and did not confirm, and its process could not be told for certain from every other, so nothing was stopped. No browser can sign in again, but a web view that is connected may stay connected until that web monitor stops. Stop it, then run c2 web revoke --all again

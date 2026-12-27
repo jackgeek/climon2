@@ -10,12 +10,9 @@
 //! qualified host does (#320, `windows`).
 
 pub mod blanket;
-#[cfg(unix)]
 pub mod browser;
-#[cfg(unix)]
 pub mod browser_pairing;
 pub mod browser_passkey;
-#[cfg(unix)]
 pub mod browser_signin;
 mod cell;
 #[cfg(unix)]
@@ -29,7 +26,6 @@ pub mod give_up;
 #[cfg(unix)]
 mod hello;
 pub mod hook_clock;
-#[cfg(unix)]
 pub mod impostor;
 mod input;
 mod inside;
@@ -56,7 +52,6 @@ mod signals;
 mod temp_home;
 mod terminal;
 mod test_name;
-#[cfg(unix)]
 pub mod web;
 #[cfg(windows)]
 mod windows;
@@ -86,7 +81,8 @@ pub use test_name::current_test_name;
 #[cfg(windows)]
 pub use windows::{
     App, ConPty, Finished, HostModel, HostSettings, Isolation, JobShape, Key, LocalAppData,
-    Modifiers, Outside, PWSH_PROMPT, SESSION_VARIABLES, SHORT_ROOT, WINDOWS_TIMEOUT,
-    controlled_pwsh, end_process, local_app_data, outside_any_session, process_command,
-    process_outside_any_session, pwsh, relay_outside, rerun_outside, sweep_local_app_data,
+    Modifiers, Outside, PWSH_PROMPT, Package, SESSION_VARIABLES, SHORT_ROOT, WINDOWS_TIMEOUT,
+    as_account, controlled_pwsh, end_process, local_app_data, outside_any_session, process_command,
+    process_outside_any_session, pwsh, relay_outside, rerun_outside, second_account,
+    sweep_local_app_data,
 };

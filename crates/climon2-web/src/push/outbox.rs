@@ -855,11 +855,11 @@ mod tests {
 
         // Nobody is paired any more.
         let nobody = json!({ "version": 1, "browsers": [] }).to_string();
-        std::fs::write(web.join("browsers.json"), nobody).unwrap();
+        crate::key_files::owner_only_file_anew(web.join("browsers.json"), nobody);
         outbox.hears(news("a"));
         assert_eq!(kept.posts().len(), 3);
 
-        std::fs::write(web.join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(web.join("browsers.json"), "{");
         let held = Held::with_room(usize::MAX);
         logged(&held, |_| outbox.hears(news("a")));
         assert_eq!(kept.posts().len(), 3);

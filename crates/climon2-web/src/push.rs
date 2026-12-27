@@ -394,7 +394,7 @@ pub(crate) mod tests {
     /// A `web` folder with a browser paired at [`HERE`] and the
     /// subscriptions `entries`, and no file of them when there are none.
     pub(crate) fn home(entries: &[Value]) -> (tempfile::TempDir, std::path::PathBuf) {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let web = folder.path().join("web");
         let store = KeyStore::open(&web).unwrap();
         browsers::add(&web, &paired(HERE).browser, Duration::from_secs(5)).unwrap();
@@ -855,7 +855,7 @@ pub(crate) mod tests {
         let damaged = "subscriptions.json is damaged: no notification is sent";
         refused(&web, damaged);
         assert_eq!(std::fs::read(web.join(subscriptions::FILE)).unwrap(), b"{");
-        std::fs::write(web.join("browsers.json"), "{").unwrap();
+        crate::key_files::owner_only_file_anew(web.join("browsers.json"), "{");
         std::fs::write(web.join(subscriptions::FILE), file(&[entry(HERE)])).unwrap();
         let damaged = "browsers.json is damaged: no browser was added or removed";
         refused(&web, damaged);
@@ -979,7 +979,7 @@ pub(crate) mod tests {
     /// file is told of, nobody is told anything and nothing is offered.
     #[test]
     fn wpush_01_with_the_setting_off_nothing_is_read_offered_or_sent() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = crate::key_files::private_tempdir();
         let missing = folder.path().join("web");
         let (mut notifier, mut subscribers) = start(&missing, false, given(hosts())).unwrap();
         notifier.saw(NOW, || panic!("nobody is told"));

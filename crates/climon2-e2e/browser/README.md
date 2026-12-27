@@ -10,6 +10,7 @@ how to write one.
 |---|---|
 | `tests/` | The tests. |
 | `crashing/` | Tests that fail on purpose, most because their browser crashes. Only `tests/crashes.spec.ts` and `tests/kept.spec.ts` run them, with `crashing.config.ts`, and read what each failure says and leaves. |
+| `windows/` | The tests that run on Windows, in Chromium, with `windows.config.ts`: `cargo xtask page-smoke` runs them against a Windows release zip. So far they hold only that the web monitor serves its page there; the rest is [#1441](https://github.com/jackgeek/climon2/issues/1441). |
 | `failing.ts` | Runs one test of `crashing/` and gives its failure. |
 | `harness.ts` | What each test gets: a web monitor of its own, both clocks, stopped, and the two checks at its end. |
 | `blanket.ts` | The two checks that end every test: nothing the test used is where it may not be, and no request left the page for another address. |

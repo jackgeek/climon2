@@ -313,21 +313,12 @@ fn carried(
 /// How the web monitor stands that the `web` folder `folder` says is
 /// running. None when it does not run.
 fn running(folder: &Path, clock: &mut dyn Clock) -> Result<Option<Status>, Error> {
-    let found = state::found(folder).map_err(|error| unreadable(folder, &error))?;
+    let found = state::found(folder).map_err(|error| failure(state::unreadable(folder, &error)))?;
     let Some(found) = found else {
         return Ok(None);
     };
     let status = answered(question::ask(&found, question::STATUS, clock, None))?;
     Ok(status.filter(|status| status.is_of(&found)))
-}
-
-/// Why nothing is known when the state file of `folder` cannot be read.
-fn unreadable(folder: &Path, error: &io::Error) -> Error {
-    let file = folder.join(state::STATE);
-    failure(format!(
-        "cannot tell whether a web monitor runs: {}: {error}",
-        file.display()
-    ))
 }
 
 /// What `reply`, a web monitor's to the question how it stands, says: none
@@ -339,7 +330,7 @@ fn answered(reply: Reply) -> Result<Option<Status>, Error> {
             let status = Status::said(&answer);
             status.map(Some).ok_or_else(|| failure(UNANSWERED))
         }
-        Reply::Silent => Err(failure(UNANSWERED)),
+        Reply::Silent(why) => Err(failure(why.as_deref().unwrap_or(UNANSWERED))),
         Reply::Other(version) => Err(other(&version, "how it stands")),
     }
 }
@@ -351,6 +342,7 @@ pub(crate) mod tests {
     // from resolution #1134 (item 40) and from the web-control protocol's
     // page of `status`.
     use super::*;
+    use crate::key_files;
     use crate::{
         page,
         push::{Subscribers, tests::none},
@@ -375,6 +367,7 @@ pub(crate) mod tests {
             pid: std::process::id(),
             port: 7280,
             since: THEN.as_secs(),
+            started: 5,
             socket: "/not/used".to_owned(),
         }
     }
@@ -474,6 +467,32 @@ pub(crate) mod tests {
         assert_none_runs(&folder);
         drop(state);
         assert_none_runs(&folder);
+    }
+
+    /// WCMD-07: whether a web monitor runs is not told by a socket in a
+    /// folder that others than the user can reach. The command prints
+    /// nothing, names the folder and fails.
+    #[test]
+    fn wcmd_07_a_socket_folder_others_can_reach_fails_the_command_by_name() {
+        let (folder, runtime) = (Folder::new(), key_files::private_tempdir());
+        let socket = runtime.path().join("web.sock");
+        let _listener = climon2_platform::runtime::bind(&socket).unwrap();
+        let running = Running {
+            socket: socket.to_str().unwrap().to_owned(),
+            ..stand_in()
+        };
+        let _state = state::StateFile::write(folder.path(), &running, &[]).unwrap();
+        key_files::expose_folder(runtime.path());
+        let why = format!(
+            "cannot reach the web monitor: unsafe runtime directory {}: {}",
+            runtime.path().display(),
+            key_files::LOOSE
+        );
+        let mut clock = Stepping::by(SECOND);
+        for json in [false, true] {
+            let failed = (Err(why.clone()), String::new());
+            assert_eq!(run(&folder, json, &mut clock), failed);
+        }
     }
 
     /// WCMD-02 (C11, C13, M40): a web monitor that runs is asked how it
@@ -623,7 +642,7 @@ pub(crate) mod tests {
         web.asked();
 
         let file = folder.path().join("state.json");
-        fs::write(&file, "{").unwrap();
+        key_files::owner_only_file_anew(&file, "{");
         let damaged = format!(
             "cannot tell whether a web monitor runs: {}: the state file is damaged",
             file.display()

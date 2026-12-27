@@ -4,7 +4,7 @@
 use super::{
     RawModeGuard, Signals,
     bridge::{Keys, wait_records},
-    check, console_event, hung_up, raw,
+    console_event, discard_input, hung_up,
 };
 use climon2_core::session::{Answer, Input};
 use std::{
@@ -12,7 +12,7 @@ use std::{
     io::{self, Write},
     os::windows::io::AsHandle,
 };
-use windows_sys::Win32::System::Console::{FlushConsoleInputBuffer, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 
 /// What a failed console read means to a prompt: a hang-up is the console
 /// gone; any other failure is returned.
@@ -52,8 +52,7 @@ impl Prompt {
     pub(in crate::terminal) fn new(input: File, output: File) -> io::Result<Self> {
         let handler = ConsoleHandler::add()?;
         let guard = RawModeGuard::new(&input)?;
-        // SAFETY: the console's input handle, which this prompt owns.
-        check(unsafe { FlushConsoleInputBuffer(raw(input.as_handle())) })?;
+        discard_input(&input)?;
         Ok(Self {
             raw: Some(guard),
             handler: Some(handler),

@@ -709,8 +709,10 @@ switcher, and the web view cannot clear it.
 Built by
 [The web monitor restarts itself in place when a new version is installed](https://github.com/jackgeek/climon2/issues/1415).
 When a new version of climon2 is installed, a running web monitor starts
-that version's web monitor in its own place, at once. This is on macOS and
-Linux; the web monitor does not run on Windows yet.
+that version's web monitor in its own place, at once. What follows holds on
+macOS and Linux. On Windows the restart is
+[#1438](https://github.com/jackgeek/climon2/issues/1438)'s to build and to
+test, and nothing is promised of it yet.
 
 - The port never closes and the home stays locked. The new web monitor is
   handed the two listeners and the lock of the old one, and no other
@@ -1074,12 +1076,21 @@ users out:
   hold them carry climon2's private descriptor: the user as owner, and an
   access list that names that user alone. The web monitor checks it before
   each use and refuses a file or folder whose descriptor differs. It never
-  repairs one.
+  repairs one. The two files that the user may write by hand, for
+  preferences and key bindings, are not refused: they let nobody in.
 - The socket that `c2 web`'s commands use is in the runtime directory, which
   carries the same descriptor. On macOS and Linux the web monitor also checks
   that each connection comes from the same OS user. Windows does not report
   who connected, so on Windows the directory's descriptor is the only
-  barrier, as it is for a session daemon.
+  barrier, as it is for a session daemon. It is checked when `c2 web` starts
+  and when a command connects, not at each connection the web monitor takes.
+- [THR-14](#thr-14)'s one action stops a web monitor that does not answer.
+  Windows does not report which process that is either, so there it is known
+  by the process ID and the creation time in the web monitor's own state
+  file, while the home's lock is held. When these do not agree, nothing is
+  stopped and the command says so. No browser can connect again even then,
+  but a web view that is connected may stay so until the user stops the web
+  monitor.
 - The web monitor binds its two loopback addresses so that no other program
   can listen on them at its port while it runs. When it restarts for an
   upgrade the port never closes, so no other OS user can take it then.

@@ -116,6 +116,102 @@ fn run_scope(
         .unwrap()
 }
 
+/// Whether the run's Windows gate waits for its Linux gate.
+fn windows_waits(output: &std::process::Output) -> bool {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let waits = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("windows_after_linux="));
+    waits.expect("a windows_after_linux line").parse().unwrap()
+}
+
+/// `repo` with an `origin/feature/web-monitor` at its feature commit.
+fn web_monitor_repo() -> Repo {
+    let repo = repo();
+    let reference = "refs/remotes/origin/feature/web-monitor";
+    git(repo.dir.path(), &["update-ref", reference, &repo.feature]);
+    repo
+}
+
+/// #1432: a manual run on a branch that brings the web monitor to Windows has
+/// the Linux gate and the Windows gate, each against the feature branch the
+/// branch lands on, and the Windows gate waits for the Linux gate. No other
+/// branch's does.
+#[test]
+fn a_manual_run_on_a_windows_web_monitor_branch_gates_linux_then_windows_against_its_feature() {
+    let repo = web_monitor_repo();
+    let manual = |branch| {
+        let event = "workflow_dispatch";
+        let run = run_scope(&repo, &repo.ticket, event, branch, "", &[]);
+        let outcome = scope(&repo, &repo.ticket, event, branch, "");
+        (outcome, windows_waits(&run))
+    };
+    assert_eq!(
+        manual("web-monitor/win-1432-ci"),
+        (outputs(&repo.feature, "linux,windows"), true)
+    );
+    for branch in ["web-monitor/1301-x", "x/web-monitor/win-1"] {
+        let expected = (outputs(&repo.main, ALL), false);
+        assert_eq!(manual(branch), expected, "{branch}");
+    }
+}
+
+/// A push there, and a manual run that asks for it, select by what the branch
+/// changes against the feature branch, not by the whole feature.
+#[test]
+fn a_windows_web_monitor_branch_selects_by_its_own_changes() {
+    let repo = web_monitor_repo();
+    let dir = repo.dir.path();
+    let branch = "web-monitor/win-1433-server";
+    // The feature itself changes Windows source.
+    git(dir, &["checkout", "-q", "--detach", &repo.feature]);
+    let feature = commit(dir, "crates/climon2-platform/src/pty.windows.rs");
+    let reference = "refs/remotes/origin/feature/web-monitor";
+    git(dir, &["update-ref", reference, &feature]);
+    for (path, gates) in [
+        ("docs/for-humans/x.md", ""),
+        ("crates/climon2-web/src/new.rs", "linux"),
+        (
+            "crates/climon2-platform/src/web.windows.rs",
+            "linux,windows",
+        ),
+    ] {
+        let head = commit(dir, path);
+        let push = scope(&repo, &head, "push", branch, "");
+        assert_eq!(push, outputs(&feature, gates), "{path}");
+        let asked = [("CHANGED", "true")];
+        let manual = scope_with(&repo, &head, "workflow_dispatch", branch, "", &asked);
+        assert_eq!(manual, push, "{path}");
+    }
+}
+
+/// Such a branch is stale when it is more than 100 commits behind the feature
+/// branch, however far `main` has moved on.
+#[test]
+fn a_windows_web_monitor_branch_is_stale_behind_its_feature_not_behind_main() {
+    let repo = web_monitor_repo();
+    let dir = repo.dir.path();
+    let advance = |reference: &str| {
+        let tree = git(dir, &["rev-parse", &format!("{reference}^{{tree}}")]);
+        for _ in 0..101 {
+            let tip = git(dir, &["rev-parse", reference]);
+            let next = git(dir, &["commit-tree", &tree, "-p", &tip, "-m", "advance"]);
+            git(dir, &["update-ref", reference, &next]);
+        }
+    };
+    let push = || run_scope(&repo, &repo.ticket, "push", "web-monitor/win-1", "", &[]);
+    advance("refs/remotes/origin/main");
+    assert!(push().status.success());
+    advance("refs/remotes/origin/feature/web-monitor");
+    let stale = push();
+    assert!(!stale.status.success());
+    let error = String::from_utf8_lossy(&stale.stderr);
+    assert!(
+        error.contains("101 commits behind origin/feature/web-monitor"),
+        "{error}"
+    );
+}
+
 /// Outputs for a run that mutates `gates` against `sha`.
 fn outputs(sha: &str, gates: &str) -> (String, String) {
     (sha.to_owned(), gates.to_owned())

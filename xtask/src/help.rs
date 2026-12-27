@@ -165,6 +165,31 @@ page-tests -g clock the tests whose title matches.",
                     "It runs on x86_64 GNU/Linux only. Windows builds no page-tests.",
                 ],
             },
+            Command {
+                name: "page-smoke",
+                forms: &[(
+                    "page-smoke --archive <zip>",
+                    "Test the Windows web monitor in Chromium",
+                )],
+                details: &[
+                    "\
+page-smoke installs a Windows release zip into a folder of its own and runs the Playwright
+tests of crates/climon2-e2e/browser/windows against it, in Chromium. It downloads the tools
+as page-tests does.",
+                    "It runs on x86_64 Windows only.",
+                ],
+            },
+            Command {
+                name: "page-build",
+                forms: &[(
+                    "page-build <dir> [--same-as <dir>]",
+                    "Build the web monitor's page and compare it",
+                )],
+                details: &["\
+page-build builds the page as climon2-web's build does, on any system that builds it, and
+leaves the files the web monitor serves in <dir>, which it replaces. With --same-as it fails
+unless the other folder holds the same files byte for byte, and names each that differs."],
+            },
         ],
     },
     Group {

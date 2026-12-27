@@ -221,6 +221,7 @@ spawn and wait:
 | `climon2-cli.exe` for `exec` and `attach` | `climon2-client.exe` |
 | `climon2-cli.exe` for `monitor` | `climon2-monitor.exe` |
 | `climon2-cli.exe` for `relay` | `climon2-relay.exe` |
+| `climon2-cli.exe` for `web` | `climon2-web.exe` |
 | `climon2-relay.exe` restarting for an upgrade | `c2.exe relay` with its original arguments, which runs the new version's relay |
 
 The daemon start above is the fourth, and its parent does not wait.

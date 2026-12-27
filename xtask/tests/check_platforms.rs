@@ -95,6 +95,7 @@ fn script_of(
         .env_remove("REF")
         .env_remove("BEFORE")
         .env_remove("RELEASE")
+        .env_remove("HEAD_REF")
         .envs(more.iter().copied())
         .output()
         .unwrap();
@@ -272,6 +273,37 @@ fn a_feature_pull_request_runs_windows_when_affected_and_never_macos() {
             asked_once(&run);
             assert_eq!(run.linux, "full", "a pull request runs its Linux jobs");
         }
+    }
+}
+
+/// #1432: a pull request from a branch `web-monitor/win-*` runs every Windows
+/// job, whatever it changes and wherever it goes; its Linux and macOS jobs
+/// follow the rules of its base. No other branch's name has a rule.
+#[test]
+fn a_pull_request_that_brings_the_web_monitor_to_windows_runs_every_windows_job() {
+    let from = |head: &str, base_ref: &str, answer| {
+        let more = [("HEAD_REF", head)];
+        let (output, python) = script_of("pull_request", base_ref, answer, 0, &more);
+        answered(output, python)
+    };
+    for answer in [NEITHER, BOTH] {
+        for (base_ref, macos) in [
+            ("feature/web-monitor", "off"),
+            ("main", if answer.macos { "platform" } else { "smoke" }),
+        ] {
+            let run = from("web-monitor/win-1432-ci", base_ref, answer);
+            assert_eq!(decided(&run), (macos, "full"), "{base_ref}");
+            assert_eq!(run.linux, "full", "{base_ref}");
+        }
+    }
+    for head in [
+        "web-monitor/1301-x",
+        "web-monitor/window",
+        "x/web-monitor/win-1",
+        "",
+    ] {
+        let run = from(head, "feature/web-monitor", NEITHER);
+        assert_eq!(decided(&run), ("off", "off"), "{head:?}");
     }
 }
 
