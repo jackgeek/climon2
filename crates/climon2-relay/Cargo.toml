@@ -27,6 +27,8 @@ serde_json.workspace = true
 tempfile = "3.27.0"
 # Temporary climon2 homes whose runtime directories go with them (#2246).
 climon2-test-home = { path = "../climon2-test-home" }
+# Ports that no other test's listener takes (#2562).
+climon2-test-net = { path = "../climon2-test-net" }
 
 # The terminal that drives the packaged relay, on every platform (#548).
 climon2-test-term = { path = "../climon2-test-term" }
