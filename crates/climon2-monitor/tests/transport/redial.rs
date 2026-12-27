@@ -11,6 +11,9 @@ use std::{io::Write, net::TcpListener, time::Instant};
 const PLUGIN: &str = "plugin wait";
 /// The wait to dial a relay again, as the links' clock hears it kept.
 const REDIAL: &str = "redial wait";
+/// How long the link code waits for a peer that says nothing at all: its
+/// bound on the opening reply.
+const SILENT: Duration = Duration::from_secs(10);
 
 impl Hub {
     /// Steps the monitor until `relay` is to be dialled again at `next`,
@@ -85,7 +88,7 @@ fn tlk_05_a_pass_whose_every_candidate_fails_counts_once_on_the_backoff() {
         let served = wrong.serve(own);
         let unanswered = silent.unanswered();
         assert_eq!(served.ended(), Link::Ended(Ended::Failed));
-        hub.clock.advance(30 * SECOND);
+        hub.clock.advance(SILENT);
         unanswered.left();
         hub.lost(&relay, wait * SECOND);
         assert_eq!(hub.passes("foo"), before + 1);
@@ -267,7 +270,7 @@ fn host_04_a_flood_of_ready_adds_one_pass_for_each_delay_and_no_more() {
 
 /// HOST-04 (T19, R6): the dial bounds are the monitor's. While a candidate
 /// that never answers is waited for, a flood of `ready` starts no other
-/// dial and asks nothing: the candidate has its 30 seconds, the next one
+/// dial and asks nothing: the candidate has its 10 seconds, the next one
 /// has its own, and only then is the pass over.
 #[test]
 fn host_04_a_flood_of_ready_cuts_no_dial_short_and_starts_none_beside_it() {
@@ -280,21 +283,21 @@ fn host_04_a_flood_of_ready_cuts_no_dial_short_and_starts_none_beside_it() {
     let start = hub.clock.now();
     let unanswered = first.unanswered();
     hub.plugins.floods("foo");
-    hub.moves_to(start + 30 * SECOND - 2 * MILLISECOND);
+    hub.moves_to(start + SILENT - 2 * MILLISECOND);
     hub.reads();
     assert_eq!(hub.passes("foo"), 1);
     assert!(!first.dialled_yet() && !second.dialled_yet());
-    hub.moves_to(start + 30 * SECOND);
+    hub.moves_to(start + SILENT);
     unanswered.left();
     let unanswered = second.unanswered();
-    hub.moves_to(start + 60 * SECOND - 2 * MILLISECOND);
+    hub.moves_to(start + 2 * SILENT - 2 * MILLISECOND);
     hub.reads();
     assert_eq!(hub.passes("foo"), 1);
-    hub.moves_to(start + 60 * SECOND);
+    hub.moves_to(start + 2 * SILENT);
     unanswered.left();
     // The wait after the pass, of 1 second, is skipped, and the one after
     // that, of 2, is not.
-    hub.redials(&relay, "link lost", start + 62 * SECOND);
+    hub.redials(&relay, "link lost", start + 2 * SILENT + 2 * SECOND);
     assert_eq!(hub.passes("foo"), 2);
     hub.leave();
 }

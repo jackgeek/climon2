@@ -89,6 +89,10 @@ fn dialled(dials: &mpsc::Receiver<()>) {
     });
 }
 
+/// How long, in milliseconds, the hub waits for a peer that says nothing at
+/// all: the link's bound on the opening reply.
+const SILENT: u64 = 10_000;
+
 /// What a peer that is no relay answers with.
 const GARBAGE: &[u8] = &[0xa5; 256];
 
@@ -130,10 +134,10 @@ fn tlk_05_a_pass_whose_every_candidate_fails_counts_once_on_the_backoff() {
         assert_eq!(wrong.dials(), paired_with + pass);
         assert_eq!(resolves(&run).len(), pass);
         if let Some(clock) = paired.still.monitor_clock() {
-            clock.set(at + 30_000);
-            paired.waits_out(clock, &run, (at + 30_000, wait), pass + 1);
+            clock.set(at + SILENT);
+            paired.waits_out(clock, &run, (at + SILENT, wait), pass + 1);
         }
-        at += 30_000 + wait;
+        at += SILENT + wait;
     }
     assert_eq!(times(&paired.hub, "monitor", "relay linked"), 0);
     paired.finish(monitor);
@@ -304,7 +308,7 @@ impl Drop for Flood {
 
 /// HOST-04 at the Fault layer (T19, R6, R15): the plugin's candidate never
 /// answers, and the plugin says `ready` without end and keeps changing the
-/// address it reports. The candidate keeps its 30 seconds, and nothing else
+/// address it reports. The candidate keeps its 10 seconds, and nothing else
 /// is asked or dialled meanwhile. After it the relay has nothing to dial,
 /// so passes fail at once; each delay of the backoff then brings the one
 /// pass it is for and at most one more: passes begin as the last one ends
@@ -328,10 +332,10 @@ fn host_04_a_flood_of_ready_starts_no_dial_storm() {
 
     if let Some(clock) = paired.still.monitor_clock() {
         let nothing = || run.offer(&json!([]));
-        clock.set(29_999);
+        clock.set(SILENT - 1);
         flood.goes_on();
         assert_eq!(resolves(&run).len(), 1);
-        let over = 30_000;
+        let over = SILENT;
         clock.set(over);
         // The first wait, of a second, is skipped at once.
         asked(&run, 2);
