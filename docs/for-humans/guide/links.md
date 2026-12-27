@@ -336,6 +336,14 @@ default. Click the marks or the name to open the
 when a relay needs pairing again, and when the monitor cannot read its
 pairings. None appears when a link comes back or a pairing succeeds.
 
+A toast also tells you when a relay's
+[transport plugin](#a-relays-transport) needs you: `transport tailscale:
+sign-in needed` when it asks something, `transport tailscale: failed` or `not
+loaded` when it cannot be used, and the machine's chip with `No transport`
+when a relay cannot be reached without it. Open the links dialog to see why,
+or to [answer](#answering-a-transport-plugin). For one plugin or relay the
+same kind of toast comes at most once in five minutes.
+
 A remote session has everything a local one has: its status, its attention
 toasts, its title and its history. Every monitor you open in a climon2 home
 links with the home's relays itself, with no new PIN, and shows the same
@@ -453,8 +461,8 @@ again.
 ### Answering a transport plugin
 
 A plugin sometimes needs you, usually to sign in to its provider. Nothing
-opens by itself and your typing stays in your session. The relay's transport
-line says so:
+opens by itself and your typing stays in your session. A toast says
+`transport tailscale: sign-in needed`, and so does the relay's transport line:
 
 ```text
 Transport tailscale · Sign-in needed · S answers its question

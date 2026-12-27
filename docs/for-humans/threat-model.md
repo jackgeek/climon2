@@ -230,7 +230,9 @@ Three other boundaries have their own records and are not repeated here:
   A running monitor shows a prompt of its relays' plugins in the same way, in
   its links dialog, with the same promises and the same limits: only its user's
   command opens one, no key typed into a session reaches it, and what was typed
-  into a prompt that is gone goes to no other. The user may have the monitor
+  into a prompt that is gone goes to no other. A toast says that a plugin asks
+  something, in climon2's words and with the plugin's name only, and at most
+  once in five minutes for each plugin, however often it asks. The user may have the monitor
   copy a message's address to their clipboard. A program other than climon2's
   own that uses the monitor library is given prompts only if it asks for them;
   otherwise the plugin is told that they cannot be shown ([`show`](protocol/transport-plugin/show.md),
