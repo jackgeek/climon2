@@ -159,6 +159,14 @@ fn withdrawn(cells: usize) -> Vec<String> {
     rows
 }
 
+/// The row of the plugin's words one `up` or down from `top`.
+fn scrolled(top: usize, up: bool, last: usize) -> usize {
+    if up {
+        return top.saturating_sub(1);
+    }
+    (top + 1).min(last)
+}
+
 /// What stands in the box when it has no room for the prompt.
 fn too_small() -> Vec<String> {
     vec!["Enlarge the terminal".into(), "Esc Cancel".into()]
@@ -192,15 +200,12 @@ impl Waiting {
     }
 
     /// Edits the answer, or moves over the plugin's words, which scroll as
-    /// far as `last`.
+    /// far as `last`: what a stroke that does not close the box does.
     fn edit(&mut self, stroke: Stroke<'_>, last: usize) {
-        let top = self.top.min(last);
         match stroke {
             Stroke::Text(text) => self.entry.text(text),
             Stroke::Backspace => self.entry.erase(),
-            Stroke::Up => self.top = top.saturating_sub(1),
-            Stroke::Down => self.top = (top + 1).min(last),
-            Stroke::Enter | Stroke::Escape => {}
+            _ => self.top = scrolled(self.top.min(last), stroke == Stroke::Up, last),
         }
     }
 

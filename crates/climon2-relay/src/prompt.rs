@@ -76,16 +76,19 @@ fn room(size: TerminalSize) -> Room {
     }
 }
 
+/// What each key that does anything in the box does.
+const TOUCHES: [(Key, Touch<'static>); 5] = [
+    (Key::Escape, Touch::Escape),
+    (Key::Enter, Touch::Enter),
+    (Key::Backspace, Touch::Backspace),
+    (Key::Up, Touch::Up),
+    (Key::Down, Touch::Down),
+];
+
 /// What `key` does in the box, if anything.
 fn touch(key: Key) -> Option<Touch<'static>> {
-    match key {
-        Key::Escape => Some(Touch::Escape),
-        Key::Enter => Some(Touch::Enter),
-        Key::Backspace => Some(Touch::Backspace),
-        Key::Up => Some(Touch::Up),
-        Key::Down => Some(Touch::Down),
-        _ => None,
-    }
+    let mut touches = TOUCHES.into_iter();
+    touches.find_map(|(pressed, touch)| (pressed == key).then_some(touch))
 }
 
 /// The prompts the host's code makes for every surface's tests.

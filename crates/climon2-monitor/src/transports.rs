@@ -172,8 +172,7 @@ impl Request {
         match self {
             Self::Resolve(question) => question.said(),
             Self::Release(plugin, relay) => format!("release {plugin} {relay}"),
-            Self::Answer(..) => "answer".to_owned(),
-            Self::Stop => "stop".to_owned(),
+            other => ["answer", "stop"][usize::from(matches!(other, Self::Stop))].to_owned(),
         }
     }
 }

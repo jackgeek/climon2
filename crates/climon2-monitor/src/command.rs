@@ -752,9 +752,10 @@ fn sized(command: Command, context: &Context) -> Result<(), Unavailable> {
 /// Whether a relay command applies to the relay `context`'s open links
 /// dialog highlights: pair always, edit and forget to any relay, disconnect
 /// to one that is dialled, reconnect to one disconnected or waiting to
-/// be dialled again, and answer to one whose transport plugin asks something. While the dialog is closed each can run, because it
-/// opens the dialog, where its user chooses the relay (links-dialog.md,
-/// "From the palette").
+/// be dialled again, and answer to one whose transport plugin asks
+/// something. While the dialog is closed each can run, because it opens the
+/// dialog, where its user chooses the relay (links-dialog.md, "From the
+/// palette").
 fn relayed(command: Command, context: &Context) -> Result<(), Unavailable> {
     let C(relayed @ (K::Edit | K::Forget | K::Disconnect | K::Reconnect | K::Answer)) = command
     else {
@@ -763,8 +764,13 @@ fn relayed(command: Command, context: &Context) -> Result<(), Unavailable> {
     let Some(Modal::LinksDialog) = context.modal else {
         return Ok(());
     };
-    let offers = context.relay.ok_or(Unavailable::NoRelay)?.offers;
-    match relayed {
+    let relay = context.relay.ok_or(Unavailable::NoRelay)?;
+    offers(relay.offers, relayed)
+}
+
+/// Whether a relay that has these `offers` offers what `command` does.
+fn offers(offers: crate::Offers, command: ConsumerCommand) -> Result<(), Unavailable> {
+    match command {
         K::Disconnect => failed(!offers.disconnect, Unavailable::NotDialled),
         K::Reconnect => failed(!offers.reconnect, Unavailable::NothingToReconnect),
         K::Answer => failed(!offers.answer, Unavailable::NoPrompt),

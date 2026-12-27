@@ -122,12 +122,20 @@ impl Answering {
     /// Takes `input`: what it replied, if it closes the box.
     fn take(&mut self, input: &Routed) -> Option<climon2_monitor::Replied> {
         let room = self.seen.get()?;
-        let text = match (press(input)?, input) {
-            (Press::Text(_), Routed::Paste(pasted)) => self.pasted(&pasted.bytes, pasted.ends),
-            (Press::Text(typed), _) => String::from_utf8_lossy(typed).into_owned(),
-            (press, _) => return self.open.take(stroke(press)?, room),
+        let press = press(input)?;
+        let Some(text) = self.text(press, input) else {
+            return self.open.take(stroke(press)?, room);
         };
         self.open.take(Stroke::Text(&text), room)
+    }
+
+    /// The text that `input` gives, which means `press`, if it gives any.
+    fn text(&mut self, press: Press<'_>, input: &Routed) -> Option<String> {
+        match (press, input) {
+            (_, Routed::Paste(pasted)) => Some(self.pasted(&pasted.bytes, pasted.ends)),
+            (Press::Text(typed), _) => Some(String::from_utf8_lossy(typed).into_owned()),
+            _ => None,
+        }
     }
 
     /// The whole characters of a paste up to the end of `part`, less those
@@ -171,17 +179,20 @@ impl Answering {
     }
 }
 
+/// What each key that does anything in the box does.
+const STROKES: [(Press<'static>, Stroke<'static>); 6] = [
+    (Press::Cancel, Stroke::Escape),
+    (Press::Enter, Stroke::Enter),
+    (Press::Back, Stroke::Backspace),
+    (Press::Up, Stroke::Up),
+    (Press::Down, Stroke::Down),
+    (Press::Space, Stroke::Text(" ")),
+];
+
 /// What `press` does in the box, if anything.
 fn stroke(press: Press<'_>) -> Option<Stroke<'static>> {
-    match press {
-        Press::Cancel => Some(Stroke::Escape),
-        Press::Enter => Some(Stroke::Enter),
-        Press::Back => Some(Stroke::Backspace),
-        Press::Up => Some(Stroke::Up),
-        Press::Down => Some(Stroke::Down),
-        Press::Space => Some(Stroke::Text(" ")),
-        _ => None,
-    }
+    let mut strokes = STROKES.into_iter();
+    strokes.find_map(|(pressed, stroke)| (pressed == press).then_some(stroke))
 }
 
 /// The prompts the host's code makes for every surface's tests.

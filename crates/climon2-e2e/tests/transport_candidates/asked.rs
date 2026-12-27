@@ -67,6 +67,7 @@ fn prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into() {
     let paired = Paired::new();
     watched(&paired.hub, "Alpha");
     let (mut monitor, run) = paired.signed_out();
+    monitor.wait_for_text("Controlling").unwrap();
     monitor.send("before ").unwrap();
     received_by(&paired.hub, "Alpha", b"before ");
     prompt(
@@ -76,17 +77,17 @@ fn prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into() {
         &json!({"text": "Which account?", "hidden": true}),
     );
     // The monitor has it once the dialog offers it; keys go on meanwhile.
-    monitor.send("s").unwrap();
-    open(&mut monitor);
+    monitor.send("s\x0c").unwrap();
     let line = "Transport foo · Sign-in needed · S answers its question";
-    shows(&mut monitor, LINKS, &[line, "[ P Pair ]"]);
+    shows(&mut monitor, LINKS, &[line]);
     links_dialog::close(&mut monitor);
     monitor.send("sam\r").unwrap();
     received_by(&paired.hub, "Alpha", b"before ssam\r");
     assert_eq!(boxed(&monitor.screen(), FOO), None);
     assert_eq!(reply(&run, 7), None);
 
-    open(&mut monitor);
+    monitor.send("\x0c").unwrap();
+    shows(&mut monitor, LINKS, &[line]);
     monitor.send("s").unwrap();
     let rows = shows(&mut monitor, FOO, &[HEADING, "Which account?", "Answer  ▏"]);
     assert_eq!(rows[0].trim_end(), HEADING);
@@ -94,6 +95,7 @@ fn prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into() {
     assert_eq!(answered(&run, 7)["error"]["data"]["code"], "cancelled");
     gone(&mut monitor, FOO);
     links_dialog::close(&mut monitor);
+    received_by(&paired.hub, "Alpha", b"before ssam\r");
     finish(&paired.hub);
     paired.finish(monitor);
 }

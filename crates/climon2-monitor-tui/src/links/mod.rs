@@ -254,8 +254,7 @@ impl LinksDialog {
             ConsumerCommand::Edit => return self.edit(relay),
             ConsumerCommand::Forget => return self.forget(relay),
             ConsumerCommand::Answer => return Some(Asks::Prompt(relay.relay)),
-            ConsumerCommand::Disconnect => climon2_monitor::Change::Disconnect,
-            _ => climon2_monitor::Change::Reconnect,
+            command => change(command),
         };
         Some(Asks::Link(Linking::Relay(relay.relay, change)))
     }
@@ -293,6 +292,14 @@ impl LinksDialog {
             .position(|relay| Some(relay.relay) == self.highlighted);
         at.unwrap_or_default()
     }
+}
+
+/// What Disconnect relay or else Reconnect relay changes.
+fn change(command: ConsumerCommand) -> climon2_monitor::Change {
+    if command == ConsumerCommand::Disconnect {
+        return climon2_monitor::Change::Disconnect;
+    }
+    climon2_monitor::Change::Reconnect
 }
 
 /// What the table says of `news` heard with no form open.

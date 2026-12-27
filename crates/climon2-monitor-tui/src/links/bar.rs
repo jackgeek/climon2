@@ -125,13 +125,15 @@ impl Bar {
 /// What the buttons for `relay` do, in their order.
 fn offered(relay: Option<&RelayView>) -> Vec<Act> {
     let offers = relay.map(|relay| relay.offers).unwrap_or_default();
-    let applies = |command: &ConsumerCommand| match command {
-        ConsumerCommand::Pair => true,
-        ConsumerCommand::Disconnect => offers.disconnect,
-        ConsumerCommand::Reconnect => offers.reconnect,
-        ConsumerCommand::Answer => offers.answer,
-        _ => relay.is_some(),
-    };
+    let offered = [
+        (ConsumerCommand::Pair, true),
+        (ConsumerCommand::Edit, relay.is_some()),
+        (ConsumerCommand::Disconnect, offers.disconnect),
+        (ConsumerCommand::Reconnect, offers.reconnect),
+        (ConsumerCommand::Answer, offers.answer),
+        (ConsumerCommand::Forget, relay.is_some()),
+    ];
+    let applies = |command: &ConsumerCommand| offered.contains(&(*command, true));
     let commands = RELAY_COMMANDS.map(|(command, _)| command);
     let commands = commands.into_iter().filter(applies);
     commands.map(Act::Run).chain([Act::Close]).collect()
