@@ -362,6 +362,8 @@ fn no_call_waits_for_a_plugin_that_neither_reads_nor_writes() {
     }
     let total: usize = taken.iter().sum();
     assert!((1..megabyte.len()).contains(&total), "{taken:?}");
+    // An empty pipe takes all it has room for at once, not a piece of it.
+    assert_eq!(taken[0], total, "{taken:?}");
     assert_eq!(process.send(&megabyte).unwrap(), 0);
 }
 
