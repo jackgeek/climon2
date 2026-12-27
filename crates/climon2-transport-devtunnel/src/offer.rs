@@ -76,8 +76,11 @@ fn code(words: &[&str]) -> Option<Passcode> {
 /// digits, with hyphens between them. No code of either provider is
 /// known in another form, and a word of the sentence is not taken for one.
 fn is_code(word: &str) -> bool {
-    let of_a_code = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-';
     let fits = (SHORTEST_CODE..=LONGEST_CODE).contains(&word.len());
     let edged = word.starts_with('-') || word.ends_with('-');
     fits && !edged && word.bytes().all(of_a_code)
+}
+
+fn of_a_code(byte: u8) -> bool {
+    byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-'
 }
