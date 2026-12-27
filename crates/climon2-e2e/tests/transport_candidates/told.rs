@@ -139,7 +139,11 @@ fn plg_05_a_plugin_not_loaded_is_a_notice_and_the_stored_address_is_dialled() {
         // The line is cut to the dialog's width in its reason.
         let state = format!("Transport foo · Not loaded: {why}");
         let through = "· linked through the stored address";
-        shows(&mut monitor, LINKS, &[&state, through]);
+        let line = |line: &str| line.contains(&state) && line.contains(through);
+        let said = |screen: &str| screen.lines().any(line);
+        if monitor.wait_for_screen(said).is_err() {
+            panic!("{state:?} never shown:\n{}", monitor.screen());
+        }
         close(&mut monitor);
         assert_eq!(toasts(&monitor), [text]);
         assert!(bordered(&monitor, text, NOTICE), "it is no notice");
