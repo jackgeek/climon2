@@ -464,6 +464,9 @@ run. Struck through are those that exist:
   [monitor link acceptance criteria](../monitor-link/acceptance.md)), so
   nothing can reach that half and it is open. The half on the dashboard is
   built (#2409);
+- the notice toast `transport <name>: sign-in needed`, for that part of
+  PRM-02 (#2407). The rest of PRM-02, and PRM-06 and HST-05 in the monitor,
+  are built (#2406);
 - the plugin stand-in: ~~its exact form in memory, with the defects of
   WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
   harness), ~~those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), ~~its

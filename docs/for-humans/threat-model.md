@@ -198,8 +198,13 @@ Three other boundaries have their own records and are not repeated here:
   opened, or after it is gone, is no answer to it. A hidden answer is drawn as
   dots and is on no screen. climon2 opens no address a prompt holds. It does
   not defend against someone who can read the relay's terminal or its memory.
-  A running hub monitor shows no prompt yet, and answers a plugin that asks that it
-  cannot ([`show`](protocol/transport-plugin/show.md),
+  A running monitor shows a prompt of its relays' plugins in the same way, in
+  its links dialog, with the same promises and the same limits: only its user's
+  command opens one, no key typed into a session reaches it, and what was typed
+  into a prompt that is gone goes to no other. The user may have the monitor
+  copy a message's address to their clipboard. A program other than climon2's
+  own that uses the monitor library is given prompts only if it asks for them;
+  otherwise the plugin is told that they cannot be shown ([`show`](protocol/transport-plugin/show.md),
   [`ask`](protocol/transport-plugin/ask.md)).
 
 ## Terms

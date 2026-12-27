@@ -89,6 +89,9 @@ pub struct Offers {
     /// Its relay forgot this hub monitor: only pairing again with a new
     /// PIN links it.
     pub pair_again: bool,
+    /// Its transport plugin asks its user something, which
+    /// [`Monitor::prompt`](crate::Monitor::prompt) gives.
+    pub answer: bool,
 }
 
 const LINKED: &str = "Linked";
@@ -119,7 +122,7 @@ pub(crate) fn view(
         paired: calendar::date(known.paired_at),
         down,
         transport: transport_line::view(known, standing, stands),
-        offers: offers(known, standing),
+        offers: offers(known, standing, stands),
         name,
     }
 }
@@ -143,14 +146,16 @@ fn value(standing: Standing) -> Option<SessionState> {
 }
 
 /// Which link actions apply to `known`, its link standing as `standing`
-/// says.
-fn offers(known: &Known, standing: Standing) -> Offers {
+/// says and the monitor's transport plugins as `stands` does.
+fn offers(known: &Known, standing: Standing, stands: &Stands) -> Offers {
     let pair_again = value(standing) == Some(SessionState::PairAgain);
     let waiting = matches!(standing, Standing::Down { next: Some(_), .. });
+    let stood = known.transport.as_ref().and_then(|name| stands.get(name));
     Offers {
         disconnect: !pair_again && !known.disconnected,
         reconnect: !pair_again && (known.disconnected || waiting),
         pair_again,
+        answer: stood.is_some_and(|stood| stood.prompt.is_some()),
     }
 }
 
@@ -204,6 +209,7 @@ mod tests {
                     disconnect: true,
                     reconnect: false,
                     pair_again: false,
+                    answer: false,
                 },
             }
         );
@@ -289,7 +295,9 @@ mod tests {
                 disconnect,
                 reconnect,
                 pair_again,
-            } = offers(known, standing);
+                answer,
+            } = offers(known, standing, &Stands::new());
+            assert!(!answer, "no plugin asks");
             (disconnect, reconnect, pair_again)
         };
         assert_eq!(offered(&known, Standing::Dialling), (true, false, false));

@@ -10,6 +10,11 @@
 #[allow(dead_code)]
 mod support;
 
+/// #2406: a plugin's prompt in the packaged monitor (PRM-02, PRM-06,
+/// HST-05), and signing in to Tailscale from one.
+#[path = "transport_candidates/asked.rs"]
+mod asked;
+
 /// #2401: a monitor's own plugin processes (TLK-02 crashed, TLK-09, TLK-10
 /// and HST-06).
 #[path = "transport_candidates/ownership.rs"]

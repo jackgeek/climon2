@@ -453,6 +453,8 @@ dependencies = [
  "climon2-monitor",
  "climon2-monitor-tui",
  "climon2-platform",
+ "climon2-plugin-host",
+ "climon2-plugin-stand-in",
  "climon2-test-net",
  "climon2-vt",
  "libc",
@@ -512,6 +514,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "unicode-width",
 ]
 
 [[package]]

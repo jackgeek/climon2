@@ -22,7 +22,7 @@ impl Hub {
     }
 
     /// The plugin `foo` sends a `state` notice of `params`.
-    fn states(&self, params: &Value) {
+    pub(super) fn states(&self, params: &Value) {
         let notice = json!({"jsonrpc": "2.0", "method": "state", "params": params});
         self.plugins.say("foo", &format!("{notice}\n"));
     }

@@ -1826,8 +1826,17 @@ relay can be dialled, and dials there itself (`transports.rs`,
   plugin's name and the reason. It is checked again when another relay
   comes to want it. A crash is logged as `transport plugin crashed`, and
   the host code starts that plugin again after a delay that doubles from 1
-  to 60 seconds. Other plugins are not touched. A plugin's prompts are
-  answered as ones this monitor cannot show; showing them is #2406.
+  to 60 seconds. Other plugins are not touched.
+- **Prompts** (#2406, `transports/`, `monitor/prompting.rs`). A consumer that
+  can show a plugin's prompts starts its transports with
+  `Transports::prompting()`; without it every prompt is answered
+  `unsupported`. `Monitor::prompt` gives what the plugin of a relay asks,
+  `Offers.answer` says that it asks something, and `Monitor::answer_prompt`
+  hands back the reply. A prompt has a number: a reply to one that is gone
+  reaches nothing, and `Monitor::prompt_waits` says whether one still waits.
+  Neither a prompt nor a reply is logged or kept in a file, and their debug
+  prints hold none of their words. `PromptBox`, of `climon2-plugin-host`, is the box that the
+  terminal interface and the relay both draw.
 - **When the monitor ends.** It ends its links first and waits up to 2
   seconds on the links' clock for them, so that a relay reached through a
   plugin still hears the link's Close. Only then does it tell every plugin
@@ -1878,7 +1887,12 @@ the e2e suite `tests/transport_candidates.rs` with the packaged monitor, a
 packaged relay and the plugin stand-in as a real program. What is shown
 (TLK-07, TLK-14 for the list and WIRE-09, at the Monitor layer) is in
 `tests/transport/shown.rs`, `tests/listing.rs` and the e2e suite's
-`tests/transport_candidates/shown.rs`.
+`tests/transport_candidates/shown.rs`. Prompts (PRM-02 but for its toast,
+PRM-06, and HST-05, at the Monitor layer) are in `tests/transport/prompts.rs`,
+in `src/links/answering.rs` and `src/interface/relays.unix.tests.rs` of
+`../climon2-monitor-tui`, and in the e2e suite's
+`tests/transport_candidates/asked.rs`, which also signs in to Tailscale from
+the packaged monitor, with the provider stand-in as `tailscale`.
 
 ### Pairing through a transport plugin (#2402)
 

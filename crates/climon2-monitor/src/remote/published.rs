@@ -371,7 +371,12 @@ mod tests {
         let foo = PluginName::parse("foo").unwrap();
         let stands = |remote: &mut Remote, condition, why: Option<&str>| {
             let why = why.map(str::to_owned);
-            let stood = Stood { condition, why };
+            let prompt = None;
+            let stood = Stood {
+                condition,
+                why,
+                prompt,
+            };
             remote.standings.leave([(foo.clone(), stood)].into());
             remote.publish();
         };
