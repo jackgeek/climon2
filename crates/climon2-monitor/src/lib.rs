@@ -31,6 +31,7 @@ mod greeting;
 #[cfg(feature = "test-hooks")]
 pub mod hooks;
 mod initial;
+mod installed;
 pub mod links;
 pub mod listing;
 mod machine;
@@ -81,6 +82,7 @@ pub use climon2_vt::view;
 pub use consumer::{Consumer, Presence};
 pub use delete::fallback;
 pub use greeting::Greeting;
+pub use installed::Installed;
 pub use machine::{Machine, SessionAt};
 pub use monitor::{
     Clock, Event, HolderId, Inputs, LinkNews, Monitor, Returning, System, TICK, Taking, Target,

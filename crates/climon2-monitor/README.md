@@ -1435,7 +1435,7 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Links dialog's detail strip (#474, item 3) | `Key fingerprint <fingerprint>  Paired <day>`, then while the link is down `<why>; <next>` as the status strip says them | `relays.rs`, `down.rs` |
 | Links dialog's buttons (#474, item 4; #1487) | `[ P Pair ]` (`[ P Pair again ]` for a relay that forgot this monitor), `[ E Edit ]`, `[ D Disconnect ]`, `[ R Reconnect ]`, `[ Del Forget ]` (on macOS too, #1489), `[ Esc Close ]` (`<prefix> then <prefix>` with Ctrl+[ as the prefix), each command's only while it applies, and the keys only while key hints are on | the terminal interface's `links/bar.rs` and `links/draw.rs` |
 | Links dialog with no relays (#474, item 5; #1489) | `A relay is a program on another machine that offers that machine's sessions to this monitor. Run c2 relay on the other machine and press p there to get a PIN.`, wrapped to the dialog | the terminal interface's `links/draw.rs` |
-| Links dialog's pair form (#474, items 6, 7 and 10), titled `Pair with a relay`, or `Pair again` | `Address  <typed>`, `PIN      <one • per character typed>`, `Pair again with <relay> at <address>`, `Pairing with the relay at <address>...`, `[ Cancel ]`, `[ Pair ]`; refusals `type the address that reaches the relay`, `a PIN is 8 digits; hyphens and spaces are ignored`, `a pairing is already under way`, and the pairing's own: `cannot reach the relay at <address>: <error>`, `the relay at <address> has no link invitation open`, `pairing with the relay at <address> failed: <why>` | `links/forms.rs`, `links.rs`, `remote/pairing.rs` |
+| Links dialog's pair form (#474, items 6, 7 and 10), titled `Pair with a relay`, or `Pair again` | `Address    <typed>`, `Transport  ‹ <name> ›`, `PIN        <one • per character typed>`, `Pair again with <relay> at <address>`, `Pairing with the relay at <address>...`, `[ Cancel ]`, `[ Pair ]`; refusals `type the address that reaches the relay`, `transport <name> not loaded: <why>`, `a PIN is 8 digits; hyphens and spaces are ignored`, `a pairing is already under way`, and the pairing's own: `cannot reach the relay at <address>: <error>`, `the relay at <address> has no link invitation open`, `pairing with the relay at <address> failed: <why>` | `links/forms.rs`, `links.rs`, `remote/pairing.rs` |
 | Links dialog's naming form (#474, items 8 and 9), titled `Name the relay` | `Paired. Suggested name: <name>.`, `Its key fingerprint is <fingerprint>:`, `compare it with the relay's screen.`, `Name  <typed>`, `[ Keep name ]` | `links/draw.rs` |
 | Links dialog's edit form (#474, item 11), titled `Edit the relay` | `Name     <typed>`, `Address  <typed>`, `[ Cancel ]`, `[ Save ]` | `links/draw.rs` |
 | Links dialog's forget confirmation (#474, item 13), titled `Forget the relay`, Cancel focused | `Forget <relay>?`, `Its link closes now if one is up, its sessions leave the list,`, `and linking with it again needs a new PIN.`, `[ Cancel ]`, `[ Forget ]` | `links/draw.rs` |
@@ -1940,6 +1940,35 @@ pairing went. `links/plan.rs` decides and `links/errand.rs` runs the plugin.
 | PRM-04, PRM-06 for `c2 monitor pair` (Contract): Enter, Escape, a stop, a withdrawn prompt, typing ahead, no terminal; a hidden answer only to the plugin | the `prm_04_` and `prm_06_` tests of `tests/pair/through.rs` |
 | PLG-05 (Contract): a plugin that cannot load or crashes is a warning, and nothing replaces it | the `plg_05_` tests of `tests/pair/through.rs` |
 | TLK-11, PRM-04, PLG-05 (Pair): the same with packaged programs, for each reason a file or program can give without a deadline | `climon2-e2e/tests/pair_transport.rs` |
+
+### Choosing a transport in the links dialog (#2405)
+
+- **The plugins to choose from.** `Monitor::find_plugins` has a thread of its
+  own list them, as `c2 plugin list` does, and returns at once.
+  `Monitor::installed` is what the last look found, `None` before the first:
+  the names to list and climon2's reason why one cannot be chosen
+  (`Installed`). No plugin is started for it.
+- **A pairing** (`Linking::Pair`) names the plugin to use, or none, and asks
+  the monitor's own process of it, under a relay number of its own, which it
+  releases at the end (`remote/pairing.rs`). It says what `c2 monitor pair`
+  says of a plugin that gives nothing (`links/warned.rs`) and dials what that
+  command dials. A plugin that is not ready is asked again once it says that
+  it is, for 30 seconds on the links' clock.
+- **A prompt of that plugin** puts the 30 seconds off for as long as it is
+  open, for a consumer that shows prompts. `Monitor::pairing_prompt` is the
+  one the pairing waits on, and `Monitor::give_up_pairing` ends a pairing that
+  waits so, before anything is dialled. A cancelled prompt ends the waiting.
+  Any other consumer gets the sentence `c2 monitor pair` has for a command
+  without a terminal.
+- **An edit** (`Change::Edit`) names only what changes: `Edits::transport` is
+  absent to leave the plugin as it is.
+
+| Scenario | Test |
+| --- | --- |
+| TLK-14 for the forms (Monitor): the choices, their order and reasons, keys and clicks, what is asked for | the `tlk_14_` tests of `../climon2-monitor-tui/src/links/chooser.rs` |
+| TLK-14 (Monitor): the plugins are found with none started; a pairing is dialled through the chosen one, an edit changes the record | the `tlk_14_` tests of `tests/pair/dialog.rs`; `tlk_14_the_edit_form_chooses_among_the_homes_plugins` (`../climon2-monitor-tui/src/interface/relays.unix.tests.rs`) |
+| PRM-02 for a dialog pairing (Monitor): it waits on its plugin's prompt with no deadline, goes on once that is answered, ends on Escape in the box and is given up by Escape in the form | the `prm_02_` tests and `a_pairing_that_waits_on_a_question_can_be_given_up` of `tests/pair/dialog.rs`; `prm_02_a_pairing_form_says_that_its_plugin_asks`, `prm_02_the_box_opens_over_the_pairing_form` (`../climon2-monitor-tui/src/links/answering.rs`), `prm_02_a_pairing_forms_question_opens_by_its_key_and_escape_gives_up` (`../climon2-monitor-tui/src/interface/relays.unix.tests.rs`) |
+| TLK-08 for a dialog pairing (Monitor): a plugin that gives nothing leaves the typed address, or the form says why | `tlk_08_a_plugin_that_offers_nothing_leaves_the_typed_address_or_says_why` (`tests/pair/dialog.rs`) |
 
 `tests/redial.rs` proves every wait exactly on a hand-moved clock, and
 `tests/streams.rs` a dropped link's rows; the Pair layer is in

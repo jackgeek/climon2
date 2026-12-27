@@ -96,21 +96,6 @@ fn planned(
     })
 }
 
-/// Pairs with the relay at `address`, as the user typed it or a remembered
-/// relay's, by the `pin` of its link invitation, as [`Planned::pair`] does
-/// with no name; a store already full fails before anything is dialled. The
-/// record is dated by the system's clock.
-pub fn pair_at(
-    home: &HomeLayout,
-    address: &str,
-    pin: Pin,
-    greeting: Greeting,
-) -> Result<Paired, Unpaired> {
-    let planned = planned(home, address, None, None)?;
-    let met = planned.dial(&[]).met(&pin, greeting)?;
-    planned.remember(met, &crate::System)
-}
-
 impl Planned {
     /// The transport plugin to ask where the relay can be dialled: none for
     /// an address of no form a plugin is handed.
@@ -135,13 +120,13 @@ impl Planned {
     }
 
     /// The relay's stored address, or the one the user typed.
-    pub(super) fn address(&self) -> &str {
+    pub(crate) fn address(&self) -> &str {
         &self.target.address
     }
 
     /// What a plugin is told the user calls the relay: the name given, the
     /// remembered one, or the address of a relay that has none yet.
-    pub(super) fn label(&self) -> &str {
+    pub(crate) fn label(&self) -> &str {
         let remembered = self.target.again.as_ref().map(|again| &again.name);
         self.name
             .as_ref()
@@ -169,7 +154,19 @@ impl Planned {
         greeting: Greeting,
         clock: &dyn Clock,
     ) -> Result<Paired, Unpaired> {
-        let met = self.dial(&[]).met(pin, greeting);
+        self.pair_at(&[], pin, greeting, clock)
+    }
+
+    /// Pairs as [`Planned::pair`] does, at the candidates the relay's
+    /// plugin `contributed` ([`Planned::dial`]).
+    pub(crate) fn pair_at(
+        &self,
+        contributed: &[HostPort],
+        pin: &Pin,
+        greeting: Greeting,
+        clock: &dyn Clock,
+    ) -> Result<Paired, Unpaired> {
+        let met = self.dial(contributed).met(pin, greeting);
         self.logged(met.and_then(|met| self.remember(met, clock)))
     }
 

@@ -3,36 +3,41 @@
 //! panel. A table lists every remembered relay, with a detail strip for the
 //! highlighted one and a button for each relay command that applies (pair,
 //! edit, disconnect, reconnect and forget), whose keys act here without the
-//! prefix, and for closing, as Escape does. Pairing asks for the address
-//! and the PIN, or only the PIN for a relay that forgot this hub monitor,
-//! then lets the user name a new relay. Editing changes the name and the
-//! address in one form. Forgetting asks first, Cancel focused. The monitor
+//! prefix, and for closing, as Escape does. Pairing asks for the address,
+//! the transport and the PIN, or only the PIN for a relay that forgot this
+//! hub monitor, then lets the user name a new relay. Editing changes the
+//! name, the address and the transport in one form. Forgetting asks first, Cancel focused. The monitor
 //! library makes each change and says what it came to; a form it refused
 //! stays open with why, to try again. What a relay's transport plugin asks
-//! opens in a box over the dialog, only by its command. Nothing the dialog
+//! opens in a box over the dialog, only by its command, or over the form of
+//! the pairing that waits on it. Nothing the dialog
 //! receives reaches a session.
 mod answering;
 mod bar;
+mod chooser;
 mod draw;
 mod field;
 mod forms;
+mod pairing;
 mod table;
 mod toasts;
 
-pub(crate) use answering::Did;
+pub(crate) use answering::{Did, Waiting};
 pub(crate) use draw::Look;
 pub(crate) use toasts::Watch;
 
 use crate::mouse::{Gesture, Mouse};
 use crate::press::{Press, press};
 use crate::router::Routed;
-use answering::Answering;
+use answering::{Answering, Asked};
 use bar::{Act, Bar};
+use chooser::Chooser;
 use climon2_core::keys::ControlKey;
 use climon2_monitor::command::{Command, ConsumerCommand, HighlightedRelay, KeyMode, Keymap};
-use climon2_monitor::{LinkNews, Linking, PublicKey, RelayView};
+use climon2_monitor::{Installed, LinkNews, Linking, PublicKey, RelayView};
 use field::Field;
-use forms::{Editing, Forgetting, Form, Naming, Pairing};
+use forms::{Editing, Forgetting, Form, Naming};
+use pairing::Pairing;
 use ratatui::layout::{Position, Rect};
 use std::cell::{Cell, RefCell};
 
@@ -67,12 +72,19 @@ pub(crate) struct LinksDialog {
     form: Option<Form>,
     /// The box of a transport plugin's prompt, open over the table.
     answering: Option<Answering>,
+    /// What the pairing under way waits on its user for.
+    asked: Option<Asked>,
     /// Why the last change asked for from the table was refused, or what
     /// the last pairing again came to.
     said: Option<String>,
     /// While the monitor cannot read its pairing store, what it says of
     /// it (#789).
     notice: Option<String>,
+    /// The transport plugins the monitor last found.
+    installed: Option<Installed>,
+    /// Whether they are to be found again: as the dialog, and each form with
+    /// a chooser, opens.
+    finds: bool,
     /// Each relay command's first key, as its button names it.
     keys: Vec<(ConsumerCommand, String)>,
     /// Whether key hints are on: a button's key is one.
@@ -94,8 +106,11 @@ impl LinksDialog {
             highlighted: None,
             form: None,
             answering: None,
+            asked: None,
             said: None,
             notice: None,
+            installed: None,
+            finds: false,
             keys: Vec::new(),
             hints,
             bar: RefCell::new(Bar::new()),
@@ -125,11 +140,27 @@ impl LinksDialog {
         self.notice = notice;
     }
 
+    /// Whether the installed transport plugins are to be looked for, once
+    /// for each time they are wanted (#2405).
+    pub(crate) fn finds(&mut self) -> bool {
+        std::mem::take(&mut self.finds)
+    }
+
+    /// The monitor found the plugins `installed`, which an open form's
+    /// chooser lists from now on.
+    pub(crate) fn installed(&mut self, installed: Installed) {
+        if let Some(chooser) = self.form.as_mut().and_then(Form::chooser_mut) {
+            chooser.follow(&installed);
+        }
+        self.installed = Some(installed);
+    }
+
     /// "Monitor links" opens it with the focus on its table; while it is open it changes
     /// nothing.
     pub(crate) fn open(&mut self) {
         if !self.open {
             self.open = true;
+            self.finds = true;
             self.said = None;
             self.bar = RefCell::new(Bar::new());
         }
@@ -162,7 +193,7 @@ impl LinksDialog {
 
     /// Whether a pairing it asked for runs: only exit acts meanwhile.
     pub(crate) fn pairing(&self) -> bool {
-        matches!(&self.form, Some(Form::Pair(pairing)) if pairing.pairing)
+        self.form.as_ref().is_some_and(Form::is_pairing)
     }
 
     /// Whether it asks something the user types: a form, but not the forget
@@ -263,12 +294,15 @@ impl LinksDialog {
     /// with a relay at an address typed.
     pub(crate) fn pair(&mut self, relay: Option<&RelayView>) {
         let again = relay.filter(|relay| relay.offers.pair_again);
-        self.form = Some(Form::Pair(again.map_or_else(Pairing::new, Pairing::again)));
+        let new = || Pairing::new(self.installed.as_ref());
+        self.form = Some(Form::Pair(again.map_or_else(new, Pairing::again)));
+        self.finds = true;
     }
 
-    /// Edit relay: edits `relay`'s name and address.
+    /// Edit relay: edits `relay`'s name, address and transport.
     pub(crate) fn edit(&mut self, relay: &RelayView) -> Option<Asks> {
-        self.form = Some(Form::Edit(Editing::new(relay)));
+        self.form = Some(Form::Edit(Editing::new(relay, self.installed.as_ref())));
+        self.finds = true;
         None
     }
 
@@ -817,7 +851,7 @@ mod tests {
         assert!(dialog.on_table());
         dialog.pair(None);
         assert!(!dialog.on_table());
-        let mut keys = vec![key(b"\t")];
+        let mut keys = vec![key(b"\t"), key(b"\t")];
         keys.extend(typed("12345678"));
         keys.push(enter());
         let mut address = typed("box:7222");

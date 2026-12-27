@@ -63,8 +63,8 @@ impl Silent {
 fn holding(address: &str, digits: usize) -> [String; 2] {
     let dots = "•".repeat(digits);
     [
-        format!("Address [ {address} "),
-        format!("PIN     [ {dots} "),
+        format!("Address    [ {address} "),
+        format!("PIN        [ {dots} "),
     ]
 }
 
@@ -80,9 +80,9 @@ fn lnk_04_a_bad_pin_or_no_address_is_refused_before_anything_is_dialled() {
     let mut monitor = framed_monitor(&hub);
     open(&mut monitor);
     monitor.send("p").unwrap();
-    shows(&mut monitor, LINKS, &["Pair with a relay", "Address ["]);
+    shows(&mut monitor, LINKS, &["Pair with a relay", "Address    ["]);
 
-    monitor.send("\t12345678\r").unwrap();
+    monitor.send("\t\t12345678\r").unwrap();
     let wanted = "type the address that reaches the relay";
     let [_, pin] = holding("", 8);
     shows(&mut monitor, LINKS, &["Pair with a relay", &pin, wanted]);
@@ -91,7 +91,7 @@ fn lnk_04_a_bad_pin_or_no_address_is_refused_before_anything_is_dialled() {
     for bad in ["1234567", "123456789", "1234567x"] {
         monitor.send(ESCAPE).unwrap();
         shows(&mut monitor, LINKS, &["[ P Pair ]"]);
-        monitor.send(format!("p{address}\t{bad}\r")).unwrap();
+        monitor.send(format!("p{address}\t\t{bad}\r")).unwrap();
         let [address, pin] = holding(&address, bad.len());
         let wanted = "a PIN is 8 digits; hyphens and spaces are ignored";
         let refused = ["Pair with a relay", &address, &pin, wanted];
@@ -125,8 +125,8 @@ fn lnk_04_only_exit_acts_while_a_pairing_runs() {
     support::remote::shows(&mut monitor, "Needs attention");
     open(&mut monitor);
     monitor.send("p").unwrap();
-    shows(&mut monitor, LINKS, &["Pair with a relay", "Address ["]);
-    monitor.send(format!("{address}\t12345678")).unwrap();
+    shows(&mut monitor, LINKS, &["Pair with a relay", "Address    ["]);
+    monitor.send(format!("{address}\t\t12345678")).unwrap();
     let [address_row, pin_row] = holding(&address, 8);
     shows(&mut monitor, LINKS, &[&address_row, &pin_row]);
 
@@ -163,8 +163,8 @@ fn lnk_04_only_exit_acts_while_a_pairing_runs() {
 
     open(&mut monitor);
     monitor.send("p").unwrap();
-    shows(&mut monitor, LINKS, &["Pair with a relay", "Address ["]);
-    monitor.send(format!("{address}\t12345678\r")).unwrap();
+    shows(&mut monitor, LINKS, &["Pair with a relay", "Address    ["]);
+    monitor.send(format!("{address}\t\t12345678\r")).unwrap();
     let held = relay.dial();
     shows(&mut monitor, LINKS, &[&pairing]);
     leave(monitor);
@@ -201,13 +201,13 @@ fn lnk_04_a_relay_that_suggests_local_or_nothing_is_named_relay() {
     let remembered = [&["ox", "relay"][..], &["ox", "relay", "relay-2"]];
     for (relay, remembered) in relays.iter().zip(remembered) {
         monitor.send("p").unwrap();
-        shows(&mut monitor, LINKS, &["Pair with a relay", "Address ["]);
+        shows(&mut monitor, LINKS, &["Pair with a relay", "Address    ["]);
         let (address, pin) = (relay.address(), relay.pin());
-        monitor.send(format!("{address}\t{pin}\r")).unwrap();
+        monitor.send(format!("{address}\t\t{pin}\r")).unwrap();
         let form = [
             "Name the relay",
             "Paired. Suggested name: relay.",
-            "Name    [ relay ",
+            "Name       [ relay ",
         ];
         shows(&mut monitor, LINKS, &form);
         assert_eq!(names(&hub), remembered);
@@ -258,16 +258,16 @@ fn pair_09_the_longest_suggested_name_is_cut_only_where_it_is_quoted() {
     let mut monitor = framed_monitor_in(&hub, serde_json::json!({}), &still.monitor());
     open(&mut monitor);
     monitor.send("p").unwrap();
-    shows(&mut monitor, LINKS, &["Pair with a relay", "Address ["]);
+    shows(&mut monitor, LINKS, &["Pair with a relay", "Address    ["]);
     let (address, pin) = (relay.address(), relay.pin());
-    monitor.send(format!("{address}\t{pin}\r")).unwrap();
+    monitor.send(format!("{address}\t\t{pin}\r")).unwrap();
     let suggests = fitted(&format!("Paired. Suggested name: {name}."));
     let refused = fitted(&format!("another relay is already named {name}"));
     for line in [&suggests, &refused] {
         assert!(line.ends_with("n…"), "{line}");
         assert_eq!(line.chars().count(), LINKS_ROOM, "{line}");
     }
-    let held = format!("Name    [ {name} ");
+    let held = format!("Name       [ {name} ");
     shows(&mut monitor, LINKS, &["Name the relay", &suggests, &held]);
     let second = format!("{}-2", "n".repeat(62));
     assert_eq!(names(&hub), [name.clone(), second.clone()]);

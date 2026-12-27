@@ -446,7 +446,7 @@ mod tests {
             let mut dialog = chosen(ConsumerCommand::Pair, relays);
             assert!(matches!(dialog.form, Some(Form::Pair(_))));
             let (lines, _) = rendered(&dialog, relays, 100, 30);
-            assert!(lines.iter().any(|line| line.contains("Address [")));
+            assert!(lines.iter().any(|line| line.contains("Address    [")));
             dialog.input(&ESCAPE, relays);
             assert!(dialog.on_table());
             assert_eq!(focused(&dialog, relays), None, "the table");

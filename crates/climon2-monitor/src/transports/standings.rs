@@ -50,27 +50,42 @@ pub(crate) type Stands = BTreeMap<PluginName, Stood>;
 
 /// Where the plugins' thread leaves [`Stands`] for the monitor's.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Standings(Arc<Mutex<Stands>>);
+pub(crate) struct Standings {
+    left: Arc<Mutex<Stands>>,
+    /// Held for as long as a turn of the plugins takes.
+    turning: Arc<Mutex<()>>,
+}
 
 impl Standings {
-    pub(crate) fn leave(&self, stands: Stands) {
-        *self.0.lock().expect("no holder panics") = stands;
+    /// Takes one `turn` of the plugins, and leaves how they stand after it.
+    pub(crate) fn turn(&self, turn: impl FnOnce() -> Stands) {
+        let _turning = self.turning.lock().expect("no holder panics");
+        let stands = turn();
+        *self.left.lock().expect("no holder panics") = stands;
+    }
+
+    /// How the plugins stand after the turn under way, if one is: so after
+    /// the turn of an answer its caller already has. It waits for that turn,
+    /// and is not for the monitor's thread.
+    pub(crate) fn settled(&self) -> Stands {
+        drop(self.turning.lock().expect("no holder panics"));
+        self.latest()
     }
 
     /// The prompt the plugin `name` has open.
     pub(crate) fn prompt(&self, name: &PluginName) -> Option<Prompt> {
-        let stands = self.0.lock().expect("no holder panics");
+        let stands = self.left.lock().expect("no holder panics");
         stands.get(name)?.prompt.clone()
     }
 
     /// Whether `number` is the prompt a plugin has open.
     pub(crate) fn asks(&self, number: PromptNumber) -> bool {
-        let stands = self.0.lock().expect("no holder panics");
+        let stands = self.left.lock().expect("no holder panics");
         let mut prompts = stands.values().filter_map(|stood| stood.prompt.as_ref());
         prompts.any(|prompt| prompt.number() == number)
     }
 
     pub(crate) fn latest(&self) -> Stands {
-        self.0.lock().expect("no holder panics").clone()
+        self.left.lock().expect("no holder panics").clone()
     }
 }

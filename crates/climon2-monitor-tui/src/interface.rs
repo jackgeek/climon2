@@ -574,6 +574,7 @@ impl Interface {
         let edited = self.edited(&rows);
         let waiting = self.waiting();
         self.follow(&rows);
+        self.follow_plugins();
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip

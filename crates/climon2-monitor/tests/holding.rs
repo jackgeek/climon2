@@ -192,10 +192,10 @@ fn sto_05_every_monitor_of_a_home_links_and_follows_the_store() {
     both(&mut first, &mut second, lists("yak", "Linked"));
 
     // A new address is known to both; a linked monitor keeps its link.
-    let moved = Change::Edit {
-        name: None,
+    let moved = Change::Edit(climon2_monitor::links::Edits {
         address: Some("127.0.0.1:9".to_owned()),
-    };
+        ..Default::default()
+    });
     assert_eq!(ask(&mut second, key, moved), [LinkNews::Changed]);
     let moved = |monitor: &Monitor| monitor.relays()[0].address == "127.0.0.1:9";
     both(&mut first, &mut second, moved);
@@ -212,10 +212,10 @@ fn sto_05_every_monitor_of_a_home_links_and_follows_the_store() {
     let forgotten = [LinkNews::Refused(
         "this relay is no longer remembered".to_owned(),
     )];
-    let renamed = Change::Edit {
+    let renamed = Change::Edit(climon2_monitor::links::Edits {
         name: Some("ox".to_owned()),
-        address: None,
-    };
+        ..Default::default()
+    });
     assert_eq!(ask(&mut second, key, renamed), forgotten);
     assert_eq!(ask(&mut second, key, Change::Disconnect), forgotten);
     assert_eq!(ask(&mut second, key, Change::Reconnect), forgotten);

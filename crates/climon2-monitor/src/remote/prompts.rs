@@ -18,7 +18,9 @@ impl Remote {
     }
 
     /// Hands the user's `reply` to the plugin whose prompt is `to`.
+    /// A pairing that waits on that prompt hears of it first.
     pub(crate) fn answer_prompt(&self, to: PromptNumber, reply: Reply) {
+        self.pairing_answered(to, matches!(reply, Reply::Cancelled));
         self.shared.transports.answer(to, reply);
     }
 }
