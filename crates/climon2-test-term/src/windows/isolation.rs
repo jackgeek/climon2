@@ -151,6 +151,11 @@ impl Isolation {
                 .expect("the job's processes")
                 .then_some(())
         });
+        // Nor has a session's daemon, which is outside the job. It takes its
+        // record away as it ends, and `c2 list` leaves it out before that.
+        crate::give_up::wait_for(&format!("no live session daemons in {}", self.id), || {
+            self.daemons().is_empty().then_some(())
+        });
         let sessions = self.climon2_home().join("sessions");
         if sessions.exists() {
             for entry in fs::read_dir(sessions).expect("scan session metadata") {
@@ -166,23 +171,27 @@ impl Isolation {
 }
 
 impl Isolation {
+    /// The sessions this home still names whose daemon runs. A stand-in for
+    /// a daemon is a part of the test, and is none.
+    fn daemons(&self) -> Vec<SessionMetadata> {
+        let entries = fs::read_dir(self.climon2_home().join("sessions"));
+        let named = entries.into_iter().flatten().flatten().filter_map(|entry| {
+            let path = entry.path();
+            SessionMetadata::from_json(&path, &fs::read(&path).ok()?).ok()
+        });
+        named
+            .filter(|session| session.daemon_pid != std::process::id())
+            .filter(|session| process::is_same_daemon(session).unwrap_or(false))
+            .collect()
+    }
+
     /// Ends every session that the test left in this home: its daemon and
     /// what that started, among it the session's program, which may be the
     /// test binary itself. A session outlives the isolation's job, as it
     /// outlives a user's terminal, and a home whose files it has open is not
     /// removed, so its program would never hear that the test is over (#2586).
     fn end_sessions(&self) {
-        let entries = fs::read_dir(self.climon2_home().join("sessions"));
-        let named = entries.into_iter().flatten().flatten().filter_map(|entry| {
-            let path = entry.path();
-            SessionMetadata::from_json(&path, &fs::read(&path).ok()?).ok()
-        });
-        for session in named {
-            // A stand-in for a session daemon is a part of the test.
-            let own = session.daemon_pid == std::process::id();
-            if own || !process::is_same_daemon(&session).unwrap_or(false) {
-                continue;
-            }
+        for session in self.daemons() {
             let started = held::started_by(session.daemon_pid, session.daemon_start_time);
             end_process(session.daemon_pid);
             for program in &started {
