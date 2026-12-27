@@ -7,26 +7,32 @@
 //! rows and the protocol's sign-in page, never taken from the code under
 //! test: the stand-in reckons the check number and the browser ID from
 //! its own key with its own code (`climon2_test_term::browser_pairing`).
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     Mouse, MouseButton, Terminal,
     browser_pairing::{Browser, dialog_reads_keys},
     give_up,
-    web::{WebClock, WebMonitor},
+    web::{WebClock, WebMonitor, type_ahead},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Stdio};
+use std::{fs, path::PathBuf};
 use support::{
     Package, found,
     library::archive,
-    scripted_to,
-    web::{c2, config, pairings, started},
+    scripted,
+    web::{assert_owner_only, c2, config, pairings, started},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// The characters a pairing code is made of.
 const ALPHABET: &str = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -182,10 +188,7 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
     // The pairing is in an owner-only file that holds the public key and
     // nothing secret.
     let file = browsers_file(package);
-    assert_eq!(
-        fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
-        0o600
-    );
+    assert_owner_only(web, &file);
     let now = paired(package);
     assert_eq!(now.len(), before.len() + 1);
     let saved = now.last().unwrap().as_object().unwrap();
@@ -255,8 +258,7 @@ fn wsign_04_a_browser_is_paired_once_the_command_approves_it() {
         pair(&package, &web, typed, named, name, press);
     }
     assert_eq!(paired(&package).len(), 4);
-    let stopped = web.stop(Signal::SIGTERM);
-    assert_eq!(stopped.status.code(), Some(143));
+    let stopped = web.stopped();
     assert!(stopped.stderr.is_empty(), "{stopped:?}");
     package.isolation.assert_clean();
 }
@@ -289,7 +291,7 @@ fn wsign_04_a_browser_that_is_not_approved_is_not_paired() {
     // The right code, and the user presses Enter with Cancel chosen, as
     // it is from the start. What was typed before the dialog was drawn,
     // which would have chosen Approve and pressed it, is dropped.
-    command.send("\t\r").unwrap();
+    type_ahead(&mut command, "\t\r");
     let entered = browser.enter(&code, "Phone");
     assert_eq!(entered, json!({ "result": "waiting", "started_by": null }));
     command.wait_for_text("[> Cancel <]").unwrap();
@@ -326,7 +328,7 @@ fn wsign_04_a_browser_that_is_not_approved_is_not_paired() {
 
     assert_eq!(paired(&package), Vec::<Value>::new());
     assert!(!browsers_file(&package).exists());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -377,14 +379,14 @@ fn wsign_04_an_unanswered_pairing_ends_at_five_minutes() {
     assert_eq!(paired(&package), Vec::<Value>::new());
     let log = logged(&web, "pairing ended result=\"unanswered\"");
     assert!(!log.contains("browser paired"), "{log}");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
 /// What `c2 web pair` printed when it was refused: all on stderr, after
 /// it failed with the climon2 error code.
 fn refusal(package: &Package) -> String {
-    let refused = scripted_to(package, "c2", &["web", "pair"], Stdio::piped());
+    let refused = scripted(package, "c2", &["web", "pair"]);
     assert_eq!(refused.status.code(), Some(125), "{refused:?}");
     assert!(refused.stdout.is_empty(), "{refused:?}");
     String::from_utf8(refused.stderr).expect("UTF-8 on stderr")
@@ -429,7 +431,7 @@ fn wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal() {
     logged(&web, "pairing ended result=\"cancelled\"");
 
     // The web monitor stopped: the command finds none again.
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     assert_eq!(refusal(&package), none);
     package.isolation.assert_clean();
 }

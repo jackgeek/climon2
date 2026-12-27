@@ -11,9 +11,13 @@
 //!
 //! WCMD-05's last part, that revoking one browser stops nothing, is in
 //! `web_revoke.rs`.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -24,15 +28,13 @@ use climon2_test_term::{
     browser_signin::{Answering, CLOSE, HELLO, Heard, PONG_MESSAGE, Socket},
     give_up,
     push_service::{PushService, Subscription},
-    web::{WebClock, WebMonitor},
+    web::{STOP, WebClock, WebMonitor, was_killed},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{
     fs,
     io::Write,
     net::TcpStream,
-    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Output, Stdio},
     thread,
@@ -44,6 +46,9 @@ use support::{
     scripted, scripted_with,
     web::{announced, c2, config, next, pair, paired, quiet, shown_code, terminal, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// The one frame a browser that is not paired gets: a close with code
 /// 4003 and nothing more.
@@ -229,7 +234,7 @@ fn wrev_02_revoke_all_closes_every_web_view_ends_the_code_and_removes_everything
     assert_eq!(kept(&package), ["browsers.json", "passkeys.json"]);
 
     // With the web monitor stopped.
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     assert_done(&revoke_all(&package), NONE_RUNS);
     assert_eq!(kept(&package), [] as [&str; 0]);
     assert_done(&scripted(&package, "c2", &["w", "r", "-a"]), NONE_RUNS);
@@ -237,30 +242,8 @@ fn wrev_02_revoke_all_closes_every_web_view_ends_the_code_and_removes_everything
     let web = unhurried(&package, "");
     let again = tablet.carried_to_local(web.addresses()[0]);
     assert_signs_in_no_more(&again, "revoked while the web monitor was stopped");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
-}
-
-/// A kept session on `package`'s machine that shows `title` and reports
-/// the state written to `$HOME/<file>.do`, until `$HOME/finish` exists.
-fn steered(package: &Package, file: &str, title: &str) {
-    climon2_test_term::blanket::web::session_text(title);
-    let script = format!(
-        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; w=; \
-         until [ -e \"$HOME/finish\" ]; do r=$(cat \"$HOME/{file}.do\" 2>/dev/null); \
-         if [ \"$r\" != \"$w\" ]; then w=$r; printf '\\033]7501;state=%s\\033\\\\' \"$r\"; fi; \
-         sleep 0.05; done"
-    );
-    support::remote::kept(package, &script);
-}
-
-/// Has the [`steered`] session `file` on `package`'s machine report
-/// `what`.
-fn steer(package: &Package, file: &str, what: &str) {
-    let home = package.isolation.home();
-    let staged = home.join(format!("{file}.do.new"));
-    fs::write(&staged, what).unwrap();
-    fs::rename(staged, home.join(format!("{file}.do"))).unwrap();
 }
 
 /// Reads what `view` is told until the session that shows `title` has
@@ -327,7 +310,7 @@ fn wrev_02_the_subscriptions_and_the_key_go_and_visitors_cannot_delay_it() {
         return;
     }
     let package = Package::new();
-    steered(&package, "one", "Build-quokka-57");
+    watched(&package, "Build-quokka-57");
     let service = PushService::start();
     let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
     let mut command = c2(&package, &["web"]);
@@ -368,12 +351,12 @@ fn wrev_02_the_subscriptions_and_the_key_go_and_visitors_cannot_delay_it() {
     // would have been sent is not, and the key is a new one.
     let tablet = pair(&package, &web, "Tablet");
     let mut view = view_of(&tablet);
-    steer(&package, "one", "blocked");
+    report_state(&package, "Build-quokka-57", "blocked");
     seen(&mut view, "Build-quokka-57", "needs_attention");
     let new = notification_key(&mut view, 1);
     assert_ne!(new, key, "the key that was deleted is used no more");
     assert_eq!(service.received().len(), 1, "nothing after the test");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
@@ -422,7 +405,7 @@ fn wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds() {
     let mut view = opened(&phone);
     let clock = package.isolation.home().join("revoke-clock");
     move_to(&clock, 0);
-    web.signal(Signal::SIGSTOP);
+    web.freeze();
     let revoked = thread::scope(|scope| {
         let command = scope.spawn(|| {
             let hook = [("CLIMON2_WEB_CLOCK", clock.as_path())];
@@ -444,7 +427,7 @@ fn wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds() {
     );
     assert_done(&revoked, &killed);
     let ended = web.ended();
-    assert_eq!(ended.status.signal(), Some(Signal::SIGKILL as i32));
+    assert!(was_killed(ended.status), "{ended:?}");
     // What the web monitor had sent before it was kept from answering
     // is read first. Then the connection ends, with no close.
     let last = std::iter::from_fn(|| match view.hear() {
@@ -457,8 +440,7 @@ fn wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds() {
 
     // The kept session runs on.
     assert_eq!(listed(&package), std::slice::from_ref(&id));
-    let mut attach = package.command("c2");
-    attach.args(["attach", &id]);
+    let attach = c2(&package, &["attach", &id]);
     let mut session = Terminal::spawn(attach, 24, 80).unwrap();
     session.wait_for_text("SIZE 24 80").unwrap();
     report_state(&package, "Alpha", "idle");
@@ -469,7 +451,7 @@ fn wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds() {
     let web = unhurried(&package, "");
     let again = phone.carried_to_local(web.addresses()[0]);
     assert_signs_in_no_more(&again, "after the web monitor was killed");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }
@@ -538,6 +520,6 @@ fn wcmd_06_a_c2_of_another_version_revokes_and_stops_nothing() {
     assert_signs_in_no_more(&laptop, "after everything was revoked");
     let mut stream = TcpStream::connect(web.addresses()[0]).expect("it still listens");
     stream.write_all(b"\r\n").expect("send");
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    assert_eq!(web.stopped().status.code(), Some(STOP.1));
     package.isolation.assert_clean();
 }

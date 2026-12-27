@@ -9,9 +9,13 @@
 //! Two answers that must be the same answer are compared by every byte
 //! the web monitor sent, status line and headers included. Time passes
 //! only on the clock the test moves.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -20,7 +24,6 @@ use climon2_test_term::{
     give_up,
     web::{Answer, WebMonitor},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use support::{
@@ -28,6 +31,9 @@ use support::{
     library::archive,
     web::{c2, paired, shown_code, started, stopped_clock, terminal},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// What the command says when its pairing ended with nobody paired, for
 /// each reason this file brings about.
@@ -186,7 +192,7 @@ fn wsign_06_a_code_admits_one_browser_and_every_refusal_is_the_same_answer() {
     let log = logged(&web, "browser paired");
     assert_eq!(log.matches("wrong pairing code").count(), 4, "{log}");
     assert!(!log.contains(&code) && !log.contains(&compact), "{log}");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -231,7 +237,7 @@ fn wsign_06_the_fifth_wrong_code_cancels_the_pairing() {
     let log = logged(&web, "pairing ended result=\"wrong_codes\"");
     assert_eq!(log.matches("wrong pairing code").count(), 9, "{log}");
     assert_eq!(paired(&package), Vec::<Value>::new());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -284,7 +290,7 @@ fn wsign_06_a_newer_pairing_replaces_the_one_under_way_and_both_places_are_told(
     assert!(!fourth.screen().contains(TOOK_PLACE), "{}", fourth.screen());
     fourth.send([3]).unwrap();
     fourth.wait_exit().unwrap();
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -334,7 +340,7 @@ fn wsign_06_a_code_dies_at_two_minutes_and_not_a_millisecond_before() {
     let log = logged(&web, "pairing ended result=\"expired\"");
     assert_eq!(log.matches("wrong pairing code").count(), 1, "{log}");
     assert_eq!(paired(&package), Vec::<Value>::new());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -365,7 +371,7 @@ fn wsign_06_a_code_does_not_survive_a_restart() {
             assert!(!held_under(&home, &form), "a file holds the code");
         }
 
-        let stopped = web.stop(Signal::SIGTERM);
+        let stopped = web.stopped();
         assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
         ends_unpaired(&mut command, WENT_AWAY);
         // The same home and the same port: the browser's page is still
@@ -378,7 +384,7 @@ fn wsign_06_a_code_does_not_survive_a_restart() {
         assert!(!web.log().contains("wrong pairing code"), "{}", web.log());
         assert_eq!(paired(&package), Vec::<Value>::new());
     }
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -447,6 +453,6 @@ fn wsign_07_the_request_sent_again_gets_the_same_answer_and_nothing_is_held_open
     approve(&mut command, &browser, "Phone");
     assert_eq!(browser.status(), "paired");
     assert_eq!(paired(&package).len(), 1);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }

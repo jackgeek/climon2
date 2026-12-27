@@ -7,9 +7,13 @@
 //! written here from that row and the protocol's sign-in page. The
 //! stand-in opens the socket, frames its messages and composes the bytes
 //! it signs with its own code (`climon2_test_term::browser_signin`).
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -17,12 +21,14 @@ use climon2_test_term::{
     browser_signin::{Answering, Frame, GREETING, HELLO, Heard, NOT_PAIRED, Socket},
     web::WebMonitor,
 };
-use nix::sys::signal::Signal;
 use support::{
     Package,
     library::archive,
     web::{c2, pair, stopped_clock, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// The one frame every refused answer gets: a close with code 4003 and
 /// nothing more.
@@ -111,7 +117,7 @@ fn wsign_01_only_a_good_signature_of_its_own_challenge_signs_in() {
 
     // The pairing survives a restart, and nothing else does: the old
     // connections are gone, and the browser signs in again.
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     // 4002: the web monitor stopped (WLIFE-02).
     assert_eq!(first.closed().close_code(), Some(4002));
     let web = WebMonitor::start(&package.isolation, &c2(&package, &["web"]))
@@ -121,7 +127,7 @@ fn wsign_01_only_a_good_signature_of_its_own_challenge_signs_in() {
     let nonce = socket.challenge();
     let unknown = stranger.answer(&socket, &nonce, Answering::Rightly);
     assert_eq!(refused(socket, &unknown).bytes, REFUSAL);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -161,6 +167,6 @@ fn a_connection_has_10_seconds_to_sign_in_and_not_a_millisecond_less() {
     assert_eq!(early.message()["type"], "ping");
     assert!(early.is_open_and_quiet());
     assert!(browser.sign_in().is_open_and_quiet());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }

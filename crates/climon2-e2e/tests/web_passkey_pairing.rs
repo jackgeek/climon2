@@ -14,9 +14,13 @@
 //! Two answers that must be the same answer are compared by every byte
 //! the web monitor sent, status line and headers included. Time passes
 //! only on the clock the test moves.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -27,7 +31,6 @@ use climon2_test_term::{
     give_up,
     web::{Answer, WebMonitor, lines},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use support::{
@@ -39,6 +42,9 @@ use support::{
         unhurried, unhurried_command,
     },
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// A device that verifies its user, and one that does not.
 const VERIFYING: Device = Device {
@@ -245,7 +251,7 @@ fn wsign_11_a_listed_passkey_pairs_a_new_browser_with_no_code() {
     let record = format!("browser paired browser=\"Tablet\" id={id} address={here} method=");
     assert!(records[0].contains(&record), "{log}");
     assert!(records[0].contains(&made.passkey_id()), "{log}");
-    let printed = lines(&web.stop(Signal::SIGTERM).stdout);
+    let printed = lines(&web.stopped().stdout);
     let line = format!("paired \"Tablet\" ({id}) at {here}, with {method}");
     let said: Vec<&String> = printed
         .iter()
@@ -288,7 +294,7 @@ fn wsign_11_a_challenge_is_good_for_two_minutes_and_not_a_millisecond_more() {
     let all = paired(&package);
     assert_eq!(all.len(), 2);
     assert_eq!(all[1]["key"], tablet.key_text());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -350,7 +356,7 @@ fn wsign_11_every_refusal_is_the_same_answer_and_pairs_nobody() {
     // After a restart, with a passkey that is still listed: the same
     // home and the same port.
     let kept_good = VERIFYING.uses(&spare, &challenge, &here);
-    let stopped = web.stop(Signal::SIGTERM);
+    let stopped = web.stopped();
     assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
     web = WebMonitor::start(&package.isolation, &unhurried_command(&package, &["web"]))
         .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
@@ -368,7 +374,7 @@ fn wsign_11_every_refusal_is_the_same_answer_and_pairs_nobody() {
     let used = VERIFYING.uses(&spare, &fresh, &here);
     assert_eq!(tablet.passkey(&used, "Tablet"), "paired");
     assert_eq!(paired(&package).len(), 2);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -468,6 +474,6 @@ fn wlim_03_a_33rd_browser_is_refused_when_its_pairing_is_started() {
     let (result, _) = pairs_with_passkey("Browser 32 again");
     assert_eq!(result, "paired");
     assert_eq!(paired(&package).len(), 32);
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }

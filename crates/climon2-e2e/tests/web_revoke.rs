@@ -10,9 +10,13 @@
 //!
 //! What the page shows of a revocation is the Page layer's
 //! (`browser/tests/revoked.spec.ts`).
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -21,7 +25,6 @@ use climon2_test_term::{
     give_up,
     web::WebMonitor,
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -35,6 +38,9 @@ use support::{
     scripted, scripted_with,
     web::{announced, c2, next, pair, paired, quiet, started, unhurried},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 /// The one frame a browser that is not paired gets: a close with code
 /// 4003 and nothing more.
@@ -196,7 +202,7 @@ fn wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more() {
     // With the web monitor stopped, by its browser ID.
     let again = pair(&package, &web, "Again");
     let kept = pair(&package, &web, "Kept");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     assert_revoked(&revoke(&package, &again.browser_id()), "Again", &again);
     assert_eq!(keys(&package), [kept.key_text()]);
     let unknown = refusal(&revoke(&package, "Again"));
@@ -207,7 +213,7 @@ fn wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more() {
         .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
     assert_signs_in_no_more(&again, "revoked while the web monitor was stopped");
     assert!(kept.sign_in().is_open_and_quiet(), "the other stays paired");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -232,7 +238,7 @@ fn a_name_that_two_browsers_share_revokes_neither() {
     assert_revoked(&revoke(&package, &two.browser_id()), "Phone", &two);
     assert_eq!(keys(&package), [one.key_text()]);
     assert!(one.sign_in().is_open_and_quiet());
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -272,7 +278,7 @@ fn revoking_one_browser_stops_no_web_monitor_that_does_not_answer() {
     let mut view = opened(&phone);
     let clock = package.isolation.home().join("revoke-clock");
     move_to(&clock, 0);
-    web.signal(Signal::SIGSTOP);
+    web.freeze();
     let revoked = thread::scope(|scope| {
         let command = scope.spawn(|| {
             let hook = [("CLIMON2_WEB_CLOCK", clock.as_path())];
@@ -301,10 +307,10 @@ fn revoking_one_browser_stops_no_web_monitor_that_does_not_answer() {
 
     // Nothing was stopped: the same web monitor goes on, and then does
     // what it was asked.
-    web.signal(Signal::SIGCONT);
+    web.thaw();
     assert_closed(&mut view, "once the web monitor goes on");
     assert!(web.runs());
     assert_signs_in_no_more(&phone, "revoked while the web monitor stood still");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
