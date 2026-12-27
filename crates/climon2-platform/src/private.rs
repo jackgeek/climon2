@@ -8,8 +8,12 @@
 //! - [`create_private_file`] does the same, owner-only whatever the umask.
 //! - [`private_directory`] creates a managed folder when missing, then
 //!   requires it to be private.
+//! - [`require_private_directory`] requires the same of a folder that is
+//!   there, and makes none.
 //! - [`open_plain_file`] opens a file to read only when it is a plain file,
 //!   never through a link.
+//! - [`open_private_file`] opens one only when it is also private, in a
+//!   private folder: a file that only climon2 writes.
 //!
 //! "Private" is a file mode on Unix (`private.unix.rs`): `0600` for a file,
 //! `0700` for a folder, owned by the effective user. On Windows
@@ -45,11 +49,34 @@ pub fn private_directory(path: &Path) -> io::Result<()> {
     os::private_directory(path)
 }
 
+/// Requires the folder at `path` to be private as [`private_directory`] does,
+/// with the same refusal, and makes none: a folder that is missing is an
+/// error of kind `NotFound`.
+pub fn require_private_directory(path: &Path) -> io::Result<()> {
+    os::check_directory(path)
+}
+
 /// The existing file at `path`, opened to read, never through a link and
 /// only when it is a plain file: a directory or a link at the name is
 /// refused, and so on Unix is a FIFO, which is never waited on.
 pub fn open_plain_file(path: &Path) -> io::Result<File> {
     os::open_plain_file(path)
+}
+
+/// As [`open_plain_file`], and only when the file is private to this user, in
+/// a private folder: what [`create_private_file`] made in a
+/// [`private_directory`], and nobody changed since. The folder is refused as
+/// [`require_private_directory`] refuses it, and the file with an error of
+/// kind `InvalidData` that names it. Both are left as they are, never
+/// repaired. For a file that only climon2 writes: one the user may write by
+/// hand has whatever access their editor gave it.
+pub fn open_private_file(path: &Path) -> io::Result<File> {
+    path.parent().map_or(Ok(()), require_private_directory)?;
+    let file = open_plain_file(path)?;
+    if !has_private_descriptor(&file)? {
+        return Err(not_private(path));
+    }
+    Ok(file)
 }
 
 /// As [`create_private_file`], with whatever the platform needs to rename
@@ -67,10 +94,6 @@ pub(crate) fn create_renamable_file(path: &Path) -> io::Result<File> {
 /// user's SID and holding exactly the private access list a new file is
 /// created with (ADR 0013). Anything else lets someone other than its user
 /// reach it, or is someone else's.
-#[allow(
-    dead_code,
-    reason = "Only Windows code asks: Unix callers name what is wrong with a file's mode."
-)]
 pub(crate) fn has_private_descriptor(file: &File) -> io::Result<bool> {
     os::has_private_descriptor(file)
 }
@@ -80,6 +103,15 @@ fn not_plain(path: &Path) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!("{} is not a plain file", path.display()),
+    )
+}
+
+/// The refusal of a file that others than its user can reach, or that is
+/// another user's.
+fn not_private(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{} is not private to its user", path.display()),
     )
 }
 

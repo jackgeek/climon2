@@ -125,7 +125,10 @@ fn already_exists(error: io::Error) -> io::Result<()> {
     Ok(())
 }
 
-fn check_directory(path: &Path) -> io::Result<()> {
+/// A directory, not a reparse point of any tag, that the user's SID owns and
+/// that holds exactly the private DACL; otherwise the "unsafe runtime
+/// directory" refusal.
+pub(super) fn check_directory(path: &Path) -> io::Result<()> {
     let folder = open_itself(path)?;
     require_plain_directory(&folder, path)?;
     require_private(&folder, path)

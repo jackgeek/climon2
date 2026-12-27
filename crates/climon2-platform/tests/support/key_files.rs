@@ -30,6 +30,23 @@ pub fn owner_only_folder(path: &Path) {
     climon2_platform::private::private_directory(path).expect("a private folder");
 }
 
+/// A temporary folder that only its user can reach, as a managed folder is.
+/// The system's own way to make one gives it, on Windows, whatever access
+/// the folder above passes on.
+pub fn private_tempdir() -> tempfile::TempDir {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    fs::remove_dir(folder.path()).expect("an empty folder goes");
+    owner_only_folder(folder.path());
+    folder
+}
+
+/// The file at `path` holding `contents`, which only its user can reach,
+/// whatever was there before.
+pub fn owner_only_file_anew(path: &Path, contents: &[u8]) {
+    let _ = fs::remove_file(path);
+    owner_only_file(path, contents);
+}
+
 /// A file at `path`, written by hand with whatever access a new file in its
 /// folder gets.
 pub fn hand_made_file(path: &Path, contents: &[u8]) {
