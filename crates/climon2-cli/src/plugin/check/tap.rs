@@ -11,6 +11,10 @@ use std::{cell::RefCell, io, rc::Rc};
 /// A contract version no plugin knows.
 const NO_VERSION: u32 = 4_000_000_000;
 
+/// The host's own number for a prompt outside its form, which it answers a
+/// plugin with and tells its caller nothing of.
+const INVALID_PARAMS: i64 = -32602;
+
 /// The option no plugin has, a field and two methods the contract will
 /// never have.
 pub const UNKNOWN_OPTION: &str = "climon2-check-unknown-option";
@@ -38,6 +42,12 @@ impl Script {
         hello: as_said,
         start: withheld,
         stop: as_said,
+    };
+    /// All as the host says it, `start` with the user's options too: the
+    /// plugin begins in earnest (#2436).
+    pub const LIVE: Self = Self {
+        start: as_said,
+        ..Self::PLAIN
     };
     /// `hello` offers only a version the plugin cannot know.
     pub const OTHER_VERSIONS: Self = Self {
@@ -163,6 +173,14 @@ pub struct Seen {
     lines: Lines,
     /// Its last answer.
     pub answer: Option<Answer>,
+    /// Its last message, or null for a line that is none: a live run looks
+    /// here for what the host passes over in silence.
+    pub said: Option<Value>,
+    /// Why the host refused its last prompt as out of form, in the host's
+    /// own words.
+    pub refused: Option<String>,
+    /// Whether more of what it wrote waits to be read.
+    pub more: bool,
     /// Whether the host has closed its standard input, and so waits for
     /// its exit.
     pub closing: bool,
@@ -175,9 +193,18 @@ pub struct Seen {
 
 impl Seen {
     fn read(&mut self, bytes: &[u8]) {
-        let lines = self.lines.push(bytes).into_iter().flatten();
-        let last = lines.filter_map(|line| Answer::on(&line)).next_back();
-        self.answer = last.or(self.answer.take());
+        for line in self.lines.push(bytes).into_iter().flatten() {
+            self.answer = Answer::on(&line).or(self.answer.take());
+            self.said = Some(message(line.as_bytes()));
+        }
+    }
+
+    /// Notes what the host tells the plugin on `line`.
+    fn told(&mut self, line: &[u8]) {
+        let error = &message(line)["error"];
+        if error["code"] == INVALID_PARAMS {
+            self.refused = error["message"].as_str().map(str::to_owned);
+        }
     }
 }
 
@@ -185,6 +212,9 @@ impl Seen {
 pub struct Tapped {
     pub programs: Programs,
     pub script: Script,
+    /// Whether the host gets the plugin's lines one at a time, so that its
+    /// caller sees what each one changes and not only the last.
+    pub by_line: bool,
     pub seen: Rc<RefCell<Seen>>,
 }
 
@@ -195,6 +225,8 @@ impl Launch for Tapped {
         Ok(Tap {
             program: self.programs.launch(files)?,
             script: self.script,
+            by_line: self.by_line,
+            held: Vec::new(),
             seen: self.seen.clone(),
         })
     }
@@ -203,16 +235,41 @@ impl Launch for Tapped {
 pub struct Tap {
     program: Program,
     script: Script,
+    by_line: bool,
+    /// What the plugin wrote and the host has not been given.
+    held: Vec<u8>,
     seen: Rc<RefCell<Seen>>,
+}
+
+impl Tap {
+    /// What the plugin wrote, up to the end of its first line, read anew
+    /// only once all that was read before has been given.
+    fn next_line(&mut self) -> Read {
+        if self.held.is_empty() {
+            match self.program.read() {
+                Read::Bytes(bytes) => self.held = bytes,
+                none => return none,
+            }
+        }
+        let end = self.held.iter().position(|byte| *byte == b'\n');
+        let end = end.map_or(self.held.len(), |at| at + 1);
+        let line = self.held.drain(..end).collect();
+        self.seen.borrow_mut().more = !self.held.is_empty();
+        Read::Bytes(line)
+    }
 }
 
 impl Pipes for Tap {
     fn write(&mut self, line: &[u8]) -> io::Result<()> {
+        self.seen.borrow_mut().told(line);
         self.program.write(&self.script.told(line))
     }
 
     fn read(&mut self) -> Read {
-        let read = self.program.read();
+        let read = match self.by_line {
+            true => self.next_line(),
+            false => self.program.read(),
+        };
         let mut seen = self.seen.borrow_mut();
         match &read {
             Read::Bytes(bytes) => seen.read(bytes),

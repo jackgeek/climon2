@@ -15,6 +15,7 @@
 use super::{named, places};
 use crate::{Error, deadlines, list::escaped, pace};
 use climon2_core::{
+    cli::LiveArgs,
     exit::CLIMON2_ERROR,
     layout::HomeLayout,
     plugin::{PluginKind, PluginName},
@@ -22,13 +23,21 @@ use climon2_core::{
 use climon2_platform::home;
 use climon2_plugin_host::{
     AtHello, AtStart, Code, Files, HELLO_WITHIN, NotLoaded, Pipes, Places, Plugin, Program,
-    Programs, Read, Role, STOP_WITHIN, Serving, Snapshot, Standing, State, Unloaded, Violation,
+    Programs, Read, Role, Serving, Snapshot, Standing, State, Unloaded, Violation,
 };
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    io::{self, Write},
+    rc::Rc,
+    time::Duration,
+};
 
+pub mod live;
 mod report;
 mod tap;
 
+use live::Asked;
+use report::UNTESTED;
 pub use report::{Check, Findings, Verdict};
 use tap::{Answer, Script, Seen, Tapped, UNKNOWN_OPTION};
 
@@ -54,16 +63,44 @@ const QUIETEST: [Role; 3] = [Role::Hub, Role::Relay, Role::Web];
 pub type Clock<'a> = &'a mut dyn FnMut() -> Duration;
 
 /// Checks the plugin the two words name, as typed, and prints the report.
-pub fn run(kind: &str, name: &str, with_deadlines: bool) -> Result<u32, Error> {
+/// With `live` it then runs the plugin in earnest, and reports on that too.
+pub fn run(
+    kind: &str,
+    name: &str,
+    with_deadlines: bool,
+    live: Option<&LiveArgs>,
+) -> Result<u32, Error> {
     let (kind, name) = named(kind, name)?;
+    let live = live.map(Asked::parse).transpose()?;
     let home = home::named()?;
     let places = places(&home)?;
     println!("{}", heading(kind, &name, &places));
     let mut clock = deadlines::now;
     let clock = with_deadlines.then_some(&mut clock as Clock);
     let findings = check(&home, &places, &name, clock)?;
-    print!("{findings}");
-    Ok([0, FAILED][usize::from(findings.any_failed())])
+    let failed = findings.any_failed();
+    let Some(live) = live else {
+        print!("{findings}");
+        return Ok(status(failed));
+    };
+    let Some(serving) = live.serving(&places, &name) else {
+        print!("{}\n{NO_ROLE}\n{UNTESTED}", findings.lines());
+        return Ok(status(true));
+    };
+    print!("{}", findings.lines());
+    let ended = live::on_this_terminal(&home, &places, &name, &serving, with_deadlines)?;
+    // A terminal that is gone cannot be told, and the plugin has ended.
+    let _ = write!(io::stdout(), "\n{}", ended.findings);
+    Ok(ended
+        .status
+        .unwrap_or_else(|| status(failed || ended.findings.any_failed())))
+}
+
+/// Said of a plugin whose metadata file names no role for a live run.
+const NO_ROLE: &str = "It was not started: climon2 cannot tell which roles it supports.";
+
+fn status(failed: bool) -> u32 {
+    [0, FAILED][usize::from(failed)]
 }
 
 fn heading(kind: PluginKind, name: &PluginName, places: &Places) -> String {
@@ -248,7 +285,7 @@ impl Kit<'_> {
         match Programs::new(self.home).by_hand(files) {
             Ok(program) => {
                 let judged = self.explains(program, give_up);
-                self.settle(Check::ByHand, judged);
+                self.findings.settle(Check::ByHand, judged);
                 Ok(true)
             }
             Err(error) => {
@@ -319,7 +356,9 @@ impl Kit<'_> {
         let (end, seen) = self.converse(role, probe);
         match strayed(probe.check, role, &end) {
             Some((check, seen)) => self.findings.failed(check, seen),
-            None => self.settle(probe.check, (probe.judge)(&end, &seen)),
+            None => self
+                .findings
+                .settle(probe.check, (probe.judge)(&end, &seen)),
         }
         let answered = answered(&end);
         if answered {
@@ -327,13 +366,6 @@ impl Kit<'_> {
         }
         self.ending(probe.check, &seen);
         answered
-    }
-
-    fn settle(&mut self, check: Check, judged: Result<(), String>) {
-        match judged {
-            Ok(()) => self.findings.passed(check),
-            Err(seen) => self.findings.failed(check, seen),
-        }
     }
 
     /// The plugin answered in the run made for `check`: in order, in whole
@@ -349,18 +381,11 @@ impl Kit<'_> {
         }
     }
 
-    /// How the plugin went once its standard input was closed, after a
-    /// `stop` in every run but the one made for [`Check::ClosedInput`]. One
-    /// that crashed or was killed before that shows nothing of it.
+    /// How the plugin went in the run made for `check`, in which it got a
+    /// `stop` unless that was [`Check::ClosedInput`].
     fn ending(&mut self, check: Check, seen: &Seen) {
         let of = [Check::Stop, Check::ClosedInput][usize::from(check == Check::ClosedInput)];
-        if seen.closing {
-            let late = || still_running(STOP_WITHIN);
-            self.settle(of, seen.exited.then_some(()).ok_or_else(late));
-        }
-        if let Some(left) = &seen.left {
-            self.findings.left_running(left);
-        }
+        self.findings.ended(of, Check::LeftRunning, seen);
     }
 
     /// Starts the plugin for `role`, talks to it as `probe` says until it
@@ -371,6 +396,7 @@ impl Kit<'_> {
         let launch = Tapped {
             programs: Programs::new(self.home),
             script: probe.script,
+            by_line: false,
             seen: seen.clone(),
         };
         let now = (self.clock)();
@@ -563,6 +589,7 @@ fn option_refused(end: &End, _: &Seen) -> Result<(), String> {
     }
 }
 
+/// What is seen of a plugin that did not go in time.
 fn still_running(after: Duration) -> String {
     format!("it was still running after {} seconds", after.as_secs())
 }

@@ -1,7 +1,7 @@
 //! Short flags, clusters, per-command help and usage problems, driven from
 //! the command table so a command or flag added there is covered here too.
 use climon2_core::{
-    cli::{self, CliArgs, CommandArgs, PluginArgs, Problem, flags},
+    cli::{self, CliArgs, CommandArgs, LiveArgs, PluginArgs, Problem, flags},
     config::view::{Form, Shown},
     failure::Failure,
     lifetime::Start,
@@ -38,6 +38,9 @@ fn around(command: &str, flag: &flags::Flag) -> (&'static [&'static str], &'stat
         ("attach" | "kill", _) => (&[], &["01234567"]),
         ("monitor" | "plugin", "--json") => (&["list"], &[]),
         ("plugin", "--no-deadlines") => (&["check"], &["transport", "ssh"]),
+        ("plugin", "--live") => (&["check"], &["transport", "ssh"]),
+        ("plugin", "--role") => (&["check", "--live"], &["hub", "transport", "ssh"]),
+        ("plugin", "--address") => (&["check", "--live"], &["box", "transport", "ssh"]),
         ("monitor", "--name") => (&["pair"], &["box", "relay"]),
         ("monitor", "--transport") => (&["pair"], &["foo", "relay"]),
         ("monitor", "--address") => (&["edit"], &["box:1", "relay"]),
@@ -432,6 +435,7 @@ fn plugin_check_takes_a_kind_a_name_and_no_deadlines() {
             kind: kind.to_owned(),
             name: "ssh".to_owned(),
             deadlines,
+            live: None,
         }))
     };
     let long = parse(&["plugin", "check", "transport", "ssh"]);
@@ -456,6 +460,46 @@ fn plugin_check_takes_a_kind_a_name_and_no_deadlines() {
         let usage = parse(args).unwrap_err();
         assert_eq!(usage.problem, Problem::Wrong, "{args:?}");
         assert_eq!(usage.command(), Some("plugin"));
+    }
+}
+
+/// #2436: `--live` once and anywhere, with `--role` and `--address` beside
+/// it, each with a value; neither is taken without it.
+#[test]
+fn plugin_check_live_takes_a_role_and_an_address() {
+    let asked = |deadlines, role: Option<&str>, address: Option<&str>| {
+        Ok(CliArgs::Plugin(PluginArgs::Check {
+            kind: "transport".to_owned(),
+            name: "ssh".to_owned(),
+            deadlines,
+            live: Some(LiveArgs {
+                role: role.map(str::to_owned),
+                address: address.map(str::to_owned),
+            }),
+        }))
+    };
+    let check = |more: &str| {
+        let words = format!("plugin check {more}");
+        parse(&words.split(' ').collect::<Vec<_>>())
+    };
+    assert_eq!(check("transport ssh --live"), asked(true, None, None));
+    assert_eq!(check("-nl transport ssh"), asked(false, None, None));
+    let role = asked(true, Some("web"), None);
+    assert_eq!(check("--role web transport ssh -l"), role);
+    let both = asked(true, Some("hub"), Some("my-pc:7222"));
+    assert_eq!(check("-l transport -r hub ssh -a my-pc:7222"), both);
+    let value = asked(true, None, Some("--live"));
+    assert_eq!(check("-l -a --live transport ssh"), value);
+    for more in [
+        "transport ssh --role web",
+        "transport ssh --address box",
+        "transport ssh --live --live",
+        "transport ssh --live --role web --role web",
+        "transport ssh --live --role",
+        "transport ssh --live --address",
+        "transport --live",
+    ] {
+        assert!(check(more).is_err(), "{more}");
     }
 }
 

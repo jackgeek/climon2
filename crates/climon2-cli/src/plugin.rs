@@ -40,7 +40,8 @@ pub fn run(asked: &PluginArgs) -> Result<u32, Error> {
             kind,
             name,
             deadlines,
-        } => check::run(kind, name, *deadlines),
+            live,
+        } => check::run(kind, name, *deadlines, live.as_ref()),
     }
 }
 
