@@ -21,6 +21,16 @@ fn needs(name: &str, why: &str) -> String {
     format!("needs transport {name}: {why}; checking again every minute")
 }
 
+/// Waits, with give-up code, until `run` has been asked for `address`.
+/// The monitor may ask for the address it knew before that.
+fn asked_of(run: &Run, address: &str) {
+    give_up::wait_for(&format!("a resolve request for {address}"), || {
+        let asked = resolves(run);
+        let of_it = |asked: &Value| asked["params"]["address"] == address;
+        asked.iter().any(of_it).then_some(())
+    });
+}
+
 impl Paired {
     fn plugins(&self) -> std::path::PathBuf {
         self.hub.isolation.climon2_home().join("plugins")
@@ -146,7 +156,7 @@ fn tlk_08_a_fixed_permission_is_seen_at_a_reconnect() {
 /// same at both ends throughout, and the relay is never told the address.
 #[test]
 fn tlk_13_a_link_returns_with_no_new_pairing_when_its_address_or_candidates_move() {
-    let mut paired = Paired::new();
+    let paired = Paired::new();
     paired.through_foo_at(TRANSPORT_ADDRESS);
     let made = (paired.pairing(), paired.remembered());
     let first = Proxy::faithful(paired.relay.listen());
@@ -162,22 +172,26 @@ fn tlk_13_a_link_returns_with_no_new_pairing_when_its_address_or_candidates_move
     // What the address leads to moved.
     let second = Proxy::faithful(paired.relay.listen());
     paired.leads_to(&second.address().to_string());
-    let mut monitor = paired.monitor();
+    let mut monitor = paired.framed();
     paired.linked(&mut monitor);
     let run = paired.stand_in.wait_for_run(2);
     assert_eq!(asked(&run, 1)["params"]["address"], TRANSPORT_ADDRESS);
     assert_eq!(second.accepted().len(), 1);
 
-    // The user edits the address, and the link is lost.
+    // The user edits the address, the monitor sees that, and the link breaks.
+    // Its record changed since it was dialled, so nothing waits first.
     let edit = ["monitor", "edit", "yak", "--address", OTHER_ADDRESS];
     let output = support::pair::piped(&paired.hub, &edit, "", &[]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    paired.relay.kill();
-    lists(&mut monitor, &[&["Link lost", "yak", RELAYED]]);
-    paired.relay.start_again();
-    paired.still.redial(&paired.hub);
+    open(&mut monitor);
+    shows(&mut monitor, LINKS, &[OTHER_ADDRESS]);
+    close(&mut monitor);
+    let linked = paired.links_made();
+    second.inject(0, Direction::ToHub, &[0xff; 64]);
+    asked_of(&run, OTHER_ADDRESS);
+    says(&paired.hub, "monitor", "relay linked", linked + 1);
     paired.linked(&mut monitor);
-    assert_eq!(asked(&run, 2)["params"]["address"], OTHER_ADDRESS);
+    assert_eq!(second.accepted().len(), 2);
     leave(monitor);
 
     // A hub monitor that has no such plugin.

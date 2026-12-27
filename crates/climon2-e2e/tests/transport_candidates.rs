@@ -41,7 +41,7 @@ use std::{fs, io::Read, net::TcpListener, os::unix::fs::PermissionsExt, path::Pa
 use support::{
     Package,
     pair::{RelayHome, StillLinks, hub_monitor_in, leave, links, links_file, lists, rename, says},
-    proxy::Proxy,
+    proxy::{Direction, Proxy},
     remote::RELAYED,
 };
 
