@@ -412,7 +412,7 @@ fn interruption_cleans_only_own_staging_and_rerun_recovers() {
 /// Moves each plugin's metadata file aside in `packages`, and leaves a link
 /// to it in its place.
 fn links_metadata(packages: &Path) {
-    for (plugin, metadata) in std::iter::zip(["climon2-transport-tailscale"], METADATA) {
+    for (plugin, metadata) in std::iter::zip(climon2_install::PLUGINS, METADATA) {
         let (file, moved) = (
             packages.join(plugin).join(metadata),
             packages.join(metadata),
