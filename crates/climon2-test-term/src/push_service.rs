@@ -38,7 +38,7 @@ use std::{
     ffi::OsString,
     io::{self, Read, Write as _},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
 };
@@ -374,8 +374,10 @@ pub struct PushService {
     shared: Arc<Shared>,
     /// Its certificate, in DER.
     certificate: Vec<u8>,
-    /// The file that holds the certificate while the stand-in lives.
-    file: tempfile::NamedTempFile,
+    /// The file that holds the certificate, in a folder that lives as long
+    /// as the stand-in.
+    file: PathBuf,
+    _folder: tempfile::TempDir,
 }
 
 /// A TLS server that shows `certificate`, whose key is `key`.
@@ -437,8 +439,11 @@ impl PushService {
         let names = NAMES.map(str::to_owned).to_vec();
         let made = rcgen::generate_simple_self_signed(names).expect("a certificate");
         let certificate = made.cert.der().to_vec();
-        let mut file = tempfile::NamedTempFile::new().expect("a file for the certificate");
-        file.write_all(&certificate).expect("write the certificate");
+        // In a folder of its own: the temporary folder holds the tests' homes,
+        // and Windows refuses a new file that takes a folder's name.
+        let folder = tempfile::tempdir().expect("a folder for the certificate");
+        let file = folder.path().join("certificate.der");
+        std::fs::write(&file, &certificate).expect("write the certificate");
         let config = server(&made);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback port");
         let address = listener.local_addr().expect("its address");
@@ -461,6 +466,7 @@ impl PushService {
             shared,
             certificate,
             file,
+            _folder: folder,
         }
     }
 
@@ -530,7 +536,7 @@ impl PushService {
     /// stand-in lives: what [`CERTIFICATE`] is set to.
     #[must_use]
     pub fn certificate_file(&self) -> &Path {
-        self.file.path()
+        &self.file
     }
 
     /// The variables that tell a test build of the web monitor of this
@@ -539,7 +545,7 @@ impl PushService {
     pub fn variables(&self) -> [(&'static str, OsString); 2] {
         [
             (VARIABLE, self.address.to_string().into()),
-            (CERTIFICATE, self.file.path().into()),
+            (CERTIFICATE, self.file.as_path().into()),
         ]
     }
 
