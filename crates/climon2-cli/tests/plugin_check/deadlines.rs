@@ -64,7 +64,6 @@ fn reply(run: &Run) {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_03_a_reply_to_hello_has_ten_seconds() {
     pair(&Late {
         check: Check::HelloTime,
@@ -76,7 +75,6 @@ fn kit_03_a_reply_to_hello_has_ten_seconds() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_03_an_answer_to_start_has_ten_seconds() {
     pair(&Late {
         check: Check::StartTime,
@@ -97,7 +95,6 @@ fn kit_03_an_answer_to_start_has_ten_seconds() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_03_an_exit_after_stop_has_five_seconds() {
     pair(&Late {
         check: Check::Stop,
@@ -109,7 +106,6 @@ fn kit_03_an_exit_after_stop_has_five_seconds() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_03_an_exit_at_a_closed_stdin_has_five_seconds() {
     pair(&Late {
         check: Check::ClosedInput,
@@ -124,7 +120,6 @@ fn kit_03_an_exit_at_a_closed_stdin_has_five_seconds() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_03_a_plugin_run_by_hand_has_ten_seconds() {
     pair(&Late {
         check: Check::ByHand,

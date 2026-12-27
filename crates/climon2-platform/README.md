@@ -689,8 +689,26 @@ repairs what it finds.
   supplies: the user's ID, where a path resolves to, where a link at a path
   leads, and a path's kind, owner and permission bits. Tests use it, on every platform, for cases
   real files cannot make without a second account.
-- Windows has no form yet (#2440). There a plugin whose executable exists is
-  refused as `Unchecked`, so none is started without a check.
+- On Windows (#2440) the executable, the metadata file and the folder each is
+  in are examined as themselves, and one that is a link is refused: a symbolic
+  link, a junction, a placeholder for a file kept online or any other reparse
+  point. Each file must be a regular file; whether Windows can run the
+  executable is only learnt at its start. The user, Administrators, SYSTEM or
+  TrustedInstaller must own each of the three, and its access list may give
+  nobody else more than read and execute. Entries that deny, and entries a
+  folder only hands on to what is made in it, are ignored. An entry with a
+  condition counts as if the condition were met. A file with no access list, as
+  on a drive that keeps none, is refused. The refusal is `Exposed`, with the
+  path at fault and the account's name, or its identifier when it has no name.
+  A list with an entry the check cannot read is `Unchecked`.
+- The Windows check is looser than the
+  one [ADR 0013](../../docs/adr/0013-windows-link-security.md) makes of files that hold secrets:
+  [ADR 0028](../../docs/adr/0028-transport-plugins-are-separate-programs.md#windows)
+  says why. It has the same limits as the Unix one.
+- `Check::windows(source)` runs the Windows rules over the facts an
+  `AccessSource` supplies, on every platform.
+- `looked_up_as(file_name)` gives the name a plugin's file is looked up by: in
+  lower case on Windows, whose file system ignores case.
 
 `tests/seam_plugin_file.rs` is the contract suite, over supplied facts:
 acceptance scenario PLG-03's cases for each file and the folder (missing, a
@@ -700,7 +718,11 @@ and its folder, the folder of every link in a chain and a chain that does
 not end, the paths a passing check gives, the order faults are named in, and
 that every run reads the facts afresh. `tests/plugin_file_unix.rs`
 makes the mode, directory and symbolic-link cases on real files on Linux and
-macOS. `tests/plugin_file_windows.rs` holds the Windows refusal.
+macOS. The contract suite also holds acceptance scenario WPLG-02's cases for
+the Windows form, and `tests/plugin_file_windows.rs` makes them on real files:
+each owner, the entries that count and those that do not, no access list, each
+kind of link, the user's profile and local application data untouched, a
+folder every user may change, and that no owner or access list is changed.
 
 ## Starting a plugin
 

@@ -655,6 +655,7 @@ mod harness {
 #[cfg(windows)]
 mod tests {
     use crate::support::*;
+    use climon2_platform::plugin_file::Check;
     use std::{
         collections::BTreeMap,
         fs,
@@ -687,6 +688,19 @@ mod tests {
         assert!(home.join("install.lock").is_file());
         assert!(!home.join(".climon2-install-stage").exists());
         assert!(!aside(home).exists());
+        assert_plugins_pass(&home.join(VERSION));
+    }
+
+    /// climon2 starts its own plugins as the installer leaves them, with
+    /// nothing for the user to do (#2440, WPLG-02).
+    #[track_caller]
+    fn assert_plugins_pass(folder: &Path) {
+        for plugin in ["climon2-transport-tailscale", "climon2-transport-devtunnel"] {
+            let executable = folder.join(format!("{plugin}.exe"));
+            let metadata = folder.join(format!("{plugin}.toml"));
+            let checked = Check::real().run(&executable, &metadata);
+            assert!(checked.is_ok(), "{checked:?}");
+        }
     }
 
     /// Where the installed version folder waits while it is replaced.

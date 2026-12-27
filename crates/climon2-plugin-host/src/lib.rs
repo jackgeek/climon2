@@ -79,7 +79,9 @@ pub use start::{AtStart, Serving};
 pub use uses::Uses;
 
 /// The platform seam's plugin file check and what it refuses a plugin for.
-pub use climon2_platform::plugin_file::{Check, Checked, File, How, Part, Refusal, Unchecked};
+pub use climon2_platform::plugin_file::{
+    Check, Checked, Exposed, Exposure, File, How, Part, Refusal, Unchecked,
+};
 
 use climon2_core::plugin::PluginName;
 
@@ -168,7 +170,7 @@ impl NotLoaded {
     fn kept_from_start(&self) -> String {
         let sentence = match self {
             Self::BadOptions(name) => return Code::BadOptions.sentence(name),
-            Self::Files(refusal) => file_check::sentence(*refusal),
+            Self::Files(refusal) => return file_check::sentence(refusal),
             Self::Lacks(role) => role.lacking(),
             _ => "its metadata file cannot be read",
         };
