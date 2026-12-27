@@ -170,6 +170,7 @@ for (const standalone of [true, false]) {
       Object.defineProperties(screen, { width: { get: () => 402 }, height: { get: () => 874 } });
     }, standalone);
     await opened(page, web);
+    await tell(page, [{ ...PREFERENCES, key_row: ["Esc", "Up", "web.settings"] }]);
     await resizeWindow(page, APP.width, APP.height);
     const field = page.locator("#terminal textarea");
     const covers = async (taken: number) => {
@@ -199,8 +200,15 @@ for (const standalone of [true, false]) {
       await both(page, APP.height - (standalone ? KEYBOARD : BAR));
       await goes();
     }
-    // A key that no on-screen keyboard has: this one is attached, and has the bar alone.
+    // The key row has keys that no on-screen keyboard has. They say nothing of the keyboard.
     await covers(BAR);
+    for (const name of ["Esc", "Up"]) {
+      await page.locator("#key-row").getByRole("button", { name, exact: true }).click();
+    }
+    await expect(field).toBeFocused();
+    await onScreenKeyboard(page, BAR);
+    await both(page, APP.height - (standalone ? KEYBOARD : BAR));
+    // Such a key of a keyboard: this one is attached, and has the bar alone.
     await page.keyboard.press("ArrowUp");
     await both(page, APP.height - BAR);
     await goes();
