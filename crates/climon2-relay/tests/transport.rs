@@ -496,7 +496,8 @@ fn prm_03_escape_cancels_and_a_withdrawn_question_takes_no_answer() {
         &json!({"text": "Second question", "hidden": false}),
     );
     relay.shows(BAR_WAITING);
-    relay.0.send("i").unwrap();
+    // Typed ahead of the box, Enter answers nothing.
+    relay.0.send("i\r").unwrap();
     relay.shows("│ Second question");
     relay.0.send("half-an-account").unwrap();
     relay.shows("│ > half-an-account▏");
@@ -516,8 +517,11 @@ fn prm_03_escape_cancels_and_a_withdrawn_question_takes_no_answer() {
     relay.0.send("i").unwrap();
     relay.shows("│ Third question");
     relay.shows("│ > ▏");
-    relay.0.send("yes\r").unwrap();
+    // What comes with the Enter that sends it is no key of the dashboard's.
+    relay.0.send("yes\rf").unwrap();
     assert_eq!(answered(&run, 3)["result"], json!({"answer": "yes"}));
+    relay.hides("transport foo ─");
+    assert!(!relay.0.screen().contains("Forget a hub monitor"));
     relay.stop();
     scenario.finish(&[], &["half-an-account"]);
 }
