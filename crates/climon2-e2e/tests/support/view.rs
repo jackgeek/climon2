@@ -536,6 +536,39 @@ impl Page {
     pub fn types(&mut self, restoration: u32, keys: &str) {
         self.sends(restoration, 0, keys);
     }
+
+    /// Types `keys` on its latest `show`, which has the number
+    /// `restoration`, and waits as [`gets`] does until the session `title`
+    /// was sent exactly `all`. It reads on meanwhile, as a page does, so
+    /// that a failure says which `show` it is at by then, and what it was
+    /// told.
+    pub fn reaches(
+        &mut self,
+        package: &Package,
+        title: &str,
+        (restoration, keys): (u32, &str),
+        all: &str,
+    ) {
+        assert_eq!(self.show["restoration"], restoration, "the page's show");
+        self.types(restoration, keys);
+        give_up::until(|gave_up| {
+            let got = got(package, title);
+            if got == all {
+                return Some(());
+            }
+            let page = format!(
+                "{} {}, told {} times that input was discarded",
+                self.show, self.selection, self.discarded
+            );
+            assert!(
+                all.starts_with(&got) && !gave_up,
+                "{title} got {got:?}, not {all:?}; {keys:?} was typed on show {restoration}, \
+                 and the page is at {page}"
+            );
+            self.caught_up();
+            None
+        });
+    }
 }
 
 /// One part of the paste `id`.
@@ -552,9 +585,10 @@ pub fn got(package: &Package, title: &str) -> String {
 /// Waits until the [`watched`](super::remote::watched) session `title` was sent exactly `all`,
 /// and never anything that `all` does not begin with.
 pub fn gets(package: &Package, title: &str, all: &str) {
-    give_up::wait_for("the session to get what was typed", || {
+    give_up::until(|gave_up| {
         let got = got(package, title);
-        assert!(all.starts_with(&got), "{title} got {got:?}, not {all:?}");
+        let comes = all.starts_with(&got) && !gave_up;
+        assert!(got == all || comes, "{title} got {got:?}, not {all:?}");
         (got == all).then_some(())
     });
 }

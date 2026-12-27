@@ -35,7 +35,7 @@ const UNSEEN = ["#terminal-ways", "[hidden]", ".elsewhere", ".left-out", ".off"]
 
 /** The parts that a layout does not have, each with all that is in it. */
 const ABSENT = {
-  wide: ["#strip", "#tabs", ".more", ".phone", ".no-zoom"],
+  wide: ["#strip", "#tabs", ".more", ".phone", ".low", ".no-zoom"],
   phone: ["#sidebar", "#header", "#show-drawers", "#annotations-edge", "#annotations", "#away", "#list-title", "#keys-heads", "#links-heads"],
 };
 

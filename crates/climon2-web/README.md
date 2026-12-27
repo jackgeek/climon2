@@ -2945,6 +2945,14 @@ What it promises:
   browser's visual viewport how much the on-screen keyboard covers. The
   session gets one new size when the movement has settled, and none for a
   sheet.
+- **The key row stays whole above the on-screen keyboard.** Safari on an
+  iPhone on its side leaves less than the key row and the strip need
+  ([#2559](https://github.com/jackgeek/climon2/issues/2559)). While that is so
+  the strip gives way, and the key row is directly above the keyboard. Where
+  not even the row fits, it has all the room there is. The strip comes back as
+  soon as there is room for both, and it stays while it has the keyboard focus.
+  The session gets no size for any of this. A low window without a keyboard
+  keeps the strip.
 
 - **A phone's page is not zoomed by accident.** Two fingers, a double tap and
   a field that takes the keyboard zoom nothing, unless the user turned on
@@ -2961,7 +2969,7 @@ tested.
 
 What the page decides is in `page/src/`: `layout.ts` which parts show and
 where the keyboard goes, `swipe.ts` what counts as a swipe, and
-`uncovered.ts` what an on-screen keyboard leaves, and `zoom.ts` which device is a phone and who may zoom.
+`uncovered.ts` what an on-screen keyboard leaves and whether the strip gives way, and `zoom.ts` which device is a phone and who may zoom.
 `strip.ts` draws the strip.
 The styles are in `phone.css`, and those of the rows in `rows.css`.
 
@@ -5624,6 +5632,12 @@ The licences of the packages, the font and the icons are in
   phone or keyboard has a part in it. Key bindings that are
   view-only on a touch device, the last part of WUI-01, are in
   `key-bindings.spec.ts`.
+- `crates/climon2-e2e/browser/tests/keyboard-room.spec.ts` holds a part of
+  WUI-04 in Chromium, Firefox and WebKit: the strip that gives way to the key
+  row. The rooms that the on-screen keyboard leaves are those that Safari and
+  the web app of the Home Screen reported in the iOS Simulator with iOS 27.
+  That it costs a real session no size is Chromium's alone. The keyboard is the
+  test's, as in `phone.spec.ts`.
 - `crates/climon2-e2e/browser/tests/items.spec.ts` holds the Page layer of
   WUI-07 in Chromium, Firefox and WebKit, except for a pending prefix, which
   `keys.spec.ts` holds. It feeds the page each kind of list, and makes the window narrower five pixels at a time while it reads

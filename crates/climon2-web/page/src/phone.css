@@ -10,6 +10,32 @@
   grid-area: 3 / 1 / 4 / -1;
 }
 
+/* An on-screen keyboard leaves less than the row and the strip need
+   (window.ts), as on an iPhone on its side (#2559). The row has all that it
+   needs of it, directly above the keyboard, and the strip gives way, but not
+   while it has the keyboard focus. The session has no part of the room, so
+   that it is not given a size of two or three rows for it. */
+#view.phone.low {
+  grid-template-rows: auto 0 minmax(0, 1fr) auto;
+}
+
+.phone.low #key-row {
+  box-sizing: border-box;
+  align-self: end;
+  max-height: 100%;
+}
+
+.phone.low #strip:not(:focus-within) {
+  display: none;
+}
+
+/* What the page says has no session to lie over, and lies above the row. */
+.phone.low #said {
+  grid-area: 3 / 1 / 4 / -1;
+  align-self: start;
+  margin: 0;
+}
+
 /* The strip: what it says is at its top, and under that is a band of the
    session's colour. What is pressed is as high as the two, for a thumb. Two
    fingers on it are the browser's, as on the session. */
