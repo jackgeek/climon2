@@ -220,22 +220,27 @@ impl Quiet {
         });
     }
 
-    /// Wakes the daemon for the first time, and waits until a turn that took
-    /// that has ended: from then on it reads the clock only when woken, so
-    /// each step costs one turn (#2654).
+    /// Wakes the daemon for the first time, and waits until it sleeps after
+    /// that: from then on it reads the clock only when woken, so each step
+    /// costs one turn (#2654).
     fn rested(&self) {
-        let clock = self.file("clock");
-        SocketStream::connect(clock.with_extension("wake")).unwrap();
-        let woken = clock.with_extension("woken");
-        give_up::wait_for("the daemon to be woken", || woken.exists().then_some(()));
+        SocketStream::connect(self.file("clock.wake")).unwrap();
+        self.turns();
     }
 
-    /// The turns the daemon had started when it acknowledged the clock's
-    /// last value, and the sleeps it had taken with nothing under way.
+    /// Waits until the daemon, woken before, sleeps with nothing under way at
+    /// the clock's last value; and the turns it had started then, and such
+    /// sleeps it had taken, this one too. No clock moved from then on
+    /// shortens that sleep, so a test moves one only then (#2654).
     fn turns(&self) -> (u64, u64) {
-        let counts = fs::read_to_string(self.file("clock.turns")).unwrap();
-        let (turns, sleeps) = counts.split_once(' ').unwrap();
-        (turns.parse().unwrap(), sleeps.parse().unwrap())
+        let now = fs::read_to_string(self.file("clock")).unwrap();
+        give_up::wait_for(&format!("the daemon to sleep at {now}"), || {
+            let slept = fs::read_to_string(self.file("clock.slept")).ok()?;
+            // A line still being written has no end yet.
+            let counts = slept.strip_suffix('\n')?.strip_prefix(&now)?;
+            let (turns, sleeps) = counts.strip_prefix(' ')?.split_once(' ')?;
+            Some((turns.parse().unwrap(), sleeps.parse().unwrap()))
+        })
     }
 
     /// Moves the clocks a minute on in 250 ms steps, past dozens of job looks

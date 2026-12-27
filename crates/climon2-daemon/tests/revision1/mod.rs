@@ -262,24 +262,30 @@ fn wake(path: &std::path::Path) {
     let _ = UnixStream::connect(path.with_extension("wake"));
 }
 
-/// Wakes the daemon for the first time, and waits, bounded, until a turn
-/// that took that has ended. From then on each value set by [`move_clock`]
-/// costs one turn: before, the daemon may read a value on its own and be
-/// woken for it in a later turn (#2654).
+/// Wakes the daemon for the first time, and waits, bounded, until it sleeps
+/// after that. From then on each value set by [`move_clock`] costs one turn:
+/// before, the daemon may read a value on its own and be woken for it in a
+/// later turn (#2654).
 fn rested(session: &Session) {
-    let path = clock_file(session);
-    wake(&path);
-    let woken = path.with_extension("woken");
-    give_up::wait_for("the daemon to be woken", || woken.exists().then_some(()));
+    wake(&clock_file(session));
+    turns(session);
 }
 
-/// The turns the daemon of `session` had started when it acknowledged the
-/// controllable clock's last value, and the sleeps it had taken with
-/// nothing under way.
+/// Waits, bounded, until the daemon of `session`, woken before, sleeps with
+/// nothing under way at the controllable clock's last value; and the turns
+/// it had started then, and such sleeps it had taken, this one too. No clock
+/// moved from then on shortens that sleep, so a test moves one only then
+/// (#2654).
 fn turns(session: &Session) -> (u64, u64) {
-    let counts = fs::read_to_string(clock_file(session).with_extension("turns")).unwrap();
-    let (turns, sleeps) = counts.split_once(' ').unwrap();
-    (turns.parse().unwrap(), sleeps.parse().unwrap())
+    let path = clock_file(session);
+    let now = fs::read_to_string(&path).unwrap();
+    give_up::wait_for(&format!("the daemon to sleep at {now}"), || {
+        let slept = fs::read_to_string(path.with_extension("slept")).ok()?;
+        // A line still being written has no end yet.
+        let counts = slept.strip_suffix('\n')?.strip_prefix(&now)?;
+        let (turns, sleeps) = counts.strip_prefix(' ')?.split_once(' ')?;
+        Some((turns.parse().unwrap(), sleeps.parse().unwrap()))
+    })
 }
 
 /// Holds the daemon at the start of its next turn, through the controllable

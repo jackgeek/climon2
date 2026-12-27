@@ -121,10 +121,13 @@ mod hooked {
     /// tests that set the clock without waking it; from then on only a turn
     /// that took a connection, or was held, reads it. So the turn that reads
     /// a value also took the connection that announced it, and none is left
-    /// to cause another turn (#2654). The end of the first turn that took a
-    /// connection is said by a `.woken` sibling. The turns started so far
-    /// and the sleeps the loop took with nothing under way are written to a
-    /// `.turns` sibling just before `.ack`.
+    /// to cause another turn (#2654).
+    ///
+    /// As a woken daemon goes to sleep with nothing under way, it writes the
+    /// value it last read, the turns it has started and the sleeps it took
+    /// so, as one line, to a `.slept` sibling. That sleep is settled then: a
+    /// clock moved before could still have shortened it, and so have caused
+    /// a turn of its own (#2654).
     pub struct HookedClock {
         path: PathBuf,
         millis: u64,
@@ -135,8 +138,6 @@ mod hooked {
         sleeps: u64,
         /// The test woke the daemon at least once.
         woken: bool,
-        /// The `.woken` sibling says so.
-        said_woken: bool,
         /// This turn reads the file.
         reads: bool,
         wake: Option<SocketListener>,
@@ -169,7 +170,6 @@ mod hooked {
                 turns: u64::default(),
                 sleeps: u64::default(),
                 woken: false,
-                said_woken: false,
                 reads: true,
                 path,
                 millis: u64::default(),
@@ -209,7 +209,12 @@ mod hooked {
         /// daemon wakes it then: no deadline here comes by itself.
         fn rest(&mut self, _left: Duration) -> Duration {
             self.sleeps += 1;
-            if self.woken { Duration::MAX } else { PAUSE }
+            if !self.woken {
+                return PAUSE;
+            }
+            let slept = format!("{} {} {}\n", self.millis, self.turns, self.sleeps);
+            fs::write(sibling(&self.path, ".slept"), slept).expect("say that the daemon sleeps");
+            Duration::MAX
         }
 
         fn now(&mut self) -> Now {
@@ -223,13 +228,7 @@ mod hooked {
         }
 
         fn turn_ended(&mut self) -> io::Result<()> {
-            if self.woken && !self.said_woken {
-                fs::write(sibling(&self.path, ".woken"), b"")?;
-                self.said_woken = true;
-            }
             if self.acknowledged != Some(self.millis) {
-                let counts = format!("{} {}", self.turns, self.sleeps);
-                fs::write(sibling(&self.path, ".turns"), counts)?;
                 fs::write(sibling(&self.path, ".ack"), self.millis.to_string())?;
                 self.acknowledged = Some(self.millis);
             }
@@ -247,11 +246,11 @@ mod hooked {
             clock.turn_starting().unwrap();
             clock.now();
             clock.turn_ended().unwrap();
-            fs::read_to_string(sibling(&clock.path, ".turns")).unwrap()
+            fs::read_to_string(sibling(&clock.path, ".ack")).unwrap()
         }
 
         /// #1461: the turns and the idle sleeps are counted from none and
-        /// written with each acknowledgement, and the loop sleeps until
+        /// written as a woken daemon goes to sleep, and the loop sleeps until
         /// woken only once the test woke it, reading the clock every pause
         /// until then. A wake is ready until the next turn takes it.
         #[test]
@@ -260,40 +259,37 @@ mod hooked {
             let path = home.path().join("clock");
             let mut clock = HookedClock::new(path.clone());
             assert_eq!(clock.now().monotonic, Duration::ZERO);
-            assert_eq!(turn(&mut clock, "1000"), "1 0");
+            assert_eq!(turn(&mut clock, "1000"), "1000");
             assert_eq!(clock.rest(Duration::from_secs(9)), PAUSE);
+            let slept = sibling(&path, ".slept");
+            assert!(!slept.exists(), "nobody woke it");
             let ready = |clock: &HookedClock| {
                 waiting::wait(&mut [clock.wake().unwrap()], Duration::ZERO).unwrap()
             };
             assert_eq!(ready(&clock), 0);
             SocketStream::connect(sibling(&path, ".wake")).unwrap();
             assert_eq!(ready(&clock), 1);
-            assert_eq!(turn(&mut clock, "2000"), "2 1");
+            assert_eq!(turn(&mut clock, "2000"), "2000");
             assert_eq!(ready(&clock), 0);
             assert_eq!(clock.rest(Duration::from_secs(9)), Duration::MAX);
+            assert_eq!(fs::read_to_string(slept).unwrap(), "2000 2 2\n");
         }
 
         /// #2654: once woken, a turn with no wake to take leaves a new value
-        /// for the turn that takes its wake, and acknowledges nothing; the
-        /// end of the first turn that took one is said. A turn that was held
-        /// reads the clock too.
+        /// for the turn that takes its wake, and acknowledges nothing. A
+        /// turn that was held reads the clock too.
         #[test]
         fn once_woken_only_a_turn_that_took_a_wake_or_was_held_reads_the_clock() {
             let home = tempfile::tempdir().unwrap();
             let path = home.path().join("clock");
             let mut clock = HookedClock::new(path.clone());
-            let read = |clock: &mut HookedClock, millis: &str| {
-                turn(clock, millis);
-                fs::read_to_string(sibling(&path, ".ack")).unwrap()
-            };
-            let said = || sibling(&path, ".woken").exists();
-            assert_eq!((read(&mut clock, "1000"), said()), ("1000".into(), false));
+            assert_eq!(turn(&mut clock, "1000"), "1000");
             let wake = || drop(SocketStream::connect(sibling(&path, ".wake")).unwrap());
             wake();
-            assert_eq!((read(&mut clock, "2000"), said()), ("2000".into(), true));
-            assert_eq!(read(&mut clock, "3000"), "2000");
+            assert_eq!(turn(&mut clock, "2000"), "2000");
+            assert_eq!(turn(&mut clock, "3000"), "2000");
             wake();
-            assert_eq!(read(&mut clock, "3000"), "3000");
+            assert_eq!(turn(&mut clock, "3000"), "3000");
 
             let hold = sibling(&path, ".hold");
             fs::write(&hold, b"").unwrap();
@@ -302,7 +298,7 @@ mod hooked {
                 climon2_test_term::give_up::wait_for("the hold", || held.exists().then_some(()));
                 fs::remove_file(hold).unwrap();
             });
-            assert_eq!(read(&mut clock, "4000"), "4000");
+            assert_eq!(turn(&mut clock, "4000"), "4000");
             released.join().unwrap();
         }
     }

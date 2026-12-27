@@ -906,18 +906,19 @@ value ends, the daemon writes the value to `PATH.ack`, so a test knows that
 turn's records are queued. While `PATH.hold` exists the daemon does not
 start its next turn and writes `PATH.held`; whatever it receives meanwhile is
 served in the turn that follows, at the clock set before `PATH.hold` is
-removed. Just before `PATH.ack` the daemon writes `PATH.turns`: the turns
-it has started and the sleeps it took with nothing under way, separated by a
-space. The daemon listens at `PATH.wake`; a test that connects to it whenever
+removed. The daemon listens at `PATH.wake`; a test that connects to it whenever
 it changes PATH or creates `PATH.hold` makes the daemon sleep, once idle, until
 the next connection, as time moves only when the test sets it. Until its first
 connection, or when it cannot listen there, the daemon reads PATH every 2 ms,
 for tests that set the clock without waking it; from the first on, only a turn
-that took a connection, or was held, reads PATH. The end of the first turn
-that took a connection is said by the file `PATH.woken`. The job looks run on the
-timers clock (`CLIMON2_DAEMON_TIMERS_CLOCK`): one standing still gives an idle
-daemon no deadline, so a test that moves it to a job look wakes the daemon too.
-A failure to write these files is a session I/O failure.
+that took a connection, or was held, reads PATH. As a daemon that was woken
+goes to sleep with nothing under way, it writes `PATH.slept`: the value it last
+read, the turns it has started and the sleeps it took so, in one line,
+separated by spaces. A test that moves both clocks waits for that line first,
+because a clock moved before it can still shorten that sleep. The job looks run
+on the timers clock (`CLIMON2_DAEMON_TIMERS_CLOCK`): one standing still gives an
+idle daemon no deadline, so a test that moves it to a job look wakes the daemon
+too. A failure to write these files ends the daemon.
 `CLIMON2_DAEMON_FIRST_EPISODE=N` starts attention
 episodes at counter N, to reach exhaustion.
 `CLIMON2_DAEMON_FAULT=end-hangup` makes the end of every hang-up fail, as one

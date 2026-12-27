@@ -358,8 +358,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         }
         let first_client = self.unattached().then_some(self.initial_deadline);
         let due = [self.status.next_due(), first_client];
-        let rest = self.clock.rest(earliest(due, self.moment.monotonic));
+        // The clock's rest comes last: a test's clock then says that this
+        // sleep is settled, and no clock moved from there on shortens it.
         let look = crate::timers::left(self.pty.next_look());
+        let rest = self.clock.rest(earliest(due, self.moment.monotonic));
         rest.min(look).max(TICK)
     }
 
