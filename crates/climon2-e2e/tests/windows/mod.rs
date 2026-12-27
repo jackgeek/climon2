@@ -22,9 +22,51 @@ pub mod web;
 
 /// What `tests/support/library.rs` says of the product under test.
 pub mod library {
+    use climon2_fixtures::second_release;
+
+    /// This build's version, which the package installs.
+    pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
     /// Whether it is an exact release archive's, which has no test hooks.
     pub fn archive() -> bool {
         std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some()
+    }
+
+    /// Installs the second-release fixture as the current version, 0.0.97.
+    pub fn install_second_release(package: &super::Package) {
+        install_as(package, second_release::VERSION);
+    }
+
+    /// Installs the second-release fixture as the current version, `version`.
+    pub fn install_as(package: &super::Package, version: &str) {
+        let test = std::env::current_exe().expect("this test binary");
+        let programs = test.ancestors().nth(2).expect("Cargo's folder");
+        let daemon = programs.join(format!("{}.exe", second_release::DAEMON));
+        let library = second_release::library(programs);
+        for built in [&daemon, &library] {
+            assert!(
+                built.is_file(),
+                "missing {}; build the fixture first (cargo build -p climon2-second-release)",
+                built.display()
+            );
+        }
+        package.installed.install_beside(version, &daemon, &library);
+        package.installed.make_current(version);
+    }
+}
+
+/// What stands in the way of a new executable on macOS and Linux, where a
+/// program started by another thread may hold it open (`forker.rs`). Windows
+/// starts no program that way, so nothing is done here.
+pub mod forker {
+    pub struct Forker;
+
+    impl Forker {
+        pub fn start() -> Self {
+            Self
+        }
+
+        pub fn stop(&mut self) {}
     }
 }
 
@@ -43,6 +85,8 @@ pub mod frozen;
 pub mod pair;
 #[path = "../support/remote.rs"]
 pub mod remote;
+#[path = "../support/restart.rs"]
+pub mod restart;
 #[path = "../support/view.rs"]
 pub mod view;
 

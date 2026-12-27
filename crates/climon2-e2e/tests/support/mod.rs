@@ -55,6 +55,9 @@ pub mod recorder;
 /// Only the Pair-layer suites that drive remote sessions use it.
 #[allow(dead_code)]
 pub mod remote;
+/// Only the web monitor's suites of its upgrade restart use it (#1438).
+#[allow(dead_code)]
+pub mod restart;
 /// Only the annotations editor's suites use it (#1496).
 #[allow(dead_code)]
 pub mod saves;

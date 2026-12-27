@@ -15,11 +15,22 @@
 //! moves: no test here waits for time to pass. A release archive has no
 //! such clock, so these tests do not run against one.
 //!
+//! On Windows the new web monitor is another process, which the old one
+//! starts and waits for (#1438). What is the same on every platform is
+//! written once; what Windows alone has to show, which process holds what
+//! and how each of them ends, is in the tests named `wlife_03_w`. Those move
+//! no clock but for the look at a new version, so they run against a release
+//! archive too, whose web monitor looks by itself.
+//!
 //! What the page does with the close, and that it reloads, is the Page
 //! layer's.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
@@ -27,21 +38,28 @@ use climon2_test_term::{
     Terminal,
     browser_pairing::Browser,
     give_up,
-    web::{Answer, State, WebClock, WebMonitor, ask, lines, state_file, taken_port},
+    web::{Answer, WebMonitor, ask, lines, taken_port},
 };
-use nix::sys::signal::Signal;
 use serde_json::Value;
 use std::{cell::Cell, fs, io::Write, net::TcpStream};
 use support::{
     Package, detach,
     forker::Forker,
     library::{VERSION, archive, install_second_release},
-    pair::{command_line, runs},
+    pair::runs,
     remote::{VIEWED_ELSEWHERE, finish, logged, ordinary, sessions_until, shows, watched},
+    restart::{FLAGS, LOOK, restarted, started, started_with, upgraded, web_of},
     scripted,
     view::{Page, closed, gets},
     web::{c2, config, listing, pair, pair_at, pairings},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The close code of a web monitor that restarts for an upgrade.
 const RESTARTING: u16 = 4001;
@@ -49,10 +67,6 @@ const RESTARTING: u16 = 4001;
 /// What the take control screen says of a session that nobody took while
 /// the web view had it.
 const NOT_CONTROLLED: &str = "This session is not controlled here.";
-
-/// How often the web monitor looks for a new version, in milliseconds of
-/// its clock.
-const LOOK: u64 = 500;
 
 /// The identifiers of two pages.
 const FIRST: &str = "0123456789abcdef0123456789abcdef";
@@ -101,36 +115,6 @@ fn attach(package: &Package, id: &str) -> Terminal {
     terminal
 }
 
-/// The flags that the tests here start `c2 web` with, unless they name
-/// others. They change nothing: no transport is the default.
-const FLAGS: [&str; 2] = ["--transport", "none"];
-
-/// The end of the command line that the web monitor of `version` runs
-/// with, started with `flags`.
-fn web_of(version: &str, flags: &[&str]) -> String {
-    format!("/{version}/climon2-web {}", flags.join(" "))
-}
-
-/// A web monitor that `c2 web` started with [`FLAGS`] in `package`'s
-/// home, on a free port, with its clock standing still at its start until
-/// the test moves it.
-fn started(package: &Package) -> (WebMonitor, WebClock) {
-    started_with(package, &FLAGS, "")
-}
-
-/// As [`started`], with `flags`, and with `rest` as the rest of its
-/// `config.toml` (see [`config`]).
-fn started_with(package: &Package, flags: &[&str], rest: &str) -> (WebMonitor, WebClock) {
-    let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
-    let mut command = c2(package, &["web"]);
-    command.args(flags);
-    command.env("CLIMON2_WEB_CLOCK", clock.file());
-    let web =
-        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
-            .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
-    (web, clock)
-}
-
 /// Writes `text` as the file `name` of `package`'s home.
 fn saves(package: &Package, name: &str, text: &str) {
     fs::write(package.isolation.climon2_home().join(name), text).unwrap();
@@ -147,75 +131,31 @@ fn web_folder(package: &Package) -> Vec<String> {
     names
 }
 
-/// The state file of `package`'s home, once one names the process `pid`.
-fn state_of(package: &Package, pid: u32) -> State {
-    let file = state_file(&package.isolation.climon2_home());
-    give_up::wait_for("the web monitor to serve again", || {
-        let state = fs::read_to_string(&file).ok();
-        let state = state.and_then(|text| State::parse(&text));
-        state.filter(|state| state.pid == pid)
-    })
-}
-
-/// Installs the second release as the current version, and lets `web`
-/// look for it: its clock moves on to `millis`. Then `meanwhile` runs,
-/// while or after the web monitor restarts. Returns once the process that
-/// ran the web monitor runs the new version's, serving on the port it
-/// had: the state file that it wrote anew.
-fn upgraded(
-    package: &Package,
-    web: &WebMonitor,
-    clock: &WebClock,
-    millis: u64,
-    meanwhile: impl FnOnce(),
-) -> State {
-    let line = command_line(i32::try_from(web.pid()).unwrap());
-    assert!(line.ends_with(&web_of(VERSION, &FLAGS)), "{line}");
-    // Until the release has run, a write of its executables in this
-    // process fails fast (#1594).
-    let mut forker = Forker::start();
-    install_second_release(package);
-    clock.set(millis);
-    meanwhile();
-    let state = restarted(package, web, &FLAGS);
-    forker.stop();
-    state
-}
-
-/// Returns once the process of `web`, which was started with `flags`, runs
-/// the second release's web monitor with the same flags, serving on the
-/// port it had: the state file that it wrote anew.
-fn restarted(package: &Package, web: &WebMonitor, flags: &[&str]) -> State {
-    let pid = web.pid();
-    let before = web.state();
-    let process = i32::try_from(pid).unwrap();
-    give_up::wait_for("the web monitor to restart into the new version", || {
-        runs(process, &web_of(SECOND, flags)).then_some(())
-    });
-    let state = state_of(package, pid);
-    assert_eq!(state.port, before.port, "the same port");
-    assert_eq!(state.socket, before.socket);
-    assert_eq!(web.listeners(), web.addresses(), "and nothing else");
-    state
-}
-
 /// A request that a web monitor answers whoever asks.
 fn page_request(port: u16) -> Vec<u8> {
     format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n").into_bytes()
 }
 
-/// Holds that a second `c2 web` in `package`'s home is refused, naming
-/// the web monitor `web` that runs.
-fn second_is_refused(package: &Package, web: &WebMonitor) {
+/// Holds that a second `c2 web` in `package`'s home is refused, naming the
+/// port of the web monitor `web` that runs: the process that it names.
+fn second_is_refused(package: &Package, web: &WebMonitor) -> u32 {
     let second = scripted(package, "c2", &["web"]);
     assert_eq!(second.status.code(), Some(125), "{second:?}");
     let said = String::from_utf8_lossy(&second.stderr);
-    let named = format!(
-        "a web monitor is already running in this climon2 home (process {}, port {})",
-        web.pid(),
-        web.port()
-    );
-    assert!(said.contains(&named), "{said}");
+    let before = "a web monitor is already running in this climon2 home (process ";
+    let named = said.split_once(before).map(|(_, named)| named);
+    let named = named.and_then(|named| named.split_once(&format!(", port {})", web.port())));
+    let (pid, _) = named.unwrap_or_else(|| panic!("{said}"));
+    pid.parse().expect("a process ID")
+}
+
+/// Holds that `c2 web status` names the process of `web` as the one that
+/// serves.
+fn status_names(package: &Package, web: &WebMonitor) {
+    let status = scripted(package, "c2", &["web", "status", "--json"]);
+    assert_eq!(status.status.code(), Some(0), "{status:?}");
+    let status: Value = serde_json::from_slice(&status.stdout).expect("JSON");
+    assert_eq!(status["pid"], web.pid(), "{status}");
 }
 
 /// What the web monitor's logs hold of the restart: one record of it,
@@ -231,11 +171,11 @@ fn logged_one_restart(package: &Package) {
     assert_eq!(log.matches("web monitor started").count(), 2, "{log}");
 }
 
-/// What `web` printed, once `signal` stopped it: each line without its
-/// date and time.
+/// What `web` printed, once it was stopped: each line without its
+/// date and time. The process that the test started ends with the status of
+/// the stop, whichever process served.
 fn printed(web: WebMonitor) -> Vec<String> {
-    let ended = web.stop(Signal::SIGTERM);
-    assert_eq!(ended.status.code(), Some(143), "{ended:?}");
+    let ended = web.stopped();
     assert_eq!(String::from_utf8_lossy(&ended.stderr), "");
     lines(&ended.stdout)
 }
@@ -264,6 +204,11 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_under_its_web_views(
     if archive() {
         return;
     }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     // An installation of its own: no other test sees the new version.
     let package = Package::private();
     let alpha = watched(&package, "Alpha");
@@ -271,7 +216,7 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_under_its_web_views(
     // An ordinary session would end with a client that went without
     // leaving it.
     let gamma = ordinary(&package, "Gamma");
-    let (web, clock) = started(&package);
+    let (mut web, clock) = started(&package);
     let phone = pair(&package, &web, "Phone");
     let laptop = pair(&package, &web, "Laptop");
     let tablet = pair(&package, &web, "Tablet");
@@ -287,7 +232,8 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_under_its_web_views(
     let address = web.addresses()[0];
 
     let mut meanwhile = None;
-    let state = upgraded(&package, &web, &clock, LOOK, || {
+    let mut named = 0;
+    let before = upgraded(&package, &mut web, &clock, LOOK, |web| {
         for page in [&mut first, &mut other, &mut third, &mut idle] {
             assert_eq!(closed(page), RESTARTING);
         }
@@ -295,10 +241,11 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_under_its_web_views(
         let mut stream = TcpStream::connect(address).expect("the port never closes");
         stream.write_all(&page_request(address.port())).unwrap();
         meanwhile = Some(stream);
-        second_is_refused(&package, &web);
+        named = second_is_refused(&package, web);
     });
-    assert!(state.since >= web.state().since, "it started anew");
-    second_is_refused(&package, &web);
+    // Whichever of the two held the home then.
+    assert!([before.pid, web.pid()].contains(&named), "{named}");
+    assert_eq!(second_is_refused(&package, &web), web.pid());
     assert_eq!(web_folder(&package), kept, "nothing more is kept");
     assert_eq!(pairings(&package), paired);
     for id in [&alpha, &beta, &gamma] {
@@ -338,8 +285,7 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_under_its_web_views(
     third.types(1, "c");
     gets(&package, "Gamma", "c");
 
-    let status = scripted(&package, "c2", &["web", "status"]);
-    assert_eq!(status.status.code(), Some(0), "{status:?}");
+    status_names(&package, &web);
     logged_one_restart(&package);
     drop(meanwhile);
     let printed = printed(web);
@@ -365,6 +311,11 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connecte
     if archive() {
         return;
     }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     // An installation of its own: no other test sees the new version.
     let package = Package::private();
     let alpha = watched(&package, "Alpha");
@@ -375,7 +326,8 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connecte
     let mut terminal = attach(&package, &beta);
     held_as(&package, &beta, (1, true));
 
-    upgraded(&package, &web, &clock, LOOK, || {});
+    upgraded(&package, &mut web, &clock, LOOK, |_| {});
+    status_names(&package, &web);
     assert_eq!(pairings(&package), paired);
     held_as(&package, &alpha, (0, false));
     held_as(&package, &beta, (1, true));
@@ -385,10 +337,7 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connecte
     page.types(1, "a");
     gets(&package, "Alpha", "a");
     web.move_clock(&clock, 3 * LOOK);
-    assert!(runs(
-        i32::try_from(web.pid()).unwrap(),
-        &web_of(SECOND, &FLAGS)
-    ));
+    assert!(runs(web.pid().cast_signed(), &web_of(SECOND, &FLAGS)));
     page.caught_up();
     assert_eq!(page.selection["control"], "controlling");
     let mut taking = showing(&phone, OTHER, &beta);
@@ -398,13 +347,17 @@ fn wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connecte
 
     logged_one_restart(&package);
     let printed = printed(web);
-    assert_eq!(
-        printed.last().map(String::as_str),
-        Some("c2 web: stopped: a termination signal")
-    );
+    assert_eq!(printed.last().map(String::as_str), Some(STOPPED));
     drop(terminal);
     ends(&package);
 }
+
+/// What a stopped web monitor prints last.
+const STOPPED: &str = if cfg!(windows) {
+    "c2 web: stopped: Ctrl+C"
+} else {
+    "c2 web: stopped: a termination signal"
+};
 
 /// The one `setup` that `page` was told: what its web monitor's settings
 /// say.
@@ -443,7 +396,7 @@ fn wlife_04_a_restart_has_the_new_settings_with_the_flags_over_them_and_the_port
     // An installation of its own: no other test sees the new version.
     let package = Package::private();
     let before = listing(&[GONE, STAYS].map(str::to_owned));
-    let (web, clock) = started_with(&package, &FLAGS, &before);
+    let (mut web, clock) = started_with(&package, &FLAGS, &before);
     let door = web.addresses()[0];
     let [phone, laptop] = [GONE, STAYS].map(|address| {
         let browser = Browser::open_public(door, host(address));
@@ -465,12 +418,12 @@ fn wlife_04_a_restart_has_the_new_settings_with_the_flags_over_them_and_the_port
     let after = format!("{after}\nweb.wide_from_px = 900\nweb.transport = \"mytunnel\"");
     saves(&package, "config.toml", &config(other, &after));
     saves(&package, "keybindings.toml", "[bindings");
-    let state = upgraded(&package, &web, &clock, LOOK, || {
+    upgraded(&package, &mut web, &clock, LOOK, |_| {
         let codes = pages.each_mut().map(closed);
         assert_eq!(codes, [4004, RESTARTING, RESTARTING]);
     });
-    assert_eq!(state.addresses, [STAYS, NEW]);
-    assert_ne!(state.port, other);
+    assert_eq!(web.state().addresses, [STAYS, NEW]);
+    assert_ne!(web.port(), other);
     let gone = phone.opened().expect_err("it is not served");
     let gone = String::from_utf8(gone).unwrap();
     assert!(gone.starts_with("HTTP/1.1 421 "), "{gone}");
@@ -499,7 +452,7 @@ fn wlife_04_a_restart_has_the_new_settings_with_the_flags_over_them_and_the_port
     })
     .unwrap_or_else(|refused| panic!("c2 web did not start by hand: {refused:?}"));
     assert_eq!(web.port(), named.get(), "a start by hand uses the new port");
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     ends(&package);
 }
 
@@ -515,6 +468,11 @@ fn wlife_05_an_invalid_file_holds_the_restart_back_until_it_is_valid() {
     if archive() {
         return;
     }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     const FLAGGED: &str = "https://flag.example";
     let flags = ["--address", FLAGGED];
     // An installation of its own: no other test sees the new version.
@@ -523,7 +481,7 @@ fn wlife_05_an_invalid_file_holds_the_restart_back_until_it_is_valid() {
     let (mut web, clock) = started_with(&package, &flags, "");
     let phone = pair(&package, &web, "Phone");
     let mut page = showing(&phone, FIRST, &alpha);
-    let process = i32::try_from(web.pid()).unwrap();
+    let process = web.pid().cast_signed();
 
     let port = web.port();
     let invalid = "config.toml is invalid: web.pairing_days must be an integer from 1 to 365";
@@ -571,9 +529,13 @@ fn wlife_05_an_invalid_file_holds_the_restart_back_until_it_is_valid() {
     saves(&package, "config.toml", &config(port, corrected));
     clock.set(6 * LOOK);
     assert_eq!(closed(&mut page), RESTARTING);
-    let state = restarted(&package, &web, &flags);
+    restarted(&mut web, SECOND, &flags);
     forker.stop();
-    assert_eq!(state.addresses, [FLAGGED], "the flag is over the file");
+    assert_eq!(
+        web.state().addresses,
+        [FLAGGED],
+        "the flag is over the file"
+    );
     let mut page = Page::again(&phone, FIRST, Some(&alpha), SIZE);
     page.shown(1, &alpha, SIZE, AT_SIZE);
     assert_eq!(setup(&page)["wide_from_px"], 900);
@@ -589,4 +551,202 @@ fn wlife_05_an_invalid_file_holds_the_restart_back_until_it_is_valid() {
         assert!(line.contains(SECOND) && line.contains(why), "{line}");
     }
     ends(&package);
+}
+
+/// What only Windows has to show of a restart: the old web monitor's process,
+/// and those that wait for it, run on beside the new one.
+#[cfg(windows)]
+mod windows {
+    use super::{support::library::install_as, *};
+    use climon2_platform::home_lock;
+    use climon2_test_term::{
+        Terminal,
+        held::{self, Object, Observed},
+        web::{Signal, State, WebClock, state_file},
+    };
+    use std::{ffi::OsStr, os::windows::io::OwnedHandle};
+
+    /// A version for a second restart: the second release under another name.
+    const THIRD: &str = "0.0.98";
+
+    /// The programs that wait after `restarts` restarts, from the web monitor
+    /// that serves up to the launcher that the test started: each web monitor
+    /// is started by a CLI, and that by a launcher.
+    fn programs(restarts: usize) -> Vec<&'static str> {
+        ["climon2-web.exe", "climon2-cli.exe", "c2.exe"].repeat(restarts + 1)
+    }
+
+    /// The processes from the web monitor `serving` up to `root`, which are
+    /// what [`programs`] says after `restarts` restarts.
+    fn chain(serving: u32, root: u32, restarts: usize) -> Vec<Observed> {
+        let chain = Observed::up_to(serving, root);
+        let names: Vec<_> = chain.iter().map(|one| one.program.as_str()).collect();
+        assert_eq!(names, programs(restarts));
+        chain
+    }
+
+    /// Holds that every process of `chain` ends, each with `status`.
+    fn all_end_with(chain: &[Observed], status: u32) {
+        let ends: Vec<_> = chain.iter().map(Observed::status).collect();
+        assert_eq!(ends, vec![status; chain.len()]);
+    }
+
+    /// Whether a web monitor could start in `package`'s home: its lock is
+    /// free.
+    fn free(package: &Package) -> bool {
+        let lock = package
+            .isolation
+            .climon2_home()
+            .join("web")
+            .join("web.lock");
+        matches!(home_lock::take(&lock), Ok(home_lock::Taken::Held(_)))
+    }
+
+    /// A web monitor that restarted twice, and the processes from the one
+    /// that serves up to the launcher.
+    fn restarted_twice(package: &Package) -> (WebMonitor, Vec<Observed>) {
+        let (mut web, clock) = started(package);
+        upgraded(package, &mut web, &clock, LOOK, |_| {});
+        install_as(package, THIRD);
+        clock.set(2 * LOOK);
+        restarted(&mut web, THIRD, &FLAGS);
+        let chain = chain(web.pid(), web.root(), 2);
+        (web, chain)
+    }
+
+    /// WLIFE-03-W: what the new web monitor's process holds of the old one's
+    /// is its two listeners, its home's lock and the standard handles, and no
+    /// other file, socket or pipe. The processes that wait hold none of the
+    /// listeners and not the lock.
+    #[test]
+    fn wlife_03_w_the_new_process_holds_the_listeners_and_the_lock_and_nothing_else() {
+        let package = Package::private();
+        let (mut web, clock) = started(&package);
+        let mut listeners = Vec::new();
+        for address in web.addresses() {
+            listeners.push(Object::Listener(address));
+        }
+        // Copies of all that the old web monitor holds, which stay on the
+        // same files, sockets and pipes.
+        let old = held::files(web.pid());
+        let held = old.iter().map(held::object).collect::<Vec<_>>();
+        assert!(listeners.iter().all(|one| held.contains(one)), "{held:?}");
+        assert!(old.len() > listeners.len() + 4, "it holds more: {held:?}");
+        upgraded(&package, &mut web, &clock, LOOK, |_| {});
+
+        let from_old = |one: &OwnedHandle| old.iter().any(|other| held::same(one, other));
+        let shared = held::files(web.pid()).into_iter().filter(from_old);
+        let mut shared: Vec<_> = shared.map(|one| held::object(&one)).collect();
+        shared.sort();
+        let is_lock = |one: &Object| {
+            let Object::File(path) = one else {
+                return false;
+            };
+            path.file_name() == Some(OsStr::new("web.lock"))
+        };
+        assert_eq!(shared.iter().filter(|one| is_lock(one)).count(), 1);
+        shared.retain(|one| !is_lock(one));
+        // The harness gives `c2 web` the device NUL to read, and a pipe each
+        // for what it prints and for its errors.
+        let mut expected = listeners.clone();
+        expected.extend([Object::Pipe, Object::Pipe, Object::Device]);
+        assert_eq!(shared, expected);
+
+        for waits in &chain(web.pid(), web.root(), 1)[1..] {
+            for one in held::files(waits.pid) {
+                let what = held::object(&one);
+                assert!(!is_lock(&what), "{waits:?} holds the lock");
+                assert!(!listeners.contains(&what), "{waits:?} holds {what:?}");
+            }
+        }
+        drop(old);
+        web.stopped();
+        assert!(free(&package));
+        package.isolation.assert_clean();
+    }
+
+    /// WLIFE-03-W with WLIFE-02-W: after two restarts, Ctrl+C and Ctrl+Break
+    /// in the console stop the web monitor that serves with 130, and every
+    /// process that waits ends with it and with its status.
+    #[test]
+    fn wlife_03_w_ctrl_c_and_ctrl_break_end_every_process_with_130_after_two_restarts() {
+        for signal in [Signal::CtrlC, Signal::CtrlBreak] {
+            let package = Package::private();
+            let (web, chain) = restarted_twice(&package);
+            let ended = web.stop(signal);
+            assert_eq!(ended.status.code(), Some(130), "{signal:?}: {ended:?}");
+            assert_eq!(lines(&ended.stdout).last().unwrap(), STOPPED);
+            all_end_with(&chain, 130);
+            assert!(free(&package));
+            package.isolation.assert_clean();
+        }
+    }
+
+    /// WLIFE-03-W: when the web monitor that serves is ended from outside,
+    /// every process that waits ends with it and with its status, and the
+    /// home can be served again.
+    #[test]
+    fn wlife_03_w_a_web_monitor_that_is_ended_takes_every_process_that_waits_with_it() {
+        let package = Package::private();
+        let (web, chain) = restarted_twice(&package);
+        web.kill();
+        all_end_with(&chain, 1);
+        assert!(free(&package));
+        let again = support::web::started(&package, "");
+        again.stopped();
+        package.isolation.assert_clean();
+    }
+
+    /// What the state file of `package`'s home says, once it names a process
+    /// other than `old`.
+    fn serving(package: &Package, old: Option<u32>) -> State {
+        let file = state_file(&package.isolation.climon2_home());
+        give_up::wait_for("a web monitor to serve", || {
+            let state = State::parse(&fs::read_to_string(&file).ok()?)?;
+            (Some(state.pid) != old).then_some(state)
+        })
+    }
+
+    /// `c2 web` in a console of its own, and what its state file says. The
+    /// port was free a moment before, so any program can take it first:
+    /// another is then tried.
+    fn in_a_console(package: &Package, clock: &WebClock) -> (Terminal, State) {
+        for _ in 0..10 {
+            let (port, held) = taken_port();
+            drop(held);
+            saves(package, "config.toml", &config(port, ""));
+            let mut command = c2(package, &["web"]);
+            command.env("CLIMON2_WEB_CLOCK", clock.file());
+            let mut terminal = package.isolation.terminal(command, 30, 120);
+            let serves = support::found(&mut terminal, |screen| {
+                let taken = screen.contains("cannot listen on");
+                (taken || screen.contains("Press Ctrl+C to stop.")).then_some(!taken)
+            });
+            if serves.expect("c2 web serves or says why not") {
+                return (terminal, serving(package, None));
+            }
+        }
+        panic!("another program took the port that was free, ten times over");
+    }
+
+    /// WLIFE-03-W with WLIFE-02-W: closing the console of a web monitor that
+    /// restarted stops the one that serves with 129, and every process that
+    /// waits ends with 129.
+    #[test]
+    fn wlife_03_w_closing_the_console_ends_every_process_with_129_after_a_restart() {
+        let package = Package::private();
+        let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
+        let (mut terminal, old) = in_a_console(&package, &clock);
+        install_second_release(&package);
+        clock.set(LOOK);
+        let new = serving(&package, Some(old.pid));
+        assert_eq!(new.port, old.port);
+        let chain = chain(new.pid, terminal.pid(), 1);
+        terminal.close();
+        all_end_with(&chain, 129);
+        assert!(!state_file(&package.isolation.climon2_home()).exists());
+        assert!(free(&package));
+        drop(terminal);
+        package.isolation.assert_clean();
+    }
 }

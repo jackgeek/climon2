@@ -43,7 +43,7 @@ use support::{
     Package, detach,
     library::archive,
     remote::{finish, listed, report_state, watched},
-    scripted, scripted_with,
+    restart, scripted, scripted_with,
     web::{announced, c2, config, next, pair, paired, quiet, shown_code, terminal, unhurried},
 };
 
@@ -388,6 +388,48 @@ fn waits_at(file: &Path, millis: u64) {
     });
 }
 
+/// Holds that the connection of `view` ends, with no close, once what the
+/// web monitor had sent before it was kept from answering is read.
+fn assert_ends(view: &mut Socket) {
+    let last = std::iter::from_fn(|| match view.hear() {
+        Heard::Frame(frame) => Some(frame),
+        Heard::Ended => None,
+    })
+    .find(|frame| frame.text().is_none());
+    assert_eq!(last, None, "no browser is left connected");
+}
+
+/// Holds that `c2 web revoke --all` removes the files of `package`'s home
+/// first when `web` is kept from answering, does not stop it at 4,999 ms on
+/// the command's clock, and at 5,000 ms kills its process, which it names.
+fn killed_at_5_seconds(package: &Package, mut web: WebMonitor) {
+    let clock = package.isolation.home().join("revoke-clock");
+    move_to(&clock, 0);
+    web.freeze();
+    let revoked = thread::scope(|scope| {
+        let command = scope.spawn(|| {
+            let hook = [("CLIMON2_WEB_CLOCK", clock.as_path())];
+            let args = ["web", "revoke", "--all"];
+            scripted_with(package, "c2", &args, Stdio::piped(), &hook)
+        });
+        waits_at(&clock, 0);
+        assert_eq!(kept(package), [] as [&str; 0], "the files go first");
+        move_to(&clock, 4_999);
+        waits_at(&clock, 4_999);
+        assert!(web.runs(), "not before the 5 seconds are over");
+        move_to(&clock, 5_000);
+        command.join().expect("the command")
+    });
+    let killed = format!(
+        "The web monitor did not confirm, so its process ({}) was killed. A session that it \
+         controlled may have ended with it.\n",
+        web.pid()
+    );
+    assert_done(&revoked, &killed);
+    let ended = web.ended();
+    assert!(was_killed(ended.status), "{ended:?}");
+}
+
 /// WCMD-05 (C14-15, P16), evidence for THR-14: a web monitor that is kept
 /// from answering, without being ended, has its files removed first. It
 /// is not stopped at 4,999 ms on the command's clock, which the test
@@ -414,42 +456,11 @@ fn wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds() {
     }
     let package = Package::new();
     let id = watched(&package, "Alpha");
-    let mut web = unhurried(&package, "");
+    let web = unhurried(&package, "");
     let phone = pair(&package, &web, "Phone");
     let mut view = opened(&phone);
-    let clock = package.isolation.home().join("revoke-clock");
-    move_to(&clock, 0);
-    web.freeze();
-    let revoked = thread::scope(|scope| {
-        let command = scope.spawn(|| {
-            let hook = [("CLIMON2_WEB_CLOCK", clock.as_path())];
-            let args = ["web", "revoke", "--all"];
-            scripted_with(&package, "c2", &args, Stdio::piped(), &hook)
-        });
-        waits_at(&clock, 0);
-        assert_eq!(kept(&package), [] as [&str; 0], "the files go first");
-        move_to(&clock, 4_999);
-        waits_at(&clock, 4_999);
-        assert!(web.runs(), "not before the 5 seconds are over");
-        move_to(&clock, 5_000);
-        command.join().expect("the command")
-    });
-    let killed = format!(
-        "The web monitor did not confirm, so its process ({}) was killed. A session that it \
-         controlled may have ended with it.\n",
-        web.pid()
-    );
-    assert_done(&revoked, &killed);
-    let ended = web.ended();
-    assert!(was_killed(ended.status), "{ended:?}");
-    // What the web monitor had sent before it was kept from answering
-    // is read first. Then the connection ends, with no close.
-    let last = std::iter::from_fn(|| match view.hear() {
-        Heard::Frame(frame) => Some(frame),
-        Heard::Ended => None,
-    })
-    .find(|frame| frame.text().is_none());
-    assert_eq!(last, None, "no browser is left connected");
+    killed_at_5_seconds(&package, web);
+    assert_ends(&mut view);
     assert_eq!(paired(&package), Vec::<Value>::new());
 
     // The kept session runs on.
@@ -468,6 +479,43 @@ fn wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds() {
     web.stopped();
     finish(&package);
     package.assert_clean();
+}
+
+/// WCMD-05 (C14-15, P16) with WLIFE-03, evidence for THR-14: a web monitor
+/// that restarted for an upgrade is known as any other is. One that is kept
+/// from answering is killed at 5,000 ms: the process that serves, which the
+/// command names. On Windows every process that waited for it ends with it,
+/// so nothing of the web monitor is left on any system. No browser is left
+/// connected, and a new web monitor starts in the home and refuses the
+/// browser. A release archive has no clock to move, so this does not run
+/// against one.
+#[test]
+fn wcmd_05_a_web_monitor_that_restarted_is_killed_as_any_other() {
+    if archive() {
+        return;
+    }
+    // An installation of its own: no other test sees the new version.
+    let package = Package::private();
+    let (mut web, clock) = restart::started(&package);
+    let phone = pair(&package, &web, "Phone");
+    restart::upgraded(&package, &mut web, &clock, restart::LOOK, |_| {});
+    let mut view = opened(&phone);
+    #[cfg(windows)]
+    let chain = climon2_test_term::held::Observed::up_to(web.pid(), web.root());
+    killed_at_5_seconds(&package, web);
+    #[cfg(windows)]
+    for one in &chain {
+        assert_eq!(one.status(), 1, "{one:?}");
+    }
+    assert_ends(&mut view);
+    assert_eq!(paired(&package), Vec::<Value>::new());
+
+    assert_done(&revoke_all(&package), NONE_RUNS);
+    let web = unhurried(&package, "");
+    let again = phone.carried_to_local(web.addresses()[0]);
+    assert_signs_in_no_more(&again, "after the web monitor was killed");
+    web.stopped();
+    package.isolation.assert_clean();
 }
 
 /// `c2 <args>` from a `c2` that states another build than the web
