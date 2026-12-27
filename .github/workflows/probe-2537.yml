@@ -1,0 +1,38 @@
+name: Probe 2537 last
+on:
+  push:
+    branches: [probe/tp-2537-last]
+permissions:
+  contents: read
+concurrency:
+  group: probe-2537-last
+  cancel-in-progress: true
+jobs:
+  win-last:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git checkout HEAD^ -- .github
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: probe-tp-2537-win-last
+      - uses: actions/cache@v4
+        with:
+          path: target/conpty
+          key: conpty-${{ hashFiles('pins/conpty.txt') }}
+      - if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p climon2-plugin-stand-in -p climon2-provider-stand-in -p climon2-plugin-host --no-run
+      - if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked --no-fail-fast -p climon2-cli --test plugin_windows --test plugin --test plugin_check
+      - if: ${{ !cancelled() }}
+        run: |
+          box=0; for i in $(seq 30); do cargo test -q --locked -p climon2-platform --test plugin_process_windows > one.log 2>&1 || { grep -E "FAILED|left:|right:" one.log; grep -q "1 failed" one.log && grep -q "^    a_plugin_shows_no_error_box" one.log && box=$((box+1)) || exit 1; }; cargo test -q --locked -p climon2-plugin-host --test plugin -- stopping > two.log 2>&1 || { tail -60 two.log; exit 1; }; done; echo "ROUNDS $i, error box test failed in $box"
