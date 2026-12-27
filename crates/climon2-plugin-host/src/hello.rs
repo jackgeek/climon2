@@ -73,9 +73,13 @@ pub(crate) fn params(role: Role) -> Params {
     }
 }
 
-/// Whether the host goes on with the plugin that gave `answer`. An error is
-/// a refusal whatever its code; `unsupported-version` has its own sentence.
-pub(crate) fn check(answer: Result<Value, Fault>, started: &Started) -> Result<(), Unloaded> {
+/// The roles and ends offered by the plugin that gave `answer`, if the host
+/// goes on with it. An error is a refusal whatever its code;
+/// `unsupported-version` has its own sentence.
+pub(crate) fn check(
+    answer: Result<Value, Fault>,
+    started: &Started,
+) -> Result<BTreeSet<Role>, Unloaded> {
     let reply = answer.map_err(|fault| Unloaded {
         why: NotLoaded::AtHello(match fault.code {
             Code::UnsupportedVersion => AtHello::NoVersion,
@@ -88,7 +92,7 @@ pub(crate) fn check(answer: Result<Value, Fault>, started: &Started) -> Result<(
 
 /// The reply's own checks, in order. A field that is missing or of another
 /// type is read as the refusal it would hide, never as "any".
-fn accept(reply: &Value, started: &Started) -> Result<(), NotLoaded> {
+fn accept(reply: &Value, started: &Started) -> Result<BTreeSet<Role>, NotLoaded> {
     let picked = reply["version"].as_u64();
     if !picked.is_some_and(|version| VERSIONS.contains(&version)) {
         return Err(AtHello::NoVersion.into());
@@ -99,7 +103,7 @@ fn accept(reply: &Value, started: &Started) -> Result<(), NotLoaded> {
     let offered = offered(reply);
     let needed = std::iter::once(started.serving.role()).chain(started.metadata.roles());
     let lacking = needed.into_iter().find(|role| !offered.contains(role));
-    lacking.map_or(Ok(()), |role| Err(NotLoaded::Lacks(role)))
+    lacking.map_or(Ok(offered), |role| Err(NotLoaded::Lacks(role)))
 }
 
 /// The roles and ends a reply offers, in the metadata file's own words.

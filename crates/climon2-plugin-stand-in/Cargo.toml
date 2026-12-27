@@ -1,0 +1,27 @@
+[package]
+name = "climon2-plugin-stand-in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Test-only (#2396): never shipped. It depends on no workspace crate: the
+# stand-in is written from the contract and uses none of the host's code,
+# and the tests of any package can use it.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+# What a stand-in sees of its console (#2441).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

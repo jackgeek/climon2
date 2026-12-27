@@ -5,7 +5,9 @@
 //! - `pub` items are the exception module: exact wait status, signalling a
 //!   process group, a terminal by its device, the terminal session's leave
 //!   policy, and the step before a fork.
-//! - `pub(crate)` items are for this crate's other Unix platform files.
+//! - `pub(crate)` items are for this crate's other Unix platform files:
+//!   among them how a forked child keeps its descriptors from the program
+//!   it execs.
 //! - `pub(super)` items are the bodies of the neutral interface that Linux
 //!   and macOS share; each hands them on as `os::…`.
 //!
@@ -83,6 +85,13 @@ fn searchable(path: &Path) -> io::Result<()> {
 /// otherwise run half-initialised; on Linux there is nothing to wait for.
 pub fn before_fork() {
     os::before_fork();
+}
+
+/// Marks every descriptor of this process past stdio close-on-exec. It is
+/// called in a forked child, before its exec, so that the program started
+/// inherits none of them: it makes only async-signal-safe calls.
+pub(crate) fn close_all_on_exec() {
+    os::close_all_on_exec();
 }
 
 pub fn wait(pid: u32) -> io::Result<ExitStatus> {
@@ -305,6 +314,14 @@ fn in_session(pid: NonZeroU32, session: i32) -> bool {
 fn group_of(member: NonZeroU32) -> Option<NonZeroU32> {
     let group = unsafe { libc::getpgid(member.get() as i32) };
     u32::try_from(group).ok().and_then(NonZeroU32::new)
+}
+
+/// The processes that run in the process group `group` of this process's own
+/// session.
+pub(crate) fn running_in_group(group: u32) -> io::Result<Vec<NonZeroU32>> {
+    // getsid reads this process's own entry.
+    let session = unsafe { libc::getsid(0) };
+    os::listed_pids(ProcessList::Group, group, session)
 }
 
 /// Takes a non-zero PID, so neither `kill(0)` (the caller's group) nor a negative target

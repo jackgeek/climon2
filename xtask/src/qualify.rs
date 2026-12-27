@@ -135,6 +135,17 @@ const WINDOWS_WORKSPACE: &[&[&str]] = &[
     &["-p", "climon2-link"],
     &["-p", "climon2-relay"],
     &["-p", "climon2-launcher"],
+    // The first-party plugins, and the provider stand-in their tests start.
+    &[
+        "-p",
+        "climon2-provider-stand-in",
+        "-p",
+        "climon2-plugin-base",
+        "-p",
+        "climon2-transport-tailscale",
+        "-p",
+        "climon2-transport-devtunnel",
+    ],
     // The CLI's tests but the end-to-end scenarios #328 ported
     // (docs/for-humans/windows/qualification.md), which the Windows Test job
     // runs: none is the only test covering a Windows platform file, so they

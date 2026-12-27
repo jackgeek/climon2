@@ -45,15 +45,10 @@ fn home_03_a_pairing_command_states_its_own_monitor_instance() {
     ] {
         let (mut relay, pin) = invited(name);
         let address = relay.address.to_string();
-        links::pair(
-            &home,
-            &address,
-            None,
-            pin,
-            greeting,
-            &climon2_monitor::System,
-        )
-        .unwrap();
+        let planned = links::plan(&home, &address, None, None).unwrap();
+        planned
+            .pair(&pin, greeting, &climon2_monitor::System)
+            .unwrap();
         seen.push(relay.seen().instance.expect("a first link"));
     }
     assert_eq!(seen[0], seen[1], "one process, one instance");

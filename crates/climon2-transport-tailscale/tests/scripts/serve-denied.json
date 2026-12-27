@@ -1,0 +1,14 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "The words `Access denied: serve config denied` and the command that sets the operator were measured of `tailscale serve --tcp` of 1.104.2 on Linux for #934. The lines around them are written in the shape of its other refusals"
+  },
+  "run": [
+    {
+      "stderr": "sending serve config: Access denied: serve config denied\n\nUse 'sudo tailscale serve --tcp=49152 tcp://127.0.0.1:49152'.\nTo not require root, use 'sudo tailscale set --operator=$USER' once.\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

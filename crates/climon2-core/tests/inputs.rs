@@ -4,6 +4,7 @@ use climon2_core::{
     enclosing::Enclosing,
     lifetime::Start,
     monitor::{Edit, Link, MonitorArgs, Verb},
+    plugin::TransportChoice,
     selector::Selector,
     session::*,
     wire::Annotations,
@@ -296,6 +297,7 @@ fn issue501_monitor_pair_takes_one_address_and_no_pin() {
             CliArgs::Monitor(MonitorArgs::Link(Link::Pair {
                 relay: "buildbox:7222".to_owned(),
                 name: None,
+                transport: None,
             }))
         );
     }
@@ -345,6 +347,7 @@ fn issue507_monitor_forget_takes_one_relay() {
         CliArgs::Monitor(MonitorArgs::Link(Link::Pair {
             relay: "buildbox".to_owned(),
             name: None,
+            transport: None,
         }))
     );
     for bad in [
@@ -372,6 +375,7 @@ fn issue501_monitor_arguments_read_back_as_they_were_given() {
     let pair = MonitorArgs::Link(Link::Pair {
         relay: "[::1]:7222".to_owned(),
         name: None,
+        transport: None,
     });
     assert_eq!(pair.arguments(), ["pair", "[::1]:7222"].map(OsString::from));
     assert_eq!(MonitorArgs::parse(pair.arguments()).unwrap(), pair);
@@ -416,6 +420,7 @@ fn issue513_every_monitor_verb_has_a_one_letter_shortcut() {
             MonitorArgs::Link(Link::Pair {
                 relay: named("buildbox"),
                 name: None,
+                transport: None,
             }),
         ),
         (
@@ -527,6 +532,7 @@ fn issue513_pair_takes_a_name_and_list_takes_json() {
         Ok(MonitorArgs::Link(Link::Pair {
             relay: relay("buildbox:7222"),
             name: Some(relay("yak")),
+            transport: None,
         }))
     );
     assert_eq!(
@@ -554,6 +560,36 @@ fn issue513_pair_takes_a_name_and_list_takes_json() {
     }
 }
 
+/// #2402: `pair` alone takes a `--transport`, which names a plugin, or none.
+/// A word that can name no plugin is kept for the monitor to warn of.
+#[test]
+fn issue2402_pair_takes_a_transport() {
+    let pair = |transport: &str| {
+        MonitorArgs::Link(Link::Pair {
+            relay: relay("buildbox:7222"),
+            name: None,
+            transport: Some(TransportChoice::parse(transport)),
+        })
+    };
+    for word in ["foo", "none", "My Tunnel"] {
+        for flag in ["--transport", "-t"] {
+            let parsed = monitor(&["p", "buildbox:7222", flag, word]);
+            assert_eq!(parsed, Ok(pair(word)), "{flag}");
+        }
+        assert_eq!(MonitorArgs::parse(pair(word).arguments()), Ok(pair(word)));
+    }
+    for bad in [
+        &["p", "a:1", "--transport"][..],
+        &["p", "a:1", "-t", "foo", "-t", "foo"],
+        &["p", "a:1", "-t", ""],
+        &["e", "a", "-n", "b", "--transport", "foo"],
+        &["l", "--transport", "foo"],
+        &["d", "a", "--transport", "foo"],
+    ] {
+        assert_eq!(monitor(bad), Err(2), "{bad:?}");
+    }
+}
+
 /// #513: the CLI hands the monitor exactly the arguments the monitor's own
 /// parser reads back, for every verb.
 #[test]
@@ -563,6 +599,7 @@ fn issue513_monitor_arguments_read_back_for_every_verb() {
             MonitorArgs::Link(Link::Pair {
                 relay: relay("a:1"),
                 name: Some(relay("yak")),
+                transport: None,
             }),
             &["pair", "a:1", "--name", "yak"][..],
         ),

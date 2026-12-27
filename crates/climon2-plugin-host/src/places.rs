@@ -139,7 +139,7 @@ impl Places {
         let mut names = BTreeSet::new();
         let mut never = BTreeSet::new();
         for path in entries(&self.home.plugins())? {
-            match identify(&path) {
+            match self.identify(&path) {
                 Ok(name) => {
                     names.insert(name);
                 }
@@ -191,6 +191,28 @@ impl Places {
         let metadata = Metadata::read(&files.metadata)?;
         Ok((files, metadata))
     }
+
+    /// The plugin the file at `path` in the `plugins` folder is one of the
+    /// two files of, or why it is no plugin's.
+    fn identify(&self, path: &Path) -> Result<PluginName, NeverRun> {
+        let file = path.file_name().and_then(OsStr::to_str);
+        let name = file
+            .and_then(|file| named(&self.check.looked_up_as(file)))
+            .ok_or(NeverRun::Misnamed)?;
+        match origin(&name) {
+            Origin::Climon2 => Err(NeverRun::Reserved(name)),
+            Origin::Plugins => Ok(name),
+        }
+    }
+}
+
+/// The plugin that has a file called `file`.
+fn named(file: &str) -> Option<PluginName> {
+    let file = file.strip_prefix(PREFIX)?;
+    let name = file
+        .strip_suffix(METADATA_SUFFIX)
+        .or_else(|| file.strip_suffix(EXE_SUFFIX))?;
+    PluginName::parse(name)
 }
 
 fn origin(name: &PluginName) -> Origin {
@@ -212,24 +234,5 @@ fn entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
         read => read
             .and_then(|entries| entries.map(|entry| Ok(entry?.path())).collect())
             .map_err(unreadable),
-    }
-}
-
-/// The plugin the file at `path` in the `plugins` folder is one of the two
-/// files of, or why it is no plugin's.
-fn identify(path: &Path) -> Result<PluginName, NeverRun> {
-    let name = path
-        .file_name()
-        .and_then(OsStr::to_str)
-        .and_then(|file| file.strip_prefix(PREFIX))
-        .and_then(|file| {
-            file.strip_suffix(METADATA_SUFFIX)
-                .or_else(|| file.strip_suffix(EXE_SUFFIX))
-        })
-        .and_then(PluginName::parse)
-        .ok_or(NeverRun::Misnamed)?;
-    match origin(&name) {
-        Origin::Climon2 => Err(NeverRun::Reserved(name)),
-        Origin::Plugins => Ok(name),
     }
 }

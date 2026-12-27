@@ -1,7 +1,10 @@
+//! `c2 plugin`: its verb `list` is here, `options` and `check` below it.
+//!
 //! `c2 plugin list` (#2388): one row per reserved name and per file in the
 //! home's `plugins` folder. It only reads, as `c2 config` does: it runs no
 //! home owner check, starts no plugin, and creates neither the home, its
 //! log nor the `plugins` folder.
+pub mod check;
 mod options;
 
 use crate::{
@@ -13,14 +16,15 @@ use climon2_core::{
     config::ConfigSource,
     exit::CLIMON2_ERROR,
     layout::HomeLayout,
+    pairing::{self, Pairings, Relay},
     plugin::{PluginKind, PluginName},
 };
-use climon2_platform::home;
+use climon2_platform::{home, key_storage::KeyStore};
 use climon2_plugin_host::{
     Found, Listed, Metadata, NeverRun, NotLoaded, Origin, Places, Role, Uses,
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 /// The kind of every plugin there is today (#977, item 25).
 const KIND: &str = PluginKind::Transport.as_str();
@@ -32,17 +36,62 @@ pub fn run(asked: &PluginArgs) -> Result<u32, Error> {
     match asked {
         PluginArgs::List { json } => list(*json),
         PluginArgs::Options { kind, name } => options::print(kind, name),
+        PluginArgs::Check {
+            kind,
+            name,
+            deadlines,
+        } => check::run(kind, name, *deadlines),
     }
+}
+
+/// The kind and the name two words say, or which of them says none.
+fn named(kind: &str, name: &str) -> Result<(PluginKind, PluginName), Error> {
+    let kind = PluginKind::parse(kind).ok_or_else(|| unknown_kind(kind))?;
+    let unnamed = || failed(format!("'{name}' is not a plugin name"));
+    Ok((kind, PluginName::parse(name).ok_or_else(unnamed)?))
+}
+
+fn unknown_kind(word: &str) -> Error {
+    let known = PluginKind::ALL.map(PluginKind::as_str).join(", ");
+    failed(format!(
+        "unknown plugin kind '{word}'; the known kinds are: {known}"
+    ))
+}
+
+fn failed(sentence: String) -> Error {
+    Error::new(CLIMON2_ERROR, sentence)
 }
 
 fn list(as_json: bool) -> Result<u32, Error> {
     let home = home::named()?;
-    let config = ConfigSource::read(&home).and_then(|source| source.table());
-    let uses = Uses::of_config(&config.map_err(|error| Error::new(CLIMON2_ERROR, error))?);
+    let uses = uses(&home)?;
     let listed = places(&home)?.list()?;
     let rows: Vec<Row> = listed.into_iter().map(|row| Row::of(row, &uses)).collect();
     print!("{}", [table, as_objects][usize::from(as_json)](&rows));
     Ok(0)
+}
+
+/// What names each plugin: the settings of `config.toml` and the records
+/// of the relays the home's hub monitors remember. Those that cannot be read
+/// cost the list nothing but their uses, which a warning says are missing.
+fn uses(home: &HomeLayout) -> Result<Uses, Error> {
+    let config = ConfigSource::read(home).and_then(|source| source.table());
+    let uses = Uses::of_config(&config.map_err(|error| Error::new(CLIMON2_ERROR, error))?);
+    let relays = relays(home).unwrap_or_else(|error| {
+        eprintln!("climon2: warning: the relays that use a plugin are not shown: {error}");
+        Pairings::default()
+    });
+    Ok(uses.and_relays(relays.records()))
+}
+
+/// The relays the home's hub monitors remember, whose records may each
+/// name a plugin (#2399): none, and no `links/` folder made, in a home that
+/// never paired.
+fn relays(home: &HomeLayout) -> io::Result<Pairings<Relay>> {
+    if !home.links().exists() {
+        return Ok(Pairings::default());
+    }
+    KeyStore::open(&home.links()).and_then(|store| pairing::load_relays(&store))
 }
 
 /// Where the running climon2's plugins are.
@@ -110,7 +159,7 @@ impl Row {
             origin(self.from).to_owned(),
             or_dash(roles.map(|role| role_text(role).to_owned()).collect()),
             self.check.clone(),
-            or_dash(self.used_by.clone()),
+            or_dash(self.used_by.iter().map(|by| escaped(by)).collect()),
             ["-", "yes"][usize::from(self.options_file)].to_owned(),
         ]
     }

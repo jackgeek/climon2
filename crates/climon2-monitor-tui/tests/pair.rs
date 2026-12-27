@@ -4,6 +4,11 @@
 //! with stdin a pipe; nothing here needs a relay or a terminal.
 #![cfg(unix)]
 
+#[path = "support/give_up.rs"]
+mod give_up;
+#[path = "pair/transport.rs"]
+mod transport;
+
 use std::{
     io::Write,
     net::TcpListener,
@@ -299,8 +304,8 @@ fn cmd_04_list_prints_the_remembered_relays() {
     assert_eq!(
         table,
         format!(
-            "NAME      MONITOR  STATE  VERSION  ADDRESS      LAST LINKED  FINGERPRINT\n\
-             buildbox  -        -      -        127.0.0.1:9  never        {print}\n"
+            "NAME      MONITOR  STATE  VERSION  ADDRESS      TRANSPORT  LAST LINKED  FINGERPRINT\n\
+             buildbox  -        -      -        127.0.0.1:9  -          never        {print}\n"
         )
     );
     let output = run_in(&root_path, &["list", "--json"], "");

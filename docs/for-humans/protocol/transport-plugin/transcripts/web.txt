@@ -6,7 +6,7 @@ host sends {"jsonrpc":"2.0","id":1,"method":"hello","params":{"versions":[1],"ro
 plugin sends {"jsonrpc":"2.0","id":1,"result":{"version":1,"name":"example","web":true,"link":["hub","relay"],"capabilities":[]}}
 host sends {"jsonrpc":"2.0","id":2,"method":"start","params":{"port":8080,"options":{"address":"https://my-pc.example.net"}}}
 plugin sends {"jsonrpc":"2.0","id":2,"result":{}}
-plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"origin":"https://my-pc.example.net"}]}}
+plugin sends {"jsonrpc":"2.0","method":"state","params":{"state":"up","addresses":[{"origin":"https://my-pc.example.net","reads":"provider","provider":"Example Tunnels","reach":"open"}]}}
 host does stop
 host sends {"jsonrpc":"2.0","method":"stop"}
 host closes

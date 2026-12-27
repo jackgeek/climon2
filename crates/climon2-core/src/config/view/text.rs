@@ -217,6 +217,7 @@ fn sized(kind: Kind) -> Option<String> {
         Kind::Directory => Some(format!(
             "An absolute path of at most {RUNTIME_DIRECTORY_MAX} bytes."
         )),
+        Kind::Plugin => Some("\"none\", or a transport plugin's name.".to_owned()),
         Kind::Width { least } => Some(format!("At least {least} cells, or \"1%\" to \"100%\".")),
         _ => None,
     }
