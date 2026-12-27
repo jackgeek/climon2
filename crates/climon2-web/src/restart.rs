@@ -148,14 +148,15 @@ mod tests {
             port: Some(7391),
             addresses: vec![Origin::parse("https://example.test").unwrap()],
             transport: None,
+            no_console: true,
         };
         let reference = "0123abcd-0000-4000-8000-00000000beef";
         let remembered = Remembered::of(vec![(reference.to_owned(), 987_654_321)]);
         let command = command(&restart("/opt/climon2/c2"), &replaced, &remembered);
         assert_eq!(command.get_program(), "/opt/climon2/c2");
         let arguments = command.get_args().collect::<Vec<_>>();
-        let expected = ["web", "--port", "7391", "--address", "https://example.test"];
-        assert_eq!(arguments, expected);
+        let expected = "web --port 7391 --address https://example.test --no-console";
+        assert_eq!(arguments, expected.split(' ').collect::<Vec<_>>());
         let said = format!("{command:?}");
         assert!(
             !said.contains("beef") && !said.contains("987654321"),

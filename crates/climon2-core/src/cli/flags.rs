@@ -173,6 +173,14 @@ pub const TRANSPORT: Flag = Flag {
     repeatable: false,
     help: "Start this transport plugin, or none, for this run, in place of the web.transport setting",
 };
+/// `web`'s `--no-console`.
+pub const NO_CONSOLE: Flag = Flag {
+    long: "--no-console",
+    short: 'C',
+    value: None,
+    repeatable: false,
+    help: "Print lines in the terminal, in place of the web monitor console",
+};
 pub const HELP: Flag = Flag {
     long: "--help",
     short: 'h',

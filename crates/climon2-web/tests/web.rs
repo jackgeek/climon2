@@ -102,6 +102,8 @@ fn an_argument_is_a_usage_error_that_touches_no_home() {
         &["--address", "http://web.example.com"],
         &["--transport", "None"],
         &["--transport", "none", "pair"],
+        &["--no-console", "pair"],
+        &["status", "--no-console"],
         &["status", "now"],
         &["--force"],
         &["pair", "now"],
@@ -117,7 +119,7 @@ fn an_argument_is_a_usage_error_that_touches_no_home() {
         assert!(
             said.ends_with(
                 "\nusage: c2 web [-f] [-p <port>] [-a <https origin>]... [-t <name>|none] \
-                 [<verb>]\nRun 'c2 web --help' for more.\n"
+                 [-C] [<verb>]\nRun 'c2 web --help' for more.\n"
             ),
             "{said}"
         );

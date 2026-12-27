@@ -18,8 +18,8 @@ pub mod flags;
 mod help;
 
 use flags::{
-    CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, NOTE,
-    PORT, Reach, SESSION_NAME, TRANSPORT, WEB_ADDRESS,
+    CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED,
+    NO_CONSOLE, NOTE, PORT, Reach, SESSION_NAME, TRANSPORT, WEB_ADDRESS,
 };
 pub use help::{Problem, Usage, help};
 
@@ -343,7 +343,7 @@ static SUBCOMMANDS: [Subcommand; 9] = [
             shortcut: "w",
             operands: "[<verb>]",
             summary: "Run the web monitor on this machine's loopback addresses, ask whether it runs, or pair, list, rename or revoke a browser",
-            flags: &[FORCE, PORT, WEB_ADDRESS, TRANSPORT],
+            flags: &[FORCE, PORT, WEB_ADDRESS, TRANSPORT, NO_CONSOLE],
         },
         parse: |arguments| Ok(CliArgs::Web(WebArgs::parse(arguments)?)),
         forcible: true,

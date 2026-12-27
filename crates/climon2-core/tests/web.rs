@@ -55,6 +55,7 @@ fn the_three_flags_are_read_in_both_forms_and_handed_on_long() {
             origin("https://tunnel.example.net:8443"),
         ],
         transport: Some(Transport::parse("tailscale").unwrap()),
+        no_console: false,
     };
     let long = [
         "--port",
@@ -111,6 +112,70 @@ fn the_three_flags_are_read_in_both_forms_and_handed_on_long() {
     let sixteen: Vec<String> = (1..=16).map(|n| format!("https://a{n}.example")).collect();
     let flags: Vec<&str> = sixteen.iter().flat_map(|a| ["-a", a.as_str()]).collect();
     assert_eq!(one(&flags).addresses.len(), 16);
+}
+
+/// WCMD-01 (resolution #2271, item 1): `-C, --no-console` takes no value,
+/// goes anywhere among the web monitor's flags, once, and replaces no
+/// setting. It is handed on in its long form, last.
+#[test]
+fn no_console_is_a_flag_of_the_run_alone() {
+    let run = |flags: &[&str]| match parse(&[&["web"][..], flags].concat()).unwrap() {
+        CliArgs::Web(WebArgs::Run(replaced)) => replaced,
+        other => panic!("{other:?}"),
+    };
+    assert!(!run(&[]).no_console);
+    assert!(!run(&["-p", "7399"]).no_console);
+    let plain = Replaced {
+        no_console: true,
+        ..Replaced::default()
+    };
+    assert_eq!(run(&["--no-console"]), plain);
+    assert_eq!(run(&["-C"]), plain);
+    let with_port = Replaced {
+        port: Some(7399),
+        ..plain.clone()
+    };
+    for flags in [
+        &["--no-console", "--port", "7399"][..],
+        &["--port", "7399", "--no-console"],
+        &["-Cp", "7399"],
+    ] {
+        assert_eq!(run(flags), with_port, "{flags:?}");
+    }
+    let handed = WebArgs::Run(with_port.clone()).arguments();
+    assert_eq!(handed, words(&["--port", "7399", "--no-console"]));
+    assert_eq!(WebArgs::parse(handed).unwrap(), WebArgs::Run(with_port));
+
+    let config = WebConfig::parse(b"[web]\nport = 7301\n").unwrap();
+    assert_eq!(plain.applied(config.clone()), config);
+
+    let twice = ["--no-console", "--no-console"];
+    for wrong in [
+        &twice[..],
+        &["--no-console", "7399"],
+        &["--port", "--no-console"],
+    ] {
+        assert!(WebArgs::parse(words(wrong)).is_err(), "{wrong:?}");
+    }
+    for verb in [
+        &["pair"][..],
+        &["status"],
+        &["list"],
+        &["edit", "-N", "off", "Phone"],
+        &["revoke", "Phone"],
+        &["revoke", "--all"],
+    ] {
+        let (first, rest) = verb.split_first().unwrap();
+        for args in [
+            [&["web", "--no-console"][..], verb].concat(),
+            [&["web"][..], verb, &["--no-console"]].concat(),
+            [&["web", first, "-C"][..], rest].concat(),
+        ] {
+            let usage = parse(&args).unwrap_err();
+            assert_eq!(usage.exit_code(), 2, "{args:?}");
+            assert_eq!(usage.command(), Some("web"), "{args:?}");
+        }
+    }
 }
 
 /// C6: a flag's value that its setting would refuse, a flag without its
@@ -764,7 +829,7 @@ fn web_has_help() {
     let help = cli::help(Some("web"));
     assert!(
         help.starts_with(
-            "usage: c2 web [-f] [-p <port>] [-a <https origin>]... [-t <name>|none] [<verb>]\n"
+            "usage: c2 web [-f] [-p <port>] [-a <https origin>]... [-t <name>|none] [-C] [<verb>]\n"
         ),
         "{help}"
     );
@@ -772,6 +837,7 @@ fn web_has_help() {
         "  -p, --port <port>  ",
         "  -a, --address <https origin>  ",
         "  -t, --transport <name>|none  ",
+        "  -C, --no-console  ",
         "  -j, --json  ",
         "  -n, --name <name>  ",
         "  -N, --notifications off  ",

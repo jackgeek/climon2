@@ -93,8 +93,10 @@ fn the_flags_of_web_are_handed_to_the_web_monitor_in_their_long_forms() {
         "https://tunnel.example.net:8443",
         "--transport",
         "none",
+        "--no-console",
     ];
     let short = [
+        "-C",
         "-a",
         "https://web.example.com",
         "-t",
@@ -161,7 +163,7 @@ fn a_web_usage_error_starts_nothing_and_touches_no_home() {
         assert!(
             stderr.ends_with(
                 "\nusage: c2 web [-f] [-p <port>] [-a <https origin>]... [-t <name>|none] \
-                 [<verb>]\nRun 'c2 web --help' for more.\n"
+                 [-C] [<verb>]\nRun 'c2 web --help' for more.\n"
             ),
             "{stderr}"
         );

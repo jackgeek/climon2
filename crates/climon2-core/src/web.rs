@@ -8,8 +8,8 @@ use crate::{
     cli::{
         Syntax, UsageError,
         flags::{
-            BROWSER_NAME, NOTIFICATIONS, PAIR_ADDRESS, PORT, REVOKE_ALL, TRANSPORT, WEB_ADDRESS,
-            WEB_JSON,
+            BROWSER_NAME, NO_CONSOLE, NOTIFICATIONS, PAIR_ADDRESS, PORT, REVOKE_ALL, TRANSPORT,
+            WEB_ADDRESS, WEB_JSON,
         },
     },
     config::web::{self, Origin, Transport, WebConfig, WebSettings},
@@ -140,9 +140,10 @@ impl Default for WebArgs {
     }
 }
 
-/// What the flags of `c2 web` put in place of a setting, for that run
-/// only (resolution #1142, item 6). Nothing here is ever written to
-/// `config.toml`.
+/// What the flags of `c2 web` say of that run only: what they put in place
+/// of a setting (resolution #1142, item 6), and whether it runs without
+/// the web monitor console (resolution #2271), which no setting says.
+/// Nothing here is ever written to `config.toml`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Replaced {
     /// `--port`: in place of `web.port`.
@@ -152,26 +153,39 @@ pub struct Replaced {
     pub addresses: Vec<Origin>,
     /// `--transport`: in place of `web.transport`.
     pub transport: Option<Transport>,
+    /// `--no-console`: the web monitor prints lines, also in a terminal.
+    pub no_console: bool,
 }
 
 impl Replaced {
-    /// Flags in their long form, each with its value: `--port` and
-    /// `--transport` at most once, `--address` for each address. A value
+    /// Flags in their long form: `--port` and `--transport`, each with its
+    /// value, at most once, `--address` and its value for each address, and
+    /// `--no-console`, which has none, at most once. A value
     /// its setting would refuse is a usage error, and so is anything else.
     fn parse(arguments: &[OsString]) -> Result<Self, UsageError> {
         let mut replaced = Self::default();
-        for pair in arguments.chunks(2) {
-            let [flag, value] = pair else {
-                return Err(UsageError);
+        let mut words = arguments.iter();
+        while let Some(flag) = words.next() {
+            let taken = if flag == NO_CONSOLE.long {
+                replaced.without_console()
+            } else {
+                let value = words.next().and_then(|value| value.to_str());
+                value.and_then(|value| replaced.take(flag, value))
             };
-            let value = value.to_str().ok_or(UsageError)?;
-            replaced.take(flag, value).ok_or(UsageError)?;
+            taken.ok_or(UsageError)?;
         }
         Ok(replaced)
     }
 
-    /// Takes the `value` of `flag`. None when the flag is not one of the
-    /// three, is given a second time, or has a value its setting refuses.
+    /// Takes `--no-console`. None when it is given a second time.
+    fn without_console(&mut self) -> Option<()> {
+        let first = !self.no_console;
+        self.no_console = true;
+        first.then_some(())
+    }
+
+    /// Takes the `value` of `flag`. None when the flag is not one of
+    /// those three, is given a second time, or has a value its setting refuses.
     fn take(&mut self, flag: &OsStr, value: &str) -> Option<()> {
         if flag == PORT.long {
             once(&mut self.port, web::port(value))
@@ -203,9 +217,9 @@ impl Replaced {
         let transport = self.transport.as_ref();
         let transport = transport.map(|transport| (TRANSPORT, transport.name().to_owned()));
         let given = port.into_iter().chain(addresses).chain(transport);
-        given
-            .flat_map(|(flag, value)| [flag.long.into(), value.into()])
-            .collect()
+        let given = given.flat_map(|(flag, value)| [flag.long.into(), value.into()]);
+        let no_console = self.no_console.then(|| NO_CONSOLE.long.into());
+        given.chain(no_console).collect()
     }
 
     /// `settings` as they are for this run: each flag given is in place of
