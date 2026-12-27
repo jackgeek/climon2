@@ -270,6 +270,7 @@ styles!(
         removing: Style::plain(BRIGHT_BLACK),
         relay_full: Style::plain(BRIGHT_BLACK),
         pair_again: Style::plain(WHITE),
+        no_transport: Style::plain(WHITE),
     }
 );
 

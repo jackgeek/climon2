@@ -127,8 +127,10 @@ can turn into candidates. The messages are `hello`, `start`, `state`,
 Every scenario runs on x86-64 GNU/Linux, both macOS architectures and
 Windows, except where its row or the [Windows](#windows) section says
 otherwise. No climon2 source decides their outcome differently on macOS, so a
-pull request runs none of them there; a push to `main` and release
-qualification do. On Windows a pull request runs none of them either, since
+pull request runs them there only when its change affects macOS, and then the
+Host layer and the Plugin layer
+([Quality runners](../../quality-runners.md#the-transport-plugins-on-macos));
+a push to `main` and release qualification always do. On Windows a pull request runs none of them either, since
 the Windows switch ([#1663](https://github.com/jackgeek/climon2/issues/1663)):
 the full Windows test job on a push to `main`, a tag and a release does. That covers the whole Host layer, the hostile catalogue, the
 conformance kit's own tests, and every Plugin-layer scenario against provider
@@ -204,11 +206,11 @@ once and treat it as crashed.
 | ID | Setup and action | Required observable result | Decisions | Layers |
 |---|---|---|---|---|
 | TLK-01 | Dial a relay through a hub-end stand-in that records everything it is sent. | It receives the relay's stored address, the user's label for it, a handle and its own options. It never receives the relay's public key, a link identifier, the PIN, an invitation or any link traffic. | T11, T14, F3, W20 | Host, Pair |
-| TLK-02 | Dial a relay whose record names a transport when the stand-in returns candidates; returns none; answers `not-ready`; is `Not loaded`; has crashed. Repeat with a stored address that is a transport address. | With candidates the hub dials only those. With none contributed it dials the stored address when that is a host and port. A transport address is never dialled directly. | R1-3 | Host, Pair |
+| TLK-02 | Dial a relay whose record names a transport when the stand-in returns candidates; returns none; answers `not-ready`; is `Not loaded`; has crashed. Repeat with a stored address that is a transport address, and with host names that hold an underscore or end with a dot. | With candidates the hub dials only those. With none contributed it dials the stored address when that is a host and port, whatever name a resolver may know. A transport address is never dialled directly. | R1-3 | Host, Pair |
 | TLK-03 | Return three candidates of which the second leads to the paired relay, the first refuses and the third would also work. Return one that accepts the connection and never speaks. | Candidates are tried one at a time in the plugin's order, never raced. The first to complete the pinned-key handshake wins and the third is never dialled. Each candidate gets its own 10-second connect bound and 30-second handshake deadline on the test's clock. | R4-6, R amended | Host, Pair |
 | TLK-04 | Fail two passes in a row with a stand-in that counts its `resolve` requests and changes its answer. Answer one pass at 30 seconds plus a millisecond. | The plugin is asked afresh at every pass and no candidate is reused. The late answer is discarded and the pass goes on as if nothing were contributed. | R7-9 | Host |
 | TLK-05 | Make every candidate of a pass fail without an authenticated answer (refused, timed out, wrong key, garbage). In another pass make the first candidate reach the relay, which answers busy. | Each unauthenticated failure moves to the next candidate, and the whole pass counts once on the ordinary per-relay backoff. The relay's authenticated answer ends the pass at once, sets the slow pace, and no further candidate is dialled. | R10-13 | Host, Pair, Fault |
-| TLK-06 | While a relay waits on ordinary backoff, have its plugin send `ready` once, then a hundred times. Send `ready` while linked and while on the slow pace. Have another plugin send it. | The first `ready` of a wait starts a pass at once; the rest of that wait are ignored, and the backoff is not reset. `ready` does nothing while linked or on the slow pace, and never affects a relay that uses another plugin. | R14-15 | Host |
+| TLK-06 | While a relay waits on ordinary backoff, have its plugin send `ready` once, then a hundred times. Send it while a dial that then fails is under way. Send `ready` while linked and while on the slow pace. Have another plugin send it. | `ready` starts a pass at once, and the backoff is not reset. A skipped wait still counts to its end: until it would have ended, no `ready` skips another, even if a new wait has begun. A `ready` sent during the dial skips the wait after it. `ready` does nothing while linked or on the slow pace, and never affects a relay that uses another plugin. | R14-15 | Host |
 | TLK-07 | Link through the second of three candidates, drop the link, and redial. Read the link store. | The next pass asks again and follows the plugin's order. The stored address is unchanged, and nothing about the candidate is stored. While linked, the transport line ends `linked through <host>:<port>`, or `linked through the stored address`, and loses it when the link ends. | R16-17, D24 | Host, Monitor, Pair |
 | TLK-08 | Give a relay a transport address and a plugin that is not installed. Install the plugin; separately, fix a failed permission and press Reconnect. | No dial is made. The relay's state is `No transport`, with `needs transport <name>: not installed; checking again every minute`, worded the same in the selector's status strip. The file is rechecked at 60 seconds on the test's clock and at dial-now, and the link returns with no monitor restart. | R18-19, D25 | Host, Monitor |
 | TLK-09 | In one home run two monitors with three relays, two of them naming the same plugin. Disconnect, forget and edit relays to another transport. Exit a monitor. | Each monitor process starts its own plugin process, one per plugin name, when its first link thread needing it begins dialling. A relay's path is held while its link thread lives, the time linked included, and `release` is sent when the relay is disconnected, forgotten or moved to another transport. The plugin is stopped when no relay of that monitor uses it and when the monitor exits. | O5, O7 | Host, Pair |
@@ -459,6 +461,14 @@ run. Struck through are those that exist:
   ~~supplied file facts~~ (#2389) ~~and a launcher that hands the host
   stand-ins in place of processes, with a standard error and a closable
   standard input~~ (#2393), all in the tests of `climon2-plugin-host`;
+- a relay that runs without a terminal, for that half of PRM-03. A relay
+  refuses to start without one (RLY-01 of the
+  [monitor link acceptance criteria](../monitor-link/acceptance.md)), so
+  nothing can reach that half and it is open. The half on the dashboard is
+  built (#2409);
+- the notice toast `transport <name>: sign-in needed`, for that part of
+  PRM-02 (#2407). The rest of PRM-02, and PRM-06 and HST-05 in the monitor,
+  are built (#2406);
 - the plugin stand-in: ~~its exact form in memory, with the defects of
   WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
   harness), ~~those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), ~~its
@@ -466,8 +476,8 @@ run. Struck through are those that exist:
   the defects of WIRE-11, WIRE-13, WIRE-15 and HST-04 and the blanket
   checks~~ (#2396, in the test-only
   [`climon2-plugin-stand-in`](../../../../crates/climon2-plugin-stand-in/README.md)).
-  The program's defects for the rest of the hostile catalogue and for KIT-01
-  do not exist yet;
+  ~~The program's defects for KIT-01~~ (#2435) exist too; those for the rest
+  of the hostile catalogue do not yet;
 - ~~the provider stand-in, its script format, and the command that records a
   script from a real provider program~~ (#2415, in the test-only
   [`climon2-provider-stand-in`](../../../../crates/climon2-provider-stand-in/README.md));
@@ -487,9 +497,9 @@ run. Struck through are those that exist:
 - ~~the Host layer for the hub monitor: plugins in memory handed to the
   monitor library, on the links' clock the test moves~~ (#2399, in the
   tests of `climon2-monitor`), and ~~the plugin stand-in installed in a
-  packaged hub's home for the Pair layer~~ (#2399, in `climon2-e2e`). No
-  command writes a relay's transport yet, so those scenarios write it into
-  the link store themselves;
+  packaged hub's home for the Pair layer~~ (#2399, in `climon2-e2e`). Those
+  scenarios write a relay's transport into the link store themselves; the
+  ones of `c2 monitor pair --transport` (#2402) let the command write it;
 - ~~two monitors of one home at the Host layer, each with plugins in memory of
   its own, one of which can ignore its `stop`~~ (#2401, in the tests of
   `climon2-monitor`);

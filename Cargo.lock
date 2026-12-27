@@ -211,6 +211,7 @@ dependencies = [
  "climon2-link-peers",
  "climon2-platform",
  "climon2-plugin-host",
+ "climon2-plugin-stand-in",
  "climon2-test-term",
  "filetime",
  "libc",
@@ -313,6 +314,7 @@ dependencies = [
  "climon2-monitor",
  "climon2-platform",
  "climon2-plugin-stand-in",
+ "climon2-provider-stand-in",
  "climon2-second-release",
  "climon2-test-term",
  "climon2-vt",
@@ -451,6 +453,8 @@ dependencies = [
  "climon2-monitor",
  "climon2-monitor-tui",
  "climon2-platform",
+ "climon2-plugin-host",
+ "climon2-plugin-stand-in",
  "climon2-test-net",
  "climon2-vt",
  "libc",
@@ -510,6 +514,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "unicode-width",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -519,6 +525,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -529,6 +536,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -611,6 +619,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "climon2-transport-devtunnel"
+version = "0.1.0-rc.1"
+dependencies = [
+ "climon2-plugin-base",
+ "climon2-provider-stand-in",
+ "nix 0.31.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "climon2-transport-tailscale"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -619,6 +639,7 @@ dependencies = [
  "nix 0.31.3",
  "serde",
  "serde_json",
+ "socket2",
  "tempfile",
 ]
 

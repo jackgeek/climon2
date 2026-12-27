@@ -3,7 +3,8 @@
 mod sample;
 
 use climon2_plugin_base::{
-    Broken, Clock, Code, Host, Next, Session, State, System, Trouble, serve,
+    Broken, Clock, Code, Host, Next, Reach, Reads, Session, State, System, Trouble, WebAddress,
+    serve,
 };
 use sample::{POLL, SAMPLE, Sample};
 use serde_json::{Value, json};
@@ -283,6 +284,36 @@ fn a_state_and_its_code_are_said_in_the_contracts_words() {
         shown(&State::SignInNeeded { message: None }),
         json!({"state": "sign-in-needed"})
     );
+}
+
+/// An address of the web role says who reads and who reaches it, each a
+/// field of its own.
+#[test]
+fn a_web_address_is_said_with_its_two_facts() {
+    let provider = Reads::Provider("Microsoft".to_owned());
+    for (reads, reach, facts) in [
+        (
+            Reads::Devices,
+            Reach::Gated,
+            json!({"reads": "devices", "reach": "gated"}),
+        ),
+        (
+            provider,
+            Reach::Open,
+            json!({"reads": "provider", "provider": "Microsoft", "reach": "open"}),
+        ),
+    ] {
+        let origin = "https://my-pc.example".to_owned();
+        let mut address = facts;
+        address["origin"] = json!(origin);
+        let addresses = vec![WebAddress {
+            origin,
+            reads,
+            reach,
+        }];
+        let up = json!({"state": "up", "addresses": [address]});
+        assert_eq!(shown(&State::UpOn { addresses }), up);
+    }
 }
 
 /// The `state` a transport says, through a session of its own.

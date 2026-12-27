@@ -90,7 +90,8 @@ reachable from elsewhere (#2408).
   relay machine's local time, with the date once it is from an earlier
   day; every event line is an INFO record in the relay's log too, whose
   time stays UTC (#515). The key bar is `p Pair  f Forget  s Stop`, with
-  `c Cut the link` while linked and `a Accept links` in its place on hold.
+  `c Cut the link` while linked, `a Accept links` in its place on hold and
+  `i Sign in` while the transport plugin has a prompt waiting.
 - **Records** (#515; resolution #479, R1-R18). Beside the event lines,
   the relay's general log records its start (release, address bound,
   link revisions, the effective `relay.limits` and the release constants,
@@ -180,8 +181,29 @@ reachable from elsewhere (#2408).
     that one through the transport still hears why, and then the plugin is
     stopped, for at most the contract's five seconds. The restarted relay
     starts it again.
-  - **Prompts.** The dashboard draws none yet (#2409): a plugin that asks is
-    answered `unsupported`, and its state shows that sign-in is needed.
+  - **Prompts** (#2409, `prompt.rs`). A prompt of the plugin's waits, with
+    no deadline: one event line, `transport foo: it asks for you: press i to
+    sign in`, and `i Sign in` in the key bar while it waits. The line holds
+    nothing of the prompt and counts among the slowly told changes. `i` opens
+    the box ` transport foo `, which begins with the host's line `From the
+    transport plugin foo, not from climon2:`, then has the plugin's words as
+    plain text, a message's address on rows of its own and `Code <code>`.
+    Words that do not fit are scrolled with the up and down arrows under that
+    line; a terminal with no room for the line and one row of them shows none
+    of the prompt and takes only Escape. Enter dismisses a message or sends
+    an answer of at most 4,096 characters, and Escape answers `cancelled`.
+    Pasted text is marked by the terminal (bracketed paste) and is only ever
+    text, without its control characters: on the dashboard it does nothing.
+    An answer shows as it is typed, or as one `•` for each character when the
+    question is hidden. The host's `PromptBox` lays the box out and holds the
+    answer in its `Entry`, as for the monitor's box, until it is handed to the plugin that asked or dropped, and what the screen is drawn from never has a hidden
+    one. While the box is open it takes every key. The keys that came in the
+    same read as the one that opened or closed it do nothing. When the plugin
+    withdraws a prompt or goes, a message's box closes; a question's stays,
+    emptied, until Enter or Escape, so that what its user is typing does not
+    work the dashboard. The relay goes on serving under an open box, and a
+    signal or an upgrade restart does not wait for it. While the pair box is
+    open `i` does nothing, as every key but its own.
 - **Pairing.** `p` mints a link invitation (5 minutes, 3 attempts); minting
   again revokes the last one. Each failed attempt is an event line with its
   source address, marked unauthenticated, and the attempts left; a bare
@@ -404,10 +426,11 @@ the listener (`link_socket::firewall_may_block`).
 | `screen` | What the screen shows, drawn with Ratatui: the status bar, its detail and the key bar. |
 | `panes` | The dashboard's three panes: sessions, remembered hub monitors and events. |
 | `transport` | The transport plugin the relay owns: started, turned and ended, and what the dashboard shows and tells of it. |
-| `boxes` | The pair, forget and stop boxes over the panes. |
+| `prompt` | The transport plugin's prompt while its user has it open: what each stroke does to it and the rows of its box. |
+| `boxes` | The pair, forget and stop boxes over the panes, and the drawing of the prompt's. |
 | `dashboard` | Pure: what each key does, given the box open and what the screen shows. |
 | `moments` | Spans of time, as the screen gives them, and days in UTC, as `climon2-core`'s `calendar` works them out; and event lines' local stamps. |
-| `keys` | The relay's keys: one letter per action, and Escape, Enter and the arrows. |
+| `keys` | The terminal's reads as strokes, typed or pasted, and the relay's keys among them: one letter per action, and Escape, Enter and the arrows. |
 
 ## Rules
 
@@ -430,7 +453,7 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   with a hub monitor linked and an upgrade is in
   `climon2-e2e/tests/relay_transport.rs`.
 - Unit tests in `transport.rs`, `start.rs`, `host.rs`, `keys.rs`, `screen.rs`, `panes.rs`,
-  `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `run.rs`,
+  `prompt.rs`, `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `run.rs`,
   `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs`, `stop.rs`,
   `authority.rs`, `upgrade.rs` and `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
   code with the relay over loopback, feeds each link's discovery to check
@@ -505,4 +528,5 @@ in `tests/transport.rs` unless the row says otherwise.
 |---|---|
 | TLK-12 Relay: the plugin gets the port bound, chosen or any; its address is in the detail row, the events pane and the pair box; `Transport <name>` only with a hub end; the status bar unchanged; it stops with the relay | `tlk_12_the_relays_transport_gets_its_port_and_shows_where_it_is_reached`, `tlk_12_whatever_becomes_of_the_transport_the_relay_listens_on`, `tlk_12_the_plugins_options_go_to_it_and_nowhere_else` |
 | TLK-12: an upgrade starts it again with the relay; TLK-13, the relay end: a transport address is given beside the listen address, and a crash costs no link | `climon2-e2e/tests/relay_transport.rs`: `tlk_13_a_link_outlives_the_relays_transport_and_an_upgrade_starts_it_again` |
+| PRM-03 Relay, the dashboard's half: a prompt is an event line and a key and opens nothing by itself; its box, climon2's line first; Enter and Escape; a withdrawn prompt; a hidden answer drawn, logged and kept nowhere (with PRM-06); an open box holds nothing up. The half without a terminal is open: the relay does not start without one (RLY-01) | `prm_03_a_prompt_waits_behind_its_key_and_opens_as_inert_text`, `prm_03_a_hidden_answer_goes_to_its_plugin_and_is_seen_nowhere`, `prm_03_escape_cancels_and_a_withdrawn_question_takes_no_answer`, `prm_03_an_open_box_holds_up_neither_a_restart_nor_a_stop` |
 | PLG-02 Relay: off until named, the flag winning for one run, `--transport none`, and a name that cannot be used a warning | `plg_02_the_flag_wins_over_the_setting_for_one_run`, `plg_02_a_transport_that_cannot_be_used_is_a_warning` |

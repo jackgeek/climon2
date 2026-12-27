@@ -1,0 +1,20 @@
+{
+  "program": "devtunnel",
+  "source": {
+    "by-hand": "The sentence of `login-microsoft`, then a line that the texts of the `devtunnel` 1.0.2214 program for Linux hold for a device code nobody used in time. No real `devtunnel user login -d` was run: the stream and the exit code were not measured"
+  },
+  "run": [
+    {
+      "stdout": "To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ABCD12345 to authenticate.\n"
+    },
+    {
+      "wait": "timed-out"
+    },
+    {
+      "stderr": "Timed out waiting for device code authentication.\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

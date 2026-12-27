@@ -91,7 +91,8 @@ impl Monitor {
         now: SystemTime,
     ) {
         self.unlinked(relay);
-        let reason = format!("{}: {}", self.remote.name(&relay), ending.why);
+        let why = self.remote.why(&relay, ending);
+        let reason = format!("{}: {why}", self.remote.name(&relay));
         let recovery = if redialled {
             Recovery::Retrying(reason)
         } else {

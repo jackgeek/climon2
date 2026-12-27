@@ -31,10 +31,12 @@ mod greeting;
 #[cfg(feature = "test-hooks")]
 pub mod hooks;
 mod initial;
+mod installed;
 pub mod links;
 pub mod listing;
 mod machine;
 mod monitor;
+pub mod plain_prompt;
 mod pressure;
 mod reacquire;
 mod redial;
@@ -55,6 +57,7 @@ mod subject;
 mod supervisor;
 mod terminal;
 pub mod toast;
+mod transport_line;
 mod transports;
 mod unconfirmed;
 
@@ -63,17 +66,23 @@ pub use attention::NO_ATTENTION;
 /// A one-line diagnostic for a consumer to print with the climon2 error
 /// code.
 pub use climon2_core::failure::Failure as Error;
+/// What a [`TransportView`] is made of.
+pub use climon2_core::{monitor_status::Through, plugin::Condition};
 /// The client library loader a monitor is given.
 pub use climon2_embed::load;
 /// A relay's public key, by which a consumer names it, and the PIN of a
 /// relay's link invitation (spec #488).
 pub use climon2_link::{Pin, PublicKey};
+/// What a transport plugin asks its user, and the box a consumer draws it
+/// in (#2406).
+pub use climon2_plugin_host::{Prompt, PromptBox, PromptNumber, Replied, Reply, Room, Stroke};
 /// Read-only views of a session's terminal model: all of `climon2-vt` a
 /// consumer sees (ADR 0011, rule 4).
 pub use climon2_vt::view;
 pub use consumer::{Consumer, Presence};
 pub use delete::fallback;
 pub use greeting::Greeting;
+pub use installed::Installed;
 pub use machine::{Machine, SessionAt};
 pub use monitor::{
     Clock, Event, HolderId, Inputs, LinkNews, Monitor, Returning, System, TICK, Taking, Target,
@@ -87,6 +96,7 @@ pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};
 pub use state::SessionState;
 pub use terminal::{Authority, Control, Restoration, Unrestored};
+pub use transport_line::TransportView;
 pub use transports::Transports;
 
 /// The integration tests' give-up code, for the unit tests' waits: the one

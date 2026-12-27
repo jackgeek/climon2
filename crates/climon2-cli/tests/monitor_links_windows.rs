@@ -738,8 +738,8 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
         LINKS,
         &[
             "Edit the relay",
-            "Name    [ yak",
-            &format!("Address [ {address}"),
+            "Name       [ yak",
+            &format!("Address    [ {address}"),
         ],
     );
     monitor.send("\x7f\x7f\x7fpi\r").unwrap();

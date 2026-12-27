@@ -13,6 +13,11 @@ use std::{env::consts::OS, path::Path, time::Duration};
 /// of, the next one may begin.
 const AGAIN: Duration = Duration::from_secs(60);
 
+/// How many statuses in a row that do not come end a sign-in. One that is
+/// late, as on a busy machine, says nothing of the sign-in the user is in the
+/// middle of.
+const MISSED: u32 = 3;
+
 /// The host of every address Tailscale signs a machine in at.
 const SIGN_IN_HOST: &str = "login.tailscale.com";
 
@@ -81,6 +86,8 @@ pub struct SignIn {
     denied: bool,
     /// When the next run may begin, after one that did not work.
     again: Option<Duration>,
+    /// How many statuses did not come since the last one that did.
+    missed: u32,
     /// What the user was last told, by a prompt that is open or that they
     /// have read.
     told: Option<Notice>,
@@ -99,6 +106,7 @@ impl SignIn {
         program: Option<&Path>,
         host: &mut Host,
     ) {
+        self.missed = 0;
         match standing {
             Standing::SignedOut => self.signed_out(now, program, host),
             Standing::Unapproved => {
@@ -107,6 +115,15 @@ impl SignIn {
                 self.tell(Notice::Unapproved, host);
             }
             _ => self.over(host),
+        }
+    }
+
+    /// Takes that Tailscale gave no status. The sign-in goes on until it has
+    /// given none [`MISSED`] times in a row.
+    pub fn unanswered(&mut self, host: &mut Host) {
+        self.missed += 1;
+        if self.missed == MISSED {
+            self.over(host);
         }
     }
 
@@ -160,7 +177,7 @@ impl SignIn {
     }
 
     /// The sign-in is not needed, or cannot go on: nothing of it is left.
-    fn over(&mut self, host: &mut Host) {
+    pub fn over(&mut self, host: &mut Host) {
         self.end_login(host);
         self.forget(host);
         self.again = None;
@@ -200,15 +217,14 @@ impl SignIn {
     }
 
     fn answered(&mut self, now: Duration, prompt: Prompt, reply: &Reply, host: &mut Host) {
+        // The host has nowhere to show any prompt, whoever asked.
+        self.mute |= *reply == Reply::Unsupported;
         if self.open != Some(prompt) {
             return;
         }
         self.open = None;
         match reply {
-            Reply::Unsupported => {
-                self.mute = true;
-                self.end_login(host);
-            }
+            Reply::Unsupported => self.end_login(host),
             Reply::Cancelled | Reply::Refused => self.abandoned(now, host),
             Reply::Dismissed | Reply::Typed(_) => {}
         }
@@ -258,7 +274,8 @@ mod tests {
     use super::*;
 
     /// Another part of the plugin may prompt too: what becomes of its
-    /// prompt is nothing to the sign-in.
+    /// prompt is nothing to the sign-in, but for a host that has nowhere to
+    /// show any.
     #[test]
     fn an_answer_to_another_prompt_is_not_the_sign_ins() {
         let mut host = Host::default();
@@ -268,8 +285,11 @@ mod tests {
         sign_in.saw(now, &Standing::Unapproved, None, &mut host);
         let own = sign_in.open.expect("a prompt of its own");
         assert_ne!(own, other);
-        for (prompt, left) in [(other, (Some(own), false)), (own, (None, true))] {
-            let reply = Reply::Unsupported;
+        for (prompt, reply, left) in [
+            (other, Reply::Dismissed, (Some(own), false)),
+            (other, Reply::Unsupported, (Some(own), true)),
+            (own, Reply::Dismissed, (None, true)),
+        ] {
             let answered = Event::Answered { prompt, reply };
             sign_in.turn(now, &answered, &mut host);
             assert_eq!((sign_in.open, sign_in.mute), left);

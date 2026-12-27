@@ -110,6 +110,59 @@ pub fn denied() -> &'static str {
     }
 }
 
+pub const PORT: u16 = 49_152;
+
+/// The forward of the relay end, to the relay's port on loopback.
+pub const SERVE: &[&str] = &["serve", "--tcp=49152", "tcp://127.0.0.1:49152"];
+
+/// What the command says once it serves.
+pub const SERVES: &str = "Press Ctrl+C to exit.";
+
+/// The state once a hub can dial the relay at `host` and `port`.
+pub fn up_at(host: &str, port: u16) -> Value {
+    state(json!({"state": "up", "addresses": [{"host": host, "port": port}]}))
+}
+
+/// This machine's name in the statuses the scripts play.
+pub const NAME: &str = "my-laptop.tail0a1b2.ts.net";
+
+/// What a user whom Tailscale lets serve nothing reads.
+pub fn not_the_operator() -> String {
+    if cfg!(windows) {
+        "Tailscale did not serve the port: \
+         sending serve config: Access denied: serve config denied"
+            .to_owned()
+    } else {
+        "Tailscale does not let this user serve a port. \
+         Run once: sudo tailscale set --operator=$USER"
+            .to_owned()
+    }
+}
+
+/// What an address of the web role leads to by either command.
+pub const TARGET: &str = "http://127.0.0.1:49152";
+
+/// The state once a browser can reach the web monitor at `origin`, which
+/// the user's own devices alone can read.
+pub fn up_on(origin: &str, reach: &str) -> Value {
+    let address = json!({"origin": origin, "reads": "devices", "reach": reach});
+    state(json!({"state": "up", "addresses": [address]}))
+}
+
+pub const CERTIFICATES: &str = "HTTPS certificates must be enabled for your tailnet before \
+                                Tailscale can serve the web monitor. This page says how.";
+pub const CERTIFICATES_PAGE: &str = "https://tailscale.com/docs/how-to/set-up-https-certificates";
+
+/// The state while the certificates are missing and no prompt says so.
+pub fn uncertified() -> Value {
+    let message = format!("{CERTIFICATES} {CERTIFICATES_PAGE}");
+    retrying("provider-error", &message)
+}
+
+pub fn silent() -> Value {
+    retrying("provider-error", "Tailscale did not answer")
+}
+
 /// The plugin at the hub end, driving `provider`.
 pub struct Hub {
     pub served: Served,
@@ -149,6 +202,84 @@ impl Hub {
     }
 }
 
+/// The plugin at the relay end, for a relay on [`PORT`], driving
+/// `provider`.
+pub struct Relay {
+    pub served: Served,
+    pub provider: ProviderStandIn,
+    _folder: tempfile::TempDir,
+}
+
+impl Relay {
+    pub fn new(status: &str, serve: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let provider = provider(folder.path(), status);
+        provider.answer(&["serve"], script(serve));
+        let program = json!({"program": provider.path()});
+        let mut served = Served::relay::<Tailscale>(&PLUGIN, PORT, program);
+        assert_eq!(served.next(), state(json!({"state": "starting"})));
+        Self {
+            served,
+            provider,
+            _folder: folder,
+        }
+    }
+
+    /// The next status plays `status`.
+    pub fn becomes(&mut self, status: &str) {
+        self.provider.answer(STATUS, script(status));
+        self.served.advance(POLL);
+    }
+}
+
+/// The plugin in the web role, for a web monitor on [`PORT`], driving
+/// `provider`.
+pub struct Web {
+    pub served: Served,
+    pub provider: ProviderStandIn,
+    _folder: tempfile::TempDir,
+}
+
+impl Web {
+    /// `serve` plays every command that serves, `tailscale serve` or
+    /// `tailscale funnel`.
+    pub fn new(status: &str, serve: &str, mut options: Value) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let provider = provider(folder.path(), status);
+        for command in ["serve", "funnel"] {
+            provider.answer(&[command], script(serve));
+        }
+        options["program"] = json!(provider.path());
+        let mut served = Served::web::<Tailscale>(&PLUGIN, PORT, options);
+        assert_eq!(served.next(), state(json!({"state": "starting"})));
+        Self {
+            served,
+            provider,
+            _folder: folder,
+        }
+    }
+
+    /// The next status plays `status`.
+    pub fn becomes(&mut self, status: &str) {
+        self.provider.answer(STATUS, script(status));
+        self.served.advance(POLL);
+    }
+
+    /// Every command that was to serve, in order.
+    pub fn serves(&self) -> Vec<Vec<String>> {
+        let calls = self.provider.calls().into_iter();
+        let arguments = calls.map(|call| call.arguments().to_vec());
+        arguments
+            .filter(|arguments| arguments != &["version"] && arguments != STATUS)
+            .collect()
+    }
+
+    pub fn finish(mut self) {
+        self.served.close();
+        self.served.over();
+    }
+}
+
 /// The plugin with no loop and no process: the test plays its loop.
 pub struct Bare {
     pub session: Session<Tailscale>,
@@ -157,12 +288,17 @@ pub struct Bare {
 
 impl Bare {
     pub fn started(program: &Path) -> Self {
+        let options = json!({"options": {"program": program}});
+        Self::serving(json!({"role": "link", "end": "hub"}), options)
+    }
+
+    /// The plugin in the role `hello` asks for, which `start` starts.
+    fn serving(mut hello: Value, start: Value) -> Self {
         let mut bare = Self {
             session: Session::new(&PLUGIN),
             now: Duration::from_millis(86_400_123),
         };
-        let hello = json!({"versions": [1], "role": "link", "end": "hub"});
-        let start = json!({"options": {"program": program}});
+        hello["versions"] = json!([1]);
         for (id, method, params) in [(1, "hello", hello), (2, "start", start)] {
             let line = json!({"id": id, "method": method, "params": params}).to_string();
             let next = bare.session.hear(bare.now, line.as_bytes());
@@ -204,7 +340,25 @@ impl Bare {
     /// The plugin at the hub end with `tailscale` found, before its first
     /// status.
     pub fn watching() -> Self {
-        let mut bare = Self::started(&std::env::current_exe().unwrap());
+        Self::found(Self::started(&std::env::current_exe().unwrap()))
+    }
+
+    /// The same at the relay end, for a relay on `port`.
+    pub fn forwarding(port: u16, mut options: Value) -> Self {
+        options["program"] = json!(std::env::current_exe().unwrap());
+        let start = json!({"port": port, "options": options});
+        let relay = json!({"role": "link", "end": "relay"});
+        Self::found(Self::serving(relay, start))
+    }
+
+    /// The same in the web role, for a web monitor on [`PORT`].
+    pub fn publishing(mut options: Value) -> Self {
+        options["program"] = json!(std::env::current_exe().unwrap());
+        let start = json!({"port": PORT, "options": options});
+        Self::found(Self::serving(json!({"role": "web"}), start))
+    }
+
+    fn found(mut bare: Self) -> Self {
         let run = bare.asked(&["version"]);
         bare.answers(run, "1.104.2");
         bare.said();
@@ -232,6 +386,16 @@ impl Bare {
     pub fn poll(&mut self, status: &Value) -> Vec<Value> {
         self.acts(POLL);
         self.status(status)
+    }
+
+    /// The status it asks for 5 seconds from now does not come in its 15
+    /// seconds. Gives what it says to that.
+    pub fn misses(&mut self) -> Vec<Value> {
+        self.acts(POLL);
+        let asked = self.asked(STATUS);
+        self.acts(PATIENCE);
+        assert_eq!(self.ended(), asked);
+        self.said()
     }
 
     /// Has `run` print `line` on its standard error.

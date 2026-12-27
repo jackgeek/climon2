@@ -93,16 +93,16 @@ fn exchange<T: Transport>(
         // Without anything it is only the time: `runs` keeps a sender, so
         // more can always come.
         let happens = clock.wait(inbox, until).ok();
-        let next = take(&mut session, runs, happens, clock)?;
+        if take(&mut session, runs, happens, clock)? == Next::Ends {
+            // Nothing begins any more: a timer that is due now is not told.
+            return write(&mut output, &session.said());
+        }
         // After every message too: a program that prints without a pause
         // does not hold up a timer.
         runs.wake(clock.now());
         session.wake(clock.now());
         do_what_is_asked(&mut session, runs, clock);
         write(&mut output, &session.said())?;
-        if next == Next::Ends {
-            return Ok(());
-        }
     }
 }
 

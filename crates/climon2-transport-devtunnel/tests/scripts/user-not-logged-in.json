@@ -1,0 +1,14 @@
+{
+  "program": "devtunnel",
+  "source": {
+    "by-hand": "What `devtunnel user show --json` of 1.0.2214 answered on Linux with nobody signed in, as measured for the plugin's decisions (2026-12-12): this status and exit code 0. The spacing follows the signed-in answer and was not seen"
+  },
+  "run": [
+    {
+      "stdout": "{\n  \"status\": \"Not logged in\"\n}\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

@@ -2,11 +2,20 @@
 //! with a provider stand-in as the program.
 mod runner;
 
-use climon2_plugin_base::{Ask, Event, Next, RunEnd, Session};
+use climon2_plugin_base::{
+    Ask, Clock, Code, Event, Host, Next, Options, RunEnd, Serving, Session, State, Stopping,
+    Transport, Trouble, serve,
+};
 use climon2_provider_stand_in::End;
 use runner::{RUNNER, Runner, started};
 use serde_json::json;
-use std::time::Duration;
+use std::{
+    cell::Cell,
+    io::Cursor,
+    process::Command,
+    sync::mpsc::{Receiver, RecvTimeoutError},
+    time::Duration,
+};
 
 #[test]
 fn a_run_is_told_line_by_line_and_then_its_end() {
@@ -59,6 +68,77 @@ fn every_run_ends_with_the_plugin() {
     for call in calls {
         let end = call.wait_for_end();
         assert!(matches!(end, End::Signalled(_) | End::Killed), "{end:?}");
+    }
+}
+
+/// Runs its program, which is not there, each time it is woken, and says
+/// so: whatever it has the loop start is seen in what the plugin said.
+struct Waking(Duration);
+
+/// The time between two messages of the host, on the clock below.
+const STEP: Duration = Duration::from_secs(1);
+
+impl Transport for Waking {
+    fn new(_: Serving, _: Options) -> Result<Self, String> {
+        Ok(Self(Duration::ZERO))
+    }
+
+    fn turn(&mut self, now: Duration, event: Event, host: &mut Host) {
+        match event {
+            Event::Started => self.0 = now + STEP,
+            Event::Due => {
+                self.0 = now + STEP;
+                let nowhere = std::env::temp_dir().join("climon2-no-such-program");
+                host.run(Command::new(nowhere), Stopping::Terminate);
+            }
+            told => {
+                let told = format!("{told:?}");
+                host.state(&State::Retrying(Trouble::new(Code::NotReady, told)));
+            }
+        }
+    }
+
+    fn wakes(&self) -> Option<Duration> {
+        Some(self.0)
+    }
+}
+
+/// A clock that moves on by [`STEP`] with each message, all of which are
+/// there: a timer of the plugin's is due in the turn of each.
+struct Stepping(Cell<Duration>);
+
+impl Clock for Stepping {
+    fn now(&self) -> Duration {
+        self.0.get()
+    }
+
+    fn wait<M>(&self, inbox: &Receiver<M>, _: Option<Duration>) -> Result<M, RecvTimeoutError> {
+        self.0.set(self.0.get() + STEP);
+        inbox.recv().map_err(RecvTimeoutError::from)
+    }
+}
+
+/// #2536: a timer that is due in the turn that hears `stop`, or that the
+/// input has closed, starts no program any more. In the turn before, it
+/// does.
+#[test]
+fn nothing_is_started_in_the_turn_that_ends_the_plugin() {
+    let hello = json!({"versions": [1], "role": "link", "end": "hub"});
+    let program = json!({"options": {"program": "/opt/provider"}});
+    let opening = [
+        json!({"id": 1, "method": "hello", "params": hello}),
+        json!({"id": 2, "method": "start", "params": program}),
+        json!({"method": "later"}),
+    ];
+    for last in ["", "{\"method\": \"stop\"}\n"] {
+        let lines: String = opening.iter().map(|line| format!("{line}\n")).collect();
+        let mut said = Vec::new();
+        let input = Cursor::new(lines + last);
+        let clock = Stepping(Cell::new(STEP));
+        serve::<Waking>(&RUNNER, input, &mut said, &clock).unwrap();
+        let said = String::from_utf8(said).unwrap();
+        let ran = said.matches("NotStarted").count();
+        assert_eq!(ran, 1, "{last:?}: {said}");
     }
 }
 

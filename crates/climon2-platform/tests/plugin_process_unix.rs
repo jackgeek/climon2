@@ -208,3 +208,38 @@ fn one_look_gives_at_most_the_bound() {
         assert_eq!(looks.iter().sum::<usize>(), 5 * MOST_READ / 2);
     }
 }
+
+/// #2435: a start by hand gives the plugin no argument at all, and is
+/// otherwise the start every plugin gets.
+#[test]
+fn a_plugin_started_by_hand_gets_no_argument() {
+    let folder = Folder::new();
+    let home = Folder::new();
+    let plugin = folder.plugin("echo \"$#\"; pwd -P");
+    let mut process = plugin_process::start_by_hand(&plugin, &home.path()).unwrap();
+    let expected = format!("0\n{}\n", home.path().display());
+    assert_eq!(said_to_the_end(&mut process), expected.as_bytes());
+    let error = plugin_process::start_by_hand("sh".as_ref(), &home.path()).err();
+    assert_eq!(error.unwrap().kind(), ErrorKind::InvalidInput);
+}
+
+/// #2435: only what the plugin started and left in its group is counted,
+/// never the plugin or what guards it.
+#[test]
+fn what_a_plugin_left_running_is_counted() {
+    let folder = Folder::new();
+    let mut alone = folder.start("echo ready; read line");
+    ready(&mut alone);
+    assert_eq!(alone.left_running().unwrap(), 0);
+
+    let mut process = folder.start("sleep 100000 & sleep 100000 & echo ready; read line");
+    ready(&mut process);
+    assert_eq!(process.left_running().unwrap(), 2);
+    process.close();
+    // The plugin itself goes, and what it started stays.
+    let gone = climon2_fixtures::poll_for(|| process.send(b"x").is_err().then_some(()));
+    gone.expect("the input is closed");
+    assert_eq!(process.left_running().unwrap(), 2);
+    process.kill();
+    assert_eq!(process.left_running().unwrap(), 0);
+}

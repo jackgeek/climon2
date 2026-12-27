@@ -14,6 +14,7 @@ workspace = true
 climon2-plugin-base = { path = "../climon2-plugin-base" }
 serde.workspace = true
 serde_json.workspace = true
+socket2 = "0.6.5"
 
 [dev-dependencies]
 climon2-provider-stand-in = { path = "../climon2-provider-stand-in" }

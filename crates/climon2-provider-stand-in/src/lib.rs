@@ -23,7 +23,7 @@ mod program;
 mod provider;
 pub mod record;
 mod script;
-#[cfg(unix)]
+#[cfg_attr(windows, path = "signals.windows.rs")]
 mod signals;
 mod wire;
 

@@ -247,6 +247,7 @@ fn the_default_keys_are_the_keyboard_designs() {
         ("links.edit", &["E"]),
         ("links.disconnect", &["D"]),
         ("links.reconnect", &["R"]),
+        ("links.answer", &["S"]),
         ("links.forget", &["Delete"]),
         ("exit", &["X"]),
     ] {

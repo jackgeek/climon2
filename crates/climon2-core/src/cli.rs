@@ -17,8 +17,8 @@ pub mod flags;
 mod help;
 
 use flags::{
-    CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, NOTE,
-    RELAY_TRANSPORT, Reach, SESSION_NAME,
+    CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED,
+    NO_DEADLINES, NOTE, RELAY_TRANSPORT, Reach, SESSION_NAME,
 };
 pub use help::{Problem, Usage, help};
 
@@ -65,8 +65,8 @@ pub enum CliArgs {
         path: String,
         change: Change,
     },
-    /// `plugin`: what is asked of the plugins there are. It starts none of
-    /// them and creates nothing.
+    /// `plugin`: what is asked of the plugins there are. Only `check` starts
+    /// one, and none creates anything.
     Plugin(PluginArgs),
     /// A command the home owner check can refuse, given `--force` as its first
     /// argument: a home another host owns, or whose owner record cannot be read,
@@ -86,6 +86,14 @@ pub enum PluginArgs {
     /// for that plugin, commented (#2390). The two words are as typed; the
     /// command says which one names nothing.
     Options { kind: String, name: String },
+    /// `plugin check <kind> <name>`: plays the host against that plugin and
+    /// reports how it keeps the contract (#2435). The only verb that starts
+    /// a plugin. `deadlines` is false with `--no-deadlines`.
+    Check {
+        kind: String,
+        name: String,
+        deadlines: bool,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -368,7 +376,7 @@ static SUBCOMMANDS: [Subcommand; 9] = [
         parse: |arguments| Ok(CliArgs::Plugin(parse_plugin(arguments)?)),
         forcible: false,
         reach: Reach::Anywhere,
-        verbs: || vec![&PLUGIN_LIST, &PLUGIN_OPTIONS],
+        verbs: || vec![&PLUGIN_LIST, &PLUGIN_OPTIONS, &PLUGIN_CHECK],
     },
 ];
 
@@ -386,6 +394,14 @@ static PLUGIN_OPTIONS: Syntax = Syntax {
     operands: "transport <name>",
     summary: "Print an options file for a plugin, every option commented out",
     flags: &[],
+};
+
+static PLUGIN_CHECK: Syntax = Syntax {
+    name: "check",
+    shortcut: "c",
+    operands: "transport <name>",
+    summary: "Run a plugin and report whether it keeps climon2's contract",
+    flags: &[NO_DEADLINES],
 };
 
 /// `config set`: the only command, with `config unset`, that writes
@@ -651,29 +667,50 @@ fn config_path(operands: &[OsString]) -> Result<Option<String>, UsageError> {
     }
 }
 
-/// `plugin` takes the verb `list` or `options`, and then what that takes.
+/// `plugin` takes the verb `list`, `options` or `check`, and then what that takes.
 fn parse_plugin(arguments: Vec<OsString>) -> Result<PluginArgs, UsageError> {
     let (verb, rest) = arguments.split_first().ok_or(UsageError)?;
-    let is = |syntax: &Syntax| verb == syntax.name || verb == syntax.shortcut;
-    if is(&PLUGIN_LIST) {
-        json_only(rest).map(|json| PluginArgs::List { json })
-    } else if is(&PLUGIN_OPTIONS) {
-        plugin_options(rest)
-    } else {
-        Err(UsageError)
-    }
+    let verbs: [(&Syntax, ParsePlugin); 3] = [
+        (&PLUGIN_LIST, plugin_list),
+        (&PLUGIN_OPTIONS, plugin_options),
+        (&PLUGIN_CHECK, plugin_check),
+    ];
+    let named = |(syntax, _): &&(&Syntax, _)| verb == syntax.name || verb == syntax.shortcut;
+    let (_, parse) = verbs.iter().find(named).ok_or(UsageError)?;
+    parse(rest)
 }
 
-/// `plugin options` takes exactly a kind and a name, neither of them a
-/// flag, which [`flags::expand`] has made long.
+type ParsePlugin = fn(&[OsString]) -> Result<PluginArgs, UsageError>;
+
+fn plugin_list(arguments: &[OsString]) -> Result<PluginArgs, UsageError> {
+    json_only(arguments).map(|json| PluginArgs::List { json })
+}
+
 fn plugin_options(operands: &[OsString]) -> Result<PluginArgs, UsageError> {
+    plugin_named(operands).map(|(kind, name)| PluginArgs::Options { kind, name })
+}
+
+/// `plugin check` takes `--no-deadlines`, once and anywhere, beside its
+/// kind and name.
+fn plugin_check(arguments: &[OsString]) -> Result<PluginArgs, UsageError> {
+    let mut operands = arguments.to_vec();
+    let given = operands.iter().position(|word| word == NO_DEADLINES.long);
+    let deadlines = given.map(|index| operands.remove(index)).is_none();
+    let (kind, name) = plugin_named(&operands)?;
+    Ok(PluginArgs::Check {
+        kind,
+        name,
+        deadlines,
+    })
+}
+
+/// Exactly a kind and a name, neither of them a flag, which
+/// [`flags::expand`] has made long.
+fn plugin_named(operands: &[OsString]) -> Result<(String, String), UsageError> {
     let words: Option<Vec<&str>> = operands.iter().map(|word| word.to_str()).collect();
     match words.as_deref() {
         Some([kind, name]) if ![kind, name].iter().any(|word| word.starts_with("--")) => {
-            Ok(PluginArgs::Options {
-                kind: (*kind).to_owned(),
-                name: (*name).to_owned(),
-            })
+            Ok(((*kind).to_owned(), (*name).to_owned()))
         }
         _ => Err(UsageError),
     }

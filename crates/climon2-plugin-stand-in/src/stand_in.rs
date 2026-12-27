@@ -1,6 +1,6 @@
 use crate::{
-    Behaviour, give_up,
-    wire::{self, FromProgram, Started, ToProgram},
+    Behaviour, ByHand, give_up,
+    wire::{self, ChildStarted, Console, FromProgram, Started, ToProgram},
 };
 use serde_json::{Value, json};
 use std::{
@@ -35,8 +35,11 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
-    /// What the next starts do, in order. After them every start is exact.
+    /// What the next starts do, in order.
     next: VecDeque<Behaviour>,
+    /// What every start after them does, if not the contract exactly.
+    always: Option<Behaviour>,
+    by_hand: ByHand,
     processes: Vec<Record>,
     /// The number of the last command sent.
     commands: u64,
@@ -50,6 +53,8 @@ struct Record {
     kind: Kind,
     program: TcpStream,
     heard: Vec<String>,
+    typed: Vec<String>,
+    held_in: Option<i32>,
     input_closed: bool,
     done: BTreeSet<u64>,
     /// How many times it answered that it is alive.
@@ -59,7 +64,7 @@ struct Record {
 
 enum Kind {
     Run(Started),
-    Child { of: u32, pid: u32 },
+    Child(ChildStarted),
 }
 
 impl Shared {
@@ -73,6 +78,15 @@ impl Shared {
 }
 
 impl State {
+    /// What a program is told that was run as `started`.
+    fn told(&mut self, started: &Started) -> ToProgram {
+        if started.arguments != ["serve"] && self.by_hand != ByHand::Serves {
+            return ToProgram::ByHand(self.by_hand);
+        }
+        let always = || self.always.clone().unwrap_or_else(Behaviour::exact);
+        ToProgram::Behave(Box::new(self.next.pop_front().unwrap_or_else(always)))
+    }
+
     /// The indexes of the stand-ins' own runs, the oldest first.
     fn runs(&self) -> impl Iterator<Item = usize> + '_ {
         let all = 0..self.processes.len();
@@ -154,6 +168,17 @@ impl PluginStandIn {
         self.shared.lock().next.push_back(behaviour);
     }
 
+    /// Says what every start does for which [`PluginStandIn::next`] says
+    /// nothing.
+    pub fn always(&self, behaviour: Behaviour) {
+        self.shared.lock().always = Some(behaviour);
+    }
+
+    /// Says what every run with no `serve` does.
+    pub fn by_hand(&self, does: ByHand) {
+        self.shared.lock().by_hand = does;
+    }
+
     /// Waits until every process that has connected so far is in the
     /// record. A stand-in connects before it does anything else, so a
     /// program that was run and is gone again is still found.
@@ -232,21 +257,35 @@ impl PluginStandIn {
         running
     }
 
+    /// Every process so far whose console had a window, each described.
+    fn windows(&self) -> Vec<String> {
+        let state = self.shared.lock();
+        let kinds = state.processes.iter().map(|process| &process.kind);
+        let shown = kinds.filter(|kind| match kind {
+            Kind::Run(started) => started.console.window,
+            Kind::Child(started) => started.console.window,
+        });
+        shown.map(Kind::describe).collect()
+    }
+
     /// The blanket checks that follow every Plugin-layer scenario
     /// (transport plugin acceptance, "Blanket checks"), made once the
     /// scenario's host has stopped or killed its plugins:
     ///
     /// - no stand-in and no process one started still runs;
+    /// - no console of theirs had a window;
     /// - none of `secrets` is in a file under one of `places`, such as the
     ///   climon2 home, or in one of `texts`, such as a log or a screen.
     ///
     /// # Panics
     ///
-    /// When either does not hold, naming the process or the place, and
-    /// never the secret.
+    /// When one does not hold, naming the process or the place, and never
+    /// the secret.
     pub fn check(&self, places: &[&Path], texts: &[String], secrets: &[&str]) {
         let left = self.left_running();
         assert!(left.is_empty(), "left running after the scenario: {left:?}");
+        let shown = self.windows();
+        assert!(shown.is_empty(), "a console window was shown: {shown:?}");
         let mut files = Vec::new();
         for place in places {
             gather(place, &mut files);
@@ -297,14 +336,16 @@ impl Kind {
                 "the stand-in {} run with {:?}",
                 started.pid, started.arguments
             ),
-            Self::Child { of, pid } => format!("the process {pid} that the stand-in {of} started"),
+            Self::Child(ChildStarted { of, pid, .. }) => {
+                format!("the process {pid} that the stand-in {of} started")
+            }
         }
     }
 
     fn pid(&self) -> u32 {
         match self {
             Self::Run(started) => started.pid,
-            Self::Child { pid, .. } => *pid,
+            Self::Child(started) => started.pid,
         }
     }
 }
@@ -342,7 +383,7 @@ impl Run {
     pub fn started(&self) -> Started {
         self.0.read(|process| match &process.kind {
             Kind::Run(started) => started.clone(),
-            Kind::Child { .. } => unreachable!("a run is a stand-in"),
+            Kind::Child(_) => unreachable!("a run is a stand-in"),
         })
     }
 
@@ -437,6 +478,18 @@ impl Run {
         self.0.wait_until_gone();
     }
 
+    /// Every line it read from its console, when it pries.
+    pub fn typed(&self) -> Vec<String> {
+        self.0.read(|process| process.typed.clone())
+    }
+
+    /// Waits until its wish to start a process outside its job is refused,
+    /// and gives the system's error.
+    pub fn wait_until_held_in(&self) -> i32 {
+        let what = "a process outside the job to be refused";
+        self.0.wait_for(what, |process| process.held_in)
+    }
+
     /// The process it started, waited for.
     pub fn wait_for_child(&self) -> Child {
         let of = self.0.read(|process| process.kind.pid());
@@ -444,12 +497,17 @@ impl Run {
         let index = self.0.shared.wait_for(what, |state| {
             let mut processes = state.processes.iter();
             processes
-                .position(|process| matches!(process.kind, Kind::Child { of: by, .. } if by == of))
+                .position(|process| matches!(&process.kind, Kind::Child(child) if child.of == of))
         });
         Child(Process {
             shared: self.0.shared.clone(),
             index,
         })
+    }
+
+    /// Whether it has seen its standard input close.
+    pub fn input_closed(&self) -> bool {
+        self.0.read(|process| process.input_closed)
     }
 
     /// Whether it has ended.
@@ -469,6 +527,19 @@ pub struct Child(Process);
 impl Child {
     pub fn pid(&self) -> u32 {
         self.0.read(|process| process.kind.pid())
+    }
+
+    /// Its console: only on Windows.
+    pub fn console(&self) -> Console {
+        self.0.read(|process| match &process.kind {
+            Kind::Child(started) => started.console.clone(),
+            Kind::Run(started) => started.console.clone(),
+        })
+    }
+
+    /// Every line it read from its console, when it pries.
+    pub fn typed(&self) -> Vec<String> {
+        self.0.read(|process| process.typed.clone())
     }
 
     /// Whether it has ended.
@@ -519,7 +590,7 @@ fn admit(shared: &Shared, program: TcpStream, first: Option<FromProgram>) -> Opt
     let mut state = shared.lock();
     let kind = match first? {
         FromProgram::Run(started) => Kind::Run(started),
-        FromProgram::Child { of, pid } => Kind::Child { of, pid },
+        FromProgram::Child(started) => Kind::Child(started),
         FromProgram::Recorded(number) => {
             state.recorded = state.recorded.max(number);
             shared.changed.notify_all();
@@ -530,16 +601,15 @@ fn admit(shared: &Shared, program: TcpStream, first: Option<FromProgram>) -> Opt
     if state.dropped {
         return None;
     }
-    if let Kind::Run(started) = &kind
-        && started.arguments == ["serve"]
-    {
-        let behaviour = state.next.pop_front().unwrap_or_else(Behaviour::exact);
-        wire::send(&program, &ToProgram::Behave(Box::new(behaviour)));
+    if let Kind::Run(started) = &kind {
+        wire::send(&program, &state.told(started));
     }
     state.processes.push(Record {
         kind,
         program,
         heard: Vec::new(),
+        typed: Vec::new(),
+        held_in: None,
         input_closed: false,
         done: BTreeSet::new(),
         answers: 0,
@@ -551,8 +621,10 @@ fn admit(shared: &Shared, program: TcpStream, first: Option<FromProgram>) -> Opt
 
 fn note(process: &mut Record, message: FromProgram) {
     match message {
-        FromProgram::Run(_) | FromProgram::Child { .. } | FromProgram::Recorded(_) => {}
+        FromProgram::Run(_) | FromProgram::Child(_) | FromProgram::Recorded(_) => {}
         FromProgram::Heard(line) => process.heard.push(line),
+        FromProgram::HeldIn(error) => process.held_in = Some(error),
+        FromProgram::Typed(line) => process.typed.push(line),
         FromProgram::InputClosed => process.input_closed = true,
         FromProgram::Did(number) => {
             process.done.insert(number);

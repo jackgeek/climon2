@@ -5,8 +5,15 @@
 //! `links/relays.json`.
 
 mod common;
+#[path = "pair/dialog.rs"]
+mod dialog;
 #[path = "pair/instance.rs"]
 mod instance;
+#[allow(dead_code)]
+#[path = "transport/plugins.rs"]
+mod plugins;
+#[path = "pair/through.rs"]
+mod through;
 
 use climon2_core::{layout::HomeLayout, pairing};
 use climon2_link::{
@@ -191,27 +198,13 @@ fn relays(home: &HomeLayout) -> Vec<pairing::Relay> {
 
 fn pair(home: &HomeLayout, address: &str, pin: &Pin) -> Result<Paired, Unpaired> {
     let greeting = Greeting::starting(LARGEST_RECORD);
-    links::pair(
-        home,
-        address,
-        None,
-        pin.clone(),
-        greeting,
-        &climon2_monitor::System,
-    )
+    links::plan(home, address, None, None)?.pair(pin, greeting, &climon2_monitor::System)
 }
 
 /// [`pair`], remembering the relay as `name`, as `--name` asks.
 fn pair_named(home: &HomeLayout, address: &str, name: &str, pin: &Pin) -> Result<Paired, Unpaired> {
     let greeting = Greeting::starting(LARGEST_RECORD);
-    links::pair(
-        home,
-        address,
-        Some(name),
-        pin.clone(),
-        greeting,
-        &climon2_monitor::System,
-    )
+    links::plan(home, address, Some(name), None)?.pair(pin, greeting, &climon2_monitor::System)
 }
 
 /// The name this hub suggests for itself: the host name, cut at a
@@ -248,7 +241,9 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
     let day = Duration::from_secs(1_800_000_000);
     let dated = common::Manual::dated(std::time::UNIX_EPOCH + day);
     let greeting = Greeting::starting(LARGEST_RECORD);
-    let paired = links::pair(&home, &typed, None, pin, greeting, &dated).unwrap();
+    let paired = links::plan(&home, &typed, None, None)
+        .and_then(|planned| planned.pair(&pin, greeting, &dated))
+        .unwrap();
     assert_eq!(
         paired,
         Paired {
@@ -256,6 +251,7 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
             fingerprint: relay.identity.public().fingerprint(),
             relay: relay.identity.public(),
             suggested: "buildbox".to_owned(),
+            taken: None,
             known: false,
         }
     );
@@ -333,9 +329,10 @@ fn log_06_a_pairings_result_is_logged_without_its_pin() {
     );
 
     let (_directory, home) = self::home();
-    let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = listener.local_address().unwrap().to_string();
-    drop(listener);
+    // Held to the end: a port let go could be given to another test's relay,
+    // which would answer the dial (#1180).
+    let nothing = climon2_test_net::Refusing::bind();
+    let address = nothing.address().to_string();
     let logged = logged_pairing(&home, &address, &pin);
     assert!(logged.contains("INFO"), "{logged}");
     assert!(
@@ -376,9 +373,10 @@ fn each_pairing_makes_a_fresh_keypair_and_replaces_only_its_relays_record() {
 #[test]
 fn an_unreachable_relay_is_named_as_such_and_nothing_is_stored() {
     let (_directory, home) = home();
-    let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = listener.local_address().unwrap().to_string();
-    drop(listener);
+    // Held to the end: a port let go could be given to another test's relay,
+    // which would answer the dial (#1180).
+    let nothing = climon2_test_net::Refusing::bind();
+    let address = nothing.address().to_string();
     let refused = pair(&home, &address, &pin("12345678")).unwrap_err();
     assert!(matches!(refused, Unpaired::Unreachable(..)), "{refused:?}");
     assert!(
@@ -605,6 +603,7 @@ fn pair_09_pairing_again_by_name_or_fingerprint_keeps_the_name_and_address() {
                 fingerprint: print.clone(),
                 relay: relay.identity.public(),
                 suggested: "buildbox".to_owned(),
+                taken: None,
                 known: true,
             },
             "{named}"
@@ -834,6 +833,7 @@ fn pair_09_a_dialog_pairing_takes_the_first_free_suffix_and_lists_the_relay() {
     let asked = Action::Link(Linking::Pair {
         address: address.clone(),
         pin,
+        transport: None,
     });
     monitor.act(asked, common::now(), &common::Fake);
 
@@ -847,6 +847,7 @@ fn pair_09_a_dialog_pairing_takes_the_first_free_suffix_and_lists_the_relay() {
             fingerprint: relay.identity.public().fingerprint(),
             relay: relay.identity.public(),
             suggested: "buildbox".to_owned(),
+            taken: Some("buildbox".to_owned()),
             known: false,
         }
     );
@@ -889,7 +890,11 @@ fn pair_09_a_dialog_pairing_again_keeps_the_relays_one_entry_and_dials_it() {
     relay.serve(identity);
     let pin = relay.invitations.mint(now(), &mut System);
     let address = relay.address.to_string();
-    let asked = Action::Link(Linking::Pair { address, pin });
+    let asked = Action::Link(Linking::Pair {
+        address,
+        pin,
+        transport: None,
+    });
     monitor.act(asked, common::now(), &common::Fake);
     let LinkNews::Paired(paired) = news(&mut monitor) else {
         panic!("the relay pairs again");
@@ -950,6 +955,7 @@ fn pair_09_a_suggested_name_already_taken_gets_the_first_free_suffix() {
             fingerprint: second.identity.public().fingerprint(),
             relay: second.identity.public(),
             suggested: "buildbox".to_owned(),
+            taken: Some("buildbox".to_owned()),
             known: false,
         }
     );
@@ -1143,4 +1149,29 @@ fn pair_09_a_full_relay_refuses_with_its_own_reason() {
         }
     );
     assert!(relays(&home).is_empty());
+}
+
+/// PAIR-09 (CM12): a name given that another relay takes while the pairing
+/// goes on, which can wait for the user (#2402), is not given twice. The
+/// relay has paired by then, so it is remembered, with the first free
+/// suffix.
+#[test]
+fn pair_09_a_name_taken_during_the_pairing_gets_the_first_free_suffix() {
+    let (_directory, home) = home();
+    let (mut relay, pin) = invited("buildbox");
+    let planned = links::plan(&home, &relay.address.to_string(), Some("yak"), None).unwrap();
+    let mut other = TestRelay::named("yak");
+    paired_with(&home, &mut other);
+
+    let paired = planned.pair(
+        &pin,
+        Greeting::starting(LARGEST_RECORD),
+        &climon2_monitor::System,
+    );
+    let paired = paired.unwrap();
+    relay.seen();
+    assert_eq!(paired.name, "yak-2");
+    assert_eq!(paired.taken.as_deref(), Some("yak"));
+    let names: Vec<_> = relays(&home).into_iter().map(|relay| relay.name).collect();
+    assert_eq!(names, ["yak", "yak-2"]);
 }

@@ -2,27 +2,46 @@
 //! TLK-07. A packaged hub monitor whose record of a packaged relay names
 //! a transport plugin asks that plugin where to dial, and dials there
 //! itself. The plugin is the plugin stand-in, installed in the hub's home
-//! as a real program. No command writes a record's transport yet, so each
-//! scenario writes it into the link store itself. Expectations come from
+//! as a real program. Each scenario writes the plugin's name into the link
+//! store itself; `pair_transport.rs` has the command do it. Expectations come from
 //! the redial and candidates resolution of #901.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
+/// #2406: a plugin's prompt in the packaged monitor (PRM-02, PRM-06,
+/// HST-05), and signing in to Tailscale from one.
+#[path = "transport_candidates/asked.rs"]
+mod asked;
+
 /// #2401: a monitor's own plugin processes (TLK-02 crashed, TLK-09, TLK-10
 /// and HST-06).
 #[path = "transport_candidates/ownership.rs"]
 mod ownership;
 
+/// #2400: the redial rules stay the monitor's whatever a plugin says
+/// (TLK-05, HOST-03 and HOST-04).
+#[path = "transport_candidates/redial.rs"]
+mod redial;
+
+/// #2404: what the packaged monitor and `c2 monitor list` show of a
+/// transport (TLK-07, TLK-14 and WIRE-09).
+#[path = "transport_candidates/shown.rs"]
+mod shown;
+
+/// #2403: a relay only its plugin can reach (TLK-08 and TLK-13).
+#[path = "transport_candidates/unloaded.rs"]
+mod unloaded;
+
 use climon2_plugin_stand_in::{Behaviour, EVERYTHING, PluginStandIn, Resolve, Run};
 use climon2_test_term::{Terminal, give_up, refusing::Refusing};
 use serde_json::{Value, json};
-use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, io::Read, net::TcpListener, os::unix::fs::PermissionsExt, path::Path};
 use support::{
     Package,
     pair::{RelayHome, StillLinks, hub_monitor_in, leave, links, links_file, lists, rename, says},
-    proxy::Proxy,
+    proxy::{Direction, Proxy},
     remote::RELAYED,
 };
 
@@ -252,14 +271,20 @@ fn tlk_02_a_transport_address_is_reached_only_where_the_plugin_says() {
     paired.finish(monitor);
 }
 
-/// A listener that takes a dial and never speaks, and how many it took.
+/// A listener that takes a dial and never speaks, and how many it took
+/// that spoke to it.
 fn silent() -> (String, impl Fn() -> usize) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let held = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let taken = held.clone();
     std::thread::spawn(move || {
-        for dial in listener.incoming().flatten() {
+        for mut dial in listener.incoming().flatten() {
+            // The monitor sets its handshake deadline before it sends its
+            // first byte. The connection alone comes before that, and a
+            // clock moved then would move the deadline with it (#2561).
+            let spoke = dial.read(&mut [0]);
+            assert_eq!(spoke.unwrap(), 1, "the monitor said nothing");
             held.lock().unwrap().push(dial);
         }
     });
@@ -293,9 +318,10 @@ fn tlk_03_the_first_candidate_to_link_wins_and_the_next_is_never_dialled() {
 }
 
 /// TLK-03 at the Pair layer (R6): a candidate that takes the connection
-/// and never speaks holds the pass until its 30-second handshake
-/// deadline on the links' clock, and not a moment of real time decides
-/// it: then the next candidate is dialled, and links. A release archive
+/// and never speaks holds the pass until the 10 seconds it has to answer
+/// the opening are over on the links' clock, which moves well past them,
+/// and not a moment of real time decides it: then the next candidate is
+/// dialled, and links. A release archive
 /// has no clock hook, so there the deadline runs out in real time.
 #[test]
 fn tlk_03_a_candidate_that_never_speaks_moves_the_pass_on_at_its_deadline() {

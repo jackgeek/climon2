@@ -377,6 +377,8 @@ Linux and macOS print; Windows prints one of its own.
 # relay_full = { color = "bright-black" }
 # How a session whose link must be paired again is drawn.
 # pair_again = { color = "white" }
+# How a relay whose transport plugin is not loaded is drawn.
+# no_transport = { color = "white" }
 
 [tui.theme.toast]
 # The border of a toast about a copy. Its color: a colour name, "color(N)" or "#rrggbb".

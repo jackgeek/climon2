@@ -623,6 +623,7 @@ band.
 | ST-18 | bright black | | `X` | `removing` |
 | ST-19 | bright black | | `Q` | `relay_full` |
 | ST-20 | white | | None | `pair_again` |
+| ST-21 | white | | None | `no_transport` |
 
 Each setting takes `color`, `bold`, `inverted`, `italic`, `fill` and
 `brighten`, and a missing one keeps the default above; `inverted` wins over
@@ -631,12 +632,17 @@ the `Relay full` link-down label, drawn as `On hold` is; ST-20 is
 `Pair again`, shown only in the [links dialog](monitor/links-dialog.md)'s
 STATE column and drawn as `Disconnected` is
 ([#838](https://github.com/jackgeek/climon2/issues/838)), so it never shows
-on a row and has no letter. `Link lost` and `Dialling` share `L`. A bright
+on a row and has no letter. ST-21 is `No transport`, for a relay whose stored
+address only a
+[transport plugin](../../../GLOSSARY.md#protocol-and-plugin-concepts) that is
+not loaded could use
+([#2403](https://github.com/jackgeek/climon2/issues/2403)); it is shown and
+drawn as `Pair again` is. `Link lost` and `Dialling` share `L`. A bright
 black label is drawn in the default foreground instead when its contrast
 with the background is too low, as the monitor's
 [chrome](monitor/chrome.md#colour) describes; since both `Disconnected`
-labels and `Pair again` are white by default, that check no longer covers
-them. In
+labels, `Pair again` and `No transport` are white by default, that check does
+not cover them. In
 monochrome, with no colours, only `Needs attention` stands out. Acceptance
 scenario STA-09 covers this table, and STA-10 the
 [machine chip](monitor/chrome.md#the-machine-chip) drawn beside a remote

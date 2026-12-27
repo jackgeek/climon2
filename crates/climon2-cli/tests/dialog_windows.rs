@@ -133,7 +133,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
                 LINKS,
                 &["Pair with a relay", "Address", "PIN"],
             );
-            monitor.send(format!("{typed}\t12345678\r")).unwrap();
+            monitor.send(format!("{typed}\t\t12345678\r")).unwrap();
             shows(&mut monitor, LINKS, &["Pair with a relay", said]);
             escape(&mut monitor);
             shows(&mut monitor, LINKS, &["[ P Pair ]"]);
@@ -142,7 +142,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         let digits: String = pin.chars().filter(char::is_ascii_digit).collect();
         let wrong = format!("{}{}", &digits[..7], (digits.as_bytes()[7] - b'0' + 1) % 10);
         monitor.send("p").unwrap();
-        monitor.send(format!("{address}\t{wrong}\r")).unwrap();
+        monitor.send(format!("{address}\t\t{wrong}\r")).unwrap();
         let failed =
             format!("pairing with the relay at {address} failed: wrong PIN or interference");
         shows(&mut monitor, LINKS, &["Pair with a relay", &failed]);
@@ -156,7 +156,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         shows(&mut monitor, LINKS, &["Name the relay", &suggests]);
         let print = relay_print(&hub, 1);
         let print_line = format!("Its key fingerprint is {print}:");
-        let name_row = format!("Name    [ {host}");
+        let name_row = format!("Name       [ {host}");
         // Waits for the whole form: its message can be painted before its field.
         let named = shows(
             &mut monitor,

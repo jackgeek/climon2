@@ -24,7 +24,7 @@ pub struct Retired {
     pub replaced_by: Option<&'static str>,
 }
 
-const IDS: [&str; 34] = [
+const IDS: [&str; 35] = [
     "palette",
     "mode.direct",
     "mode.prefixed",
@@ -57,6 +57,7 @@ const IDS: [&str; 34] = [
     "links.edit",
     "links.disconnect",
     "links.reconnect",
+    "links.answer",
     "links.forget",
     "exit",
 ];

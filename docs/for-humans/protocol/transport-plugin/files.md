@@ -1,6 +1,6 @@
 # A plugin's files
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code finds and checks the files on Linux and macOS (#2388, #2389), and `c2 plugin list` shows the result. The check on Windows is [#2440](https://github.com/jackgeek/climon2/issues/2440); until then every plugin there is refused.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code finds and checks the files (#2388, #2389, #2440), and `c2 plugin list` shows the result.**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) is
 two files side by side: a program and a metadata file. This page says what they
@@ -24,6 +24,11 @@ with that name then no longer runs.
 |---|---|---|
 | The program | `climon2-transport-<name>` | `climon2-transport-<name>.exe` |
 | The [metadata file](metadata-file.md) | `climon2-transport-<name>.toml` | The same |
+
+On Windows the program is only ever the `.exe`. A `.cmd`, `.bat`, `.com`,
+`.ps1` or `.py` file is never a plugin, and climon2 does not try the endings in
+`PATHEXT`. The name stays in lower case, but as Windows ignores the case of a
+file's name, `Climon2-Transport-Foo.exe` is found for `foo`.
 
 The program may be anything the operating system runs directly, a script with a
 `#!` line included. On Windows a script needs the interpreters its metadata
@@ -51,6 +56,9 @@ in a setting, a flag or a [relay](../../../../GLOSSARY.md#monitor-links)'s saved
 The host makes these checks in order before every start, a
 [restart](starting-and-stopping.md#a-crash-and-the-restart) included, and
 remembers nothing between two of them. It repairs nothing.
+
+The first two are described here as Linux and macOS make them.
+[On Windows](#the-check-on-windows) they differ.
 
 1. **The program.** It is a regular file that the user has permission to
    run. It is owned by the user or by root, and neither its group nor others
@@ -81,14 +89,42 @@ plugin starts, or a change made by the user or by root. It also comes before
 the start and cannot bind what happens to a file after it: the host starts
 the program by the path it checked, not from a file it holds open.
 
-**On Windows** the check asks who may change the files and refuses links of any
-kind. [ADR 0028](../../../adr/0028-transport-plugins-are-separate-programs.md#windows)
-holds its rules.
+### The check on Windows
+
+Windows says who may use a file with an owner and an **access list**, whose
+entries each give an account or group some rights or deny them. The program, the
+metadata file and the folder they are in must each pass:
+
+- **It is no link.** A symbolic link, a junction, and a file that a cloud
+  storage program such as OneDrive keeps in step are refused. None is followed.
+- **It has a trusted owner:** the user, Administrators, SYSTEM or
+  TrustedInstaller, which are Windows's own accounts for managing the machine.
+- **Nobody else may change it.** No entry of its access list gives any other
+  account more than read and execute. An entry that denies something is ignored,
+  and one for `OWNER RIGHTS` is the owner's own.
+- **It has an access list.** A drive formatted as FAT32 or exFAT keeps none, so
+  a plugin there never passes.
+
+Files put in the user's own profile, where the climon2 home is unless it was
+moved, and climon2's own plugins where the installer puts them by default, pass
+as they are. A folder made directly under `C:\` does not: every user who signs
+in may change what is in it.
+
+The sentence for a failure names the path and the account. climon2 changes
+nothing, so either move the plugin, or take the account's rights away in the
+file's **Properties**, under **Security**.
+
+The limits are the same as on Linux and macOS: the folders above are not
+checked, nor is a change made after the check or by an account named above.
+[ADR 0028](../../../adr/0028-transport-plugins-are-separate-programs.md#windows)
+says why the check is looser than that of files that hold secrets.
 
 ## Related
 
 - `c2 plugin list` makes the first three checks for every plugin and shows the
   result: see the
   [commands guide](../../guide/commands.md#transport-plugins).
+  `c2 plugin check` makes all four for one plugin, and then runs it.
 - The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md)
-  name the evidence: scenarios PLG-01 and PLG-03.
+  name the evidence: scenarios PLG-01 and PLG-03, and WPLG-01 and WPLG-02 on
+  Windows.

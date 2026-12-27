@@ -1,0 +1,14 @@
+{
+  "program": "devtunnel",
+  "source": {
+    "by-hand": "Invented values in the shape `devtunnel user show --json` of 1.0.2214 printed on Linux (2026-12-26) for a user signed in with a Microsoft account"
+  },
+  "run": [
+    {
+      "stdout": "{\n  \"status\": \"Logged in\",\n  \"provider\": \"microsoft\",\n  \"username\": \"user@example.com\",\n  \"tenantId\": \"00000000-0000-4000-8000-000000000001\",\n  \"objectId\": \"00000000-0000-4000-8000-000000000002\"\n}\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

@@ -148,13 +148,14 @@ list.
 | ST-18 | `Removing` | `removing` | bright-black | |
 | ST-19 | `Relay full` | `relay_full` | bright-black | |
 | ST-20 | `Pair again` (links dialog) | `pair_again` | white | |
+| ST-21 | `No transport` (links dialog) | `no_transport` | white | |
 
 Green was kept for success so that `Running` could not be mistaken for
 `Succeeded`; the quiet fill now tells them apart, as the web view's pills do.
 ST-05 and ST-06 share one setting; their text tells them apart. ST-11 and
 ST-15 have one text but separate settings, because they mean different things.
-ST-19 is drawn as `On hold` and ST-20 as `Disconnected`, each with its own
-setting; `Pair again` shows only in the links dialog's STATE column, where
+ST-19 is drawn as `On hold`, and ST-20 and ST-21 as `Disconnected`, each with
+its own setting; `Pair again` and `No transport` show only in the links dialog's STATE column, where
 `Linked` takes the default foreground
 ([#838](https://github.com/jackgeek/climon2/issues/838)).
 
@@ -239,6 +240,7 @@ terminating        = { color = "red" }
 removing           = { color = "bright-black" }
 relay_full         = { color = "bright-black" }
 pair_again         = { color = "white" }
+no_transport       = { color = "white" }
 ```
 
 Each state takes `color`, `bold`, `inverted`, `italic` and `fill`; a missing
