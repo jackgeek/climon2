@@ -146,18 +146,20 @@ mod support {
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
     /// A version folder's files: the agreed archive layout
     /// (docs/for-humans/windows/distribution.md, "The archive").
-    pub const VERSION_FILES: [&str; 11] = [
+    pub const VERSION_FILES: [&str; 13] = [
         "climon2-cli.exe",
         "climon2-daemon.exe",
         "climon2-client.exe",
         "climon2-monitor.exe",
         "climon2-relay.exe",
         "climon2-transport-tailscale.exe",
+        "climon2-transport-devtunnel.exe",
         "climon2_client.dll",
         "conpty.dll",
         "OpenConsole.exe",
         "THIRD-PARTY-NOTICES.txt",
         "climon2-transport-tailscale.toml",
+        "climon2-transport-devtunnel.toml",
     ];
     /// The version folder's program this binary is copied as, so it can run.
     pub const RUNNABLE: &str = "climon2-cli.exe";
@@ -653,6 +655,7 @@ mod harness {
 #[cfg(windows)]
 mod tests {
     use crate::support::*;
+    use climon2_platform::plugin_file::Check;
     use std::{
         collections::BTreeMap,
         fs,
@@ -685,6 +688,19 @@ mod tests {
         assert!(home.join("install.lock").is_file());
         assert!(!home.join(".climon2-install-stage").exists());
         assert!(!aside(home).exists());
+        assert_plugins_pass(&home.join(VERSION));
+    }
+
+    /// climon2 starts its own plugins as the installer leaves them, with
+    /// nothing for the user to do (#2440, WPLG-02).
+    #[track_caller]
+    fn assert_plugins_pass(folder: &Path) {
+        for plugin in ["climon2-transport-tailscale", "climon2-transport-devtunnel"] {
+            let executable = folder.join(format!("{plugin}.exe"));
+            let metadata = folder.join(format!("{plugin}.toml"));
+            let checked = Check::real().run(&executable, &metadata);
+            assert!(checked.is_ok(), "{checked:?}");
+        }
     }
 
     /// Where the installed version folder waits while it is replaced.

@@ -4,8 +4,10 @@ What climon2's own
 [transport plugins](../../docs/for-humans/behaviour/transport-plugin/README.md)
 share: the plugin's half of the
 [contract](../../docs/for-humans/protocol/transport-plugin/README.md), written
-once. `climon2-transport-tailscale` is the only plugin built on it so far
-([#2416](https://github.com/jackgeek/climon2/issues/2416)).
+once. `climon2-transport-tailscale`
+([#2416](https://github.com/jackgeek/climon2/issues/2416)) and
+`climon2-transport-devtunnel`
+([#2421](https://github.com/jackgeek/climon2/issues/2421)) are built on it.
 
 A plugin's crate and this one may use no other crate of climon2: they speak to
 climon2 only through the documented contract, as anyone else's plugin does
@@ -36,9 +38,6 @@ At the hub end a transport also gets `Resolve`, a relay's address to turn into
 places to dial, and `Release`, the end of the monitor's interest in it. It
 answers the first at once, with `Host::candidates` or an error, and calls
 `Host::ready` when asking again is worth it.
-
-What is not here yet, because no plugin needs it: addresses in an `up`
-notice. The ticket that needs them adds them here.
 
 ## Prompts
 
@@ -81,17 +80,31 @@ one line to type. It prints nothing for the user itself.
 The text of a prompt is the plugin's own. The host refuses one over 1,000
 characters; the base does not cut or check it.
 
+## Saying that the transport is up
+
+`State::Up` is for a hub end, which reports no address. A relay end says
+`State::UpAt`, with each host and port where a hub monitor can dial the relay
+as it is. The web role says `State::UpOn`, with each `WebAddress`: its
+`origin`, and the two facts `reads` and `reach`
+([`state`](../../docs/for-humans/protocol/transport-plugin/state.md#the-two-facts-of-a-web-address)).
+Neither fact has a default, so a plugin cannot leave one out; say what is in
+force, not what an option asked for. A transport address has no form yet: the
+ticket that needs it adds it.
+
+`Options::is_on` reads a flag that opens a transport wider: it is on for a
+written `true` and for nothing else. `Options::port` reads a port.
+
 ## Running the provider's program
 
 A transport never starts a process itself. There are three ways, each built on
 the one before:
 
 - **A run** is a program for as long as it lasts, such as a tunnel's agent.
-  `Host::run` takes the command and the signal that ends it, `Interrupt` or
-  `Terminate`, and gives a `Run` to know it by. Each line it prints comes as
+  `Host::run` takes the command and how it is ended, `Interrupt`,
+  `Terminate` or `AtOnce`, and gives a `Run` to know it by. Each line it prints comes as
   `Event::Printed`, from either stream, and after its last line comes
   `Event::Ended`, with its exit code or why it never started. `Host::end` asks
-  it to end with that signal and kills it 3 seconds later. The program must be
+  it to end and kills it 3 seconds later ([how](#how-a-run-is-ended)). The program must be
   a full path. It gets no standard input, and a line past 65,536 bytes is cut.
 - **`Question`** is a short run whose whole output is the answer, such as
   `tailscale status --json`. It counts as unanswered after 15 seconds.
@@ -102,11 +115,31 @@ the one before:
   do, and looks again every 60 seconds.
 
 When the transport is dropped, the base ends every run left in the same way
-and the plugin exits when all are gone. Only the program itself gets the
-signal; what it started is in the plugin's process group, which the host ends.
-On Windows a run is killed at once, until
-[#2443](https://github.com/jackgeek/climon2/issues/2443) gives it a gentler
-end.
+and the plugin exits when all are gone.
+
+### How a run is ended
+
+| `Stopping` | Linux and macOS | Windows |
+|---|---|---|
+| `Interrupt` | SIGINT, and a kill after 3 seconds | Ctrl+Break, and a kill after 3 seconds |
+| `Terminate` | SIGTERM, and a kill after 3 seconds | Ctrl+Break, and a kill after 3 seconds |
+| `AtOnce` | SIGTERM, and a kill after 3 seconds | a kill at once |
+
+Take `AtOnce` for a program that leaves nothing behind however it ends, as
+`tailscale serve` does.
+
+On Linux and macOS only the program itself gets the signal and the kill; what
+it started is in the plugin's process group, which the host ends.
+
+On Windows each run has a job, the Windows object that ends every process in
+it when its last handle closes, inside the job the host made for the plugin.
+So the kill ends what the program started too, and so does the program's own
+end. Each run is also the head of a console process group of its own, and
+Ctrl+Break goes to that group alone: not to another run, nor to the plugin,
+whose hidden console they all share. A program there inherits its own three
+streams and no other handle of the plugin's, and only an `.exe` is started: a
+`program` option that names a script is refused, as no shell may read a
+provider's arguments.
 
 In a test, `tests/checks/served.rs` runs a transport on a clock the test
 moves, with

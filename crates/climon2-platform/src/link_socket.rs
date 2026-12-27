@@ -52,7 +52,7 @@
 use crate::waiting::{self, Interest};
 use std::{
     io::{self, Read, Write},
-    net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
+    net::{Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
@@ -194,8 +194,17 @@ fn first_dialled(
     Err(failure)
 }
 
+/// Whether [`dial_named`] would dial anything for `address`: whether it is
+/// a host and a port. This is the one rule for that, so what a caller holds
+/// back from dialling is exactly what a dial would refuse unresolved.
+pub fn dialable(address: &str) -> bool {
+    host_and_port(address).is_ok()
+}
+
 /// The host and the port of a typed address; an IPv6 literal may be
-/// bracketed.
+/// bracketed. The host is whatever could name one, for the resolver to
+/// decide: a name with an underscore, a trailing dot or letters beyond
+/// ASCII is one.
 fn host_and_port(address: &str) -> io::Result<(&str, u16)> {
     let invalid = || {
         io::Error::new(
@@ -209,10 +218,26 @@ fn host_and_port(address: &str) -> io::Result<(&str, u16)> {
         .and_then(|host| host.strip_suffix(']'))
         .unwrap_or(host);
     let port = port.parse().map_err(|_| invalid())?;
-    match host.is_empty() {
-        true => Err(invalid()),
-        false => Ok((host, port)),
+    match names_a_host(host) {
+        true => Ok((host, port)),
+        false => Err(invalid()),
     }
+}
+
+/// Whether `host` could name a host: an IPv6 literal, with a zone or not,
+/// or a text with nothing in it that never belongs to a host name. A user
+/// before an `@`, a scheme or a path makes it an address of another kind.
+fn names_a_host(host: &str) -> bool {
+    if host.contains(':') {
+        let literal = host.split_once('%').map_or(host, |(literal, _)| literal);
+        return literal.parse::<Ipv6Addr>().is_ok();
+    }
+    !host.is_empty() && !host.contains(foreign)
+}
+
+/// Whether `character` belongs to no host name.
+fn foreign(character: char) -> bool {
+    character.is_whitespace() || character.is_control() || "@/?#[]\\".contains(character)
 }
 
 impl LinkListener {

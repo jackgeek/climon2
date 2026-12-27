@@ -45,6 +45,9 @@ pub mod selecting;
 /// Only the status, viewing and acknowledgement suites use it (#95).
 #[allow(dead_code)]
 pub mod status;
+/// Only the suites that hold which toasts showed use it (#2068, #2407).
+#[allow(dead_code)]
+pub mod toasts;
 
 /// The on-path proxy and the link peer stand-in, which build on every
 /// platform (#550). Only the Pair-layer suites use them.
@@ -904,6 +907,8 @@ fn extract_payload(archive: &std::ffi::OsStr, directory: &Path) -> (PathBuf, Str
         format!("{root}/{version}/{LIBRARY}"),
         format!("{root}/{version}/climon2-transport-tailscale"),
         format!("{root}/{version}/climon2-transport-tailscale.toml"),
+        format!("{root}/{version}/climon2-transport-devtunnel"),
+        format!("{root}/{version}/climon2-transport-devtunnel.toml"),
         format!("{root}/LICENSE"),
         format!("{root}/THIRD-PARTY-LICENSES.txt"),
         format!("{root}/README.md"),

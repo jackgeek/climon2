@@ -4,7 +4,9 @@
 //! which starts again from its first delay only once a link has stayed up
 //! 15 seconds. Against a relay that is alive but refusing (on hold, cut,
 //! busy, replaced, relay full, incompatible, protocol violation) it waits
-//! 60 seconds, varied by the same jitter, with no growth. After
+//! 60 seconds, varied by the same jitter, with no growth. So does a relay
+//! that only a transport plugin can reach while that plugin is not loaded,
+//! though nothing is dialled for it (#2403). After
 //! "forgotten" and after its own user's disconnect it never dials. There
 //! is no attempt-count cutoff. Each ending also says what the relay's rows
 //! show while its link is down (#511, `down.rs`).
@@ -15,6 +17,10 @@
 //! counts passes, not candidates. An "incompatible" reply comes before the
 //! pinned-key handshake, so nothing proves the relay sent it: it ends a
 //! pass only when no later candidate does (#2399; [`Answer::Unproven`]).
+//!
+//! A relay's transport plugin may say that asking it again is worth it. Its
+//! `ready` skips a wait of the ordinary backoff, and nothing else a plugin
+//! says changes when a relay is dialled (#2400; [`Skips`]).
 
 use crate::{
     down::{Behind, Label},
@@ -22,7 +28,10 @@ use crate::{
 };
 use climon2_core::{config::Backoff, monitor_status::Cause};
 use climon2_link::{Ended, HubClose, HubLink, Link, Opening, RelayClose, Revisions};
-use std::{ops::ControlFlow, time::Duration};
+use std::{
+    ops::ControlFlow,
+    time::{Duration, Instant},
+};
 
 /// The pace against a refusing relay, in milliseconds: a release constant.
 const SLOW_MS: u64 = 60_000;
@@ -85,6 +94,18 @@ pub(crate) const FORGOTTEN: Ending = ending(
     Cause::Forgotten,
     Pace::Never,
     "forgotten",
+    Label::Disconnected,
+);
+
+/// Only the relay's transport plugin can use its stored address, and that
+/// plugin is not loaded, so nothing was dialled (#2403; resolution #901,
+/// items 18 and 19). Each pass looks at the plugin's files again. The
+/// surfaces that name the plugin say more than this ending does
+/// (`transport_line.rs`).
+pub(crate) const NO_TRANSPORT: Ending = ending(
+    Cause::NoTransport,
+    Pace::Slow,
+    "no transport",
     Label::Disconnected,
 );
 
@@ -254,7 +275,8 @@ pub(crate) fn caused(cause: Cause, behind: Option<Behind>) -> Option<Ending> {
         return behind.map(incompatible);
     }
     let relays = RELAY_CLOSES.iter().map(|(_, ending)| *ending);
-    let mut every = relays.chain(HUB_CLOSES.iter().map(|(_, ending)| *ending));
+    let ours = HUB_CLOSES.iter().map(|(_, ending)| *ending);
+    let mut every = relays.chain(ours).chain([NO_TRANSPORT]);
     every.find(|ending| ending.cause == cause)
 }
 
@@ -300,6 +322,43 @@ impl Redial {
         let delay = backoff::delay(self.backoff, self.attempt, random);
         self.attempt = self.attempt.saturating_add(1);
         delay
+    }
+}
+
+/// Which waits a plugin's `ready` may skip, for one relay (#2400;
+/// resolution #901, items 14 and 15): one on the ordinary backoff, never
+/// one at the slow pace. A wait that was skipped still runs: until the
+/// moment it would have ended, no `ready` skips another. A pass that fails
+/// at once begins the next wait at once, so one skip for each wait would
+/// let a plugin that always says `ready` have its relay dialled without
+/// end. This way the skipped waits never overlap, and `ready` adds at most
+/// one pass for each delay the backoff has counted out in full.
+#[derive(Debug, Default)]
+pub(crate) struct Skips {
+    /// When the wait under way ends, while `ready` may skip it.
+    until: Option<Instant>,
+    /// When the wait skipped last would have ended.
+    skipped: Option<Instant>,
+}
+
+impl Skips {
+    /// The relay waits after `ending` for its next pass at `next`, if there
+    /// is to be one.
+    pub(crate) fn waits(&mut self, ending: Ending, next: Option<Instant>) {
+        self.until = next.filter(|_| ending.pace == Pace::Backoff);
+    }
+
+    /// The relay's plugin said `ready` by `now`: whether that ends the
+    /// wait under way.
+    pub(crate) fn ready(&mut self, now: Instant) -> bool {
+        if self.skipped.is_some_and(|skipped| now < skipped) {
+            return false;
+        }
+        let Some(until) = self.until.take() else {
+            return false;
+        };
+        self.skipped = Some(until);
+        true
     }
 }
 
@@ -532,6 +591,48 @@ mod tests {
         assert_eq!(ending, expected);
     }
 
+    /// TLK-06 (R14-15): the first `ready` of an ordinary wait ends it, and
+    /// the rest of that wait skips no other: only from the moment it would
+    /// have ended does `ready` end the wait under way then.
+    #[test]
+    fn tlk_06_ready_skips_a_wait_and_no_other_until_that_one_would_have_ended() {
+        let start = climon2_platform::clock::epoch();
+        let at = |seconds: u32| start + seconds * SECOND;
+        let mut skips = Skips::default();
+        assert!(!skips.ready(start), "nothing waits yet");
+        skips.waits(LOST, Some(at(4)));
+        assert!(skips.ready(at(1)));
+        assert!(!skips.ready(at(4)), "that wait was skipped already");
+        skips.waits(LOST, Some(at(9)));
+        assert!(!skips.ready(at(1)));
+        assert!(!skips.ready(at(4) - Duration::from_nanos(1)));
+        assert!(skips.ready(at(4)));
+        skips.waits(LOST, Some(at(12)));
+        assert!(!skips.ready(at(9) - Duration::from_nanos(1)));
+        assert!(skips.ready(at(9)));
+    }
+
+    /// TLK-06 (R15): `ready` ends no wait at the slow pace, and none of a
+    /// relay that is never dialled again; neither uses up the next skip.
+    #[test]
+    fn tlk_06_ready_skips_no_wait_at_the_slow_pace() {
+        let start = climon2_platform::clock::epoch();
+        let next = Some(start + 60 * SECOND);
+        let mut skips = Skips::default();
+        for (ending, next) in [
+            (closed(RelayClose::Busy), next),
+            (incompatible(Behind::Relay), next),
+            (NO_TRANSPORT, next),
+            (NOT_PAIRED, None),
+        ] {
+            skips.waits(LOST, next);
+            skips.waits(ending, next);
+            assert!(!skips.ready(start), "{ending:?}");
+        }
+        skips.waits(LOST, next);
+        assert!(skips.ready(start));
+    }
+
     /// #2398 (resolution #901, items 4, 5, 12 and 13): a pass tries its
     /// candidates in order and stops at the first that ends it, whatever
     /// its outcome; one that runs out of candidates, or has none, is one
@@ -644,7 +745,7 @@ mod tests {
         let mut every: Vec<_> = relays
             .chain(HUB_CLOSES.iter().map(|(_, ending)| *ending))
             .collect();
-        every.extend([LOST, DISCONNECTED, NOT_PAIRED, FORGOTTEN]);
+        every.extend([LOST, DISCONNECTED, NOT_PAIRED, FORGOTTEN, NO_TRANSPORT]);
         for ending in every {
             assert_eq!(caused(ending.cause, None), Some(ending), "{ending:?}");
         }

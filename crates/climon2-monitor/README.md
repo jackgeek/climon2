@@ -1394,8 +1394,8 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Row and top-row statuses (#107; `Awaiting resources` #120) | `Needs attention`, `Acknowledged`, `Running`, `Idle`, `Succeeded`, `Failed (exit <code>)`, `Failed (signal <number>)`, `Starting`, `Awaiting resources`, `Unavailable`, `Disconnected` | `registry.rs` |
 | Row and top-row statuses of a relay whose link is down, unless the row's outcome is final (#511; #199, item 2), or being dialled at its user's word (owner decision on #512) | `Link lost`, `On hold`, `Relay full` (#708), `Upgrade`, `Disconnected`, `Dialling` | `down.rs` |
 | Large sessions drawer status strip, above the footer, while the monitor remembers a relay, with no down row highlighted (#511; #199, item 3) | `● <relay>` for each linked relay and `○ <relay>` for each other, two spaces apart | `down.rs` |
-| Large sessions drawer status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, with ` (see c2 monitor list)` after `<why>` for `Relay full` (#793), `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling` | `down.rs` |
-| Top row's error slot and `Not reconnecting: <why>` for a row whose relay's link is down (#511; #199, item 4) | `<relay>: <why>`, `<why>` among `link lost`, `relay stopping`, `relay restarting for an upgrade`, `protocol violation`, `cut`, `on hold`, `busy`, `replaced`, `relay full`, `incompatible`, `disconnected`, `the relay no longer remembers this monitor`, `forgotten`, `the monitor stopped` | `redial.rs`, `monitor.rs` |
+| Large sessions drawer status strip over a row whose relay's link is down (#511; #199, item 3) | `○ <relay>: dialling` while a dial its user asked for is under way; otherwise `○ <relay>: <why>; <next>`, `<next>` among `redialling, next attempt in <N>s`, `retrying every minute, next attempt in <N>s`, with ` (see c2 monitor list)` after `<why>` for `Relay full` (#793), `upgrade climon2 on <relay or this machine>, next attempt in <N>s` (`now` in place of `in <N>s` once it is due), `not dialling until you reconnect it`, `not dialling until you pair again`, `not dialling`, and `checking again every minute` after `needs transport <name>: <why it is not loaded>` (#2403) | `down.rs`, `transport_line.rs` |
+| Top row's error slot and `Not reconnecting: <why>` for a row whose relay's link is down (#511; #199, item 4) | `<relay>: <why>`, `<why>` among `link lost`, `relay stopping`, `relay restarting for an upgrade`, `protocol violation`, `cut`, `on hold`, `busy`, `replaced`, `relay full`, `incompatible`, `disconnected`, `the relay no longer remembers this monitor`, `forgotten`, `the monitor stopped`, `needs transport <name>: <why it is not loaded>` (#2403) | `redial.rs`, `transport_line.rs`, `monitor.rs` |
 | Top-row control (#108) | `Acquiring`, `Restoring`, `Controlling`, `Not controlling`, `Ended` | `terminal.rs` |
 | Top-row control slot while the canvas is scrolled back into history (#112, owner decision 2026-11-16) | `History` | `screen.rs` |
 | Canvas, above the oldest history row kept once older rows were discarded (#112; the glossary's truncation notice, owner decision 2026-11-16) | `[climon2: older session scrollback was discarded]` | `screen.rs` |
@@ -1430,7 +1430,8 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Delete confirmation (#117, owner decision: Cancel first and focused) | titled `Delete session`; the row's label and status; `[ Cancel ]`, `[ Terminate and remove ]`, or `[ Remove ]` for a final or gone session | `delete.rs` |
 | Status column and top row while a confirmed Delete is under way (#117) | `Terminating`, `Removing` | `registry.rs` |
 | Top row's error slot after a Kill fell short (#117) | `Termination refused: <why>`, `Termination not confirmed: <why>`; why may be the library's or daemon's message, `the client ended before the Kill was answered` or `cannot confirm the client's cleanup: <error>` | `registry.rs`, `supervisor.rs` |
-| Links dialog (#512; #474, items 2 to 5), titled `Links` | headings `NAME`, `STATE`, `VERSION`, `ADDRESS`, `LAST LINKED`; states `Linked`, `Link lost`, `On hold`, `Relay full`, `Upgrade`, `Disconnected`, `Pair again`, and `Dialling` until a dial says how it went; `-` for a release not yet named this run; a day as `2026-11-28`, or `never` | `relays.rs` |
+| Links dialog (#512; #474, items 2 to 5), titled `Links` | headings `NAME`, `STATE`, `VERSION`, `ADDRESS`, `LAST LINKED`; states `Linked`, `Link lost`, `On hold`, `Relay full`, `Upgrade`, `Disconnected`, `Pair again`, `No transport` (#2403), and `Dialling` until a dial says how it went; `-` for a release not yet named this run; a day as `2026-11-28`, or `never` | `relays.rs` |
+| Links dialog's transport line (#2404; #938) | `Transport <name>`, then ` · <state>` (`Starting`, `Sign-in needed`, `Up`, `Retrying`, `Failed`, `Not loaded`, `Restarting`), `: <why>`, and ` · linked through <host:port>`, ` · linked through the stored address` or ` · dialling the stored address`, each where it applies | `transport_line.rs`, `climon2_core::plugin::Condition` |
 | Links dialog's detail strip (#474, item 3) | `Key fingerprint <fingerprint>  Paired <day>`, then while the link is down `<why>; <next>` as the status strip says them | `relays.rs`, `down.rs` |
 | Links dialog's buttons (#474, item 4; #1487) | `[ P Pair ]` (`[ P Pair again ]` for a relay that forgot this monitor), `[ E Edit ]`, `[ D Disconnect ]`, `[ R Reconnect ]`, `[ Del Forget ]` (on macOS too, #1489), `[ Esc Close ]` (`<prefix> then <prefix>` with Ctrl+[ as the prefix), each command's only while it applies, and the keys only while key hints are on | the terminal interface's `links/bar.rs` and `links/draw.rs` |
 | Links dialog with no relays (#474, item 5; #1489) | `A relay is a program on another machine that offers that machine's sessions to this monitor. Run c2 relay on the other machine and press p there to get a PIN.`, wrapped to the dialog | the terminal interface's `links/draw.rs` |
@@ -1766,8 +1767,8 @@ silence threshold, both fixed by link revision 1, and redials by itself
 A [transport plugin](../../GLOSSARY.md#protocol-and-plugin-concepts) is an
 optional program that knows how to reach a machine over one provider's
 network. A relay's record in the link store may name one, in its optional
-field `transport`; no command writes that field yet (#2402). For such a
-relay the monitor asks the plugin, at the start of every pass, where the
+field `transport`, which `c2 monitor pair --transport` writes
+([below](#pairing-through-a-transport-plugin-2402)). For such a relay the monitor asks the plugin, at the start of every pass, where the
 relay can be dialled, and dials there itself (`transports.rs`,
 `remote/hold/pass.rs`; resolution #901).
 
@@ -1777,6 +1778,17 @@ relay can be dialled, and dials there itself (`transports.rs`,
   loaded or has crashed, the pass dials the stored address if that is a
   host and a port. A stored address that only the plugin understands is
   never dialled: such a pass has no candidate and is one failed dial.
+  `link_socket::dialable`, the dialler's own rule, says which address is
+  which (#2538), so a name any resolver may know is dialled. An address of
+  neither form is not handed to the plugin, and the dialler refuses it.
+- **A relay that needs its plugin (#2403).** When only the plugin can use
+  the address and the plugin is not loaded, the pass ends as
+  `redial::NO_TRANSPORT`: the relay is `No transport`, waits the 60-second
+  pace, and has the plugin's files looked at again at each pass and at a
+  Reconnect. A Reconnect does that for every relay that names a plugin; one
+  that can be dialled without its plugin does so at no other time. How a
+  plugin stands is left for the monitor before a question about it is
+  answered, so the reason is there when the state is.
 - **Nothing is kept.** The plugin is asked afresh at every pass. No
   candidate is reused, and none is written to the link store: the stored
   address stays what the user gave.
@@ -1795,6 +1807,22 @@ relay can be dialled, and dials there itself (`transports.rs`,
   and the other relays' passes never wait. Every deadline of a plugin runs
   on the links' clock, and on a clock that stands still the log says
   `test hook: resolve wait kept at N ms` while a question is open.
+- **When it is dialled stays the monitor's (#2400).** A pass counts once
+  on the relay's backoff, however many candidates failed (`redial.rs`). The
+  relay's own answer, which the handshake proves is its own, ends the pass at
+  once, and a refusal sets the 60-second pace. A plugin has one say in it, its
+  [`ready`](../../docs/for-humans/protocol/transport-plugin/ready.md): it
+  skips the wait that each relay which uses the plugin is in, if that is a
+  wait of the ordinary backoff. One said after a pass asked its question is
+  kept, and skips the wait after that pass if it fails, so a sign-in that
+  completes during a dial is not missed. It never starts the backoff again and
+  does nothing while a relay is linked or on the 60-second pace. A wait
+  that was skipped still runs as far as `ready` is concerned: until it would
+  have ended, no `ready` skips another (`redial::Skips`). So a plugin that
+  says `ready` without end adds at most one pass for each delay of the
+  backoff. The plugins' thread leaves `ready` as one flag for each relay, so
+  a flood of them queues nothing for a link thread. A skipped wait is logged as
+  `relay dialled early: its transport plugin is ready`.
 - **Which plugins run (#2401).** Each monitor owns the processes it starts:
   one for each plugin name, however many of its relays name it. Another
   monitor of the same home has its own, and neither knows of the other's.
@@ -1806,11 +1834,21 @@ relay can be dialled, and dials there itself (`transports.rs`,
   started.
 - **A plugin that fails.** One whose files fail the check is not started,
   which the log says as a warning, `transport plugin not loaded` with the
-  plugin's name and the reason. It is checked again when another relay
-  comes to want it. A crash is logged as `transport plugin crashed`, and
+  plugin's name and the reason, once for each reason until it loads. It is
+  checked again when another relay comes to want it, and for a relay that
+  needs it as above. A crash is logged as `transport plugin crashed`, and
   the host code starts that plugin again after a delay that doubles from 1
-  to 60 seconds. Other plugins are not touched. A plugin's prompts are
-  answered as ones this monitor cannot show; showing them is #2406.
+  to 60 seconds. Other plugins are not touched.
+- **Prompts** (#2406, `transports/`, `monitor/prompting.rs`). A consumer that
+  can show a plugin's prompts starts its transports with
+  `Transports::prompting()`; without it every prompt is answered
+  `unsupported`. `Monitor::prompt` gives what the plugin of a relay asks,
+  `Offers.answer` says that it asks something, and `Monitor::answer_prompt`
+  hands back the reply. A prompt has a number: a reply to one that is gone
+  reaches nothing, and `Monitor::prompt_waits` says whether one still waits.
+  Neither a prompt nor a reply is logged or kept in a file, and their debug
+  prints hold none of their words. `PromptBox`, of `climon2-plugin-host`, is the box that the
+  terminal interface and the relay both draw.
 - **When the monitor ends.** It ends its links first and waits up to 2
   seconds on the links' clock for them, so that a relay reached through a
   plugin still hears the link's Close. Only then does it tell every plugin
@@ -1835,16 +1873,100 @@ relay can be dialled, and dials there itself (`transports.rs`,
   when the record's transport is edited, which takes effect at the next
   pass.
 
+- **What is shown of it (#2404).** `RelayView::transport` is what every
+  surface shows of the plugin a relay's record names (`transport_line.rs`):
+  its name, its state as one of the seven words
+  (`climon2_core::plugin::Condition`), the sentence for the reason, and
+  while the relay is linked what the link goes through, the candidate's host
+  and port or the stored address. `TransportView` is displayed as the whole
+  line, and `TransportView::within` cuts it to a row in the reason, so a
+  plugin's own words never push the ending off. The state comes from
+  the host code (`Standing::condition`, `Standing::why`): the plugins' thread
+  leaves how each plugin stands at every turn, replacing the last
+  (`transports/standings.rs`), and one that no relay uses has no state. What
+  a link goes through is kept with the link thread's report and goes with
+  it, never in the link store; it is not said of another plugin the record
+  has come to name since. The status file carries both, for `c2 monitor
+  list`. A change of a plugin's state alone is written no sooner than a
+  second after the last write, on the links' clock, since a plugin may change
+  it as often as it likes.
+
 `Inputs::transports` says which plugins a monitor may run:
 `Transports::installed` for the plugins of a version folder and a climon2
 home, as the terminal interface passes. `tests/transport.rs` proves the
 above at the library's interface with plugins in memory and no process, and
 the e2e suite `tests/transport_candidates.rs` with the packaged monitor, a
-packaged relay and the plugin stand-in as a real program.
+packaged relay and the plugin stand-in as a real program. What is shown
+(TLK-07, TLK-14 for the list and WIRE-09, at the Monitor layer) is in
+`tests/transport/shown.rs`, `tests/listing.rs` and the e2e suite's
+`tests/transport_candidates/shown.rs`. Prompts (PRM-02, PRM-06, and HST-05, at the Monitor layer) are in `tests/transport/prompts.rs`,
+in `src/links/answering.rs` and `src/interface/relays.unix.tests.rs` of
+`../climon2-monitor-tui`, and in the e2e suite's
+`tests/transport_candidates/asked.rs`, which also signs in to Tailscale from
+the packaged monitor, with the provider stand-in as `tailscale`, and has the
+relay dialled by the plugin's `ready` while the links' clock stands still.
+
+### Pairing through a transport plugin (#2402)
+
+`links::plan` reads what a pairing needs before anything is dialled: the
+address, the relay's record if it has one, and the plugin to use. That is the
+one the caller chose, else the record's. `Planned::pair` dials the address
+itself. `Planned::pair_through` starts the plugin, asks it for candidates,
+pairs at one of them and stops the plugin before it returns, however the
+pairing went. `links/plan.rs` decides and `links/errand.rs` runs the plugin.
+
+- **Its prompts** go to the caller's `Console`: what was typed, what to draw,
+  and what stops the command. `plain_prompt` draws a prompt as plain lines
+  under climon2's own heading, and holds no terminal, so another command can
+  use it. Input that was waiting when a prompt opens is dropped. A caller
+  that cannot prompt has every prompt answered `unsupported`.
+- **How long it waits.** A plugin that is not ready is asked again when it
+  says it is ready or up, or when a prompt ends, for 30 seconds from the
+  first question or the last prompt's end. An open prompt has no deadline.
+  A prompt the user cancelled ends the waiting.
+- **What it dials.** The candidates in the plugin's order and nothing else.
+  Without one it writes a warning and dials the address the user gave, if
+  that is a host and a port. Once a pairing run began with a relay, its
+  failure ends the pairing, so that a PIN is tried on one relay only.
+- **What it keeps.** The address as given and the plugin's name, also when
+  the plugin could not be loaded. A candidate is never stored.
+- **A stop**, such as Ctrl+C, stops the plugin, stores nothing and returns
+  `Unpaired::Stopped` with the exit status.
+
+| Scenario | Test |
+| --- | --- |
+| TLK-11 (Contract): a plugin started for one dial prompts, is dialled through and is stopped, a deaf one killed | the `tlk_11_` tests of `tests/pair/through.rs` |
+| PRM-04, PRM-06 for `c2 monitor pair` (Contract): Enter, Escape, a stop, a withdrawn prompt, typing ahead, no terminal; a hidden answer only to the plugin | the `prm_04_` and `prm_06_` tests of `tests/pair/through.rs` |
+| PLG-05 (Contract): a plugin that cannot load or crashes is a warning, and nothing replaces it | the `plg_05_` tests of `tests/pair/through.rs` |
+| TLK-11, PRM-04, PLG-05 (Pair): the same with packaged programs, for each reason a file or program can give without a deadline | `climon2-e2e/tests/pair_transport.rs` |
 
 `tests/redial.rs` proves every wait exactly on a hand-moved clock, and
 `tests/streams.rs` a dropped link's rows; the Pair layer is in
 `climon2-e2e/tests/loss.rs`.
+
+### Tests of a relay that needs its plugin (#2403)
+
+| Scenario | Test |
+| --- | --- |
+| TLK-02 (Library): every stored address the dialler takes is dialled as it is, one no DNS name can be among them | `tlk_02_a_plugin_that_gives_nothing_leaves_every_stored_address_the_dialler_takes` (`src/remote/hold/pass.rs`) |
+| TLK-08 (Host): nothing dialled, the state and its wording, a look each minute and at a Reconnect | `tests/transport/unloaded.rs`, `tlk_08_only_a_plugin_not_loaded_ends_a_pass_with_no_transport` (`src/remote/hold/pass.rs`) |
+| TLK-08 (Monitor): the same in the packaged monitor's dialog, strip and list | the `tlk_08_` tests of `climon2-e2e/tests/transport_candidates/unloaded.rs` |
+| TLK-13 (Pair, the hub end): the candidates move and the address is edited with no new pairing | `tlk_13_a_link_returns_with_no_new_pairing_when_its_address_or_candidates_move` (the same file) |
+
+### Toasts that a transport needs its user (#2407)
+
+`src/links/needs.rs` of `../climon2-monitor-tui` decides which toast a look at
+the relays raises, by the rules of
+[Transport toasts](../../docs/for-humans/behaviour/monitor/toasts.md#transport-toasts).
+It keeps when it last raised one for each relay and for each plugin, reads the
+interface's clock, and passes nothing on that a plugin said.
+
+| Scenario | Test |
+| --- | --- |
+| TLK-15 (Monitor): every state of a plugin while a session is shown, with the whole list of toasts and the links slot in every frame | `tlk_15_only_what_needs_the_user_raises_a_toast` (`climon2-e2e/tests/transport_candidates/told.rs`) |
+| PLG-05 (Monitor): a plugin not installed, and one others may write, is a notice toast; the stored address is dialled | `plg_05_a_plugin_not_loaded_is_a_notice_and_the_stored_address_is_dialled` (the same file) |
+| PRM-02 (Monitor): the toast as a prompt starts waiting | `prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into` (`climon2-e2e/tests/transport_candidates/asked.rs`), `prm_02_a_prompt_raises_one_notice_as_it_starts_waiting` (`src/interface/relays.unix.tests.rs` of `../climon2-monitor-tui`) |
+| #2407 (pure supplement): one toast for one cause, and what bounds a plugin that asks or fails without end | the tests of `src/links/needs.rs` of `../climon2-monitor-tui` |
 
 ## The monitor instance ID (#707)
 
@@ -1983,8 +2105,9 @@ per home holds its links (the storage resolution of #407, items 13-15).
   holding 64 relays, unless pairing again with one of them, fail before
   anything is dialled. With no `--name`, a suggested name that is not usable
   becomes `relay`, and one another relay has gets the first free suffix
-  (`-2`, `-3`, shortened to stay within 64 bytes), and `Paired::suggested`
-  is the one it could not have.
+  (`-2`, `-3`, shortened to stay within 64 bytes). So does a `--name` that
+  another relay took while the pairing went on. `Paired::taken` is the name
+  it could not have.
 - **One writer.** Every change to `relays.json`, from any thread of any
   process of the home, holds the lock on `links/relays.lock`
   (`home_lock::wait`), so none loses another's change. A change that
@@ -2028,7 +2151,8 @@ per home holds its links (the storage resolution of #407, items 13-15).
   links dialog, the rows and whether a relay pairs again are one pure
   function of the record as last read and that report: Disconnected for a
   disconnected record, `Pair again` for a marked one or after a "not
-  paired" refusal, Dialling before the thread reports or while it does not
+  paired" refusal, `No transport` after a pass that only a plugin that is not
+  loaded could have made (#2403), Dialling before the thread reports or while it does not
   dial, and otherwise as reported. So a disconnect and a reconnect stored
   between two looks are seen by nobody: the link stays up and the relay
   stays Linked (HOME-12's first half). `tests/shown.rs` drives the strip
@@ -2080,8 +2204,10 @@ per home holds its links (the storage resolution of #407, items 13-15).
   `links/status/<name>.json`, and holds the lock on
   `links/status/<name>.lock` (`home_lock`) for as long as it runs; `<name>`
   is its monitor instance ID (`Greeting`), all 32 hexadecimal digits. The
-  folder is owner-only too (`KeyStore`). It rewrites the file on every
-  change and otherwise every 5 seconds on the links' clock (`BEAT`),
+  folder is owner-only too (`KeyStore`). Beside the relays it gives each
+  transport plugin it needs ([above](#candidates-from-a-transport-plugin-2399)).
+  It rewrites the file on every change of a relay's report, within a second
+  of a change of a plugin's alone, and otherwise every 5 seconds on the links' clock (`BEAT`),
   through the same write. A file whose lock is free is stale: a starting
   monitor deletes the stale files it finds, and only while it holds their
   lock itself (`home_lock::Held::remove`). A starting monitor that a sweep
@@ -2108,7 +2234,11 @@ per home holds its links (the storage resolution of #407, items 13-15).
   old, with its header's process ID; a damaged or unreadable one, a lock
   that can't be tried, or a status folder that can't be read, shows
   neither, with one warning (`a running monitor's status
-  file is not used`, naming the file) in the CLI's general log. `list`
+  file is not used`, naming the file) in the CLI's general log. A relay's `transport`
+  comes from its record, and each `Monitored` has the state and why that
+  monitor's file gives for that plugin and what the link goes through
+  (#2404); `list` starts no plugin, so with no monitor running it knows the
+  name alone. `list`
   deletes nothing, and reads neither a `links/links-status.json` nor a
   `links/monitor.lock` an earlier build left.
 - **Records** (R1, R14). `edit`, `disconnect` and `reconnect` log to the
@@ -2358,11 +2488,11 @@ Status: built (#848).
 
 Each row (`View::state`) and the selected `Session` (`Session::state`) carry,
 beside the status label, a closed state value, `SessionState`: one of the
-states `ST-01` to `ST-20` of
+states `ST-01` to `ST-21` of
 [session status](../../docs/for-humans/behaviour/session-status.md#states-as-the-monitor-shows-them),
 the link-down states and `Terminating` and `Removing` (Delete) included. A
 relay's links dialog row (`RelayView::value`) carries one too, `Pair again`
-included, and none while it is `Linked`. A row of a relay that is not
+and `No transport` included, and none while it is `Linked`. A row of a relay that is not
 dialled is `LinkDisconnected` (ST-15), apart from a local session's
 `Disconnected` (ST-11), though both read `Disconnected`. The library keeps
 the label text, which it writes from the state, and decides the state; the
@@ -2986,7 +3116,7 @@ library through its own interface.
 | CHR-09 (Monitor, the state labels, #848, #1473): the check no longer covers Disconnected, white by default, on a host whose bright black is unreadable; Disconnected set to bright black is not left at its default, so it stays bright black there and on a readable host; nothing is dim | `chr_09_the_check_covers_no_disconnected_label_nor_a_set_colour` (e2e, `tests/colours.rs`) |
 | CHR-10 (Monitor, `NO_COLOR` and `tui.color`, #848, #1473): `NO_COLOR` set and not empty, no cell has a colour while bold and inverted still apply; set and empty, colours are drawn; `tui.color = "never"` draws no colour and no fill on a host that answers its colours and takes 24-bit colour | `chr_10_no_color_draws_no_colour_unless_it_is_empty`, `chr_10_color_never_draws_no_colour` (e2e, `tests/colours.rs`) |
 | SET-02 (Monitor, #2071): an unknown status, unknown fields and a `tui.keys.bindings` table are ignored and fields left out keep their defaults; with `NO_COLOR` set, or `tui.color` `"never"`, no colour query is sent and no `color`, tint or session colour drawn, while bold stays, the status bar is reversed and the small drawer has its edge; `NO_COLOR` with an invalid `color` is refused with 125 | `set_02_unknown_names_are_ignored_and_fields_left_out_are_defaults`, `set_02_without_colour_none_is_asked_for_and_styles_stay`, `set_02_an_invalid_color_is_refused_with_no_color_set` (e2e, `tests/labels_keys_settings.rs`) |
-| STA-09 (Library supplement, #848): every row's status is a label the state table gives its state value; ST-15 apart from ST-11; the links dialog's states, Pair again and Relay full included, and none while Linked | the row helper `shown` of `tests/common/mod.rs`, `sel_05_and_sel_06_each_reason_is_labelled_and_explained`, `sel_07_a_down_row_shows_its_history_under_its_relays_state` (`tests/link_state.rs`), `dlg_01_each_relay_is_listed_with_its_state_release_and_offers` (`tests/dialog.rs`), `each_states_text_is_its_label`, `each_state_has_its_id` (`src/state.rs`), `each_standing_shows_its_state` (`src/relays.rs`) |
+| STA-09 (Library supplement, #848): every row's status is a label the state table gives its state value; ST-15 apart from ST-11; the links dialog's states, Pair again, No transport and Relay full included, and none while Linked | the row helper `shown` of `tests/common/mod.rs`, `sel_05_and_sel_06_each_reason_is_labelled_and_explained`, `sel_07_a_down_row_shows_its_history_under_its_relays_state` (`tests/link_state.rs`), `dlg_01_each_relay_is_listed_with_its_state_release_and_offers` (`tests/dialog.rs`), `each_states_text_is_its_label`, `each_state_has_its_id` (`src/state.rs`), `each_standing_shows_its_state` (`src/relays.rs`) |
 | STA-09, CHR-09 and CHR-10 (pure supplement, #848, #1473): each state's colour and style as its setting gives it; every label padded; Running's quiet fill only with the host's colours, 24-bit colour and colour on, never when inverted; the fill's 30% mix; `COLORTERM`, Windows Terminal's `WT_SESSION` (#1509) and `tui.color`; the contrast check only for a colour left at its default; the large sessions drawer's, top row's, Delete confirmation's and links dialog's label cells; OSC 4, 10 and 11 replies read at any time (and used only during the wait, #854); WCAG's ratio; monochrome; a toast's fade never dim | `sta_09_each_state_has_its_colour_and_style`, `sta_09_running_is_filled_only_where_the_host_allows`, `sta_09_the_settings_change_each_label`, `the_settings_read_colorterm_and_the_color_setting`, `sta_09_windows_terminal_takes_24_bit_colour`, `chr_09_unreadable_bright_black_labels_take_the_default_foreground`, `chr_09_a_label_set_to_bright_black_is_not_checked`, `chr_10_no_color_draws_no_colour` (`../climon2-monitor-tui/src/theme.rs`), `the_fill_mixes_30_percent_of_the_colour_into_the_background` (`../climon2-monitor-tui/src/palette.rs`), `each_colour_reply_gives_its_colour`, `bright_black_is_unreadable_below_the_wcag_ratio` (`../climon2-monitor-tui/src/palette.rs`), `the_contrast_ratio_is_wcags` (`../climon2-monitor-tui/src/mix.rs`), `colour_replies_give_their_colour` (`../climon2-monitor-tui/src/router/scan.rs`), `sta_09_a_status_label_is_its_own_pill` (`../climon2-monitor-tui/src/drawer/large/draw.rs`), `the_status_bar_is_tinted_or_reversed` (`../climon2-monitor-tui/src/screen/status.rs`), `sta_09_the_state_column_takes_each_states_style` (`../climon2-monitor-tui/src/links/mod.rs`), `a_toast_draws_its_border_and_label_in_its_colour` (`../climon2-monitor-tui/src/toast.rs`) |
 | STA-10, SEL-04, TST-05, CLP-01, DRW-08 (Monitor, #1474): a packaged hub monitor draws the chip of a relay named `yak` beside each of the relay's rows in the sessions list and none beside this machine's, though both titles start `yak: `; the search still finds the relay's sessions by its name; the Delete confirmation, a copy toast and a link toast start with the chip for the relay and have none for this machine; the band names no machine and the small drawer shows it as plain bright black text; with `tui.theme.machine` bold and not inverted the chip is bold and reversed no more than its row | `sta_10_only_a_remote_sessions_machine_is_a_chip`, `sta_10_the_band_and_small_drawer_have_no_chip_and_the_setting_styles_it` (e2e, `tests/machine_chip.rs`) |
 | STA-10, SEL-04, TST-05, CLP-01, DRW-08 (pure supplement, #1474): a remote session's machine is a chip, the name padded a space each side and cut cell-safe to 16 cells, reversed unless `tui.theme.machine` says otherwise and still reversed in monochrome; in the large drawer's machine column, blank for a local row, and drawn the other way about on the highlighted row; before a toast's text, a copy's and a link toast's included, fading with it; before the label in the Delete confirmation; plain bright black text in the small drawer. No name, title or label is reversed, whatever it holds: a machine's name and `: `, a padded name, wide and combining characters, an escape sequence's text | `sta_10_a_chip_is_the_padded_name_cut_cell_safe`, `sta_10_the_chip_is_reversed_unless_set_and_stands_apart_on_a_reversed_row` (`../climon2-monitor-tui/src/theme.rs`); `sta_10_only_a_remote_rows_machine_is_a_chip`, `drw_02_a_name_is_bold_in_its_sessions_colour` (`../climon2-monitor-tui/src/drawer/large/draw.rs`); `tst_05_a_toast_names_its_machine_apart_from_its_text` (`../climon2-monitor-tui/src/toast.rs`); `sta_10_a_toast_draws_only_its_machine_as_a_chip`, `tst_05_the_line_under_a_chip_starts_at_the_toasts_edge`, `sta_10_a_toasts_chip_is_styled_by_the_setting_and_fades_with_its_text` (`../climon2-monitor-tui/src/toast/chip.rs`); `tst_05_a_toast_names_a_remote_rows_machine_only` (`../climon2-monitor-tui/src/screen/frame.rs`); `sta_10_the_confirmation_names_a_remote_machine_as_a_chip` (`../climon2-monitor-tui/src/delete.rs`); `drw_02_small_rows_are_three_lines_and_a_rule` (`../climon2-monitor-tui/src/drawer.rs`); `a_toast_names_its_relay_apart_from_its_text` (`src/toast.rs`); `a_link_toast_names_its_relay_apart_from_its_text` (`tests/monitor.rs`) |

@@ -138,6 +138,7 @@ fn set02_every_default_is_the_documented_one() {
             status.removing,
             status.relay_full,
             status.pair_again,
+            status.no_transport,
         ],
         [
             style(yellow, true, true, false),
@@ -158,6 +159,7 @@ fn set02_every_default_is_the_documented_one() {
             plain(red),
             plain(grey),
             plain(grey),
+            plain(white),
             plain(white),
         ]
     );

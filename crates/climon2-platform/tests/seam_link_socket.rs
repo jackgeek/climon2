@@ -390,6 +390,53 @@ fn a_dial_by_name_takes_a_bracketed_ipv6_literal_when_the_host_has_it() {
         .expect("the connection is accepted");
 }
 
+/// #2538: `dialable` is the dialler's own rule, so whatever it refuses is
+/// refused by a dial too, and unresolved. A host is whatever a resolver may
+/// know; an address of another kind, which only a transport plugin can use,
+/// is none.
+#[test]
+fn an_address_is_dialable_exactly_when_a_dial_looks_for_its_host() {
+    for typed in [
+        "relay.example:7420",
+        "build_box:7222",
+        "relay.example.:7222",
+        "büro:7222",
+        "10.0.0.7:65535",
+        "[::1]:7222",
+        "::1:7222",
+        "[fe80::1%eth0]:7222",
+    ] {
+        assert!(link_socket::dialable(typed), "{typed}");
+    }
+    for typed in [
+        "",
+        "relay.example",
+        "relay.example:",
+        "relay.example:65536",
+        ":7222",
+        "[]:7222",
+        "[::1]",
+        "fe80::1",
+        "tunnel-7f3a.euw",
+        "me@buildbox:7222",
+        "ssh:buildbox:7222",
+        "https://relay.example:7222",
+        "relay.example:7222/a:1",
+        "relay?a:7222",
+        "relay#a:7222",
+        "[relay:7222",
+        "relay]:7222",
+        "home\\relay:7222",
+        "relay example:7222",
+        "relay\u{7}:7222",
+        "%eth0::1:7222",
+    ] {
+        assert!(!link_socket::dialable(typed), "{typed}");
+        let error = link_socket::dial_named(typed, GENEROUS).expect_err(typed);
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{typed}");
+    }
+}
+
 /// A write that may wait sends what the connection takes, and gives how
 /// much: all of a short message at once, which arrives whole.
 #[test]

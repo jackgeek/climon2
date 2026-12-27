@@ -12,12 +12,22 @@
 mod common;
 #[path = "transport/owner.rs"]
 mod owner;
+#[allow(dead_code, reason = "the pairing suite uses the rest (#2402)")]
 #[path = "transport/plugins.rs"]
 mod plugins;
+#[path = "transport/prompts.rs"]
+mod prompts;
+#[path = "transport/redial.rs"]
+mod redial;
+#[path = "transport/shown.rs"]
+mod shown;
+/// #2403: a relay only its plugin can reach, while that is not loaded.
+#[path = "transport/unloaded.rs"]
+mod unloaded;
 
 use climon2_core::{pairing::Relay, plugin::PluginName};
 use climon2_link::{Ended, Link, Opening, PublicKey, RelayClose, Revisions};
-use climon2_monitor::{Action, Change, LinkState, Linking, Monitor, System as Clock};
+use climon2_monitor::{Action, Change, LinkState, Linking, Monitor, System as Clock, Transports};
 use common::*;
 use plugins::{Plugins, Says};
 use serde_json::{Value, json};
@@ -29,6 +39,8 @@ const STEADY: &str =
 /// The wait for a plugin's answer, as the links' clock hears it kept.
 const RESOLVE: &str = "resolve wait";
 const SECOND: Duration = Duration::from_secs(1);
+/// How long until a relay that needs its transport has it looked at again.
+const MINUTE: Duration = Duration::from_secs(60);
 const MILLISECOND: Duration = Duration::from_millis(1);
 /// A stored address that only a plugin can turn into somewhere to dial.
 const TRANSPORT_ADDRESS: &str = "tunnel-7f3a.euw";
@@ -81,6 +93,12 @@ impl Hub {
     /// A monitor of the home at `root` as it is now, its plugins being
     /// `plugins`, on a clock of its own.
     fn in_home(root: PathBuf, plugins: Plugins) -> Self {
+        let transports = plugins.transports(&root).prompting();
+        Self::reaching(root, plugins, transports)
+    }
+
+    /// The same, `transports` being what the monitor is given of `plugins`.
+    fn reaching(root: PathBuf, plugins: Plugins, transports: Transports) -> Self {
         let clock = Manual::new();
         let system = || -> SharedClock { Arc::new(Clock) };
         let clocks = Clocks {
@@ -89,7 +107,6 @@ impl Hub {
             schedule: system(),
             shutdown: Arc::new(Standing),
         };
-        let transports = plugins.transports(&root);
         let monitor = started_reaching(&root, STEADY, clocks, "debug", transports);
         Self {
             _directory: None,
@@ -98,6 +115,14 @@ impl Hub {
             clock,
             plugins,
         }
+    }
+
+    /// Steps the monitor until a pass over `relay` ended with no plugin to
+    /// ask, `wait` before the next.
+    fn needs_transport(&mut self, relay: &TestRelay, wait: Duration) {
+        let next = climon2_monitor::Clock::now(&self.clock) + wait;
+        let why = "no transport";
+        self.until(relay, LinkState::Redialling { why, next });
     }
 
     /// Steps the monitor until its link to `relay` is `state`.
@@ -302,13 +327,17 @@ fn tlk_02_with_nothing_contributed_the_hub_dials_a_dialable_stored_address() {
 
 /// TLK-02 (R3): a transport address is never dialled directly. With
 /// nothing contributed the pass makes no dial at all, and is one failed
-/// dial on the relay's backoff.
+/// dial on the relay's backoff, or, when the plugin is not loaded, waits
+/// the slow pace (#2403).
 #[test]
 fn tlk_02_a_transport_address_is_never_dialled_directly() {
     for nothing in NOTHING {
         let relay = TestRelay::new();
         let (mut hub, _own) = contributing(&relay, TRANSPORT_ADDRESS, nothing);
-        hub.lost(&relay, SECOND);
+        match nothing {
+            Nothing::NotLoaded => hub.needs_transport(&relay, MINUTE),
+            _ => hub.lost(&relay, SECOND),
+        }
         assert_eq!(hub.logged("relay dial failed"), [""; 0], "{nothing:?}");
         assert!(!relay.dialled_yet(), "{nothing:?}");
         hub.leave();
@@ -316,14 +345,15 @@ fn tlk_02_a_transport_address_is_never_dialled_directly() {
 }
 
 /// TLK-02: a plugin that cannot be loaded is a warning in the log, with
-/// the host's sentence for the reason, once.
+/// the host's sentence for the reason, once however often its files are
+/// looked at again.
 #[test]
 fn tlk_02_a_plugin_that_is_not_loaded_is_a_warning_in_the_log() {
     let relay = TestRelay::new();
     let (mut hub, _own) = contributing(&relay, TRANSPORT_ADDRESS, Nothing::NotLoaded);
-    hub.lost(&relay, SECOND);
-    hub.clock.advance(SECOND);
-    hub.lost(&relay, 2 * SECOND);
+    hub.needs_transport(&relay, MINUTE);
+    hub.clock.advance(MINUTE);
+    hub.needs_transport(&relay, MINUTE);
     let warned = hub.logged("transport plugin not loaded");
     assert_eq!(warned.len(), 1, "{warned:?}");
     assert!(warned[0].contains(" WARN "), "{warned:?}");
@@ -360,8 +390,9 @@ fn tlk_03_candidates_are_tried_in_the_plugins_order_and_the_first_to_link_wins()
 }
 
 /// TLK-03 (R6): a candidate that accepts the connection and never speaks
-/// fails at the handshake deadline, on the test's clock, and the pass
-/// moves on to the next, which links.
+/// fails once the 10 seconds it has to answer the opening have passed on
+/// the test's clock, which moves well past them, and the pass moves on to
+/// the next, which links.
 #[test]
 fn tlk_03_a_candidate_that_never_speaks_moves_the_pass_on_at_its_deadline() {
     let relay = TestRelay::new();
@@ -422,12 +453,12 @@ fn an_unproven_incompatible_reply_ends_a_pass_in_which_nothing_links() {
     hub.leave();
 }
 
-/// #2399 (R4-5, K8): what the paired relay itself says after the
+/// TLK-05 (R13, K8): what the paired relay itself says after the
 /// handshake ends the pass at once. A relay that is busy is asked nothing
 /// more: the candidate after it, where it would answer too, is never
 /// dialled.
 #[test]
-fn the_paired_relays_own_refusal_ends_the_pass_at_once() {
+fn tlk_05_the_paired_relays_own_refusal_ends_the_pass_at_once() {
     let relay = TestRelay::new();
     let next_candidate = relay.moved();
     let (stored, own) = through(&relay, "buildbox", TRANSPORT_ADDRESS, "foo");

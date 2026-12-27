@@ -298,6 +298,22 @@ const MACOS_TESTS: &[&[&str]] = &[
         "climon2-plugin-base",
         "--no-fail-fast",
     ],
+    // The plugin host and every first-party transport plugin, by the pattern of
+    // their names. Cargo builds every program of a run before its first test, and the
+    // host's tests start the plugins and both stand-ins (#2539).
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-plugin-host",
+        "-p",
+        "climon2-plugin-stand-in",
+        "-p",
+        "climon2-provider-stand-in",
+        "-p",
+        "climon2-transport-*",
+        "--no-fail-fast",
+    ],
     &[
         "test",
         "--locked",
@@ -709,7 +725,8 @@ mod tests {
             found.extend(
                 commands
                     .into_iter()
-                    .map(|command| command.replace("\"$TESTS\"", tests)),
+                    // The shell takes the quotes off a pattern.
+                    .map(|command| command.replace("\"$TESTS\"", tests).replace('\'', "")),
             );
         }
         found
@@ -727,6 +744,39 @@ mod tests {
         ci.dedup();
         here.sort();
         assert_eq!(ci, here);
+    }
+
+    /// #2539: one run on macOS tests every first-party transport plugin, their host and
+    /// both stand-ins, so what the host's tests start is built before them, and a plugin
+    /// package added later is in it with no edit.
+    #[test]
+    fn one_macos_run_tests_the_plugin_host_and_every_first_party_plugin() {
+        let mut expected = vec![
+            "climon2-plugin-host".to_owned(),
+            "climon2-plugin-stand-in".to_owned(),
+            "climon2-provider-stand-in".to_owned(),
+        ];
+        let crates = std::fs::read_dir(workspace_root().join("crates")).unwrap();
+        let mut plugins: Vec<_> = crates
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("climon2-transport-"))
+            .collect();
+        assert!(plugins.len() > 1, "{plugins:?}");
+        expected.append(&mut plugins);
+        let tested = |run: &[&str], package: &str| {
+            packages(run)
+                .iter()
+                .any(|named| match named.strip_suffix('*') {
+                    Some(start) => package.starts_with(start),
+                    None => package == *named,
+                })
+        };
+        let missing: Vec<_> = MACOS_TESTS
+            .iter()
+            .find(|run| tested(run, "climon2-plugin-host"))
+            .map(|run| expected.iter().filter(|name| !tested(run, name)).collect())
+            .expect("a run of the plugin host's tests");
+        assert!(missing.is_empty(), "not tested on macOS: {missing:?}");
     }
 
     /// The command line of each Windows test step in check.yml's jobs that run for a pull

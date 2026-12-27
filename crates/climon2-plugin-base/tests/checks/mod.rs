@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 pub mod served;
 
-use climon2_plugin_base::{End, Kind, Plugin};
+use climon2_plugin_base::{End, Fixed, Kind, Opt, Plugin, Shown};
 use serde_json::{Value, json};
 use std::{
     io::Write,
@@ -127,7 +127,7 @@ fn spaced(words: &[&str]) -> String {
 pub fn takes_its_options_and_no_other(program: Program, plugin: &Plugin) {
     for (hello, start) in servings() {
         for option in plugin.options {
-            let mut written = json!({ option.key: valid(option.kind) });
+            let mut written = json!({ option.key: valid(option) });
             if plugin.options.iter().any(|option| option.key == "program") {
                 written["program"] = nowhere();
             }
@@ -155,12 +155,14 @@ fn refused(said: &[Value], begins: &str) {
     assert!(message.starts_with(begins), "{message}");
 }
 
-/// A value an option of `kind` may hold.
-fn valid(kind: Kind) -> Value {
-    match kind {
-        Kind::Flag => json!(true),
-        Kind::Text => nowhere(),
-        Kind::Port => json!(8443),
+/// A value `option` may hold: the one its metadata file shows, which the
+/// plugin must take whatever more than its kind it asks of a value.
+fn valid(option: &Opt) -> Value {
+    let (Shown::Default(shown) | Shown::Example(shown)) = &option.shown;
+    match shown {
+        Fixed::Flag(flag) => json!(flag),
+        Fixed::Text(text) => json!(text),
+        Fixed::Port(port) => json!(port),
     }
 }
 

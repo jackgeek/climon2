@@ -43,6 +43,10 @@ pub(crate) enum Step {
     Stderr(String),
     /// Holds the run until the test releases this name.
     Wait(String),
+    /// Starts the program again as a program of its own, with this word as
+    /// its one argument: another call, which its own script answers. The
+    /// run goes on at once.
+    Starts(String),
 }
 
 /// What follows the last step of a run.
@@ -54,13 +58,16 @@ pub(crate) enum Then {
     Stays,
 }
 
-/// A signal a provider program can catch.
+/// A signal a provider program can catch. Windows has Ctrl+Break alone, and
+/// it alone has that one.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Signal {
     SigHup,
     SigInt,
     SigTerm,
+    #[serde(rename = "CTRL_BREAK")]
+    CtrlBreak,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

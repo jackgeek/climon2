@@ -412,7 +412,7 @@ fn interruption_cleans_only_own_staging_and_rerun_recovers() {
 /// Moves each plugin's metadata file aside in `packages`, and leaves a link
 /// to it in its place.
 fn links_metadata(packages: &Path) {
-    for (plugin, metadata) in std::iter::zip(["climon2-transport-tailscale"], METADATA) {
+    for (plugin, metadata) in std::iter::zip(climon2_install::PLUGINS, METADATA) {
         let (file, moved) = (
             packages.join(plugin).join(metadata),
             packages.join(metadata),
@@ -438,7 +438,7 @@ fn sibling_payload_runs_real_installed_launcher_with_literal_arguments() {
     .unwrap();
     // Cargo builds no metadata file: it is read from the plugin's package.
     let packages = workspace.root.join("packages");
-    for (plugin, metadata) in std::iter::zip(["climon2-transport-tailscale"], METADATA) {
+    for (plugin, metadata) in std::iter::zip(climon2_install::PLUGINS, METADATA) {
         fs::create_dir_all(packages.join(plugin)).unwrap();
         fs::write(packages.join(plugin).join(metadata), "web = true\n").unwrap();
     }

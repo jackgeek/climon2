@@ -1,7 +1,10 @@
 //! WIRE-15, and the misplaced files of PLG-01: a host as a process of its
 //! own, which the test ends, or which has a `PATH` and a working
 //! directory of its own. The host is this test program run again.
-use crate::support::{Kept, PORT, Scenario};
+use crate::{
+    support::{Kept, PORT, Scenario},
+    system,
+};
 use climon2_core::plugin::PluginName;
 use climon2_platform::plugin_process::ENDS_WITH_HOST;
 use climon2_plugin_host::{Places, Plugin, Programs, Serving, Snapshot, State};
@@ -26,7 +29,8 @@ const EXITS: &str = "CLIMON2_TEST_PLUGIN_HOST_EXITS";
 /// web role.
 pub const HUB: &str = "CLIMON2_TEST_PLUGIN_HOST_HUB";
 
-/// The host of the tests below, and nothing when run as a test. It starts
+/// The host of the tests below, and nothing when run as a test. When it is
+/// told to by a line on its standard input, it starts
 /// each plugin it is told to, takes turns until each is loaded or not,
 /// says which with the host's sentence, then `ready`, and stays.
 #[test]
@@ -35,6 +39,7 @@ fn a_host_of_plugins() {
     let Ok(told) = env::var(HOSTS) else {
         return;
     };
+    std::io::stdin().read_line(&mut String::new()).unwrap();
     let mut told = told.split('\t');
     let [version, home] = [told.next(), told.next()].map(|folder| PathBuf::from(folder.unwrap()));
     let layout = climon2_core::layout::HomeLayout::at(&home).unwrap();
@@ -105,8 +110,16 @@ impl Host {
     }
 
     /// Starts it, and returns once it has said how each plugin stands.
-    pub fn start(mut command: Command) -> Self {
+    pub fn start(command: Command) -> Self {
+        Self::start_held(command, |_| {})
+    }
+
+    /// The same, with `first` done to the host's process before it starts
+    /// any plugin.
+    pub fn start_held(mut command: Command, first: impl FnOnce(&Child)) -> Self {
         let mut child = command.spawn().unwrap();
+        first(&child);
+        child.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let mut said = Vec::new();
         loop {
@@ -132,10 +145,9 @@ impl Host {
         assert!(self.child.wait().unwrap().success());
     }
 
-    pub fn signal(&self, signal: &str) {
-        let pid = self.child.id().to_string();
-        let sent = Command::new("kill").args([signal, &pid]).status();
-        assert!(sent.unwrap().success());
+    /// Ends it by a kill that cannot be caught.
+    pub fn kill(&self) {
+        system::kill(&self.child);
     }
 }
 
@@ -172,8 +184,8 @@ fn everything_ends(behaviour: Behaviour, end: End) {
     let child = run.wait_for_child();
     match end {
         End::Exit => host.exit(),
-        End::Signal => host.signal("-TERM"),
-        End::Kill => host.signal("-KILL"),
+        End::Signal => system::terminate(&host.child),
+        End::Kill => host.kill(),
     }
     run.wait_until_gone();
     child.wait_until_gone();
@@ -189,8 +201,8 @@ fn wire_15_a_plugin_that_obeys_its_input_closing_ends_with_its_host() {
 }
 
 /// The plugin that ignores its input closing, and its child, are gone
-/// too, where the system ends a plugin's group with its host: Linux. On
-/// macOS that is a known limit, and is not asserted.
+/// too, where the system ends a plugin's group or job with its host: Linux
+/// and Windows. On macOS that is a known limit, and is not asserted.
 #[test]
 fn wire_15_a_plugin_that_ignores_its_input_ends_with_its_host_where_the_system_sees_to_it() {
     if !ENDS_WITH_HOST {
@@ -234,6 +246,7 @@ fn plg_01_no_misplaced_file_is_ever_started() {
     // The one run is the control: `foo`, from the home's `plugins` folder.
     let runs = stand_in.runs();
     let programs: Vec<PathBuf> = runs.iter().map(|run| run.started().program).collect();
-    assert_eq!(programs, [scenario.plugins().join("climon2-transport-foo")]);
+    let program = format!("climon2-transport-foo{}", env::consts::EXE_SUFFIX);
+    assert_eq!(programs, [scenario.plugins().join(program)]);
     runs[0].wait_until_gone();
 }

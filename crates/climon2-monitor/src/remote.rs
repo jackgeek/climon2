@@ -36,16 +36,20 @@ use crate::{
     monitor::Clock,
     redial::Ending,
     relayed::Relays,
-    transports::{Asking, Transports},
+    transport_line,
+    transports::{Asking, Standings, Transports},
 };
 use climon2_core::{
     config::Backoff,
     layout::HomeLayout,
+    monitor_status::Through,
     pairing::{Pairings, Relay},
+    plugin::PluginName,
 };
 use climon2_embed::admission::Amount;
 use climon2_link::{Advertisement, PublicKey};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     io,
     sync::{
@@ -60,13 +64,14 @@ mod counted;
 mod derived;
 mod notice;
 mod pairing;
+mod prompts;
 mod published;
 mod roster;
 mod shown;
 mod watch;
 mod withdrawn;
 
-pub(crate) use derived::{Derived, derived, marked};
+pub(crate) use derived::{derived, marked};
 pub(crate) use shown::Report;
 use watch::Snapshots;
 pub(crate) use watch::Stored;
@@ -81,7 +86,13 @@ pub(crate) enum Heard {
     /// naming `release` in its Hello: it starts with nothing held, so
     /// whatever the previous one advertised is gone. When the home last
     /// linked is shown only as the store holds it (#786, item 3).
-    Linked { relay: PublicKey, release: String },
+    /// `reached` says how, for a relay whose record names a transport
+    /// plugin.
+    Linked {
+        relay: PublicKey,
+        release: String,
+        reached: Option<Reached>,
+    },
     /// The relay advertised something on the link.
     Advertised(PublicKey, Advertisement),
     /// The relay's link reports that it dials, having left its wait for
@@ -97,6 +108,15 @@ pub(crate) enum Heard {
         ending: Ending,
         next: Option<Instant>,
     },
+}
+
+/// How a link to a relay whose record names a transport plugin was made:
+/// held in memory while the link is up, and never stored (#2404).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reached {
+    /// The plugin that was asked.
+    pub(crate) plugin: PluginName,
+    pub(crate) through: Through,
 }
 
 /// Where the hub monitor's link to one relay stands (#504).
@@ -166,6 +186,10 @@ pub(crate) struct Known {
     pub(crate) forgotten_by_relay: bool,
     /// The release its Hello named on its last link this run, as shown.
     pub(crate) release: Option<String>,
+    /// The transport plugin its record names.
+    pub(crate) transport: Option<PluginName>,
+    /// How the link its thread last reported was made, until it ends.
+    pub(crate) reached: Option<Reached>,
 }
 
 impl Known {
@@ -179,7 +203,17 @@ impl Known {
             disconnected: relay.disconnected,
             forgotten_by_relay: relay.forgotten_by_relay,
             release: None,
+            transport: relay.transport.clone(),
+            reached: None,
         }
+    }
+
+    /// What the link its thread holds goes through, if the plugin its
+    /// record names now is the one that was asked: a link outlives an edit
+    /// of its relay's transport.
+    pub(crate) fn linked_through(&self) -> Option<&Through> {
+        let reached = self.reached.as_ref()?;
+        (self.transport.as_ref() == Some(&reached.plugin)).then_some(&reached.through)
     }
 }
 
@@ -226,6 +260,8 @@ pub(crate) struct Remote {
     published: published::Published,
     /// The thread its transport plugins belong to (#2399).
     plugins: std::thread::JoinHandle<()>,
+    /// How those plugins stand.
+    standings: Standings,
 }
 
 /// One relay's link thread, as the roster keeps it.
@@ -300,6 +336,7 @@ impl Remote {
             failing: None,
             published: published::Published::default(),
             plugins: plugins.thread,
+            standings: plugins.standings,
         };
         remote.stored();
         remote.watcher = Some(watcher.spawn(dispatch.clone())?);
@@ -339,16 +376,23 @@ impl Remote {
 
     /// Where `heard` moves its relay's link, and what it tells of it.
     fn follow(&mut self, heard: &Heard) {
-        if let Some(report) = report(heard) {
-            self.reports.insert(*heard.relay(), report);
-        }
-        let Heard::Linked { relay, release } = heard else {
+        let Some(report) = report(heard) else {
             return;
         };
+        let relay = heard.relay();
+        self.reports.insert(*relay, report);
         let known = self
             .known_mut(relay)
             .expect("only a remembered relay is heard");
-        known.release = Some(crate::registry::literal(release));
+        // Whatever is reported next ends the link, and what it went through.
+        known.reached = None;
+        if let Heard::Linked {
+            release, reached, ..
+        } = heard
+        {
+            known.release = Some(crate::registry::literal(release));
+            known.reached.clone_from(reached);
+        }
     }
 
     /// The remembered relay with key `relay`.
@@ -398,8 +442,19 @@ impl Remote {
             Standing::Dialling => return Some(crate::down::dialling(&self.name(relay))),
             Standing::Linked => return None,
         };
-        let now = self.clock.now();
-        Some(crate::down::explained(&self.name(relay), ending, next, now))
+        let (why, now) = (self.why(relay, ending), self.clock.now());
+        let ended = (ending, &*why);
+        Some(crate::down::explained(&self.name(relay), ended, next, now))
+    }
+
+    /// Why the link to `relay` is down after `ending`, as its rows and the
+    /// strip say it.
+    pub(crate) fn why(&self, relay: &PublicKey, ending: Ending) -> Cow<'static, str> {
+        let known = self.known(relay);
+        let stands = self.standings.latest();
+        known.map_or(Cow::Borrowed(ending.why), |known| {
+            transport_line::known_down(known, ending, &stands)
+        })
     }
 
     /// The strip's state mark for every remembered relay.
@@ -583,6 +638,7 @@ fn named(relay: &Relay) -> (PublicKey, String) {
 }
 
 mod hold;
+pub(crate) use hold::{dialled, for_a_plugin};
 
 #[cfg(test)]
 mod tests {
@@ -640,6 +696,7 @@ mod tests {
             failing: None,
             published: published::Published::default(),
             plugins: std::thread::spawn(|| ()),
+            standings: Standings::default(),
         }
     }
 
