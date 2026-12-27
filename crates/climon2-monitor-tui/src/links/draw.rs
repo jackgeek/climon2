@@ -669,7 +669,12 @@ impl Editing {
                 focused: self.foot.field() == Some(2),
             },
         ];
-        let said = self.error.clone().map(Part::Message);
+        // Any other refusal quotes a name, which is cut as every name is.
+        let refused = self.transport.chosen().is_err();
+        let said = self.error.clone().map(|why| match refused {
+            true => Part::Message(why),
+            false => text(why),
+        });
         parts.extend(said.or(unread(&self.transport)));
         parts
     }

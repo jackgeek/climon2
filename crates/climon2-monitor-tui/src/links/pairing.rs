@@ -147,8 +147,8 @@ impl Pairing {
         let last = at == Some([0, 2][usize::from(self.with.chooser().is_some())]);
         parts.push(field(("PIN", PIN), &self.pin, last));
         let pairing = format!("Pairing with the relay at {}...", self.with.address());
-        let said = self.error.clone().or(self.pairing.then_some(pairing));
-        let said = said.map(Part::Message);
+        let said = self.error.clone().map(Part::Message);
+        let said = said.or(self.pairing.then(|| text(pairing)));
         parts.extend(said.or(self.with.chooser().and_then(unread)));
         parts
     }
@@ -169,6 +169,58 @@ impl With {
             Self::Again { name, address, .. } => {
                 vec![text(format!("Pair again with {name} at {address}"))]
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Form, tests::*};
+
+    /// PAIR-09 (pure supplement; links-dialog.md, "The dialog"): a name or
+    /// an address too long for a form's line is cut with `…` where a line
+    /// quotes it, on that one line. Why a pairing failed is given whole, on
+    /// as many rows as it takes.
+    #[test]
+    fn a_form_cuts_what_a_line_quotes_and_gives_a_failure_whole() {
+        let listed = relays();
+        let long = "n".repeat(200);
+        let quoting = |form: Form, start: &str| {
+            let mut dialog = opened();
+            dialog.form = Some(form);
+            let lines = inside(&rendered(&dialog, &listed, 100, 30).0);
+            let from = lines.iter().position(|line| line.starts_with(start));
+            let from = from.unwrap_or_else(|| panic!("no {start} in {lines:#?}"));
+            let said = lines[from..].iter().take_while(|line| !line.is_empty());
+            said.cloned().collect::<Vec<_>>()
+        };
+
+        let mut dialog = opened();
+        dialog.edit(&listed[0]);
+        let taken = format!("another relay is already named {long}");
+        let edit = dialog.form.take().unwrap().refused(&taken);
+        let said = quoting(edit, "another relay");
+        assert_eq!(said.len(), 1, "{said:#?}");
+        assert!(said[0].ends_with("n…"), "{said:#?}");
+
+        dialog.pair(None);
+        let mut keys = typed(&format!("{long}:7222\t\t12345678"));
+        keys.push(enter());
+        assert_eq!(inputs(&mut dialog, &keys, &listed).len(), 1);
+        let pairing = dialog.form.take().unwrap();
+        let failed = format!("could not reach the relay at {long}: it refused");
+        for (form, start, rows) in [
+            (pairing, "Pairing with", 1),
+            (
+                Form::Pair(super::Pairing::new(None)).refused(&failed),
+                "could not",
+                4,
+            ),
+        ] {
+            let said = quoting(form, start);
+            assert_eq!(said.len(), rows, "{said:#?}");
+            assert_eq!(said[0].ends_with("n…"), rows == 1, "{said:#?}");
+            assert_eq!(said.concat().ends_with("it refused"), rows > 1, "{said:#?}");
         }
     }
 }

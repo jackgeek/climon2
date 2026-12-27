@@ -270,8 +270,8 @@ the name in the naming form. `[ Cancel ]` and Escape return to the table.
   shows as one `•` per character typed and is never drawn. A PIN that is not
   8 digits, hyphens and spaces ignored, or a missing address, is refused
   before anything is dialled. A failure names which of the three happened
-  (unreachable, no invitation open, or the pairing failed), and the form
-  stays filled to try again. For a relay showing `Pair again`, pair reuses
+  (unreachable, no invitation open, or the pairing failed), on as many lines
+  as it takes, and the form stays filled to try again. For a relay showing `Pair again`, pair reuses
   its address, name and transport and asks only for the PIN.
 - **Naming.** After a new relay pairs, the form says
   `Paired. Suggested name: <name>.`, with the name the relay suggested, or
