@@ -41,6 +41,8 @@ use support::{
 
 #[cfg(windows)]
 climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
 
 const SIZE: (u16, u16) = (120, 40);
 
@@ -104,6 +106,10 @@ fn controlled(package: &Package) -> bool {
 #[test]
 fn wloss_13_a_page_is_told_that_its_address_is_withdrawn_and_is_let_in_again_after_a_restart() {
     if archive() {
+        return;
+    }
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
