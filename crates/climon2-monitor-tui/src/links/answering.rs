@@ -508,26 +508,30 @@ mod tests {
     }
 
     /// CHR-08 (pure supplement): with chrome off the box has its title as a
-    /// heading, and a row more of the prompt.
+    /// heading, whose row the prompt does not get: one row less, and there
+    /// is no room for it.
     #[test]
     fn prm_06_the_box_is_drawn_without_chrome() {
-        let dialog = question(false);
-        let area = Rect::new(0, 0, 100, 7);
-        let mut buffer = Buffer::empty(area);
-        let listed = asking();
-        let look = crate::links::Look {
-            relays: &listed,
-            theme: crate::theme::Theme::new(None),
-            dialog: BARE,
+        let bare = |rows| {
+            let area = Rect::new(0, 0, 100, rows);
+            let mut buffer = Buffer::empty(area);
+            let listed = asking();
+            let look = crate::links::Look {
+                relays: &listed,
+                theme: crate::theme::Theme::new(None),
+                dialog: BARE,
+            };
+            let shown = question(false).render(look, area, &mut buffer);
+            let place = shown.confirmation.map(|area| (area.x, area.height));
+            let lines = drawn(&buffer).0.into_iter();
+            let lines: Vec<String> = lines.map(|line| line.trim().to_owned()).collect();
+            (place, lines)
         };
-        let shown = dialog.render(look, area, &mut buffer);
-        assert_eq!(
-            shown.confirmation.map(|area| (area.x, area.height)),
-            Some((4, 7))
-        );
-        let (lines, _) = drawn(&buffer);
-        assert_eq!(lines[0].trim(), "transport foo");
-        assert_eq!(lines[1].trim(), HEADING);
-        assert_eq!(lines[6].trim(), "Enter Send  Esc Cancel");
+        let (place, lines) = bare(7);
+        assert_eq!(place, Some((4, 7)));
+        assert_eq!(lines[..2], ["transport foo", HEADING]);
+        assert_eq!(lines[6], "Enter Send  Esc Cancel");
+        let (_, lines) = bare(6);
+        assert!(lines.contains(&SMALL[0].to_owned()), "{lines:#?}");
     }
 }
