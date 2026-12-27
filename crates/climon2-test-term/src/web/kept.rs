@@ -422,8 +422,7 @@ mod tests {
         assert_eq!(names, expected.map(PathBuf::from));
         assert_eq!(exposed_to_others(&found), [""; 0]);
 
-        for made in ["home/web/later.json", "runtime/later"] {
-            let path = folder.path().join(made);
+        for path in [home.join("web").join("later.json"), runtime.join("later")] {
             if path.extension().is_some() {
                 fs::write(&path, "").unwrap();
             } else {
