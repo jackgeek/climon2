@@ -597,7 +597,7 @@ A change of presence still calls `router.retarget()`.
 
 ### Tests that pin the UI today
 
-**The terminal oracle** (`crates/climon2-test-term/src/terminal.rs`). `Terminal::spawn(command, rows, cols)` runs `c2 monitor` in an emulated host (a real PTY on Unix, the pinned ConPTY on Windows). Tests `send` raw bytes (the prefix as `\x1d`), `mouse`, `paste`, `focus`, `resize`; read `screen()`, `row(n)`, `cells(n)` (text, colours, rendition), `cursor()`, `modes()`, `received()` and `host_signals()`; and wait with `wait_for_text`, `wait_for_screen(predicate)` and `wait_for_bytes`. The reader parses 4 KiB chunks and re-checks predicates after each, under the screen lock, so a predicate sees half-painted frames, and a predicate that panics poisons the lock and aborts the whole test binary.
+**The terminal oracle** (`crates/climon2-test-term/src/terminal.rs`). `Terminal::spawn(command, rows, cols)` runs `c2 monitor` in an emulated host (a real PTY on Unix, the pinned ConPTY on Windows). Tests `send` raw bytes (the prefix as `\x1d`), `mouse`, `paste`, `focus`, `resize`; read `screen()`, `row(n)`, `cells(n)` (text, colours, rendition, hyperlink), `cursor()`, `modes()`, `received()` and `host_signals()`; and wait with `wait_for_text`, `wait_for_screen(predicate)` and `wait_for_bytes`. The reader parses 4 KiB chunks and re-checks predicates after each, under the screen lock, so a predicate sees half-painted frames, and a predicate that panics poisons the lock and aborts the whole test binary.
 
 **The monitor end-to-end suite** (`crates/climon2-e2e/tests/`, Unix only, run against the installed product):
 
