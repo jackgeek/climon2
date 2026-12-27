@@ -121,6 +121,11 @@ pub const RELAY_TRANSPORT: Flag = Flag {
     repeatable: false,
     help: "Use this transport plugin, or none, for this run, in place of the relay.transport setting",
 };
+/// `monitor pair`'s `--transport`.
+pub const PAIR_TRANSPORT: Flag = Flag {
+    help: "Reach the relay through this transport plugin, or none, from now on",
+    ..RELAY_TRANSPORT
+};
 pub const HELP: Flag = Flag {
     long: "--help",
     short: 'h',

@@ -7,6 +7,11 @@
 mod common;
 #[path = "pair/instance.rs"]
 mod instance;
+#[allow(dead_code)]
+#[path = "transport/plugins.rs"]
+mod plugins;
+#[path = "pair/through.rs"]
+mod through;
 
 use climon2_core::{layout::HomeLayout, pairing};
 use climon2_link::{
@@ -191,27 +196,13 @@ fn relays(home: &HomeLayout) -> Vec<pairing::Relay> {
 
 fn pair(home: &HomeLayout, address: &str, pin: &Pin) -> Result<Paired, Unpaired> {
     let greeting = Greeting::starting(LARGEST_RECORD);
-    links::pair(
-        home,
-        address,
-        None,
-        pin.clone(),
-        greeting,
-        &climon2_monitor::System,
-    )
+    links::plan(home, address, None, None)?.pair(pin, greeting, &climon2_monitor::System)
 }
 
 /// [`pair`], remembering the relay as `name`, as `--name` asks.
 fn pair_named(home: &HomeLayout, address: &str, name: &str, pin: &Pin) -> Result<Paired, Unpaired> {
     let greeting = Greeting::starting(LARGEST_RECORD);
-    links::pair(
-        home,
-        address,
-        Some(name),
-        pin.clone(),
-        greeting,
-        &climon2_monitor::System,
-    )
+    links::plan(home, address, Some(name), None)?.pair(pin, greeting, &climon2_monitor::System)
 }
 
 /// The name this hub suggests for itself: the host name, cut at a
@@ -248,7 +239,9 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
     let day = Duration::from_secs(1_800_000_000);
     let dated = common::Manual::dated(std::time::UNIX_EPOCH + day);
     let greeting = Greeting::starting(LARGEST_RECORD);
-    let paired = links::pair(&home, &typed, None, pin, greeting, &dated).unwrap();
+    let paired = links::plan(&home, &typed, None, None)
+        .and_then(|planned| planned.pair(&pin, greeting, &dated))
+        .unwrap();
     assert_eq!(
         paired,
         Paired {
