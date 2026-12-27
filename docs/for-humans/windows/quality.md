@@ -154,7 +154,7 @@ jobs carry their result to Windows
 
 - **Page equality.** The Dist job builds the page on Windows with the Bun
   release that `pins/bun.txt` pins for Windows, by
-  `cargo xtask page-build target/page-windows`. This job builds the page on
+  `cargo xtask page-build <folder>`. This job builds the page on
   Linux and fails unless both are the same files, byte for byte. It names each
   file that differs. So what the page tests prove on Linux holds for the page
   built on Windows.

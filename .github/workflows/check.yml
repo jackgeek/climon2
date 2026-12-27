@@ -833,13 +833,14 @@ jobs:
           path: target/dist/*
           if-no-files-found: error
       # The web monitor's page, which its Windows build serves, for the Page
-      # equality job below (#1432).
+      # equality job below (#1432). Not in `target`, of which the Rust cache
+      # brings back pieces.
       - name: Build the web monitor's page
-        run: cargo xtask page-build target/page-windows
+        run: cargo xtask page-build "$RUNNER_TEMP/page-windows"
       - uses: actions/upload-artifact@v4
         with:
           name: page-windows
-          path: target/page-windows
+          path: ${{ runner.temp }}/page-windows
           if-no-files-found: error
   # The page built on Windows is byte for byte the page built on Linux, which
   # the Page tests test (ADR 0021, #1432). A failure names each file that
@@ -857,9 +858,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: page-windows
-          path: target/page-windows
+          path: ${{ runner.temp }}/page-windows
       - name: Build the page here and compare it with the one built on Windows
-        run: cargo xtask page-build target/page-linux --same-as target/page-windows
+        run: cargo xtask page-build "$RUNNER_TEMP/page-linux" --same-as "$RUNNER_TEMP/page-windows"
   # The Page tests that run on Windows, in Chromium, against the exact zip the
   # Windows Dist job built (docs/for-humans/behaviour/web-monitor/acceptance.md,
   # "Windows"). The full Page tests run on Ubuntu (#1432).

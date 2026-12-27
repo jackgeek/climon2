@@ -31,16 +31,18 @@ fn runs_with_the_windows_dist(lines: &[&str], name: &str, runner: &str) {
 }
 
 /// The Windows dist job builds the page and hands it on; the job on Linux
-/// builds its own and fails unless the two are the same.
+/// builds its own and fails unless the two are the same. Neither is in
+/// `target`, which a cache of an earlier run brings back with pieces of an
+/// earlier page.
 #[test]
 fn the_page_built_on_windows_is_compared_with_the_one_built_on_linux() {
     let check = workflow("check.yml");
     in_order(
         &job(&check, "windows-dist"),
         &[
-            "run: cargo xtask page-build target/page-windows",
+            "run: cargo xtask page-build \"$RUNNER_TEMP/page-windows\"",
             "name: page-windows",
-            "path: target/page-windows",
+            "path: ${{ runner.temp }}/page-windows",
         ],
     );
     let equality = job(&check, "page-equality");
@@ -50,8 +52,8 @@ fn the_page_built_on_windows_is_compared_with_the_one_built_on_linux() {
         &[
             "- uses: actions/download-artifact@v4",
             "name: page-windows",
-            "path: target/page-windows",
-            "run: cargo xtask page-build target/page-linux --same-as target/page-windows",
+            "path: ${{ runner.temp }}/page-windows",
+            "run: cargo xtask page-build \"$RUNNER_TEMP/page-linux\" --same-as \"$RUNNER_TEMP/page-windows\"",
         ],
     );
 }
