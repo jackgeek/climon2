@@ -1,8 +1,8 @@
 //! WIRE-11 at the Plugin layer: stopping a real plugin program, and the
 //! kill that ends its whole process group.
-use crate::support::{MILLISECOND, Scenario, seconds};
-use climon2_plugin_host::{STOP_WITHIN, Standing};
-use climon2_plugin_stand_in::{Behaviour, Stop};
+use crate::support::{MILLISECOND, PORT, Scenario, seconds, sentence};
+use climon2_plugin_host::{Crash, FIRST_DELAY, STOP_WITHIN, Serving, Standing};
+use climon2_plugin_stand_in::{Behaviour, Defect, Hello, Stop};
 
 const STOP: &str = "{\"jsonrpc\":\"2.0\",\"method\":\"stop\"}\n";
 
@@ -104,4 +104,53 @@ fn wire_11_what_a_crashed_plugin_left_behind_is_killed() {
     child.wait_until_gone();
     plugin.stop(scenario.now);
     assert!(plugin.finished());
+}
+
+/// #2537: a plugin crashed, and the process it left behind holds its
+/// output. The crash is seen all the same: what was left is ended first,
+/// and the plugin is started again after the usual delay.
+#[test]
+fn issue2537_a_crash_is_seen_whatever_holds_the_plugins_output() {
+    let mut scenario = Scenario::installed();
+    scenario.stand_in.next(Behaviour::exact().sharing_output());
+    let (mut plugin, run) = scenario.loaded();
+    let child = run.wait_for_child();
+
+    run.crash();
+    scenario.until(&mut plugin, "the crash to be seen", |plugin, _| {
+        plugin.standing() == Standing::Restarting(Crash::Exited)
+    });
+    // The clock has not moved, so nothing was started again yet.
+    child.wait_until_gone();
+    assert_eq!(scenario.stand_in.runs().len(), 1);
+
+    scenario.later(FIRST_DELAY);
+    scenario.load(&mut plugin);
+    assert_eq!(scenario.stand_in.runs().len(), 2);
+    plugin.stop(scenario.now);
+    scenario.finish(&mut plugin);
+}
+
+/// #2537: a plugin says why it cannot go on and exits at once, and the
+/// process it left behind holds its output. The reason it gave is the one
+/// its user reads, not that it exited, and its host does not wait the 5
+/// seconds of a stop: the clock never moves.
+#[test]
+fn issue2537_the_last_words_of_a_plugin_that_exited_are_read() {
+    let scenario = Scenario::installed();
+    let code = "unsupported-version".to_owned();
+    let hello = Hello::Error(code, "too old".to_owned());
+    let behaviour = Behaviour::exact().hello(hello).sharing_output();
+    let behaviour = behaviour.with(Defect::LeavesAProcess);
+    scenario.stand_in.next(behaviour);
+    let mut plugin = scenario.start(Serving::Web { port: PORT });
+    let run = scenario.stand_in.wait_for_run(1);
+    let child = run.wait_for_child();
+    // It has exited before its host looks at all.
+    run.wait_until_gone();
+    scenario.finish(&mut plugin);
+    child.wait_until_gone();
+    let said = sentence(&plugin);
+    assert_ne!(said, "it exited unexpectedly");
+    assert!(said.contains("version"), "{said}");
 }

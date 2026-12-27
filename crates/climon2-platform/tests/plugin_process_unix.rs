@@ -97,29 +97,72 @@ fn a_plugin_has_a_process_group_of_its_own() {
     assert_ne!(group, unsafe { libc::getpgrp() });
 }
 
-/// A kill ends the plugin and the process it started: the output they
-/// both hold closes.
+/// A kill ends the plugin and the process it started, and its output is
+/// closed.
 #[test]
 fn a_kill_ends_the_plugins_whole_group() {
     let folder = Folder::new();
-    let mut process = folder.start("sleep 100000 & echo ready; wait");
+    let mut alive = folder.alive();
+    let mut process = folder.start("exec 3>\"$0.alive\"; sleep 100000 & echo ready; wait");
     ready(&mut process);
     process.kill();
-    said_to_the_end(&mut process);
+    alive.gone();
+    assert_eq!(process.output(), Output::Closed);
     // Once more is nothing more.
     process.kill();
 }
 
-/// A plugin that exited left a process behind, which holds its output. The
-/// kill ends it too.
+/// #2537: a plugin that exited left a process behind, which holds its
+/// output. What the plugin wrote is still read to its last byte, and then
+/// the output is closed, so its host ends what was left.
 #[test]
-fn a_kill_ends_what_a_plugin_that_exited_left_behind() {
+fn issue2537_a_plugin_that_exited_is_gone_whatever_holds_its_output() {
     let folder = Folder::new();
-    let mut process = folder.start("sleep 100000 & echo ready");
-    ready(&mut process);
-    assert_eq!(process.output(), Output::Nothing);
+    let mut alive = folder.alive();
+    let body = "exec 3>\"$0.alive\"; sleep 100000 & echo first; echo last words";
+    let mut process = folder.start(body);
+    // The process it left does not read its input: once the plugin itself
+    // has exited, nothing does.
+    let gone = climon2_fixtures::poll_for(|| process.send(b"x").is_err().then_some(()));
+    gone.expect("the plugin exits");
+    assert_eq!(said_to_the_end(&mut process), b"first\nlast words\n");
+    // It stays closed.
+    assert_eq!(process.output(), Output::Closed);
+    assert_eq!(process.left_running().unwrap(), 1);
+    assert!(!alive.is_gone());
     process.kill();
-    said_to_the_end(&mut process);
+    alive.gone();
+    assert_eq!(process.output(), Output::Closed);
+}
+
+/// #2537: the process left behind goes on writing, which keeps the output
+/// open no longer.
+#[test]
+fn issue2537_what_a_plugin_left_writing_does_not_keep_its_output_open() {
+    let folder = Folder::new();
+    let mut alive = folder.alive();
+    let chatter = "while echo chatter; do :; done";
+    let body = format!("exec 3>\"$0.alive\"; {{ {chatter}; }} & echo last words");
+    let mut process = folder.start(&body);
+    said(&mut process, |text| text.contains("last words\n"));
+    let closed = climon2_fixtures::poll_for(|| (process.output() == Output::Closed).then_some(()));
+    closed.expect("what the plugin left keeps its output open");
+    assert_eq!(process.output(), Output::Closed);
+    assert_eq!(process.left_running().unwrap(), 1);
+    process.kill();
+    alive.gone();
+}
+
+/// A plugin that closed its output and runs on has closed it: its host need
+/// not wait for its exit.
+#[test]
+fn a_plugin_that_closes_its_output_has_closed_it_while_it_runs() {
+    let folder = Folder::new();
+    let mut process = folder.start("echo said; exec >&-; while read line; do :; done");
+    assert_eq!(said_to_the_end(&mut process), b"said\n");
+    // It still reads its input, so it runs.
+    assert_eq!(process.send(b"a line\n").unwrap(), 7);
+    process.close();
 }
 
 #[test]

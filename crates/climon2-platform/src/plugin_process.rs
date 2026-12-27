@@ -59,14 +59,19 @@ pub enum Output {
     Bytes(Vec<u8>),
     /// Nothing yet.
     Nothing,
-    /// Every writer closed it, as when the plugin has exited. On Windows
-    /// the standard output is also closed once the plugin itself has exited
-    /// and what it wrote is given, whatever it left running.
+    /// Every writer closed it. The standard output is also closed once the
+    /// plugin itself has exited and what it held then is given, whatever
+    /// the plugin left running still holds it (#2537).
     Closed,
 }
 
 /// A started plugin. Dropping it kills it.
-pub struct Process(os::Process);
+pub struct Process {
+    started: os::Process,
+    /// Set once the plugin's own process has exited: how much of what its
+    /// standard output held then has still to be given.
+    owed: Option<usize>,
+}
 
 /// Starts the plugin `program`, a full path, with `home` as its working
 /// directory.
@@ -88,42 +93,65 @@ fn run(program: &Path, home: &Path, arguments: &[&str]) -> io::Result<Process> {
         let message = "a plugin is started by its full path";
         return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
     }
-    os::start(program, home, arguments).map(Process)
+    let started = os::start(program, home, arguments)?;
+    Ok(Process {
+        started,
+        owed: None,
+    })
 }
 
 impl Process {
     /// Hands the plugin's standard input as much of `bytes` as it takes
     /// now, and says how much that was: 0 when it takes none.
     pub fn send(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.send(bytes)
+        self.started.send(bytes)
     }
 
     /// Closes the plugin's standard input.
     pub fn close(&mut self) {
-        self.0.close();
+        self.started.close();
     }
 
-    /// What the plugin's standard output holds now.
+    /// What the plugin's standard output holds now. Once the plugin's own
+    /// process has exited this is closed as soon as what it wrote is given,
+    /// even while a process it started holds the pipe open or goes on
+    /// writing: that is what has the host end the group.
     pub fn output(&mut self) -> Output {
-        self.0.output()
+        self.note_exit();
+        if self.owed == Some(0) {
+            return Output::Closed;
+        }
+        let seen = self.started.output(self.owed.unwrap_or(MOST_READ));
+        if let (Some(owed), Output::Bytes(bytes)) = (&mut self.owed, &seen) {
+            *owed -= bytes.len();
+        }
+        seen
+    }
+
+    /// The first time the plugin's own process is seen to have exited, notes
+    /// how much its standard output holds: all the plugin wrote is in it.
+    fn note_exit(&mut self) {
+        if self.owed.is_none() && self.started.exited() {
+            self.owed = Some(self.started.unread());
+        }
     }
 
     /// What the plugin's standard error holds now.
     pub fn diagnostics(&mut self) -> Output {
-        self.0.diagnostics()
+        self.started.diagnostics()
     }
 
     /// How many processes the plugin started still run, in the group a kill
     /// ends. The plugin's own process is never counted, and neither is
     /// anything it moved out of the group.
     pub fn left_running(&self) -> io::Result<usize> {
-        self.0.left_running()
+        self.started.left_running()
     }
 
     /// Ends the plugin's whole process group at once, and waits until the
     /// plugin's own process is gone. Calling it again does nothing.
     pub fn kill(&mut self) {
-        self.0.kill();
+        self.started.kill();
     }
 }
 

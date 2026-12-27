@@ -74,6 +74,7 @@ pub struct Behaviour {
     pub(crate) resolve: Resolve,
     pub(crate) stop: Stop,
     pub(crate) child: bool,
+    pub(crate) shares_output: bool,
     pub(crate) pries: bool,
     pub(crate) breaks_away: bool,
     pub(crate) deaf: bool,
@@ -134,6 +135,7 @@ impl Behaviour {
             resolve: Resolve::Exact,
             stop: Stop::Exact,
             child: false,
+            shares_output: false,
             pries: false,
             breaks_away: false,
             deaf: false,
@@ -183,6 +185,14 @@ impl Behaviour {
     pub fn with_child(mut self) -> Self {
         self.child = true;
         self
+    }
+
+    /// As [`Behaviour::with_child`], and the process it starts holds the
+    /// stand-in's standard output open for as long as it runs.
+    #[must_use]
+    pub fn sharing_output(mut self) -> Self {
+        self.shares_output = true;
+        self.with_child()
     }
 
     /// On Windows it writes [`crate::PRIED`] to its console's screen and

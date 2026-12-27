@@ -31,7 +31,8 @@ child.wait_until_gone();
 - **Behaviour.** `next` queues the behaviour of one start. A start with
   nothing queued does what `always` says, or is exact. `Behaviour` chooses what the stand-in supports,
   how it treats `hello`, `start`, `resolve` and `stop`, whether it starts a
-  child that ignores every signal it can, and whether it stops reading its
+  child that ignores every signal it can (`with_child`), whether that child
+  also holds the plugin's stdout open (`sharing_output`), and whether it stops reading its
   input. `knowing` names the options it accepts, so that it refuses any
   other, and `with` gives it one `Defect`. On Windows `prying` has it and its
   child write to their console's screen and read what is typed there, and

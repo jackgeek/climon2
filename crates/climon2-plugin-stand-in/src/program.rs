@@ -255,11 +255,16 @@ impl Plugin {
         let program = env::current_exe().expect("this program's own path");
         let parent = process::id().to_string();
         let role = [CHILD, PRYING_CHILD][usize::from(self.behaviour.pries)];
+        let output = if self.behaviour.shares_output {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        };
         let mut command = Command::new(program);
         command
             .args([role, &self.address, &parent])
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(output)
             .stderr(Stdio::null());
         if self.behaviour.breaks_away {
             self.break_away(&mut command);

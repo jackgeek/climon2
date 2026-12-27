@@ -75,9 +75,18 @@ had one.
 - **A protocol violation** makes the host kill the plugin at once, with every
   process it started. It gets no `stop` and no time. The host then treats it
   as a plugin that crashed.
-- **A crash** is a plugin that closes its stdout, as a process that exits
-  does, or that [stops reading its stdin](README.md#messages-on-the-wire).
-  The host kills whatever the plugin started and left behind.
+- **A crash** is a plugin whose process exits, that closes its stdout, or
+  that [stops reading its stdin](README.md#messages-on-the-wire). The host
+  kills whatever the plugin started and left behind.
+- **Last lines count.** What a plugin wrote before it exited is read before
+  the exit is acted on, so a refusal in an answer, or a violation, is the
+  reason the user reads. Only when the host finds the plugin gone by writing
+  to it does it read nothing more.
+- **The exit is that of the process the host started**, whatever still runs.
+  A program the plugin started may hold the plugin's stdout open or go on
+  writing to it: the plugin has exited all the same. So a plugin that is a
+  small launcher must become the real program, as `exec` does in a shell, or
+  stay until that program ends.
 - **After a good start** the host starts the plugin again. Meanwhile it shows
   the state `Restarting`, with `it exited unexpectedly` or
   `it broke the contract`, until the new process has acknowledged `start`.
@@ -129,14 +138,15 @@ Text for the user goes in an [error's message](errors.md#an-error) or a
 ## How a plugin ends
 
 The host [stops](stop.md) a plugin with the message `stop` and a closed stdin,
-and kills it 5 seconds later if it has not exited. It may also kill it at any
+and kills it 5 seconds later if it has not [exited](#a-crash-and-the-restart).
+It may also kill it at any
 time, with no notice.
 
 Everything a plugin started ends with it. On Linux and macOS the host kills the
 plugin's process group, so a plugin leaves the programs it starts in that
 group: one it moves to another group or session is not ended. On Windows the
-host ends the job the plugin runs in, as soon as the plugin's own process has
-exited.
+host ends the job the plugin runs in. On every system it does so as soon as
+the plugin's own process has exited and what that wrote is read.
 
 A host can itself be killed, and then sends nothing. The plugin's stdin closes
 all the same, and the plugin must take everything down. For a plugin that does

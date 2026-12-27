@@ -745,6 +745,11 @@ A plugin is a third party's program, so the start promises the following.
   how many; `output` and `diagnostics` give what is there now, at most
   `MOST_READ` bytes a call. The caller decides how much unsent input it
   keeps.
+- **Its exit is seen.** `output` is closed once the plugin's own process has
+  exited and what the output held then is given, even while a process it
+  started holds the pipe or goes on writing to it (#2537). The host then
+  ends what was left. Seeing the exit does not release the process: only
+  `kill` does, so what it ends is always this plugin's.
 - **A group that ends whole.** On Linux and macOS the plugin runs in a
   process group of its own. `kill` ends every process of the group, and the plugin itself if it
   has left the group, and waits for the plugin; it
@@ -756,10 +761,7 @@ A plugin is a third party's program, so the start promises the following.
   inside its host's jobs if it has any, and is in it from its creation, so
   before any code of its own runs. No process in the job can be started
   outside it. `kill` ends the job, and so everything the plugin started.
-  `output` ends once the plugin's own process has exited and what it had
-  written by then is given, even while a process it started still holds the
-  pipe: the host then ends the job. `left_running` leaves out the system's
-  console host.
+  `left_running` leaves out the system's console host.
 - **A hidden console.** On Windows the plugin has a console of its own with
   no window, which what it starts shares. It is never the host's, so the
   plugin has neither the user's keys nor the host's screen. A file Windows

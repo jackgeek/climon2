@@ -80,9 +80,6 @@ pub(super) struct Process {
     input: Option<File>,
     output: File,
     diagnostics: File,
-    /// Set once the plugin's process has exited: how much of what its
-    /// standard output held then has still to be given.
-    owed: Option<usize>,
 }
 
 pub(super) fn start(program: &Path, home: &Path, arguments: &[&str]) -> io::Result<Process> {
@@ -104,7 +101,6 @@ pub(super) fn start(program: &Path, home: &Path, arguments: &[&str]) -> io::Resu
         input: Some(pipes.input),
         output: pipes.output,
         diagnostics: pipes.diagnostics,
-        owed: None,
     })
 }
 
@@ -267,28 +263,19 @@ impl Process {
         self.input = None;
     }
 
-    /// Once the plugin's own process has exited this is closed as soon as
-    /// what the plugin wrote is given, even while a process it started
-    /// holds the pipe open: that is what has the host end the job.
-    pub(super) fn output(&mut self) -> Output {
-        self.note_exit();
-        let seen = look(&mut self.output, self.owed.unwrap_or(MOST_READ));
-        match (&mut self.owed, seen) {
-            (Some(_), Output::Nothing) => Output::Closed,
-            (Some(owed), Output::Bytes(bytes)) => {
-                *owed -= bytes.len();
-                Output::Bytes(bytes)
-            }
-            (_, seen) => seen,
-        }
+    /// Whether the plugin's own process has exited.
+    pub(super) fn exited(&self) -> bool {
+        exited(&self.process)
     }
 
-    /// The first time the plugin's process is seen to have exited, notes how
-    /// much its standard output holds.
-    fn note_exit(&mut self) {
-        if self.owed.is_none() && exited(&self.process) {
-            self.owed = Some(held(&self.output).unwrap_or_default());
-        }
+    /// How much the standard output holds now.
+    pub(super) fn unread(&self) -> usize {
+        held(&self.output).unwrap_or_default()
+    }
+
+    /// What the standard output holds now, up to `most` bytes.
+    pub(super) fn output(&mut self, most: usize) -> Output {
+        look(&mut self.output, most)
     }
 
     pub(super) fn diagnostics(&mut self) -> Output {

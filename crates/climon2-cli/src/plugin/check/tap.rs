@@ -167,7 +167,7 @@ pub struct Seen {
     /// its exit.
     pub closing: bool,
     /// Whether it exited by itself: the host reads the closing of its
-    /// standard output as that.
+    /// standard output as that too.
     pub exited: bool,
     /// How many processes it left running when it exited.
     pub left: Option<io::Result<usize>>,

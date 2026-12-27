@@ -53,8 +53,9 @@ even before it has replied to `hello`.
   last reported goes at once, addresses included. At the hub end every open
   [`resolve`](resolve.md) ends without candidates, and the host sends no
   [`release`](release.md): `stop` covers every path.
-- **It waits 5 seconds** for the plugin to exit. The host takes the closing
-  of the plugin's stdout as its exit.
+- **It waits 5 seconds** for the plugin to
+  [exit](starting-and-stopping.md#a-crash-and-the-restart). A plugin that
+  closes its stdout counts as one that exited.
 - **It then ends everything the plugin started.** When the plugin has exited,
   or at 5 seconds if it has not, the host kills the plugin and every process
   it started and left behind. A plugin that exits in time is not made to wait

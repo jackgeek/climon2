@@ -42,7 +42,7 @@ pub trait Launch {
 /// Why a plugin that had a good start is being restarted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Crash {
-    /// It closed its output, as a process that exited has.
+    /// It exited, closed its output or took no more input.
     Exited,
     /// It broke the contract, and the host killed it.
     Broke(Violation),

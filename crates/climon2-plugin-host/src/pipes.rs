@@ -21,7 +21,9 @@ pub trait Pipes {
     fn write(&mut self, line: &[u8]) -> io::Result<()>;
 
     /// What the plugin's standard output holds now, without waiting for
-    /// more. An adapter bounds how much one call returns.
+    /// more. An adapter bounds how much one call returns. Once the plugin's
+    /// own process has exited and what it wrote is given, this is
+    /// [`Read::Closed`], whatever else holds the output open.
     fn read(&mut self) -> Read;
 
     /// Ends the plugin and everything it started, at once.
@@ -43,6 +45,6 @@ pub enum Read {
     Bytes(Vec<u8>),
     /// Nothing yet.
     Nothing,
-    /// The plugin closed it, as one that exited has.
+    /// The plugin exited, or closed it.
     Closed,
 }

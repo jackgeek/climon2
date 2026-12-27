@@ -73,8 +73,13 @@ impl Alive {
     /// Waits until every process that held the pipe open is gone. Call it
     /// only once one has opened it.
     pub fn gone(&mut self) {
-        let ended = climon2_fixtures::poll_for(|| ended(&mut self.0).then_some(()));
+        let ended = climon2_fixtures::poll_for(|| self.is_gone().then_some(()));
         ended.expect("a process of the plugin's is still running");
+    }
+
+    /// Whether they are gone now.
+    pub fn is_gone(&mut self) -> bool {
+        ended(&mut self.0)
     }
 }
 
@@ -106,8 +111,8 @@ fn heard(mut look: impl FnMut() -> Output, done: impl Fn(&str) -> bool) -> Strin
     text
 }
 
-/// Everything the plugin writes to its standard output until every
-/// process that holds it has gone.
+/// Everything the plugin writes to its standard output until that is
+/// closed: the plugin has exited, or nothing holds it open.
 pub fn said_to_the_end(process: &mut Process) -> Vec<u8> {
     let mut all = Vec::new();
     let closed = climon2_fixtures::poll_for(|| match process.output() {
