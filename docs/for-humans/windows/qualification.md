@@ -9,9 +9,10 @@ smoke test, nested sessions and self-attach, the
 [full-screen apps](#full-screen-apps), the Windows forms of the
 [session suites](#existing-scenarios)
 ([#328](https://github.com/jackgeek/climon2/issues/328)), the Windows-only
-scenarios, the monitor's Windows scenarios, and recording these scenarios and
+scenarios, the monitor's Windows scenarios, recording these scenarios and
 the [manual checklist](#manual-checklist) in release qualification
-([#330](https://github.com/jackgeek/climon2/issues/330)). Not built yet:
+([#330](https://github.com/jackgeek/climon2/issues/330)), and the
+[web monitor's scenarios](#web-monitor-scenarios). Not built yet:
 the monitor acceptance matrix's own suites on Windows. The sections below
 say which parts are built. It was agreed in
 [Define Windows host and shell qualification](https://github.com/jackgeek/climon2/issues/213)
@@ -20,6 +21,8 @@ and is the specification the Windows port implements.
 The monitor and client-library scenarios, and checklist items 13 to 16, were
 added by
 [Define Windows monitor library and specification integration](https://github.com/jackgeek/climon2/issues/216).
+Items 21 and 22 were added for the web monitor
+([#1431](https://github.com/jackgeek/climon2/issues/1431)).
 [Windows quality and CI qualification](quality.md) says which CI jobs
 run these scenarios and how their results are stored.
 
@@ -702,6 +705,53 @@ each platform and replayed on every other (`WLNK-06`) and the checklist items
 `WINM-17` to `WINM-20` below are the only evidence that they work together
 (owner, 2026-11-28).
 
+## Web monitor scenarios
+
+The [web monitor](../../../GLOSSARY.md#web-monitor) is the program that
+`c2 web` runs to show the user's sessions in their browsers. A Windows
+release must pass its scenarios too
+([#1300](https://github.com/jackgeek/climon2/issues/1300)). They are in the
+[web monitor's acceptance documents](../behaviour/web-monitor/acceptance.md),
+and their part on [Windows](../behaviour/web-monitor/acceptance.md#windows)
+lists each scenario with the test file that shows it here. In short:
+
+| What runs on Windows | Where | Which scenarios |
+| --- | --- | --- |
+| The **Web layer**: `c2 web` with real sessions, driven by a test program and no browser | The Test job, against the release zip; what needs a test hook, on a test build | Every one. Five run as a Windows form in the scenario's place: WREQ-01-W, WREV-07-W, WCMD-07-W, WLIFE-02-W and WLIFE-03-W |
+| The **Windows set**, the smoke tests of the **Page layer**: the page in Chromium, with real sessions | The Windows page job, against the release zip | WSIGN-04, WTERM-01, WTERM-05, WLOSS-10 and WREV-01, in part |
+| The manual checklist | The real terminals and a phone, once for each release candidate | [WINM-21 and WINM-22](#manual-checklist) |
+
+The rest of the Page layer runs on Linux alone. It holds for Windows because
+the Page equality job shows that the page built on Windows is the same, byte
+for byte. The host models and the shell subset above do not apply: the user
+of a web monitor sees sessions in a browser.
+[Windows quality](quality.md#the-web-monitors-page) says how the jobs run
+these tests.
+
+The tests inside the web monitor's own package, `climon2-web`, run on Linux
+and macOS and not on Windows. The package has no platform code
+([ADR 0026](../../adr/0026-platform-files-are-tested-on-their-own-operating-system.md)).
+The Windows code beneath it is tested on Windows, in `climon2-platform`
+([its files](quality.md#the-web-monitors-windows-platform-files)).
+
+**How a release is held to them.** The Release workflow runs these jobs for
+its tag, and nothing is published unless they pass. Release qualification
+does not yet write an evidence record for each web monitor scenario, on any
+platform. It does for the two checklist items.
+
+**What is not shown on Windows:**
+
+- **Measurements.** WMEAS-01, WMEAS-02 and WMEAS-03, the web monitor's memory,
+  typing delay and page load, are recorded as not run on Windows, by the
+  owner's decision. Their measurements on Linux are open too
+  ([#1430](https://github.com/jackgeek/climon2/issues/1430)).
+- **A sign-out and a shutdown.** No test can deliver them. The web monitor
+  handles both as it does a closed console, which WLIFE-02-W does deliver.
+
+`cargo test -p xtask qualify` fails when this section leaves out a Windows
+form, a scenario of the Windows set, a measurement or a checklist item of the
+web monitor, or names another scenario.
+
 ## Manual checklist
 
 The real applications cannot run in CI, so a person runs this checklist once
@@ -715,11 +765,8 @@ Windows Terminal and VS Code, and the exact candidate archive installed with
 the default profile, the user's PowerShell profile loaded, default host
 settings.
 
-`WINM-21` and `WINM-22` are for the
-[web monitor](../../../GLOSSARY.md#web-monitor), the program `c2 web` runs to
-show the user's sessions in their browsers
-([#1431](https://github.com/jackgeek/climon2/issues/1431)). It is not built on
-Windows yet, so neither can pass until it is. A **dev tunnel** is Microsoft's
+`WINM-21` and `WINM-22` are for the [web monitor](#web-monitor-scenarios).
+A **dev tunnel** is Microsoft's
 service that gives a program on this machine an address on the internet, and
 a **public address** is that address. To **pair** a phone's browser is to
 admit it once, by a code that `c2 web pair` also draws as a QR code. Both
@@ -727,7 +774,9 @@ items need a phone and a dev tunnel, and no second computer. They are the
 only evidence that a real phone reaches a web monitor on Windows, and that
 the QR code reads in each host. Like the web monitor's own
 [check by hand](../behaviour/web-monitor/acceptance.md#the-check-by-hand),
-they gate the first release that has a web monitor.
+they gate the first release that has a web monitor, and not the merge of the
+web monitor into `main`. No release candidate has a web monitor yet, so
+neither item has been run.
 
 Run every item in Windows Terminal, then in the VS Code integrated terminal,
 except `WINM-12`, which is for VS Code alone. Each item is a scenario in the

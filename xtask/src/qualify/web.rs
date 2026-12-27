@@ -1,12 +1,13 @@
 //! The web monitor's acceptance documents
 //! (docs/for-humans/behaviour/web-monitor/; #1328, spec #1300), read so
-//! that three checks can hold the repository to them:
+//! that these checks can hold the repository to them:
 //!
 //! - **The security goals table** (`acceptance.md`, "Security goals"): every
 //!   goal of the threat model has a row, every row names scenarios that the
 //!   four scenario documents list, and a goal not marked as shown in a
 //!   browser only has a scenario at the Web layer.
 //! - **The places on Windows** (`acceptance.md`, "Windows"): `on_windows`.
+//! - **The Windows pages** (docs/for-humans/windows/): `windows_pages`.
 //! - **The crate READMEs' claims**: a README row that names a web monitor
 //!   scenario names the layers it proves, each one the scenario requires,
 //!   and tests that exist.
@@ -15,6 +16,7 @@
 //! them.
 
 mod on_windows;
+mod windows_pages;
 
 use super::sources::{cells, tests};
 use std::collections::{BTreeMap, BTreeSet};

@@ -231,6 +231,46 @@ zip's programs send to real push services only and no test contacts one
 `web_windows_notifications.rs`, for Windows alone. The package's tests of
 anything but the web monitor do not build on Windows.
 
+### The web monitor's Windows platform files
+
+The web monitor's own package, `climon2-web`, holds no Windows-only code. What
+Windows does otherwise is in the
+[Windows platform files](#terms) of `climon2-platform`, which the
+[native-only gate](#the-native-only-gate-on-windows) judges by that package's
+own tests. A file's name is all that registers it: none of these is in
+`xtask/src/native-sources.txt`. The files of each part of `climon2-platform`
+that `climon2-web` names in its code:
+
+| File | What the web monitor has from it |
+| --- | --- |
+| `connection.windows.rs` | Whether anybody listens at the command socket, and sends to it |
+| `descriptor_limit.windows.rs` | Nothing to raise: Windows has no soft limit on open handles |
+| `handover.windows.rs` | The upgrade restart: starting the new version and waiting for it |
+| `handover.handles.windows.rs` | The listeners and the home's lock, taken from the old web monitor |
+| `home.windows.rs` | Where the climon2 home is |
+| `home_lock.windows.rs` | One web monitor for each climon2 home, and the locks of its files |
+| `key_storage.windows.rs` | Private files read and replaced whole: paired browsers, passkeys, subscriptions and the notification key |
+| `logging.windows.rs` | Its log file |
+| `loopback.windows.rs` | The exclusive listeners on `127.0.0.1` and `::1` |
+| `memo.windows.rs` | What it remembers of control, kept over an upgrade restart |
+| `patience.windows.rs` | The wait of up to a second for a file that another program holds open |
+| `peer.windows.rs` | Connections to the command socket, whose user Windows does not report |
+| `presentation.windows.rs` | Local time in the terminal and the log |
+| `private.windows.rs` | The private descriptor of its files and folders, and its check before a use |
+| `process.windows.rs` | A process told by its ID and creation time, stopping one, and ending itself with a full status |
+| `runtime.windows.rs` | The runtime directory and the command socket in it |
+| `terminal.windows.rs` | Its console: the events that stop it, and what it prints |
+| `terminal.bridge.windows.rs` | The console of `c2 web pair`'s dialog |
+| `terminal.line.windows.rs` | The question of `c2 web pair` that takes a line |
+| `terminal.prompt.windows.rs` | Nothing of its own: the question before a nested session, in the same part |
+| `waiting.windows.rs` | One wait for sockets or for events |
+| `lib.giving.windows.rs` | What the hand-over and the memo share: handles that one process takes from another |
+
+`cargo test -p xtask qualify` fails when `climon2-web` uses a part of
+`climon2-platform` whose Windows files are not all listed here, or when a
+listed file is gone. The monitor library beneath the web monitor uses more of
+that package, as it does for the terminal monitor.
+
 ### When a change affects Windows
 
 A change affects Windows when it changes any of:
@@ -471,9 +511,10 @@ or a mismatch fails the job. No mirror is kept.
 ([#330](https://github.com/jackgeek/climon2/issues/330)). A release needs all
 of these from Windows:
 
-1. Test, Test hooks, Archive, Smoke, Platform and Scenarios pass. The Release workflow
-   calls the checks for its tag, which always run every Windows job: a tag
-   and a release are no pull request, so Windows runs in full.
+1. Test, Test hooks, Archive, Smoke, Platform, Scenarios, Page equality and
+   Windows page pass. The Release workflow calls the checks for its tag, which
+   always run every Windows job: a tag and a release are no pull request, so
+   Windows runs in full.
 2. The native-only gate passes over every Windows platform file, after the
    sentinel and coverage probes: Release calls the checks with `mutate_all`,
    which runs the Quality job's `cargo xtask mutate --native-only
@@ -497,7 +538,12 @@ which apply to Windows alone:
 | IDs | Scenarios | Layer |
 | --- | --- | --- |
 | `WIN-01` to `WIN-14` | The Windows-only scenario groups | Contract |
-| `WINM-01` to `WINM-16` | The manual checklist items | Host manual |
+| `WINM-01` to `WINM-22` | The manual checklist items | Host manual |
+
+The [web monitor's scenarios](qualification.md#web-monitor-scenarios) have no
+evidence records yet, but for the checklist items `WINM-21` and `WINM-22`. The
+Test, Page equality and Windows page jobs show them, and a release needs those
+jobs.
 
 `WIN-01` to `WIN-14` take their results from the tests that
 `crates/climon2-cli/README.md` names for them. Every Windows record also

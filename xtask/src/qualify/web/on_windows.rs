@@ -15,7 +15,7 @@ const ZIP: &str = "CLIMON2_E2E_ARCHIVE";
 
 /// The rows of two cells of `criteria` whose first cell, without its
 /// backticks, passes `first`.
-fn pairs(criteria: &str, first: impl Fn(&str) -> bool) -> Vec<(&str, &str)> {
+pub(super) fn pairs(criteria: &str, first: impl Fn(&str) -> bool) -> Vec<(&str, &str)> {
     let rows = criteria.lines().filter_map(cells);
     let rows = rows.filter_map(|row| match row[..] {
         [head, rest] => Some((head.trim_matches('`'), rest)),
