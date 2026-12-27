@@ -4,6 +4,7 @@
 // test waits for the screen and for the dialog exactly as they do.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { named } from "./machine";
 
 /** What the program answers to one line. */
 interface Answer {
@@ -40,11 +41,12 @@ export class Terminal {
    * `folder` and with the environment `env`.
    */
   static start(program: string, args: string[], folder: string, env: NodeJS.ProcessEnv): Terminal {
-    const tool = process.env.CLIMON2_PAGE_TERMINAL;
-    if (!tool) {
-      throw new Error("CLIMON2_PAGE_TERMINAL is not set: run these tests with cargo xtask page-tests");
-    }
-    const child = spawn(tool, [program, ...args], { cwd: folder, env, stdio: "pipe" });
+    const child = spawn(named("CLIMON2_PAGE_TERMINAL"), [program, ...args], {
+      cwd: folder,
+      env,
+      stdio: "pipe",
+      windowsHide: true,
+    });
     return new Terminal(child);
   }
 

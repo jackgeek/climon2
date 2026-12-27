@@ -15,6 +15,7 @@ import type { Browser, TestInfo } from "@playwright/test";
 import { type Used, leaked } from "./blanket";
 import type { Exchanges } from "./exchanged";
 import { type Standing, standing } from "./standing";
+import { WINDOWS } from "./machine";
 import type { WebMonitor } from "./web-monitor";
 
 /** The file that is kept, in the test's output folder. */
@@ -148,7 +149,8 @@ export async function keep(
   info: TestInfo,
 ): Promise<void> {
   const pages = browser.contexts().flatMap((context) => context.pages());
-  const ends = (await connections(web.port)).map(
+  // They are read from Linux's own tables.
+  const ends = (WINDOWS ? [] : await connections(web.port)).map(
     ({ near, far, state, unread, unsent, holders }) =>
       `${near} from ${far} ${state}, unread ${unread}, unsent ${unsent}, held by ${holders.join(" and ")}`,
   );
@@ -159,7 +161,7 @@ export async function keep(
     "",
     `Each end of each connection at its port ${web.port}:`,
     "",
-    ...(ends.length > 0 ? ends : ["none"]),
+    ...(ends.length > 0 ? ends : [WINDOWS ? "not read on Windows" : "none"]),
     "",
     "An ESTABLISHED end at that port that no program holds was not accepted yet.",
     "The unread of a LISTEN is how many connections it has not accepted.",

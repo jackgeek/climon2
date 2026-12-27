@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect } from "@playwright/test";
+import { LAUNCHER, LOCAL, TOLD_TO_END, WINDOWS, environment, free, named } from "./machine";
 import { Terminal } from "./terminal";
 
 /**
@@ -16,9 +17,6 @@ import { Terminal } from "./terminal";
  * between the harness finding it free and the web monitor binding it.
  */
 const TRIES = 10;
-
-/** The status `c2 web` ends with on SIGTERM. */
-const TERMINATED = 143;
 
 /** What the clock of a session's daemon reads, which nothing moves: 2027-01-15T08:00:00Z. */
 const SESSIONS_CLOCK = 1_800_000_000_000;
@@ -38,14 +36,6 @@ export async function waitFor<T>(what: string, find: () => Promise<T | undefined
   };
   await expect.poll(look, { message: `waiting for ${what}`, intervals: PAUSES }).toBe(true);
   return found as T;
-}
-
-function named(variable: string): string {
-  const value = process.env[variable];
-  if (!value) {
-    throw new Error(`${variable} is not set: run these tests with cargo xtask page-tests`);
-  }
-  return value;
 }
 
 /** What `path` holds, or nothing if there is no such file. */
@@ -106,18 +96,17 @@ async function linked(from: string, to: string, other = (_: string): string | un
   }
 }
 
-/** The environment of a command of the climon2 home in the test's `folder`, with the installed `programs`. */
-function environment(folder: string, programs: string): NodeJS.ProcessEnv {
-  return {
-    HOME: folder,
-    CLIMON2_HOME: join(folder, "climon2"),
-    CLIMON2_TEST_TMP: process.env.CLIMON2_TEST_TMP,
-    TMPDIR: tmpdir(),
-    PATH: `${programs}:/usr/bin:/bin`,
-    LANG: "en_US.UTF-8",
-    SHELL: "/bin/sh",
-    TERM: "xterm-256color",
-  };
+/** Removes `folder`, unless a process of Windows, which ends a moment later than it says, still holds something there. */
+async function removed(folder: string): Promise<true | undefined> {
+  try {
+    await rm(folder, { recursive: true });
+    return true;
+  } catch (error) {
+    if (WINDOWS && ["EBUSY", "EPERM", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 export class WebMonitor {
@@ -130,7 +119,10 @@ export class WebMonitor {
   private readonly endings = new Map<string, () => Promise<void>>();
   /** All that every process of it has printed so far. */
   private output = "";
+  /** The launcher that the test started. */
   private process: ChildProcess;
+  /** The web monitor that its state file named last. */
+  private serving: number | undefined;
 
   private constructor(
     /** Its climon2 home. */
@@ -154,7 +146,7 @@ export class WebMonitor {
 
   /** The installed `c2`. */
   private get launcher(): string {
-    return join(this.programs, "c2");
+    return join(this.programs, LAUNCHER);
   }
 
   private get environment(): NodeJS.ProcessEnv {
@@ -171,6 +163,7 @@ export class WebMonitor {
         CLIMON2_WEB_TRANSPORT: transportFile(this.folder),
       },
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
     for (const stream of [child.stdout, child.stderr]) {
       stream.setEncoding("utf8").on("data", (text: string) => {
@@ -183,7 +176,8 @@ export class WebMonitor {
   /**
    * Whether its process serves: true once its state file names it, false
    * when it ended instead. The launcher and the CLI become the web monitor,
-   * so the process started here is the one the file names.
+   * so the process started here is the one the file names. On Windows they
+   * wait for it, and it is another.
    */
   private serves(): Promise<boolean> {
     return waitFor("the web monitor to serve or to end", async () => {
@@ -191,7 +185,12 @@ export class WebMonitor {
         return false;
       }
       const state = await contents(join(this.home, "web", "state.json"));
-      return state && JSON.parse(state).pid === this.process.pid ? true : undefined;
+      const pid: unknown = state && JSON.parse(state).pid;
+      if (typeof pid !== "number" || pid === this.serving || (!WINDOWS && pid !== this.process.pid)) {
+        return undefined;
+      }
+      this.serving = pid;
+      return true;
     });
   }
 
@@ -235,6 +234,9 @@ export class WebMonitor {
     const folder = await mkdtemp(join(tmpdir(), "page-"));
     const home = join(folder, "climon2");
     await mkdir(home);
+    if (WINDOWS) {
+      await mkdir(join(folder, LOCAL));
+    }
     const listed = `web.addresses = ${JSON.stringify(addresses)}`;
     const transport = `web.transport = "${reported.length > 0 ? "mytunnel" : "none"}"`;
     const lines = [`web.port = ${port}`, listed, transport, ...settings, ""];
@@ -248,7 +250,7 @@ export class WebMonitor {
     if (await web.serves()) {
       return web;
     }
-    await rm(folder, { recursive: true });
+    await waitFor("nothing to hold the test's folder", () => removed(folder));
     return web.output;
   }
 
@@ -343,10 +345,21 @@ export class WebMonitor {
    * clock of its daemon stands `later` ms after that of the others, so what
    * changes there is newer than what changes in them.
    */
-  async session(script: string, end: () => Promise<void>, later = 0): Promise<string> {
+  session(script: string, end: () => Promise<void>, later = 0): Promise<string> {
+    return this.starts(["/bin/bash", "-c", script], end, later);
+  }
+
+  /** Starts a session as `session` does, which runs `command` with `more` in its environment. */
+  async starts(
+    command: string[],
+    end: () => Promise<void>,
+    later = 0,
+    more: NodeJS.ProcessEnv = {},
+  ): Promise<string> {
     const clock = join(this.folder, `sessions-clock-${later}`);
     await writeFile(clock, `${SESSIONS_CLOCK + later}`);
-    const session = await this.c2(["exec", "--detached", "/bin/bash", "-c", script], {
+    const session = await this.answer(free(this.launcher, ["exec", "--detached", ...command]), {
+      ...more,
       CLIMON2_DAEMON_CLOCK: clock,
     });
     this.endings.set(session, end);
@@ -364,7 +377,7 @@ export class WebMonitor {
 
   /** Whether somebody controls the session `session`, as `c2 list` has it. */
   async controlled(session: string): Promise<boolean> {
-    const listed: { session_id: string; state: { controlled: boolean } }[] = JSON.parse(await this.c2(["list", "-j"]));
+    const listed: { session_id: string; state: { controlled: boolean } }[] = JSON.parse(await this.answer([this.launcher, ["list", "-j"]]));
     const found = listed.find(({ session_id }) => session_id === session);
     if (!found) {
       throw new Error("the session is not listed");
@@ -372,13 +385,13 @@ export class WebMonitor {
     return found.state.controlled;
   }
 
-  /** What `c2` prints for `args` in its home, with `more` in its environment. */
-  private c2(args: string[], more: NodeJS.ProcessEnv = {}): Promise<string> {
-    const options = { cwd: this.folder, env: { ...this.environment, ...more } };
+  /** What `program` prints for `args` in its home, with `more` in its environment. */
+  private answer([program, args]: [string, string[]], more: NodeJS.ProcessEnv = {}): Promise<string> {
+    const options = { cwd: this.folder, env: { ...this.environment, ...more }, windowsHide: true };
     return new Promise((resolve, reject) => {
-      execFile(this.launcher, args, options, (error, printed, said) => {
+      execFile(program, args, options, (error, printed, said) => {
         if (error) {
-          reject(new Error(`c2 ${args[0]} failed: ${error.message} ${said}`));
+          reject(new Error(`${program} ${args[0]} failed: ${error.message} ${said}`));
         } else {
           resolve(printed.trim());
         }
@@ -398,9 +411,9 @@ export class WebMonitor {
     return file === undefined ? [] : JSON.parse(file).passkeys;
   }
 
-  /** Its process. */
+  /** Its process, which its state file names. */
   get pid(): number {
-    return this.process.pid as number;
+    return this.serving as number;
   }
 
   /** Whether it still runs. */
@@ -410,9 +423,12 @@ export class WebMonitor {
 
   /**
    * Moves its clock to `millis` past its start, and returns once it has done
-   * what was due by then.
+   * what was due by then. On Windows its clock is the machine's.
    */
   async moveClock(millis: number): Promise<void> {
+    if (WINDOWS) {
+      return;
+    }
     const file = clockFile(this.folder);
     await writeFile(`${file}.new`, `${millis}`);
     await rename(`${file}.new`, file);
@@ -467,7 +483,7 @@ export class WebMonitor {
    */
   private async end(): Promise<void> {
     if (!this.ended()) {
-      this.process.kill("SIGTERM");
+      process.kill(this.pid, "SIGTERM");
     }
     const file = clockFile(this.folder);
     await waitFor("the web monitor to end", async () => {
@@ -480,14 +496,14 @@ export class WebMonitor {
       return undefined;
     });
     const { exitCode, signalCode } = this.process;
-    if (exitCode !== TERMINATED) {
+    if (exitCode !== TOLD_TO_END) {
       throw new Error(`the web monitor ended with ${exitCode ?? signalCode}: ${this.printed()}`);
     }
   }
 
   /** Removes the test's folder, with the home, and an installation of its own, once it is stopped. */
   async remove(): Promise<void> {
-    await rm(this.folder, { recursive: true });
+    await waitFor("nothing to hold the test's folder", () => removed(this.folder));
     if (this.programs !== shared()) {
       await rm(this.programs, { recursive: true });
     }

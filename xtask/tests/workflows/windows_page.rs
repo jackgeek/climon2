@@ -1,4 +1,4 @@
-//! #1432, #1433, #1435, #1436: what check.yml proves of the web monitor on Windows. The page built
+//! #1432, #1433, #1435, #1436, #1441: what check.yml proves of the web monitor on Windows. The page built
 //! there is the page the Page tests test on Linux, byte for byte, and a small
 //! set of those tests runs there, in Chromium, against the packaged programs.
 use super::{job, workflow};
@@ -83,6 +83,25 @@ fn the_windows_page_job_tests_the_exact_windows_zip_in_chromium() {
         &page,
         "CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence",
     );
+}
+
+/// #1441: the Windows set holds a test of each scenario that the acceptance
+/// documents name for it.
+#[test]
+fn the_windows_set_has_a_test_of_each_of_its_scenarios() {
+    let tests = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../crates/climon2-e2e/browser/tests"
+    );
+    let marked: String = std::fs::read_dir(tests)
+        .unwrap()
+        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+        .flat_map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>())
+        .filter(|line| line.trim_start().starts_with("test(") && line.contains("@windows"))
+        .collect();
+    for scenario in ["WSIGN-04", "WTERM-01", "WTERM-05", "WLOSS-10", "WREV-01"] {
+        assert!(marked.contains(scenario), "{scenario}: {marked}");
+    }
 }
 
 /// The step `name` of a job, up to the next one or the comment above it.

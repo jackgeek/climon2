@@ -10,7 +10,7 @@
 // (`tests/web_resume.rs`). A page that is hidden is told so by the test: no
 // headless browser hides a page.
 import type { BrowserContext, Page } from "@playwright/test";
-import { connected, cut, heard, made, seen, settled, waits, watched } from "../attempts";
+import { connected, cut, goesOffline, heard, made, seen, settled, waits, watched } from "../attempts";
 import { FRAME, drawing, shows } from "../drawn";
 import { Frames } from "../frames";
 import { expect, test } from "../harness";
@@ -42,8 +42,7 @@ function numbered(from: number, to: number): string {
 
 /** The connection of `page` is lost, and it is not connected again before `connects`. */
 async function loses(page: Page, context: BrowserContext): Promise<void> {
-  await context.setOffline(true);
-  await cut(page);
+  await goesOffline(page, context);
   await waits(page);
 }
 
@@ -61,7 +60,7 @@ function hides(page: Page, state: "hidden" | "visible"): Promise<void> {
 }
 
 for (const [layout, size] of Object.entries(SIZES)) {
-  test(`WLOSS-10: connected again, a page has its session back by itself, at the bottom and with no text selected, in the ${layout} layout @all`, async ({ page, context, web, clocks, used }, info) => {
+  test(`WLOSS-10: connected again, a page has its session back by itself, at the bottom and with no text selected, in the ${layout} layout @all @windows`, async ({ page, context, web, clocks, used }, info) => {
     await page.setViewportSize(SIZES.wide);
     const sent = new Frames(page);
     await watched(page);
@@ -127,7 +126,7 @@ test("WLOSS-10: a page that was gone for longer than the web monitor waits has i
   await program.gets("z");
 });
 
-test("WLOSS-10: a session that another tab took meanwhile shows the take control screen, and being seen again takes nothing @all", async ({ page, context, web, clocks, used }, info) => {
+test("WLOSS-10: a session that another tab took meanwhile shows the take control screen, and being seen again takes nothing @all @windows", async ({ page, context, web, clocks, used }, info) => {
   await watched(page);
   let refused = false;
   await page.routeWebSocket(/\/socket/, (socket) => {
@@ -204,7 +203,7 @@ test("WLOSS-10: a hidden tab stays connected and keeps its session, and takes no
   await program.gets("ab");
 });
 
-test("WLOSS-10: a session that comes back under an open confirmation of a Delete stays covered, and its keys go to neither", async ({ page, context, web, clocks, used }) => {
+test("WLOSS-10: a session that comes back under an open confirmation of a Delete stays covered, and its keys go to neither @windows", async ({ page, context, web, clocks, used }) => {
   const sent = new Frames(page);
   await watched(page);
   const program = await shown(page, web, clocks, used);

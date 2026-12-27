@@ -10,7 +10,6 @@ how to write one.
 |---|---|
 | `tests/` | The tests. |
 | `crashing/` | Tests that fail on purpose, most because their browser crashes. Only `tests/crashes.spec.ts` and `tests/kept.spec.ts` run them, with `crashing.config.ts`, and read what each failure says and leaves. |
-| `windows/` | The tests that run on Windows, in Chromium, with `windows.config.ts`: `cargo xtask page-smoke` runs them against a Windows release zip. So far they hold only that the web monitor serves its page there; the rest is [#1441](https://github.com/jackgeek/climon2/issues/1441). |
 | `failing.ts` | Runs one test of `crashing/` and gives its failure. |
 | `harness.ts` | What each test gets: a web monitor of its own, both clocks, stopped, and the two checks at its end. |
 | `blanket.ts` | The two checks that end every test: nothing the test used is where it may not be, and no request left the page for another address. |
@@ -18,6 +17,7 @@ how to write one.
 | `kept.ts` | What is kept of the web monitor of a test that failed: what it had printed, the connections at its port, whether the browser still draws each page, and how each page stood. |
 | `standing.ts` | How each page of a test that failed stood: what the browser says of it, what its stopped clock and its terminal wait for, and whether frames still come. |
 | `exchanged.ts` | What each page and its web monitor sent each other last, heard in every test for the record of a failure: how much of the session came, and how much of it the page drew. |
+| `machine.ts` | What the harness does otherwise on Windows: the names, the environment and the way out of the runner's job. |
 | `web-monitor.ts` | Starts and stops `c2 web`, moves its clock and reads its log and its file of paired browsers. |
 | `terminal.ts` | A command of the test's climon2 home in a terminal, such as `c2 web pair`: the terminal of the Rust tests, run by the test tool `climon2-page-terminal`. |
 | `plain-transport.ts` | A transport that supplies no HTTPS: the browser's proxy, which brings it to the web monitor at a public address over plain HTTP, where the page has no secure context. |
@@ -29,7 +29,7 @@ how to write one.
 | `passkey-device.ts` | A passkey device for a test: Chromium's own simulated one, and a stand-in of the test's for all three browsers. No test touches a real one. |
 | `clipboard.ts` | The device's clipboard for a test of Copy session clipboard: each write that the page begins is kept in the page and never reaches the clipboard of the computer the test runs on. And every message a page and its web monitor sent each other, to find a copy that crossed. |
 | `composing.ts` | The composer: its parts, its words and the way to it. |
-| `program.ts` | A program in a session of the test's climon2 home, which writes what the test gives it and keeps what is typed into it. |
+| `program.ts` | A program in a session of the test's climon2 home, which writes what the test gives it and keeps what is typed into it: a few lines of bash, and on Windows the test tool `climon2-page-session`. |
 | `input-method.ts` | The browser events that an input method, a dead key, an on-screen keyboard and a paste bring, where a test cannot have the real one. |
 | `drawn.ts` | What the page draws of a session: its cells and its cursor, read from the browser and never from xterm.js. |
 | `shown.ts` | A paired browser that shows a session, and one clear screen of it at a time. |
@@ -52,3 +52,4 @@ how to write one.
 | `phone.ts` | A phone, as far as Chromium can be one: a finger, a touch device, and the room that an on-screen keyboard leaves. |
 | `widths.ts` | The characters that the page and the monitor library's model give another number of cells. |
 | `playwright.config.ts` | The three browsers, which tests run in each, and the limits that end a hung test: the one place that names real time. |
+| `windows.config.ts` | The Windows set: the tests with `@windows` in their title, in Chromium. `cargo xtask page-smoke` runs them against a Windows release zip. |

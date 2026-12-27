@@ -159,14 +159,26 @@ jobs carry their result to Windows
   file that differs. So what the page tests prove on Linux holds for the page
   built on Windows.
 - **Windows page.** `cargo xtask page-smoke --archive <zip>` installs the zip
-  and runs the tests of `crates/climon2-e2e/browser/windows` against it, in
-  Chromium. Node, Playwright and Chromium are pinned by hash in
+  and runs the [Windows set](../behaviour/web-monitor/acceptance.md#windows)
+  against it, in Chromium: the page tests of `crates/climon2-e2e/browser/tests`
+  that have `@windows` in their title
+  ([#1441](https://github.com/jackgeek/climon2/issues/1441)). Node, Playwright and Chromium are pinned by hash in
   `pins/page-tests.txt`, at the versions Linux has.
 
-So far one test runs there: the zip's web monitor serves its page, and the
-page's script runs. The
-[Windows set](../behaviour/web-monitor/acceptance.md#windows) comes beside it
-([#1441](https://github.com/jackgeek/climon2/issues/1441)).
+The Windows set are the same tests as on Linux, with the same harness. What
+differs is in `machine.ts`, beside the harness:
+
+- The zip's programs have no test hooks. The test moves the page's clock alone,
+  and the web monitor's is the machine's. So a test that waits for the web
+  monitor's time to pass cannot be in the set.
+- `c2 web pair` runs in the pinned ConPTY, by the same test tool as on Linux.
+- No shell of Windows reads and writes a terminal's bytes. A session runs the
+  test tool `climon2-page-session`, which takes the same orders as the bash
+  program of the other systems. A test that gives that program shell commands
+  (`Program.runs`) cannot be in the set.
+- The hosted runner's job lets no process leave it, and a session's daemon must.
+  So `climon2-page-session` starts each session outside that job, as the
+  Rust tests do.
 
 What `c2 web` does with no browser is tested in the Test job, against the same
 zip, by these files of `crates/climon2-e2e/tests`:

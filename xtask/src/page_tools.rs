@@ -22,6 +22,13 @@ const PINS: &str = include_str!("../../pins/page-tests.txt");
 /// The list of a tools' folder's files, in that folder.
 const FILES: &str = "files.txt";
 
+/// The program of the blanket checks that end every scenario, a
+/// test tool that a build leaves beside the others and nothing installs.
+pub(crate) const BLANKET: &str = "climon2-blanket";
+/// The terminal in which a scenario runs a command such as `c2 web pair`:
+/// a test tool as the last is.
+pub(crate) const TERMINAL: &str = "climon2-page-terminal";
+
 /// A system that page tests run on, always on x86-64.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum System {

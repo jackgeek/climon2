@@ -167,8 +167,8 @@ such as `0xC000013A`
 
 For workspace crate consumption, see the [crate diagram](crate-relationships.md).
 
-`climon2-test-term` also builds `climon2-blanket` as test tooling on Linux
-and macOS, never as a release payload. It makes the
+`climon2-test-term` also builds `climon2-blanket` as test tooling, never as a
+release payload. It makes the
 [blanket checks](../behaviour/web-monitor/README.md) of the web monitor's
 scenarios for the page tests, whose harness is not written in Rust, and
 poses as a web monitor for the tests of those checks. It builds
@@ -178,7 +178,9 @@ poses as a web monitor for the tests of those checks. It builds
 [impostor stand-in](../../../GLOSSARY.md#testing) for the page tests, which
 answers at loopback ports that a test names. And `climon2-page-model`: it
 draws bytes into the monitor library's terminal model, with which the page
-tests compare what the page draws.
+tests compare what the page draws. On Windows alone it builds
+`climon2-page-session` too, which starts a session for the page tests that run
+there and is the program in it.
 
 `climon2-transport-stand-in` builds `climon2-page-transport` as test
 tooling, never as a release payload. It runs the

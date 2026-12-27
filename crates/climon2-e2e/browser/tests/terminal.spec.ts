@@ -29,7 +29,7 @@ const PALETTE = [
   "rgb(238, 238, 236)",
 ];
 
-test("WTERM-01: colours and renditions are drawn as the program set them @all", async ({ page, web, clocks, used }) => {
+test("WTERM-01: colours and renditions are drawn as the program set them @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const named = (codes: number[]) => codes.map((code) => `\x1b[${code}mx`).join("");
   const range = (from: number) => Array.from({ length: 8 }, (_, at) => from + at);
@@ -78,7 +78,7 @@ test("WTERM-01: colours and renditions are drawn as the program set them @all", 
   });
 });
 
-test("WTERM-01: wide, combined and right-to-left characters are drawn in their cells @all", async ({ page, web, clocks, used }) => {
+test("WTERM-01: wide, combined and right-to-left characters are drawn in their cells @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const { rows } = await draws(
     page,
@@ -109,7 +109,7 @@ test("WTERM-01: wide, combined and right-to-left characters are drawn in their c
   });
 });
 
-test("WTERM-01: the alternate screen and scroll regions are drawn, and the screen before comes back @all", async ({ page, web, clocks, used }) => {
+test("WTERM-01: the alternate screen and scroll regions are drawn, and the screen before comes back @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const lines = "one\r\ntwo\r\nthree\r\nfour\r\nfive";
   const before = await draws(page, clocks, program, lines);
@@ -135,7 +135,7 @@ test("WTERM-01: the alternate screen and scroll regions are drawn, and the scree
   expect(filled(back.rows.slice(0, -1))).toEqual(filled(gone.rows));
 });
 
-test("WTERM-01: the cursor is drawn in the shape the program gave it, and where it is @all", async ({ page, web, clocks, used }) => {
+test("WTERM-01: the cursor is drawn in the shape the program gave it, and where it is @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const shapes = [
     [2, "block", false],
@@ -165,7 +165,7 @@ test("WTERM-01: the cursor is drawn in the shape the program gave it, and where 
   expect(without).toEqual({ row: 0, column: 4, shape: "outline", blinks: false });
 });
 
-test("WTERM-01: a window of another size gives the program that size, and is drawn to its edges @all", async ({ page, web, clocks, used }) => {
+test("WTERM-01: a window of another size gives the program that size, and is drawn to its edges @all @windows", async ({ page, web, clocks, used }) => {
   const program = await shown(page, web, clocks, used);
   const first = await drawn(page);
   await page.setViewportSize({ width: 700, height: 400 });

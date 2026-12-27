@@ -304,9 +304,21 @@ Linux stands for the page a Windows web monitor serves.
 
 The Windows Page job and that test
 [are built](../../windows/quality.md#the-web-monitors-page)
-([#1432](https://github.com/jackgeek/climon2/issues/1432)). The Windows set
-is not ([#1441](https://github.com/jackgeek/climon2/issues/1441)): so far the
-job holds only that the packaged web monitor serves its page to Chromium.
+([#1432](https://github.com/jackgeek/climon2/issues/1432)), and so is the
+Windows set ([#1441](https://github.com/jackgeek/climon2/issues/1441)). It is
+the page tests with `@windows` in their title, which Linux runs too, against
+the programs of the release zip and with real sessions:
+
+| Scenario | What of it runs on Windows |
+|---|---|
+| WSIGN-04 | The pairing that `c2 web pair` starts: the code typed with a space, with a hyphen, in lower case and pasted, and the approval by a click and by the keyboard. Not the pairing that a web view starts, nor one left unanswered. |
+| WTERM-01 | All of it. |
+| WTERM-05 | All of it, but for the test that shows a Mac's own way to select text. |
+| WLOSS-10 | The session comes back by itself, at the bottom and with no selection, in both layouts, and under the open question of a Delete. One that another tab took shows the take control screen. Not a page that was gone for longer than the web monitor waits, nor a hidden tab, for which the test moves the web monitor's clock, nor a session that ended meanwhile, whose test needs a shell. |
+| WREV-01 | A browser revoked by `c2 web revoke`, while it shows a real session with a draft in the composer, holds nothing of either, shows only the pairing page and can pair again. |
+
+The zip's programs have no test hooks, so nothing that needs the web monitor's
+clock moved is in the set.
 
 `WMEAS-01` to `WMEAS-03` are recorded as not run on Windows.
 

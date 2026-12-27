@@ -284,7 +284,10 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
   gone and not only out of sight, and never give the page the text that you
   look for: it would be found there.
 - A test runs in Chromium. With `@all` in its title it runs in all three
-  browsers: use it for a scenario of the layer `Page, all`.
+  browsers: use it for a scenario of the layer `Page, all`. With `@windows` in
+  its title it runs on Windows too, in Chromium
+  ([The web monitor's page](windows/quality.md#the-web-monitors-page) says what
+  such a test may not do).
 
 To upgrade, replace the addresses and hashes in `pins/page-tests.txt`. The
 browsers' build numbers are those that the new Playwright's `browsers.json`

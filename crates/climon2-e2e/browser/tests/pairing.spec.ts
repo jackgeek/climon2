@@ -38,7 +38,7 @@ const WAYS = [
 ] as const;
 
 for (const { how, typed, press, name } of WAYS) {
-  test(`WSIGN-04 a code ${how} pairs the browser once it is approved @all`, async ({
+  test(`WSIGN-04 a code ${how} pairs the browser once it is approved @all @windows`, async ({
     page,
     web,
     clocks,
