@@ -49,3 +49,24 @@ impl Empty {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2405: a plugin that did not answer in the time it had is not waited
+    /// for again, though one that is not ready is; one that ended said
+    /// nothing of its own.
+    #[test]
+    fn a_plugin_that_did_not_answer_in_time_is_not_one_that_is_not_ready() {
+        let foo = PluginName::parse("foo").unwrap();
+        let empty = |unready, why: Option<&str>| Empty {
+            unready,
+            why: why.map(str::to_owned),
+        };
+        let late = Empty::of(&foo, &Err(Unresolved::Late));
+        assert_eq!(late, empty(false, Some("it did not answer in time")));
+        let gone = Empty::of(&foo, &Err(Unresolved::Gone));
+        assert_eq!(gone, empty(false, None));
+    }
+}
