@@ -482,6 +482,28 @@ fn prm_02_a_pairing_goes_on_once_its_plugins_question_is_answered() {
     hub.leave();
 }
 
+/// PRM-02 (#2405): a plugin that takes its prompt back, as once its user has
+/// signed in elsewhere, is asked again at once where the relay is, though
+/// nobody answered it.
+#[test]
+fn prm_02_a_pairing_goes_on_once_its_plugin_takes_its_question_back() {
+    let mut hub = Hub::prompting();
+    let (mut relay, pin) = invited("buildbox");
+    let candidate = Says::dial(&[relay.address]);
+    hub.plugins.script("foo", &[NOT_READY, candidate]);
+    hub.pair(TRANSPORT_ADDRESS, Some("foo"), &pin);
+    hub.clock.waits(PAIRING);
+    hub.asks(1, "Sign in to go on.");
+    // A look so late that only the open prompt keeps the pairing waiting.
+    hub.clock.advance(3600 * SECOND);
+    hub.clock.waits(PAIRING);
+    assert_eq!(hub.asked(1).len(), 1);
+    hub.says("prompt-done", &json!({}));
+    assert_eq!(hub.came_to(), Ok("buildbox".to_owned()));
+    relay.seen();
+    hub.leave();
+}
+
 /// PRM-02 and TLK-11 (#2405): a prompt its user cancels ends the wait. The
 /// typed address is dialled if it can be, and otherwise the form is told
 /// why nothing was.

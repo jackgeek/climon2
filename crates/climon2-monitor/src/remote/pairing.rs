@@ -523,6 +523,15 @@ mod tests {
         assert_eq!(asked.recv().unwrap(), resolve);
     }
 
+    /// #2405: each pairing has a number of its own at its plugin, so what is
+    /// said of one's path is never taken for the next's.
+    #[test]
+    fn each_pairing_asks_by_a_number_of_its_own() {
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        let numbers = [remote.route().number, remote.route().number];
+        assert_eq!(numbers, [100, 101]);
+    }
+
     /// #2405: once a pairing dials it can't be given up, and one given up is
     /// never dialled. What its user cancelled ends the asking alone.
     #[test]
