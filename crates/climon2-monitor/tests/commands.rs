@@ -41,6 +41,7 @@ fn relay(name: &str, key: u8) -> Relay {
         disconnected: false,
         forgotten_by_relay: false,
         reconnects: 0,
+        transport: None,
     }
 }
 

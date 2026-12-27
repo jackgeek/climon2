@@ -182,8 +182,10 @@ impl Watching {
         let executables = ExecutableHome::new(&package.executable_home()).unwrap();
         let filter = Filter::parse("info").unwrap();
         let recorded = Recorded::default();
+        let home = HomeLayout::at(&package.isolation.climon2_home()).unwrap();
         let mut monitor = Monitor::start(Inputs {
-            home: HomeLayout::at(&package.isolation.climon2_home()).unwrap(),
+            transports: climon2_monitor::Transports::installed(&package.executable_home(), &home),
+            home,
             load: library::loader(executables),
             config: MonitorConfig::parse(b"").unwrap(),
             own: None,

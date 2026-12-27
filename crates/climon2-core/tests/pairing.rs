@@ -7,6 +7,7 @@ use climon2_core::pairing::{
     self, HUB_MONITORS_FILE, HubMonitor, KeyFiles, Keypair, MAX_PAIRINGS, Pairings, PrivateKey,
     PublicKey, RELAY_IDENTITY_FILE, RELAYS_FILE, Relay, RelayPairings, StoreFull, Unreadable,
 };
+use climon2_core::plugin::PluginName;
 use std::{cell::RefCell, collections::BTreeMap, io, path::Path};
 
 /// Key files in memory. `broken` makes every read and write fail, as an
@@ -135,6 +136,7 @@ fn relay(number: usize) -> Relay {
         disconnected: false,
         forgotten_by_relay: false,
         reconnects: 0,
+        transport: None,
     }
 }
 
@@ -202,6 +204,7 @@ fn sto01_the_hub_monitor_keeps_one_record_per_relay_in_relays_json() {
             disconnected: true,
             forgotten_by_relay: true,
             reconnects: 3,
+            transport: None,
         })
         .unwrap();
     pairing::save_relays(&files, &relays).unwrap();
@@ -737,4 +740,43 @@ fn sto02_an_unreadable_store_keeps_the_systems_error_and_is_never_damage() {
     assert!(pairing::unreadable(&error).is_none(), "{error}");
     let other = io::Error::other("the folder cannot be used");
     assert!(pairing::unreadable(&other).is_none());
+}
+
+/// #2399 (spec #2370, Selecting a plugin): a relay's record may name the
+/// transport plugin its user chose. A record written before the field was
+/// added reads as naming none, and is written back as it was; one that
+/// names a plugin keeps the name through a read and a write.
+#[test]
+fn a_relays_record_may_name_its_transport_and_one_without_reads_as_none() {
+    let before = relays_file(&relay_record(KEY_A));
+    let relays = pairing::load_relays(&Files::holding(RELAYS_FILE, &before)).unwrap();
+    assert_eq!(relays.records()[0].transport, None);
+    let rewritten = Files::default();
+    pairing::save_relays(&rewritten, &relays).unwrap();
+    assert_eq!(rewritten.text(RELAYS_FILE).unwrap(), before);
+
+    let named = relay_record(KEY_A).replace(":3}", ":3,\"transport\":\"my-tunnel\"}");
+    let named = relays_file(&named);
+    let relays = pairing::load_relays(&Files::holding(RELAYS_FILE, &named)).unwrap();
+    let transport = relays.records()[0].transport.as_ref();
+    assert_eq!(transport.map(PluginName::as_str), Some("my-tunnel"));
+    let rewritten = Files::default();
+    pairing::save_relays(&rewritten, &relays).unwrap();
+    assert_eq!(rewritten.text(RELAYS_FILE).unwrap(), named);
+}
+
+/// #2399: a `transport` that is no plugin's name, `none` among them, is
+/// damage, and the error carries nothing from the file.
+#[test]
+fn a_transport_that_is_no_plugins_name_is_damage() {
+    for value in ["\"none\"", "\"My-Tunnel\"", "\"\"", "\"a/b\"", "7"] {
+        let record = relay_record(KEY_A).replace(":3}", &format!(":3,\"transport\":{value}}}"));
+        let files = Files::holding(RELAYS_FILE, &relays_file(&record));
+        let said = damage(pairing::load_relays(&files));
+        assert!(
+            said.starts_with("damaged pairing file relays.json: malformed at"),
+            "{said}"
+        );
+        assert!(!said.contains("Tunnel"), "{said}");
+    }
 }

@@ -22,15 +22,17 @@ It never changes shell profiles or signing/quarantine attributes. Errors produce
 - `Payload::from_directory(directory, version)` validates a release payload.
 - `Payload::beside_installer()` resolves the running installer's canonical path
   and uses the compiled package version.
-- `Payload::from_siblings(directory, version)` reads `c2`, `climon2-cli`,
-  `climon2-daemon`, `climon2-client`, `climon2-monitor` and `climon2-relay`
+- `Payload::from_siblings(directory, packages, version)` reads `c2`, `climon2-cli`,
+  `climon2-daemon`, `climon2-client`, `climon2-monitor`, `climon2-relay` and
+  the transport plugins (`PLUGINS`)
   directly from one
   Cargo output directory, and the client library from its `deps/`
-  subdirectory. Packaged tests can therefore install the exact instrumented
+  subdirectory. A plugin's metadata file is not built: it is read from the
+  plugin's package under `packages`, the workspace's `crates` folder. Packaged tests can therefore install the exact instrumented
   sibling artifacts, without nested Cargo invocations or uninstrumented
   substitutes.
 - `version_files()` names the files of a version folder, in installation
-  order: the executables, then the client library, whose name comes from
+  order: the executables, the client library, then the plugins' metadata files. The library's name comes from
   `climon2_core::layout::client_library_name`. `cargo_output(directory, name)`
   is where a Cargo build leaves each of them: Cargo uplifts binaries but leaves
   a dependency's cdylib in `deps/`, beside the test executables. xtask's
@@ -41,7 +43,10 @@ It never changes shell profiles or signing/quarantine attributes. Errors produce
 - `run(args)` is the command adapter; arguments exclude argv[0].
 
 Payload files, including the client library, must be regular executable
-files, not symlinks. Installation copies rather than mutates them. Identical
+files, not symlinks; a plugin's metadata file must be regular only. The version
+folder and its executables are installed with permissions 0755 and the metadata
+files with 0644, whatever the umask is: climon2 starts no plugin that a group
+may write. Installation copies rather than mutates them. Identical
 versions retain their existing files;
 different same-version contents replace the whole version atomically using
 Darwin `renamex_np(RENAME_SWAP)` or Linux `renameat2(RENAME_EXCHANGE)`.

@@ -90,5 +90,6 @@ holds its rules.
 - `c2 plugin list` makes the first three checks for every plugin and shows the
   result: see the
   [commands guide](../../guide/commands.md#transport-plugins).
+  `c2 plugin check` makes all four for one plugin, and then runs it.
 - The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md)
   name the evidence: scenarios PLG-01 and PLG-03.

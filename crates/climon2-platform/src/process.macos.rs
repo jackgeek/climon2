@@ -91,6 +91,23 @@ pub(super) fn before_fork() {
     unsafe { notify_is_valid_token(ANY_TOKEN) };
 }
 
+/// Marks every descriptor past stdio close-on-exec, in the forked child.
+/// macOS has no close_range, so they are marked one by one. A descriptor
+/// that another thread made just as this process forked may not be marked
+/// yet: macOS has no atomic close-on-exec pipe, and such a descriptor would
+/// otherwise live as long as the program started (#158).
+///
+/// Each descriptor the process could hold is marked: getdtablesize is the
+/// soft limit, capped by the kernel's per-process maximum. One that is not
+/// open is skipped.
+pub(super) fn close_all_on_exec() {
+    // getdtablesize takes no arguments.
+    (3..unsafe { libc::getdtablesize() }).for_each(|fd| {
+        // fcntl takes no pointers.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    });
+}
+
 /// The kernel's list of processes of one terminal or one process group. Slots it did not
 /// fill stay 0, which is no process. The kernel already scopes the list, so the session is
 /// left to the caller's membership check.

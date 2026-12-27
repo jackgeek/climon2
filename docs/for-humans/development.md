@@ -59,7 +59,7 @@ runs only what tests that system's own code:
 |---|---|---|
 | Release artifact (Windows: Dist) | builds the system's archive; on macOS also checks the published native header against it | always |
 | Smoke | the [smoke test](../../GLOSSARY.md) against that archive: `climon2-e2e/tests/smoke_macos.rs`, `climon2-cli/tests/smoke_windows.rs` | always |
-| Platform | the `climon2-platform` package's tests, and the launcher's and the installer's | when the change affects the system |
+| Platform | the tests of the `climon2-platform` package, the launcher, the installer and `climon2-plugin-base` | when the change affects the system |
 | Scenarios | the platform scenarios against that archive: `climon2-e2e/tests/scenarios_macos.rs`; `climon2-cli/tests/scenarios_windows.rs` and `scenarios_windows_relays.rs` | when the change affects the system |
 
 A **platform scenario** is a whole-product scenario only one operating system
@@ -208,8 +208,8 @@ On macOS and Windows both commands are smaller, and match what CI runs there:
   (`cargo xtask mutate --native-only`), with or without `--full`. It scores and
   mutates only macOS's own files, `.macos.rs` files and the installer's
   listed macOS file. Their coverage, and the tests that judge each mutant,
-  come from the `climon2-platform` package's tests alone, or for the
-  installer's file from its own package's tests and the smoke test.
+  come from the tests of the file's own package alone, `climon2-platform` or
+  `climon2-plugin-base`, or for the installer's file from its own package's tests and the smoke test.
 - On Windows, where the whole workspace does not build, `cargo xtask test`
   skips the workspace's source checks and runs the Platform job's lint and
   tests, the Dist job's tests, test builds of the programs the smoke test
@@ -283,7 +283,7 @@ system and is named by its suffix: `.unix.rs`, `.linux.rs`, `.macos.rs` or
 line no test reaches, an **uncovered** mutant, fails the gate there as a
 survivor does; in any other file it is skipped. `cargo xtask
 uncovered-platform-mutants` prints the mutants of this system's platform files
-that the `climon2-platform` package's tests alone leave uncovered, and fails on
+that the tests of `climon2-platform` and `climon2-plugin-base` alone leave uncovered, and fails on
 none of them. [What a gate mutates](quality-runners.md#what-a-gate-mutates)
 has the details.
 

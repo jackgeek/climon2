@@ -215,7 +215,9 @@ fn declared(
 /// by its unit and integration tests: the timing check lets only a file
 /// named `give_up.rs` read the real clock, so it cannot be written inline.
 /// So does a shared test helper that several crates' tests load by
-/// `#[path]`, since one copy keeps their owner-only checks the same.
+/// `#[path]`, since one copy keeps what they check the same.
+/// So does a crate's stand-in that its unit and integration tests share,
+/// since two copies of one contract would drift apart.
 /// Besides these, a test that needs one platform lives in
 /// `<source>.<os>.tests.rs` (#1586 point 11), whose shape the platform
 /// file rules check (`platform_files.rs`).
@@ -227,6 +229,14 @@ const FIXTURE_REPLAYS: &[(&str, &str)] = &[
     (
         "crates/climon2-monitor/tests/common/give_up.rs",
         "#1685: the monitor's give-up code, which its unit tests' waits share",
+    ),
+    (
+        "crates/climon2-monitor/tests/transport/plugins.rs",
+        "#2401: the plugins in memory of the Host layer, which the plugins' thread's own unit test shares",
+    ),
+    (
+        "crates/climon2-plugin-host/tests/checks/prompted.rs",
+        "#2406: a prompt, which only a host makes, shared by the unit tests of the prompt box, the relay and the TUI",
     ),
     (
         "crates/climon2-monitor-tui/tests/support/give_up.rs",

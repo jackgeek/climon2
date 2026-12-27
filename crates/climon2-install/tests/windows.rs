@@ -146,16 +146,20 @@ mod support {
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
     /// A version folder's files: the agreed archive layout
     /// (docs/for-humans/windows/distribution.md, "The archive").
-    pub const VERSION_FILES: [&str; 9] = [
+    pub const VERSION_FILES: [&str; 13] = [
         "climon2-cli.exe",
         "climon2-daemon.exe",
         "climon2-client.exe",
         "climon2-monitor.exe",
         "climon2-relay.exe",
+        "climon2-transport-tailscale.exe",
+        "climon2-transport-devtunnel.exe",
         "climon2_client.dll",
         "conpty.dll",
         "OpenConsole.exe",
         "THIRD-PARTY-NOTICES.txt",
+        "climon2-transport-tailscale.toml",
+        "climon2-transport-devtunnel.toml",
     ];
     /// The version folder's program this binary is copied as, so it can run.
     pub const RUNNABLE: &str = "climon2-cli.exe";

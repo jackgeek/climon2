@@ -1,0 +1,14 @@
+{
+  "program": "devtunnel",
+  "source": {
+    "by-hand": "The lines `devtunnel --version` of 1.0.2214 printed on Linux (2026-12-26), with an older version and an invented build"
+  },
+  "run": [
+    {
+      "stdout": "Tunnel CLI version: 1.0.2213+0123456789\n\nTunnel service URI        : https://global.rel.tunnels.api.visualstudio.com/\nTunnel service version    : 1.0.2227.10925 (0123456789; 2026-12-14 23:13:39Z)\nTunnel service cluster    : eun1\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}
