@@ -74,6 +74,8 @@ pub struct Behaviour {
     pub(crate) resolve: Resolve,
     pub(crate) stop: Stop,
     pub(crate) child: bool,
+    pub(crate) pries: bool,
+    pub(crate) breaks_away: bool,
     pub(crate) deaf: bool,
     pub(crate) options: Option<Vec<String>>,
     pub(crate) defect: Option<Defect>,
@@ -132,6 +134,8 @@ impl Behaviour {
             resolve: Resolve::Exact,
             stop: Stop::Exact,
             child: false,
+            pries: false,
+            breaks_away: false,
             deaf: false,
             options: None,
             defect: None,
@@ -179,6 +183,24 @@ impl Behaviour {
     pub fn with_child(mut self) -> Self {
         self.child = true;
         self
+    }
+
+    /// On Windows it writes [`crate::PRIED`] to its console's screen and
+    /// reads what is typed there ([`crate::Run::typed`]), and so does the
+    /// process it starts.
+    #[must_use]
+    pub fn prying(mut self) -> Self {
+        self.pries = true;
+        self
+    }
+
+    /// On Windows it asks for the process it starts to be in no job of its
+    /// own. When that is refused ([`crate::Run::wait_until_held_in`]) it
+    /// starts it like any other.
+    #[must_use]
+    pub fn breaking_away(mut self) -> Self {
+        self.breaks_away = true;
+        self.with_child()
     }
 
     /// Once it has acknowledged `start` it reads no more of its standard

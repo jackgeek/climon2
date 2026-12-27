@@ -229,7 +229,14 @@ fn a_stand_in_that_does_not_end_as_told_is_found_running() {
     let stand_in = PluginStandIn::new();
     let program = stand_in.install(folder.path(), "foo", EVERYTHING);
     stand_in.next(Behaviour::exact().with(Defect::LeavesAProcess));
-    assert_eq!(printed(&program, &[]), [Value::Null; 0]);
+    // On Windows the process it leaves holds its output open as well, so
+    // nothing here waits for the end of that.
+    let ran = Command::new(&program)
+        .arg("serve")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status();
+    assert!(ran.unwrap().success());
     stand_in.wait_for_run(1).wait_for_child();
     assert!(!stand_in.left_running().is_empty());
 }

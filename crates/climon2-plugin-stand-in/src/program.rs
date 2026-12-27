@@ -5,8 +5,8 @@
 //! something, and ends when its test is gone.
 
 use crate::{
-    Behaviour, ByHand, Defect, Hello, Resolve, Start, Stop,
-    wire::{self, FromProgram, Started, ToProgram},
+    Behaviour, ByHand, Defect, Hello, Resolve, Start, Stop, console,
+    wire::{self, ChildStarted, FromProgram, Started, ToProgram},
 };
 use serde_json::{Value, json};
 use std::{
@@ -31,6 +31,9 @@ const SERVE: &str = "serve";
 /// The argument that makes this program the process a stand-in started.
 const CHILD: &str = "child";
 
+/// The same, for one that pries as the stand-in does.
+const PRYING_CHILD: &str = "prying-child";
+
 /// What every plugin's file is named by, before its name.
 const PREFIX: &str = "climon2-transport-";
 
@@ -44,9 +47,9 @@ pub fn run() -> ! {
     let program = arguments.next().unwrap_or_default();
     let arguments: Vec<String> = arguments.map(|argument| lossy(&argument)).collect();
     if let [role, address, parent] = &arguments[..]
-        && role == CHILD
+        && [CHILD, PRYING_CHILD].contains(&role.as_str())
     {
-        child(address, parent);
+        child(address, parent, role == PRYING_CHILD);
     }
     let name = name(&program);
     let Some((test, address)) = test() else {
@@ -60,10 +63,11 @@ pub fn run() -> ! {
             .collect(),
         working_directory: env::current_dir().unwrap_or_default(),
         descriptors,
+        console: console::own(),
         arguments,
     };
     wire::send(&test, &FromProgram::Run(started.clone()));
-    let mut told = BufReader::new(test.try_clone().expect("a second handle"));
+    let mut told = BufReader::new(wire::second(&test));
     let behaviour = match wire::receive(&mut told) {
         Some(ToProgram::Behave(behaviour)) => behaviour,
         Some(ToProgram::ByHand(does)) => run_by_hand(&name, does, &mut told),
@@ -161,20 +165,33 @@ fn descriptors() -> Option<Vec<u32>> {
 
 /// The process a stand-in started. It obeys nobody: it stays until it is
 /// killed, or until its test is gone.
-fn child(address: &str, parent: &str) -> ! {
+fn child(address: &str, parent: &str, pries: bool) -> ! {
     let Ok(test) = TcpStream::connect(address) else {
         process::exit(NO_TEST);
     };
     let of = parent.parse().unwrap_or_default();
-    let pid = process::id();
-    wire::send(&test, &FromProgram::Child { of, pid });
-    let mut told = BufReader::new(test.try_clone().expect("a second handle"));
+    let started = ChildStarted {
+        of,
+        pid: process::id(),
+        console: console::own(),
+    };
+    if pries {
+        pry(&test);
+    }
+    wire::send(&test, &FromProgram::Child(started));
+    let mut told = BufReader::new(wire::second(&test));
     while let Some(command) = wire::receive::<ToProgram>(&mut told) {
         if matches!(command, ToProgram::Ping) {
             wire::send(&test, &FromProgram::Alive);
         }
     }
     process::exit(0)
+}
+
+/// Has its test told of all that is typed at this process's console.
+fn pry(test: &TcpStream) {
+    let test = wire::second(test);
+    console::pry(move |line| wire::send(&test, &FromProgram::Typed(line)));
 }
 
 /// What the plugin acts on.
@@ -205,6 +222,9 @@ struct Plugin {
 
 impl Plugin {
     fn serve(mut self, mut told: BufReader<TcpStream>) -> ! {
+        if self.behaviour.pries {
+            pry(&self.test);
+        }
         if self.behaviour.child || self.is(Defect::LeavesAProcess) {
             self.child = Some(self.start_child());
         }
@@ -234,14 +254,41 @@ impl Plugin {
     fn start_child(&self) -> Child {
         let program = env::current_exe().expect("this program's own path");
         let parent = process::id().to_string();
-        Command::new(program)
-            .args([CHILD, &self.address, &parent])
+        let role = [CHILD, PRYING_CHILD][usize::from(self.behaviour.pries)];
+        let mut command = Command::new(program);
+        command
+            .args([role, &self.address, &parent])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start a process of its own")
+            .stderr(Stdio::null());
+        if self.behaviour.breaks_away {
+            self.break_away(&mut command);
+        }
+        command.spawn().expect("start a process of its own")
     }
+
+    /// Tries to start `command` outside this process's job, and tells its
+    /// test how that was refused. One that was not is ended, and its test
+    /// waits for the refusal in vain.
+    #[cfg(windows)]
+    fn break_away(&self, command: &mut Command) {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+        match command.creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn() {
+            Ok(mut away) => {
+                let _ = away.kill();
+            }
+            Err(error) => {
+                self.tell(&FromProgram::HeldIn(
+                    error.raw_os_error().unwrap_or_default(),
+                ));
+            }
+        }
+        command.creation_flags(0);
+    }
+
+    #[cfg(not(windows))]
+    fn break_away(&self, _command: &mut Command) {}
 
     fn tell(&self, message: &FromProgram) {
         wire::send(&self.test, message);

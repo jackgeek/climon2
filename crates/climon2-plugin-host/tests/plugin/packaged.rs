@@ -46,7 +46,7 @@ impl Packaged {
         let executable = scenario.package(name);
         let provider = scenario.provider(program);
         let place = provider.path().to_str().unwrap();
-        let options = format!("program = \"{place}\"\n{options}");
+        let options = format!("program = '{place}'\n{options}");
         fs::write(
             scenario.home().join(format!("transport-{name}.toml")),
             options,

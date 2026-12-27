@@ -2,14 +2,13 @@
 //! runs them, from a version folder of their own: PLG-07 and PLG-09
 //! (Contract), PLG-01's misplaced plugins on `PATH` and in the working
 //! directory, and the file check's sentence (#2389).
-//!
-//! Windows has no file check yet (#2440), so there no installed plugin
-//! shows `ok`, and the tests that install one wait for it.
+use climon2_platform::private;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     env::consts::EXE_SUFFIX,
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -186,18 +185,15 @@ fn relay_record(key: u8, name: &str, more: &str) -> String {
 /// monitor makes it.
 fn remember(setup: &Setup, contents: &str) {
     let links = setup.home().join("links");
-    fs::create_dir_all(&links).unwrap();
-    own(&links, 0o700);
-    let file = links.join("relays.json");
-    fs::write(&file, contents).unwrap();
-    own(&file, 0o600);
+    private::private_directory(&links).unwrap();
+    let mut file = private::create_private_file(&links.join("relays.json")).unwrap();
+    file.write_all(contents.as_bytes()).unwrap();
 }
 
 /// PLG-07: one row per reserved name and per file, the two files that never
 /// run last, and no plugin started. The uses that name a plugin are the
 /// settings of `config.toml` and the relays' records (#2399).
 #[test]
-#[cfg_attr(windows, ignore = "Windows has no plugin file check yet (#2440)")]
 fn plg_07_the_table_has_a_row_for_every_name_and_file() {
     let setup = Setup::new();
     let paths = plg_07(&setup);
@@ -225,7 +221,6 @@ fn plg_07_the_table_has_a_row_for_every_name_and_file() {
 
 /// PLG-07: the JSON form has the same rows.
 #[test]
-#[cfg_attr(windows, ignore = "Windows has no plugin file check yet (#2440)")]
 fn plg_07_the_json_form_has_the_same_rows() {
     let setup = Setup::new();
     let paths = plg_07(&setup);
@@ -304,7 +299,6 @@ fn plg_01_a_plugin_anywhere_else_is_not_found_and_nothing_is_created() {
 /// the terminal, and a file's own name is shown with its control characters
 /// escaped.
 #[test]
-#[cfg_attr(windows, ignore = "Windows has no plugin file check yet (#2440)")]
 fn a_third_partys_text_never_controls_the_terminal() {
     let setup = Setup::new();
     let plugins = plugins_folder(&setup);
@@ -395,7 +389,6 @@ fn a_malformed_config_file_is_an_error() {
 /// `config.toml` names, and a warning says what is missing and names the
 /// file, but prints nothing of it.
 #[test]
-#[cfg_attr(windows, ignore = "the test cannot make a Windows key folder by hand")]
 fn a_damaged_file_of_relays_is_a_warning_and_the_plugins_are_listed() {
     let setup = Setup::new();
     let config = "[relay]\ntransport = \"ssh\"\n";
@@ -442,7 +435,6 @@ fn tree(folder: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 /// example, commented out. Nothing is written, the home included, and no
 /// plugin is started.
 #[test]
-#[cfg_attr(windows, ignore = "Windows has no plugin file check yet (#2440)")]
 fn plg_09_a_first_party_plugins_options_file_is_printed() {
     let setup = Setup::new();
     let metadata = "web = true\nlink = [\"relay\"]\n\
@@ -473,7 +465,6 @@ fn plg_09_a_first_party_plugins_options_file_is_printed() {
 /// controls no terminal, and what its metadata file leaves out is said.
 /// The options file its user has is neither shown nor changed.
 #[test]
-#[cfg_attr(windows, ignore = "Windows has no plugin file check yet (#2440)")]
 fn plg_09_a_third_partys_options_are_printed_safely_and_retired_ones_last() {
     let setup = Setup::new();
     let plugins = plugins_folder(&setup);
@@ -522,7 +513,6 @@ fn plg_09_an_unknown_kind_or_plugin_is_one_sentence_and_a_failure() {
 
 /// PLG-09: a plugin that is there and `Not loaded` says why in one sentence.
 #[test]
-#[cfg_attr(windows, ignore = "Windows has no plugin file check yet (#2440)")]
 fn plg_09_a_plugin_that_is_not_loaded_is_one_sentence_and_a_failure() {
     let setup = Setup::new();
     let plugins = plugins_folder(&setup);

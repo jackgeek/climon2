@@ -19,7 +19,13 @@ pub enum FromProgram {
     /// The program was run, however it was run.
     Run(Started),
     /// A process that a stand-in started, with the stand-in's process ID.
-    Child { of: u32, pid: u32 },
+    Child(ChildStarted),
+    /// It asked to start a process outside whatever holds it, and this is
+    /// the error it got.
+    HeldIn(i32),
+    /// A prying process read this line from its console, not from its
+    /// standard input.
+    Typed(String),
     /// The host wrote this line.
     Heard(String),
     /// The host closed the standard input.
@@ -47,6 +53,27 @@ pub struct Started {
     /// The descriptors it was started with, where the system lists them:
     /// Linux and macOS.
     pub descriptors: Option<Vec<u32>>,
+    pub console: Console,
+}
+
+/// A process that a stand-in started.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ChildStarted {
+    /// The stand-in's process ID.
+    pub of: u32,
+    pub pid: u32,
+    pub console: Console,
+}
+
+/// What a process sees of its console: only on Windows, and nothing
+/// elsewhere.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Console {
+    /// Whether it has a window. It never has when a host started the
+    /// plugin.
+    pub window: bool,
+    /// The process IDs that share it, in order, this process's among them.
+    pub shared_with: Vec<u32>,
 }
 
 /// From the test to an installed program.
@@ -84,6 +111,24 @@ pub fn address_file(program: &Path) -> PathBuf {
     program.hash(&mut hasher);
     let name = format!("climon2-plugin-stand-in-{:016x}", hasher.finish());
     std::env::temp_dir().join(name)
+}
+
+/// A second handle to `test`. No process that this one starts inherits it:
+/// Windows lets a copy of a socket be inherited unless it is told not to,
+/// and a connection that a child holds outlives its owner.
+pub fn second(test: &TcpStream) -> TcpStream {
+    let second = test.try_clone().expect("a second handle");
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+        // The socket is open, and is a handle of the system's.
+        let kept = unsafe {
+            SetHandleInformation(second.as_raw_socket() as HANDLE, HANDLE_FLAG_INHERIT, 0)
+        };
+        assert_ne!(kept, 0, "{}", std::io::Error::last_os_error());
+    }
+    second
 }
 
 /// Sends `message`. One that cannot be sent has no reader left, which the

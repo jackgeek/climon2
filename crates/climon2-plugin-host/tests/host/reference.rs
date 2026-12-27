@@ -8,11 +8,11 @@ use crate::support::{
 use climon2_core::plugin::PluginName;
 use climon2_platform::plugin_process::MOST_READ;
 use climon2_plugin_host::{
-    AtHello, AtStart, Code, FIRST_DELAY, File, HELLO_WITHIN, HostPort, How, LONGEST_ANSWER,
-    LONGEST_DELAY, LONGEST_DIAGNOSTIC, LONGEST_LINE, LONGEST_PROMPT_CODE, LONGEST_PROMPT_TEXT,
-    LONGEST_PROMPT_URL, LONGEST_PROVIDER, MOST_ADDRESSES, MOST_CANDIDATES, MOST_DIAGNOSTICS,
-    MOST_UNWRITTEN, NotLoaded, Part, RESOLVE_WITHIN, Refusal, Role, START_WITHIN, STEADY_AFTER,
-    STOP_WITHIN, TransportAddress, Unchecked, Violation,
+    AtHello, AtStart, Code, Exposed, Exposure, FIRST_DELAY, File, HELLO_WITHIN, HostPort, How,
+    LONGEST_ANSWER, LONGEST_DELAY, LONGEST_DIAGNOSTIC, LONGEST_LINE, LONGEST_PROMPT_CODE,
+    LONGEST_PROMPT_TEXT, LONGEST_PROMPT_URL, LONGEST_PROVIDER, MOST_ADDRESSES, MOST_CANDIDATES,
+    MOST_DIAGNOSTICS, MOST_UNWRITTEN, NotLoaded, Part, RESOLVE_WITHIN, Refusal, Role, START_WITHIN,
+    STEADY_AFTER, STOP_WITHIN, TransportAddress, Unchecked, Violation,
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
@@ -77,7 +77,19 @@ fn reasons() -> Vec<NotLoaded> {
         .chain(parts.into_iter().flat_map(|part| {
             [How::OwnedByAnother, How::Writable].map(|how| Refusal::Replaceable(part, how))
         }))
-        .chain([Unchecked::Unreadable, Unchecked::NoForm].map(Refusal::Unchecked));
+        .chain(
+            [
+                Exposure::Link,
+                Exposure::NoAccessList,
+                Exposure::OwnedBy("<account>".to_owned()),
+                Exposure::ChangeableBy("<account>".to_owned()),
+            ]
+            .map(|how| {
+                let path = "<path>".into();
+                Refusal::Exposed(Exposed { path, how })
+            }),
+        )
+        .chain([Refusal::Unchecked(Unchecked::Unreadable)]);
     let hello = [
         AtHello::NoAnswer,
         AtHello::AnotherName,

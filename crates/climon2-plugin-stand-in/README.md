@@ -33,7 +33,9 @@ child.wait_until_gone();
   how it treats `hello`, `start`, `resolve` and `stop`, whether it starts a
   child that ignores every signal it can, and whether it stops reading its
   input. `knowing` names the options it accepts, so that it refuses any
-  other, and `with` gives it one `Defect`. `by_hand` says what a run with no
+  other, and `with` gives it one `Defect`. On Windows `prying` has it and its
+  child write to their console's screen and read what is typed there, and
+  `breaking_away` has it ask for a child outside its job. `by_hand` says what a run with no
   `serve` does.
 - **A run.** Each time the program is run, in any way, is a `Run`:
   `started()` says how (program, arguments, environment, working directory
@@ -47,8 +49,8 @@ child.wait_until_gone();
 ## After every scenario
 
 `check(homes, texts, secrets)` is the blanket check of the acceptance
-criteria. It fails when a run or a child of a run still answers, when a
-file under one of `homes` holds one of `secrets`, or when one of `texts`,
+criteria. It fails when a run or a child of a run still answers, when the
+console of one had a window, when a file under one of `homes` holds one of `secrets`, or when one of `texts`,
 the scenario's logs and screens, does. A test calls it last, or from the
 `Drop` of its scenario.
 

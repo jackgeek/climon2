@@ -17,12 +17,14 @@
 //! has a timer, and a program whose test is gone ends.
 
 mod behaviour;
+mod console;
 mod give_up;
 pub mod program;
 mod stand_in;
 mod wire;
 
 pub use behaviour::{Behaviour, ByHand, Defect, Hello, Resolve, Start, Stop};
+pub use console::PRIED;
 pub use give_up::{GiveUp, wait_for};
 pub use stand_in::{Child, EVERYTHING, PluginStandIn, Run};
-pub use wire::Started;
+pub use wire::{Console, Started};

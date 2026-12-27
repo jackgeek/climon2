@@ -54,7 +54,6 @@ fn passed(ran: &Ran, setup: &Setup, lines: &[&str]) {
 /// KIT-02: every line is `ok` for each role and end the metadata file
 /// declares, by either form of the command, and the home is as it was.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_02_an_exact_plugin_passes_every_check() {
     let table = "[options.port]\ndescription = \"A port\"\nexample = 1\n";
     for (metadata, hellos) in [
@@ -78,7 +77,6 @@ fn kit_02_an_exact_plugin_passes_every_check() {
 /// KIT-02: a plugin that starts a program of its own and takes it down
 /// passes, and so does one that says what it is on its standard error.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_02_a_plugin_that_tidies_up_passes() {
     let setup = Setup::installed();
     setup.stand_in.always(exact().with_child());
@@ -91,7 +89,6 @@ fn kit_02_a_plugin_that_tidies_up_passes() {
 /// at the hub end, with an option it must refuse, and none of what its
 /// user wrote reaches it or the terminal.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_02_the_run_gives_a_plugin_no_reason_to_reach_its_provider() {
     let setup = Setup::installed();
     setup.write_options(&format!("token = \"{SECRET}\"\n"));
@@ -111,7 +108,6 @@ fn kit_02_the_run_gives_a_plugin_no_reason_to_reach_its_provider() {
 /// KIT-03: with `--no-deadlines` an answer that comes an hour late is
 /// waited for, and the four times are `skipped`.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_03_no_deadlines_waits_for_a_late_answer() {
     let untimed = |line: &&'static str| {
         let timed = ["`hello`\0", "`start`\0", "`stop` ", "closed stdin"];
@@ -152,7 +148,6 @@ fn kit_03_no_deadlines_waits_for_a_late_answer() {
 /// KIT-01 as the author reads it: the line says which rule is broken, what
 /// was expected and what was seen, and the exit status is 1.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_a_broken_plugin_is_reported_and_exits_non_zero() {
     let setup = Setup::installed();
     setup.stand_in.always(Behaviour::exact());
@@ -167,7 +162,6 @@ fn kit_01_a_broken_plugin_is_reported_and_exits_non_zero() {
 
 /// What cannot be checked because of a failure is `skipped`, never `ok`.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn what_a_failure_keeps_from_being_checked_is_skipped() {
     let setup = Setup::declaring("web = true\n");
     setup.stand_in.always(exact().hello(Hello::Exits));
@@ -189,7 +183,6 @@ fn what_a_failure_keeps_from_being_checked_is_skipped() {
 /// The one text of a plugin's that is printed, an error's message, is made
 /// plain and cut.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn a_plugins_words_never_control_the_terminal() {
     let setup = Setup::installed();
     let words = format!("\u{1b}[2J\u{202e}\"ok\"\r\n{}", "x".repeat(5000));
@@ -234,7 +227,6 @@ fn an_unknown_kind_or_name_is_an_error() {
 /// climon2's own plugins are beside climon2, so one can be there with no
 /// climon2 home, in which every plugin is started.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn a_missing_home_is_an_error_and_is_not_made() {
     let setup = Setup::installed();
     setup
@@ -244,22 +236,6 @@ fn a_missing_home_is_an_error_and_is_not_made() {
     let sentence = format!("there is no climon2 home at {}", setup.home().display());
     refused(&setup, &["plugin", "check", "transport", "ssh"], &sentence);
     assert!(!setup.home().exists());
-    assert!(setup.stand_in.runs().is_empty());
-}
-
-/// Windows cannot check a plugin's files or start one yet, and the command
-/// says so.
-#[cfg(windows)]
-#[test]
-fn on_windows_an_installed_plugin_cannot_be_checked_yet() {
-    // The files alone: this must not need the stand-in's own build.
-    let setup = Setup::new();
-    fs::create_dir(setup.plugins()).unwrap();
-    fs::write(setup.program(), "a program").unwrap();
-    fs::write(setup.metadata(), "web = true").unwrap();
-    let sentence = "c2 plugin check cannot check a plugin here: \
-                    its files cannot be checked on Windows yet";
-    refused(&setup, &CHECK, sentence);
     assert!(setup.stand_in.runs().is_empty());
 }
 

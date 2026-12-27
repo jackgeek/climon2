@@ -81,18 +81,14 @@ fn metadata(text: impl Into<String>) -> impl Fn(&Setup) {
     move |setup| fs::write(setup.metadata(), &text).unwrap()
 }
 
-fn files() -> Vec<Broken> {
+/// The modes the file check refuses. Windows has none: what it refuses is
+/// WPLG-02's.
+fn files_others_may_write() -> Vec<Broken> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let files = |seen, breaks: Box<dyn Fn(&Setup)>| broken(Check::Files, seen, breaks);
-    let large = format!("{EVERYTHING}#{}", "x".repeat(16_384));
     vec![
-        files(
-            "not installed",
-            Box::new(|setup| fs::remove_file(setup.program()).unwrap()),
-        ),
-        files(
-            "its metadata file is missing",
-            Box::new(|setup| fs::remove_file(setup.metadata()).unwrap()),
-        ),
         files(
             "not a regular executable file",
             Box::new(modes(Setup::program, 0o644)),
@@ -108,6 +104,21 @@ fn files() -> Vec<Broken> {
         files(
             "in a directory writable by group or others",
             Box::new(modes(Setup::plugins, 0o757)),
+        ),
+    ]
+}
+
+fn files() -> Vec<Broken> {
+    let files = |seen, breaks: Box<dyn Fn(&Setup)>| broken(Check::Files, seen, breaks);
+    let large = format!("{EVERYTHING}#{}", "x".repeat(16_384));
+    vec![
+        files(
+            "not installed",
+            Box::new(|setup| fs::remove_file(setup.program()).unwrap()),
+        ),
+        files(
+            "its metadata file is missing",
+            Box::new(|setup| fs::remove_file(setup.metadata()).unwrap()),
         ),
         files(
             "its metadata file cannot be read",
@@ -345,6 +356,7 @@ fn endings() -> Vec<Broken> {
 fn catalogue() -> Vec<Broken> {
     let all = [
         files(),
+        files_others_may_write(),
         before_any_start(),
         replies(),
         lines(),
@@ -387,37 +399,32 @@ fn kit_01(catalogue: Vec<Broken>) {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_a_fault_of_the_files_fails_the_files() {
     kit_01(files());
+    kit_01(files_others_may_write());
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_a_fault_before_any_start_fails_its_check() {
     kit_01(before_any_start());
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_a_wrong_reply_to_hello_fails_its_check() {
     kit_01(replies());
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_a_line_that_breaks_the_contract_fails_its_check() {
     kit_01(lines());
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_a_broken_growth_rule_or_a_taken_option_fails_its_check() {
     kit_01(growth_and_options());
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_a_plugin_that_does_not_end_as_told_fails_its_check() {
     kit_01(endings());
 }
@@ -425,7 +432,6 @@ fn kit_01_a_plugin_that_does_not_end_as_told_fails_its_check() {
 /// The files are checked before every start, so a plugin whose files
 /// change under the checker fails that check in the end.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_files_that_change_meanwhile_fail_the_files() {
     let setup = Setup::installed();
     let findings = setup.check_on(&mut || {
@@ -442,7 +448,6 @@ fn kit_01_files_that_change_meanwhile_fail_the_files() {
 /// A plugin that takes the unknown option has taken it, even if the host
 /// reads at once with that a line that breaks the contract.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_a_plugin_that_takes_the_option_and_says_more_has_taken_it() {
     let setup = Setup::installed();
     let silent = Behaviour::exact().start(Start::Silent);
@@ -467,7 +472,6 @@ fn kit_01_a_plugin_that_takes_the_option_and_says_more_has_taken_it() {
 /// Every check of the default run has a plugin in the catalogue that
 /// breaks it: a check added without one fails here.
 #[test]
-#[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_every_check_has_a_broken_stand_in() {
     let findings = Setup::installed().check();
     let checks: BTreeSet<Check> = findings.verdicts().map(|(check, _)| check).collect();

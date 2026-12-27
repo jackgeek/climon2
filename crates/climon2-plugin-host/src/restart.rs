@@ -317,12 +317,12 @@ impl<L: Launch> Plugin<L> {
 
     /// The checks in their order: the files, then the options. A plugin
     /// whose process cannot be started reads as one that exited before it
-    /// answered, or as one this platform has no start for.
+    /// answered.
     fn launched(&mut self, now: Duration) -> Result<Host<L::Pipes>, NotLoaded> {
         let (files, metadata) = self.places.checked(&self.name, self.serving.role())?;
         let options = self.options.clone()?;
         let pipes = self.launch.launch(&files);
-        let pipes = pipes.map_err(|error| unstarted(&error))?;
+        let pipes = pipes.map_err(|_| AtHello::Exited)?;
         let started = Started {
             name: self.name.clone(),
             serving: self.serving,
@@ -356,15 +356,6 @@ impl<L: Launch> Plugin<L> {
         };
         self.crashed = Some(crashed.crash);
         self.course = Course::Waiting(now + delay);
-    }
-}
-
-/// Why a plugin whose start failed with `error` is not loaded.
-fn unstarted(error: &io::Error) -> NotLoaded {
-    if error.kind() == io::ErrorKind::Unsupported {
-        NotLoaded::NoStart
-    } else {
-        AtHello::Exited.into()
     }
 }
 

@@ -755,6 +755,12 @@ plugin's two files in it: the program, `climon2-transport-<name>`
 - `its metadata file cannot be read`: it is not a readable file, is larger
   than 16,384 bytes, is not valid TOML, or gives `web` or `link` a value of
   the wrong type. Settings in it that climon2 does not know are ignored.
+- On Windows, a path and what is wrong there, such as
+  `C:\plugins can be changed by NT AUTHORITY\Authenticated Users: only you and
+  Administrators may change it`. climon2 uses a plugin only when no other account
+  could have replaced its files, and only when they are no links. Your own
+  profile passes as it is, so keep the plugin there, or take that account's
+  rights away.
 
 Files in the `plugins` folder that climon2 never runs come last: `reserved
 name, never run` for one named like climon2's own plugins, and `not a plugin
@@ -861,8 +867,7 @@ answers: press Ctrl+C.
 
 The command exits 0 when nothing failed and 1 when a check failed. It prints
 why and exits 125 when it cannot check at all: the kind is unknown, the name
-is no plugin's name, there is no climon2 home, or this is Windows, where
-climon2 cannot start a plugin yet.
+is no plugin's name, or there is no climon2 home.
 
 ## On Windows
 

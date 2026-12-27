@@ -67,27 +67,38 @@ Three other boundaries have their own records and are not repeated here:
   afterwards. climon2 does not check the directories above those, so a
   user who keeps the climon2 home or a link's target somewhere unusual must
   put it where no other user can replace it. Nor is this a defence against
-  another program of the same user, or against root. Windows has no such
-  check yet, so no plugin is started there
+  another program of the same user, or against root. On Windows
+  the program, the metadata file and their directory must each be owned by the
+  user, Administrators, SYSTEM or TrustedInstaller, and give nobody else more
+  than read and execute; one that is a link of any kind, or has no access list,
+  is refused. The same limits hold there, for those accounts in place of root
   ([plugin file check](../../crates/climon2-platform/README.md#the-plugin-file-check)).
   The installer gives the version folder, where climon2's own plugins are,
-  permissions that pass this check.
+  permissions that pass this check. On Windows it passes on those of the
+  folder climon2 is installed in, which pass in the default place; installed
+  in a folder other users may change, climon2 refuses its own plugins.
 - **A started transport plugin** is given as little of the program that
-  starts it as a program of the same user can be given. On Linux and macOS
+  starts it as a program of the same user can be given.
   climon2 runs the plugin's file directly, by its full path, with one fixed
   argument: no shell reads it, and nothing is looked up on `PATH`. The plugin
   gets the user's environment as it is, the climon2 home as its working
-  directory, and three pipes; it inherits no other open file of the program
-  that started it, so no socket, log or lock of climon2 reaches it that way.
+  directory, and three pipes; it inherits no other open file or handle of the
+  program that started it, so no socket, log or lock of climon2 reaches it that way.
   Nothing a plugin does with its pipes makes climon2 wait: reading and
   writing never block, what a plugin has not yet read is kept only up to
-  1,048,576 bytes, and a plugin past that is killed as one that crashed. A plugin
+  1,048,576 bytes, and a plugin past that is killed as one that crashed. On
+  Linux and macOS a plugin
   runs in a process group of its own, and stopping or killing it ends that
   whole group, so what it started ends with it. On Linux the group also ends
-  when the program that started it is gone, however that program went. This
+  when the program that started it is gone, however that program went. On
+  Windows a plugin runs in a job object of its own that nothing it starts can
+  leave, with the same promises, and in a console of its own with no window:
+  it shares neither the keyboard nor the screen of the terminal climon2 runs
+  in. This
   is not a sandbox: a plugin runs with the user's full authority, it can
   read whatever the user can, and a process it deliberately moves out of its
-  group is not ended with it. On macOS a plugin that ignores its standard
+  group is not ended with it, nor on Windows is one that it has another
+  program start. On macOS a plugin that ignores its standard
   input closing can outlive a program that was killed, and on Linux before
   5.9 the same holds
   ([starting a plugin](../../crates/climon2-platform/README.md#starting-a-plugin)).

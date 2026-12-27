@@ -689,8 +689,26 @@ repairs what it finds.
   supplies: the user's ID, where a path resolves to, where a link at a path
   leads, and a path's kind, owner and permission bits. Tests use it, on every platform, for cases
   real files cannot make without a second account.
-- Windows has no form yet (#2440). There a plugin whose executable exists is
-  refused as `Unchecked`, so none is started without a check.
+- On Windows (#2440) the executable, the metadata file and the folder each is
+  in are examined as themselves, and one that is a link is refused: a symbolic
+  link, a junction, a placeholder for a file kept online or any other reparse
+  point. Each file must be a regular file; whether Windows can run the
+  executable is only learnt at its start. The user, Administrators, SYSTEM or
+  TrustedInstaller must own each of the three, and its access list may give
+  nobody else more than read and execute. Entries that deny, and entries a
+  folder only hands on to what is made in it, are ignored. An entry with a
+  condition counts as if the condition were met. A file with no access list, as
+  on a drive that keeps none, is refused. The refusal is `Exposed`, with the
+  path at fault and the account's name, or its identifier when it has no name.
+  A list with an entry the check cannot read is `Unchecked`.
+- The Windows check is looser than the
+  one [ADR 0013](../../docs/adr/0013-windows-link-security.md) makes of files that hold secrets:
+  [ADR 0028](../../docs/adr/0028-transport-plugins-are-separate-programs.md#windows)
+  says why. It has the same limits as the Unix one.
+- `Check::windows(source)` runs the Windows rules over the facts an
+  `AccessSource` supplies, on every platform.
+- `looked_up_as(file_name)` gives the name a plugin's file is looked up by: in
+  lower case on Windows, whose file system ignores case.
 
 `tests/seam_plugin_file.rs` is the contract suite, over supplied facts:
 acceptance scenario PLG-03's cases for each file and the folder (missing, a
@@ -700,14 +718,17 @@ and its folder, the folder of every link in a chain and a chain that does
 not end, the paths a passing check gives, the order faults are named in, and
 that every run reads the facts afresh. `tests/plugin_file_unix.rs`
 makes the mode, directory and symbolic-link cases on real files on Linux and
-macOS. `tests/plugin_file_windows.rs` holds the Windows refusal.
+macOS. The contract suite also holds acceptance scenario WPLG-02's cases for
+the Windows form, and `tests/plugin_file_windows.rs` makes them on real files:
+each owner, the entries that count and those that do not, no access list, each
+kind of link, the user's profile and local application data untouched, a
+folder every user may change, and that no owner or access list is changed.
 
 ## Starting a plugin
 
 `plugin_process::start(program, home)` runs a transport plugin's program
 (#2396), once [the plugin file check](#the-plugin-file-check) has passed it.
-A plugin is a third party's program, so the start promises the following on
-Linux and macOS.
+A plugin is a third party's program, so the start promises the following.
 
 - **What is run.** The file at `program`, which must be a full path, with
   the one argument `serve`. No shell is involved and `PATH` is never
@@ -716,36 +737,53 @@ Linux and macOS.
   `start_by_hand` is the same start with no argument, for
   `c2 plugin check` alone (#2435).
 - **What the plugin holds.** Three pipes as its standard input, output and
-  error, and no other descriptor of its host.
+  error, and no other descriptor or handle of its host.
 - **The host never waits.** `send` takes as many bytes as fit now and says
   how many; `output` and `diagnostics` give what is there now, at most
   `MOST_READ` bytes a call. The caller decides how much unsent input it
   keeps.
-- **A group that ends whole.** The plugin runs in a process group of its
-  own. `kill` ends every process of the group, and the plugin itself if it
+- **A group that ends whole.** On Linux and macOS the plugin runs in a
+  process group of its own. `kill` ends every process of the group, and the plugin itself if it
   has left the group, and waits for the plugin; it
   is safe to call again, and after the plugin has exited. Dropping a
   `Process` kills too. `close` closes the plugin's standard input, which a
   plugin must take as a stop. `left_running` counts what the plugin started
   and has left in the group, without the plugin itself or its guard.
+- **A job on Windows.** There the plugin runs in a job object of its own,
+  inside its host's jobs if it has any, and is in it from its creation, so
+  before any code of its own runs. No process in the job can be started
+  outside it. `kill` ends the job, and so everything the plugin started.
+  `output` ends once the plugin's own process has exited and what it had
+  written by then is given, even while a process it started still holds the
+  pipe: the host then ends the job. `left_running` leaves out the system's
+  console host.
+- **A hidden console.** On Windows the plugin has a console of its own with
+  no window, which what it starts shares. It is never the host's, so the
+  plugin has neither the user's keys nor the host's screen. A file Windows
+  cannot run fails the start, and no error box is shown for it.
 - **The host's own end.** On Linux a guard process, forked from the host,
   leads the group and ends it when the host is gone by any means.
   `ENDS_WITH_HOST` says whether the platform does this. It is `false` on
   macOS, where a plugin that ignores its standard input closing outlives a
   host that was killed. The guard needs Linux 5.9: on an older kernel it
   cannot let go of the host's files, so it leaves and the plugin runs as on
-  macOS.
-- **Limits.** A process that a plugin moves into another group or session is
+  macOS. On Windows the system ends the job when the host is gone by any
+  means.
+- **Limits.** On Linux and macOS, a process that a plugin moves into another group or session is
   not ended with it. A plugin that moves itself there ends by a kill, but not
   with a host that is gone. The host must ignore `SIGPIPE`, as every Rust program
-  does, or a write to a plugin that has gone would end it. Windows has no
-  start yet (#2441): `start` fails there as unsupported.
+  does, or a write to a plugin that has gone would end it. On Windows a
+  program that a plugin asks another process to start, such as a service, is
+  not in the job and does not end with it. There a program that the plugin
+  starts can also inherit the plugin's own three pipes, as Windows lets every
+  child do, unless the plugin prevents it.
 
 `tests/seam_plugin_process.rs` is the neutral contract.
 `tests/plugin_process_unix.rs` covers the start, the pipes and the kill on
 Linux and macOS with small shell scripts as plugins,
 `tests/plugin_process_linux.rs` the guard, with a host that is a process of
-its own, and `tests/plugin_process_windows.rs` the Windows refusal.
+its own, and `tests/plugin_process_windows.rs` the start on Windows, its
+job, handles and console, with that test program itself as the plugin.
 
 ## Windows
 

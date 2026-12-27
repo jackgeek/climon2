@@ -12,7 +12,7 @@
 //! with none of the user's options, which a plugin must refuse. It creates
 //! nothing, prompts nobody, and shows nothing a plugin writes but the
 //! message of an error, as the host's code made it safe to show.
-use super::{failed, named, places};
+use super::{named, places};
 use crate::{Error, deadlines, list::escaped, pace};
 use climon2_core::{
     exit::CLIMON2_ERROR,
@@ -22,10 +22,9 @@ use climon2_core::{
 use climon2_platform::home;
 use climon2_plugin_host::{
     AtHello, AtStart, Code, Files, HELLO_WITHIN, NotLoaded, Pipes, Places, Plugin, Program,
-    Programs, Read, Refusal, Role, STOP_WITHIN, Serving, Snapshot, Standing, State, Unchecked,
-    Unloaded, Violation,
+    Programs, Read, Role, STOP_WITHIN, Serving, Snapshot, Standing, State, Unloaded, Violation,
 };
-use std::{cell::RefCell, io, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 mod report;
 mod tap;
@@ -179,7 +178,7 @@ const CLOSED_INPUT: Probe = Probe {
 
 impl Kit<'_> {
     fn check(mut self) -> Result<Findings, Error> {
-        let Some((files, roles)) = self.files()? else {
+        let Some((files, roles)) = self.files() else {
             return Ok(self.findings);
         };
         if self.by_hand(&files)? && self.options_file() {
@@ -191,16 +190,15 @@ impl Kit<'_> {
     /// The checks that start nothing, but the options file's. Gives the
     /// checked files and the roles the plugin declares, if it can be
     /// started.
-    fn files(&mut self) -> Result<Option<(Files, Vec<Role>)>, Error> {
+    fn files(&mut self) -> Option<(Files, Vec<Role>)> {
         match self.loaded() {
             Ok(found) => {
                 self.findings.passed(Check::Files);
-                Ok(Some(found))
+                Some(found)
             }
-            Err(why) if unavailable(&why) => Err(cannot(&why)),
             Err(why) => {
                 self.findings.failed(Check::Files, why.to_string());
-                Ok(None)
+                None
             }
         }
     }
@@ -253,19 +251,12 @@ impl Kit<'_> {
                 self.settle(Check::ByHand, judged);
                 Ok(true)
             }
-            Err(error) => self.unstartable(&error),
+            Err(error) => {
+                let seen = format!("a program that cannot be started: {error}");
+                self.findings.failed(Check::Files, seen);
+                Ok(false)
+            }
         }
-    }
-
-    /// The program cannot be started, which is the plugin's fault unless
-    /// this platform starts none.
-    fn unstartable(&mut self, error: &io::Error) -> Result<bool, Error> {
-        if error.kind() == io::ErrorKind::Unsupported {
-            return Err(cannot(&NotLoaded::NoStart));
-        }
-        let seen = format!("a program that cannot be started: {error}");
-        self.findings.failed(Check::Files, seen);
-        Ok(false)
     }
 
     /// A plugin is started in the climon2 home, which nothing here makes.
@@ -397,18 +388,6 @@ impl Kit<'_> {
         };
         (end, seen.take())
     }
-}
-
-/// Whether `why` is this platform's doing and no plugin's: Windows has no
-/// file check (#2440) and no start (#2441) yet.
-fn unavailable(why: &NotLoaded) -> bool {
-    let unchecked = NotLoaded::Files(Refusal::Unchecked(Unchecked::NoForm));
-    [unchecked, NotLoaded::NoStart].contains(why)
-}
-
-/// The error for a check this platform cannot make yet.
-fn cannot(why: &NotLoaded) -> Error {
-    failed(format!("c2 plugin check cannot check a plugin here: {why}"))
 }
 
 fn serving(role: Role) -> Serving {
@@ -651,18 +630,5 @@ impl Counted {
             self.within = !ends;
         }
         true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Only Windows says so today (#2440, #2441), and it starts no plugin.
-    #[test]
-    fn a_platform_that_starts_no_plugin_is_said_plainly() {
-        let error = cannot(&NotLoaded::NoStart).to_string();
-        let sentence = "c2 plugin check cannot check a plugin here: it cannot be started on ";
-        assert!(error.contains(sentence), "{error}");
     }
 }
