@@ -64,6 +64,45 @@ async function check(browser, touch) {
   await page.keyboard.press("Enter");
   await step(2200);
   assert.match(await screen(), /42 passed/);
+  const paste = async text => {
+    await field.evaluate((el, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, text);
+    await step(500);
+  };
+  await page.keyboard.insertText("tell me");
+  const limit = page.locator("#limit");
+  await paste(" a joke\n" + ("a".repeat(4095) + "\n").repeat(16) + "é".repeat(2048) + "x");
+  assert.ok(await limit.isVisible(), "Reject the whole split paste");
+  assert.doesNotMatch(await screen(), /Unexpected token/);
+  await paste(" a joke\n");
+  assert.match(await screen(), /Unexpected token/);
+  assert.ok(!await limit.isVisible());
+  await paste("é".repeat(2048));
+  assert.ok(!await limit.isVisible());
+  await page.keyboard.insertText("x");
+  await step(100);
+  assert.ok(await limit.isVisible(), "Reject byte 4097");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.insertText("é");
+  await step(100);
+  assert.ok(!await limit.isVisible());
+  await paste("x");
+  assert.ok(await limit.isVisible());
+  const shell = frame.locator('#sessions button[data-session="3"]');
+  assert.ok(await shell.isVisible(), "Shell in wide view");
+  if (touch) await shell.tap();
+  else await shell.press("Enter");
+  await step(500);
+  assert.ok(!await limit.isVisible(), "Clear warning on session switch");
+  await field.focus();
+  await page.keyboard.insertText("echo ");
+  await paste("a".repeat(4092) + "\n");
+  assert.ok(await limit.isVisible());
+  await paste("retained\n");
+  assert.match(await screen(), /echo retained\s+retained/);
   await page.close();
 }
 

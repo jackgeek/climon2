@@ -73,6 +73,7 @@ const activity = new ShellActivity(() => {
 }, expired => expired ? alertSession(shell) : list());
 let paste: { id: number; restoration: number; text: string } | undefined;
 const encode = new TextEncoder();
+const limit = parent.document.getElementById("limit")!;
 const wire: Wire = {
   onmessage: null, onclose: null,
   close(code) { throw new Error(`Local wire closed: ${code}`); },
@@ -125,6 +126,7 @@ function show() {
   status();
 }
 function select(id: string) {
+  limit.hidden = true;
   current = sessions.find(s => s.id === id)!;
   acknowledge = pending.has(current);
   if (toastSession === current) dismissToast();
@@ -175,6 +177,7 @@ function clearAssistantAttention() {
   if (toastSession === assistant) dismissToast();
 }
 function cancelAssistant() {
+  if (current === assistant) limit.hidden = true;
   clearTimeout(work);
   clearAssistantAttention();
   assistant.text = (assistant.text + assistant.draft).slice(-32000);
@@ -213,15 +216,45 @@ function answer(line: string) {
   list();
 }
 function interrupt() {
+  if (current === shell) limit.hidden = true;
   program.interrupt();
   shell.text = (shell.text + shell.draft).slice(-32000);
   shell.draft = "";
   append(shell, "^C\r\n$ ");
   list();
 }
+function erase(line: string) {
+  const last = line.charCodeAt(line.length - 1);
+  return line.slice(0, last >= 0xdc00 && last <= 0xdfff ? -2 : -1);
+}
+
+// Keep runs of ordinary text together, including across transport parts.
+function* edits(text: string) {
+  for (const [edit] of text.matchAll(/[^\x00-\x08\x0a-\x1f\x7f-\x9f]+|[\r\n\x03\x7f]/g)) yield edit;
+}
+
+// Preflight the whole edit before sending even its first Enter to a session.
+function fits(draft: string, text: string) {
+  let line = draft;
+  for (const key of edits(text)) {
+    if (key === "\r" || key === "\n" || key === "\x03") {
+      if (encode.encode(line).length > 4096) return false;
+      line = "";
+    } else if (key === "\x7f") {
+      if (encode.encode(line).length > 4096) return false;
+      line = erase(line);
+    } else {
+      line += key;
+      if (line.length > 4096) return false;
+    }
+  }
+  return encode.encode(line).length <= 4096;
+}
 function input(text: string) {
   const recall = current === shell && /^\x1b[\[O][AB]$/.test(text);
   if (current === logs || (text.startsWith("\x1b") && !recall)) return;
+  limit.hidden = recall || fits(current.draft, text);
+  if (!limit.hidden) return;
   const wasRunning = activity.running;
   if (current === shell) activity.input();
   acknowledge = false;
@@ -231,22 +264,26 @@ function input(text: string) {
     show();
     return;
   }
-  for (const key of text) {
+  for (const key of edits(text)) {
     if (key === "\x03") {
       if (current === shell) { interrupt(); continue; }
       cancelAssistant();
     } else if (key === "\r" || key === "\n") {
       const line = current.draft;
-      if (!line.trim()) continue;
       current.draft = "";
+      if (!line.trim()) {
+        if (line) show();
+        continue;
+      }
       current.text = (current.text + line + "\r\n").slice(-32000);
       bytes("\r\n");
       if (current === assistant) answer(line);
       else program.submit(line);
-    } else if (key === "\x7f" && current.draft) {
-      current.draft = [...current.draft].slice(0,-1).join("");
+    } else if (key === "\x7f") {
+      if (!current.draft) continue;
+      current.draft = erase(current.draft);
       bytes("\b \b");
-    } else if ((key === "\t" || !/[\x00-\x1f\x7f-\x9f]/.test(key)) && current.draft.length < 4096) {
+    } else {
       current.draft += key;
       bytes(key);
     }

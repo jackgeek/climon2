@@ -20,6 +20,7 @@ button:disabled { opacity:.5 }
 output { display:block; margin:1em 0; font-size:14px }
 section { position:relative; display:grid; grid-template-rows:minmax(0,1fr) auto; width:min(390px,100%); height:clamp(510px,88dvh,844px); border:5px solid #354156; border-radius:22px; overflow:hidden; background:#14161b }
 iframe { width:100%; height:100%; border:none; display:block }
+#limit { position:absolute; z-index:1; top:0; left:0; right:0; padding:8px; background:#f7cb72; color:#10151e; text-align:center; pointer-events:none }
 #keyboard { padding:6px 3px 10px; background:#292d36; user-select:none; touch-action:manipulation }
 #keyboard div { display:flex; justify-content:center; gap:4px; margin:5px 0 }
 #keyboard button { flex:1; min-width:0; max-width:10%; height:42px; margin:0; padding:0; background:#515764; border:0; border-radius:6px; font-size:18px; box-shadow:0 2px #14161b; cursor:pointer }
@@ -71,6 +72,7 @@ main.expanded { position:fixed; inset:0; height:100dvh; padding:0; flex-directio
 <details><summary>Session status</summary><output id="state">Loading...</output></details>
 <details><summary>About this demo</summary>
 <p>Real climon2 web monitor. Simulated sessions, commands and notifications.</p>
+<p>Each assistant request or Shell command line can use up to 4 KiB of UTF-8 text.</p>
 <p>Development preview · <a href="https://github.com/jackgeek/climon2/commit/068e33e020ef73517d968005c3ae7d36ee128ad8">068e33e02</a></p>
 <p>Alt+Shift+F toggles fullscreen, even from the terminal.</p>
 </details>
@@ -81,6 +83,7 @@ main.expanded { position:fixed; inset:0; height:100dvh; padding:0; flex-directio
 </details>
 </aside>
 <section>
+<div id="limit" role="alert" hidden>Line over 4 KiB. Nothing added.</div>
 <iframe inert title="climon2 web monitor" allow="publickey-credentials-get 'none'; publickey-credentials-create 'none'"></iframe>
 <div id="keyboard" role="group" aria-label="Simulated keyboard" hidden></div>
 <div id="startup" role="status">Loading monitor…<noscript> Enable JavaScript and reload to try the demo.</noscript></div>
