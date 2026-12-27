@@ -10,7 +10,7 @@ use climon2_test_term::dialog::{LINKS, boxed};
 use support::{
     links_dialog::{self, ESCAPE, open, shows},
     pair::framed_monitor_in,
-    remote::{finish, received_by, watched},
+    remote::{enter, finish, received_by, watched},
 };
 
 const HEADING: &str = "From the transport plugin foo, not from climon2:";
@@ -67,7 +67,12 @@ fn prm_02_a_prompt_takes_no_key_from_the_session_its_user_types_into() {
     let paired = Paired::new();
     watched(&paired.hub, "Alpha");
     let (mut monitor, run) = paired.signed_out();
-    monitor.wait_for_text("Controlling").unwrap();
+    enter(&mut monitor, "Alpha");
+    let controlled = |screen: &str| {
+        let top = screen.lines().next().unwrap_or_default();
+        top.contains("Alpha") && top.contains("Controlling")
+    };
+    monitor.wait_for_screen(controlled).unwrap();
     monitor.send("before ").unwrap();
     received_by(&paired.hub, "Alpha", b"before ");
     prompt(
@@ -126,6 +131,9 @@ fn prm_06_a_hidden_answer_reaches_its_plugin_and_is_seen_nowhere() {
     assert_eq!(answered(&run, 8)["result"], json!({"answer": answer}));
     gone(&mut monitor, FOO);
 
+    // The first question's offer has to go, or `s` could press on that.
+    let ended = |screen: &str| !screen.contains("answers its question");
+    monitor.wait_for_screen(ended).unwrap();
     ask(9, "And again?");
     shows(&mut monitor, LINKS, &["Transport foo · Sign-in needed · S"]);
     monitor.send("s").unwrap();
