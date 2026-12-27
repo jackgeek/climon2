@@ -22,8 +22,7 @@ use climon2_core::{
 use climon2_platform::home;
 use climon2_plugin_host::{
     AtHello, AtStart, Code, Files, HELLO_WITHIN, NotLoaded, Pipes, Places, Plugin, Program,
-    Programs, Read, Refusal, Role, STOP_WITHIN, Serving, Snapshot, Standing, State, Unchecked,
-    Unloaded, Violation,
+    Programs, Read, Role, STOP_WITHIN, Serving, Snapshot, Standing, State, Unloaded, Violation,
 };
 use std::{cell::RefCell, io, rc::Rc, time::Duration};
 
@@ -400,10 +399,9 @@ impl Kit<'_> {
 }
 
 /// Whether `why` is this platform's doing and no plugin's: Windows has no
-/// file check (#2440) and no start (#2441) yet.
+/// start yet (#2441).
 fn unavailable(why: &NotLoaded) -> bool {
-    let unchecked = NotLoaded::Files(Refusal::Unchecked(Unchecked::NoForm));
-    [unchecked, NotLoaded::NoStart].contains(why)
+    *why == NotLoaded::NoStart
 }
 
 /// The error for a check this platform cannot make yet.
@@ -658,7 +656,7 @@ impl Counted {
 mod tests {
     use super::*;
 
-    /// Only Windows says so today (#2440, #2441), and it starts no plugin.
+    /// Only Windows says so today (#2441), and it starts no plugin.
     #[test]
     fn a_platform_that_starts_no_plugin_is_said_plainly() {
         let error = cannot(&NotLoaded::NoStart).to_string();

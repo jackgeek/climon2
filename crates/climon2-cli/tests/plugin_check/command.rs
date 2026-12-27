@@ -247,8 +247,8 @@ fn a_missing_home_is_an_error_and_is_not_made() {
     assert!(setup.stand_in.runs().is_empty());
 }
 
-/// Windows cannot check a plugin's files or start one yet, and the command
-/// says so.
+/// Windows cannot start a plugin yet, and the command says so of one whose
+/// files pass their check (#2440).
 #[cfg(windows)]
 #[test]
 fn on_windows_an_installed_plugin_cannot_be_checked_yet() {
@@ -258,7 +258,7 @@ fn on_windows_an_installed_plugin_cannot_be_checked_yet() {
     fs::write(setup.program(), "a program").unwrap();
     fs::write(setup.metadata(), "web = true").unwrap();
     let sentence = "c2 plugin check cannot check a plugin here: \
-                    its files cannot be checked on Windows yet";
+                    it cannot be started on Windows yet";
     refused(&setup, &CHECK, sentence);
     assert!(setup.stand_in.runs().is_empty());
 }
