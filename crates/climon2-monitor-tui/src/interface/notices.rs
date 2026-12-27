@@ -122,15 +122,27 @@ impl Interface {
         self.keymap.spelled(command, self.mode).into_iter().next()
     }
 
-    /// Once the title of the start's hint has been written, it has shown:
+    /// A frame draws the full title of the toast that began at `titling`,
+    /// if any: when that is the start's hint, [`Self::hinted`] knows it by
+    /// this once the frame has been written.
+    pub(super) fn hinting(&mut self, titling: Option<Instant>) {
+        let shown = self.monitor.toasts().shown();
+        if shown.is_some_and(|toast| toast.kind == Kind::Hint) {
+            self.hint_drawn = titling.or(self.hint_drawn);
+        }
+    }
+
+    /// The title of the toast that began at `toast` has been written. When
+    /// it is the start's hint, it has shown, whatever toast has taken its
+    /// place since (#2568):
     /// `first_run_hint_shown` is saved, so the first-run toast never shows
     /// again (KEY-10), or the tip counts one more showing (TST-10), once a
     /// start. In a run that saves nothing, as its preferences file could not
     /// be read, that is not said again for a choice the user did not make
     /// (#1259).
-    pub(super) fn hinted(&mut self) {
-        let shown = self.monitor.toasts().shown().map(|toast| toast.kind);
-        let Some(hint) = self.hint.take_if(|_| shown == Some(Kind::Hint)) else {
+    pub(super) fn hinted(&mut self, toast: Instant) {
+        let drawn = self.hint_drawn == Some(toast);
+        let Some(hint) = self.hint.take_if(|_| drawn) else {
             return;
         };
         let choice = hint.shown(self.device.preferences.choices().tips);
@@ -544,5 +556,29 @@ mod tests {
         let bell = [(Kind::Notice, "Bell off".to_owned())];
         assert_eq!(toasts(interface), bell);
         assert_eq!(saved(&home).tips, [0; 5]);
+    }
+
+    /// TST-10 (Monitor supplement, #2568): a notice takes a tip off the
+    /// screen after the host took the frame with the tip's text, and before
+    /// the monitor heard that it had. The tip has shown, so it counts, once.
+    #[test]
+    fn tst_10_a_tip_another_toast_replaces_as_it_is_written_is_counted() {
+        let (_directory, home) = home_with("version = 1\nfirst_run_hint_shown = true\n");
+        let mut stopping = tipping(&home, INSTANT);
+        let interface = &mut stopping.0;
+        interface.output = crate::host::Output::default();
+        interface.show().unwrap();
+        interface.hand_on().unwrap();
+        assert_eq!(toasts(interface), hint(JUMP));
+        assert_eq!(saved(&home).tips, [0; 5], "the host has yet to take it");
+        interface.notice(Kind::Notice, "Bell off".to_owned());
+        interface.show().unwrap();
+        let bell = [(Kind::Notice, "Bell off".to_owned())];
+        assert_eq!(toasts(interface), bell);
+        interface.output = crate::host::Output::default();
+        interface.hand_on().unwrap();
+        assert_eq!(saved(&home).tips, [1, 0, 0, 0, 0]);
+        written(interface);
+        assert_eq!(saved(&home).tips, [1, 0, 0, 0, 0]);
     }
 }
