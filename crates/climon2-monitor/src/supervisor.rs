@@ -2044,7 +2044,7 @@ impl State {
         match stop {
             Stop::Empty => {}
             Stop::Terminal(message, retry, terminal) => {
-                let gone = client::gone(&terminal.error);
+                let gone = shutdown::gone(&terminal.error);
                 self.departed(id, terminal);
                 self.terminal(id, message, retry);
                 if gone {
@@ -4055,10 +4055,12 @@ mod tests {
     /// Leave was sent, which the monitor learns only once its shutdown has
     /// begun, is an earlier loss: its departure is not judged. A Leave that
     /// was sent and lost still is, and so is a session whose Kill was never
-    /// answered or whose answer was lost: closure proves neither.
+    /// answered or whose answer was lost: closure proves neither. A client
+    /// that found its session's metadata gone is not judged either.
     #[test]
     fn a_connection_dropped_before_its_leave_is_an_earlier_loss_unless_a_kill_is_in_doubt() {
-        let [closed, cut, left, asked, unsure] = [1, 2, 3, 4, 5].map(|index| session(0xe4, index));
+        let [closed, cut, over, left, asked, unsure] =
+            [1, 2, 6, 3, 4, 5].map(|index| session(0xe4, index));
         let dropped = Script {
             leave: Some(native::LEAVE_NOT_REQUIRED),
             client_fails: Some(b"closed"),
@@ -4069,6 +4071,11 @@ mod tests {
             transport: Some(b"truncated_frame"),
             ..dropped
         };
+        let gone = Script {
+            transport: None,
+            code: Some(native::METADATA_GONE.as_bytes()),
+            ..dropped
+        };
         let lost = Script {
             leave: Some(native::LEAVE_INDETERMINATE),
             ..dropped
@@ -4077,11 +4084,12 @@ mod tests {
         let scripts = [
             (&closed, dropped),
             (&cut, truncated),
+            (&over, gone),
             (&left, lost),
             (&asked, killed(Killing::Ignores)),
             (&unsure, killed(Killing::Loses)),
         ];
-        let mut supervised = supervisor(5, 20_000, fake_library());
+        let mut supervised = supervisor(6, 20_000, fake_library());
         let supervisor = &mut supervised.supervisor;
         let subject = |id| metadata(id, "2026-11-13T10:00:00.000Z");
         for (id, how) in scripts {

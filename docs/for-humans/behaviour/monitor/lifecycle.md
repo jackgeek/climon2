@@ -557,7 +557,9 @@ permanently force exit failure after its connection/registration is gone and
 local cleanup is complete. Do not retroactively describe it as accepted detach.
 This includes a connection that its session daemon ended before the client sent
 any Leave, even when the monitor hears of it only after shutdown has begun
-([#2143](https://github.com/jackgeek/climon2/issues/2143)), but not while a Kill
+([#2143](https://github.com/jackgeek/climon2/issues/2143)), and a client that
+found its session's metadata gone, which proves the session over
+([#2610](https://github.com/jackgeek/climon2/issues/2610)), but not while a Kill
 of that session is unanswered or its answer was lost.
 A live or possibly active connection closed during this shutdown without a
 confirmed required Leave makes this exit fail.
