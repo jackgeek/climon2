@@ -723,7 +723,8 @@ fn played(request: &client::Request, generation: u64) -> Vec<Data> {
     }
 }
 
-fn exited(code: u32) -> client::CommandResult {
+/// The result of a command that exited with `code`.
+pub fn exited(code: u32) -> client::CommandResult {
     client::CommandResult {
         kind: native::EXIT,
         value: code,

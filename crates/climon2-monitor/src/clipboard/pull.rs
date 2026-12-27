@@ -183,12 +183,16 @@ impl Clipboard {
         }
     }
 
-    /// `id`'s connection ended: it has no pull in flight, and a run for it
-    /// did not get its copy.
-    pub(crate) fn lost(&mut self, id: &SessionAt) {
+    /// `id`'s connection ended, with the session at `reach` until then: it
+    /// has no pull in flight, and a run for it did not get its copy, which
+    /// went with a session that has ended.
+    pub(crate) fn lost(&mut self, id: &SessionAt, reach: Reach) {
         self.flights.remove(id);
         if self.pull.take_if(|pull| pull.id == *id).is_some() {
-            self.ended = Some(Ended::said(Uncopied::Lost));
+            self.ended = Some(Ended::said(match reach {
+                Reach::Finished => Uncopied::Went,
+                Reach::Connected | Reach::Unreachable => Uncopied::Lost,
+            }));
         }
     }
 
@@ -342,7 +346,7 @@ mod tests {
         }
 
         let mut clipboard = arriving();
-        clipboard.lost(&id(1));
+        clipboard.lost(&id(1), Reach::Connected);
         clipboard.ended();
         let lost = Some((Uncopied::Lost, LOST.to_owned()));
         assert_eq!(clipboard.uncopied(), lost);
@@ -477,21 +481,25 @@ mod tests {
     }
 
     /// ADR 0023 (pure): a connection that ends during a pull says the copy
-    /// did not arrive; one that ends with no run for it says nothing. A
+    /// did not arrive, or went with its session if that had ended; one that ends with no run for it says nothing. A
     /// removed session's run ends unsaid, and what was known of it goes.
     #[test]
     fn a_lost_connection_ends_its_run_and_a_removed_session_is_forgotten() {
         let mut clipboard = arriving();
         clipboard.pulling(&id(1), chunk(b"abc"));
-        clipboard.lost(&id(2));
+        clipboard.lost(&id(2), Reach::Finished);
         assert_eq!(clipboard.ended(), None);
-        clipboard.lost(&id(1));
+        clipboard.lost(&id(1), Reach::Connected);
         assert_eq!(clipboard.ended(), said(LOST));
         clipboard.pulling(&id(1), chunk(b"de"));
         clipboard.pulling(&id(1), Pulled::End);
         assert_eq!(clipboard.ended(), None);
         clipboard.opened(&id(1));
         assert_eq!(run(&mut clipboard, 1, epoch()), Some(id(1)));
+
+        let mut clipboard = arriving();
+        clipboard.lost(&id(1), Reach::Finished);
+        assert_eq!(clipboard.ended(), said(WENT), "its session had ended");
 
         let mut clipboard = arriving();
         clipboard.forget(&id(3));
@@ -562,7 +570,7 @@ mod tests {
             |clipboard| clipboard.answered(&id(1), false, Reach::Connected),
             |clipboard| clipboard.opened(&id(1)),
             |clipboard| {
-                clipboard.lost(&id(1));
+                clipboard.lost(&id(1), Reach::Connected);
                 clipboard.run(&id(1), Reach::Connected, epoch());
             },
         ];
