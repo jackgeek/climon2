@@ -91,7 +91,7 @@ pub fn rerun_outside() -> bool {
 pub use windows::{
     App, ConPty, Console, Finished, HostModel, HostSettings, Isolation, JobShape, Key,
     LocalAppData, Modifiers, Outside, PWSH_PROMPT, Package, SESSION_PROGRAM, SESSION_VARIABLES,
-    SHORT_ROOT, WINDOWS_TIMEOUT, as_account, controlled_pwsh, end_process, local_app_data,
+    SHORT_ROOT, WINDOWS_TIMEOUT, as_account, controlled_pwsh, end_process, held, local_app_data,
     outside_any_session, process_command, process_outside_any_session, pwsh, relay_outside,
     rerun_outside, second_account, session_command, session_home, session_program,
     sweep_local_app_data,

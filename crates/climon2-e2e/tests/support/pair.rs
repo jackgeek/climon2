@@ -793,11 +793,19 @@ pub fn command_line(pid: i32) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+/// As on macOS and Linux, and written as there: without the quotation marks
+/// and the `.exe` of a program on Windows, and with `/` in paths.
+#[cfg(windows)]
+pub fn command_line(pid: i32) -> String {
+    let line = climon2_test_term::held::command_line(pid.cast_unsigned());
+    let line = line.unwrap_or_default().replace('"', "");
+    line.replace('\\', "/").replace(".exe", "")
+}
+
 /// Whether process `pid` runs a command line that ends with `end`. Once
 /// the process has ended, as a relay does whose upgrade restart could not
 /// run the new version, the test fails at once, not at the give-up of the
 /// wait that asks (#1594).
-#[cfg(unix)]
 pub fn runs(pid: i32, end: &str) -> bool {
     let line = command_line(pid);
     assert!(

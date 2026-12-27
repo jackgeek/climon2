@@ -377,19 +377,28 @@ pub(super) struct Utf8Output {
 impl Utf8Output {
     /// What is changed only in part is put back, by the drop.
     pub(super) fn new(output: &File) -> io::Result<Self> {
-        let held = Self {
+        let held = Self::found(output.try_clone()?)?;
+        held.shows_utf8()?;
+        Ok(held)
+    }
+
+    /// The console of `output` as it is now.
+    fn found(output: File) -> io::Result<Self> {
+        Ok(Self {
             mode: mode(output.as_handle())?,
-            output: output.try_clone()?,
+            output,
             // SAFETY: no arguments; it only reads the console.
             page: unsafe { GetConsoleOutputCP() },
-        };
+        })
+    }
+
+    fn shows_utf8(&self) -> io::Result<()> {
         set_mode(
-            held.output.as_handle(),
-            held.mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+            self.output.as_handle(),
+            self.mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
         )?;
         // SAFETY: a code page only.
-        check(unsafe { SetConsoleOutputCP(UTF8) })?;
-        Ok(held)
+        check(unsafe { SetConsoleOutputCP(UTF8) })
     }
 }
 

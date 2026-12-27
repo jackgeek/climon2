@@ -4,30 +4,38 @@
 //! the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`): WREQ-06 and WCMD-09.
 //!
-//! No transport plugin can be installed in this release, so the halves of
-//! both rows that need a plugin's report are proven at Contract, through
-//! the web monitor's own seam (`climon2-web`'s `src/transport.rs` and
-//! `src/start.rs`); the transport plugin specification's tickets prove
-//! them here.
+//! No transport plugin can be installed in this release. The halves of both
+//! rows that need a plugin's report run on a test build, whose transport is
+//! a file that lists addresses and says nothing of who reads or reaches
+//! them; a release archive has none. The sentences for a plugin that does say
+//! are proven at Contract (`climon2-web`'s `src/described.rs` and
+//! `src/transport.rs`).
 //!
 //! Every expectation is written here from those rows and from resolutions
 //! #235 (item 10), #1014 (item 31), #938 (item 34) and #1142 (items 6 and
 //! 18), never taken from the code under test.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
     browser::{Request, Visitor},
     web::{self, WebMonitor},
 };
-use nix::sys::signal::Signal;
 use std::{fs, path::PathBuf};
 use support::{
     Package,
-    web::{listing, refusal, refused, unhurried, unhurried_command},
+    library::archive,
+    web::{config as web_config, listing, refusal, refused, unhurried, unhurried_command},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
 
 const OK: &str = "200 OK";
 const WRONG_ADDRESS: &str = "421 Misdirected Request";
@@ -38,6 +46,13 @@ const LISTED: [&str; 2] = [
     "c2 web:       Treat this address as readable and changeable by a third party.",
     "c2 web:       The web monitor cannot tell whether this address is open to anyone; only a \
      paired browser gets in.",
+];
+
+/// Under an address that a transport reported and said nothing more of: the
+/// worst sentence of each fact (#938, item 34).
+const REPORTED: [&str; 2] = [
+    LISTED[0],
+    "c2 web:       Anyone who knows this address can reach it; only a paired browser gets in.",
 ];
 
 /// What stops `c2 web` when its transport names no installed plugin.
@@ -59,20 +74,17 @@ fn page_at(web: &WebMonitor, host: &str) -> String {
     visitor.ask(&Request::new("GET", "/").host(host)).status
 }
 
-/// The lines a web monitor printed that stopped on a termination signal,
+/// The lines a web monitor printed that stopped on Ctrl+C,
 /// without their dates, after the line that it listens and before the
 /// line of notifications and the line that it stopped.
 fn said_of_addresses(web: WebMonitor) -> Vec<String> {
     let port = web.port();
-    let stopped = web.stop(Signal::SIGTERM);
-    assert_eq!(stopped.status.code(), Some(143));
+    let stopped = web.stop(web::INTERRUPT);
+    assert_eq!(stopped.status.code(), Some(130));
     assert_eq!(String::from_utf8(stopped.stderr).unwrap(), "");
     let mut lines = web::lines(&stopped.stdout);
     assert_eq!(lines.remove(0), web::start_line(port));
-    assert_eq!(
-        lines.pop().as_deref(),
-        Some("c2 web: stopped: a termination signal")
-    );
+    assert_eq!(lines.pop().as_deref(), Some("c2 web: stopped: Ctrl+C"));
     // What it says of notifications follows what it says of addresses.
     assert_eq!(lines.pop().as_deref(), Some(web::NOTIFICATIONS_LINE));
     lines
@@ -164,7 +176,7 @@ fn wreq_06_a_transport_that_is_not_installed_stops_c2_web_naming_the_setting() {
         .unwrap_or_else(|refused| panic!("c2 web -t none did not start: {refused:?}"));
     let file = fs::read_to_string(config_file(&package)).unwrap();
     assert_eq!(file, named(web.port()), "the setting is as it was");
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     package.isolation.assert_clean();
 }
 
@@ -255,7 +267,7 @@ fn wcmd_09_each_flag_replaces_its_setting_for_that_run_and_nothing_is_written() 
         let web = started_on_flag_port(&package, short, &[transport, "none"]);
         assert_eq!(page_at(&web, "file.example"), OK);
         assert_eq!(page_at(&web, "flag.example"), WRONG_ADDRESS);
-        web.stop(Signal::SIGTERM);
+        web.stopped();
         assert_eq!(fs::read_to_string(&file).unwrap(), config);
 
         // The next run has no flag: the file's transport stops it, as
@@ -267,7 +279,7 @@ fn wcmd_09_each_flag_replaces_its_setting_for_that_run_and_nothing_is_written() 
         fs::remove_file(&file).unwrap();
         let web = started_on_flag_port(&package, short, &flags);
         assert_eq!(page_at(&web, "flag.example"), OK);
-        web.stop(Signal::SIGTERM);
+        web.stopped();
         assert!(!file.exists(), "a flag made a config.toml");
     }
     let plain = unhurried(&package, "");
@@ -277,5 +289,62 @@ fn wcmd_09_each_flag_replaces_its_setting_for_that_run_and_nothing_is_written() 
         said_of_addresses(plain),
         [localhost, forwarded, web::ADVICE_LINE.to_owned()]
     );
+    package.isolation.assert_clean();
+}
+
+/// WCMD-09 (C18) and WREQ-06 (R10): an address that the transport reports is
+/// served for that run only, beside the one the settings list. `c2 web`
+/// names the transport and says that a third party can read the traffic and
+/// that anyone can reach the address. What it reports that is no `https`
+/// origin is not served, and is said to be so in a line that repeats nothing
+/// of it. Nothing is written to `config.toml`, and the next run, with no
+/// transport, refuses the address.
+#[test]
+fn wcmd_09_an_address_that_a_transport_reports_is_served_for_that_run_only() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    let reported = package.isolation.home().join("transport");
+    fs::write(&reported, "https://reported.example\nhttp://plain.example").unwrap();
+    let mut command = unhurried_command(&package, &["web", "--transport", "mytunnel"]);
+    command.env("CLIMON2_WEB_TRANSPORT", &reported);
+    let listed = listing(&["https://listed.example".to_owned()]);
+    let web = WebMonitor::start_on_free_port(&package.isolation, &command, |port| {
+        web_config(port, &listed)
+    })
+    .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
+    let config = web_config(web.port(), &listed);
+    for (host, status) in [
+        ("reported.example", OK),
+        ("listed.example", OK),
+        ("plain.example", WRONG_ADDRESS),
+    ] {
+        assert_eq!(page_at(&web, host), status, "{host}");
+    }
+    let [localhost, forwarded] = web::localhost_lines(web.port());
+    assert_eq!(
+        said_of_addresses(web),
+        [
+            localhost.as_str(),
+            forwarded.as_str(),
+            "c2 web:   https://listed.example",
+            LISTED[0],
+            LISTED[1],
+            "c2 web:   https://reported.example        transport mytunnel",
+            REPORTED[0],
+            REPORTED[1],
+            "c2 web:   transport mytunnel: an address it reported is not an \"https://\" origin \
+             and is not served",
+            web::ADVICE_LINE,
+        ]
+    );
+    let file = config_file(&package);
+    assert_eq!(fs::read_to_string(&file).unwrap(), config);
+
+    let web = unhurried(&package, &listed);
+    assert_eq!(page_at(&web, "reported.example"), WRONG_ADDRESS);
+    assert_eq!(page_at(&web, "listed.example"), OK);
+    web.stopped();
     package.isolation.assert_clean();
 }

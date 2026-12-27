@@ -6,6 +6,7 @@ On Windows only the test files of the packaged web monitor build
 ([#1433](https://github.com/jackgeek/climon2/issues/1433),
 [#1435](https://github.com/jackgeek/climon2/issues/1435),
 [#1436](https://github.com/jackgeek/climon2/issues/1436),
+[#1437](https://github.com/jackgeek/climon2/issues/1437),
 [#1439](https://github.com/jackgeek/climon2/issues/1439)): `web_windows.rs`,
 `web_windows_notifications.rs`, and the files every platform runs that
 [Windows quality](../../docs/for-humans/windows/quality.md#the-web-monitors-page)

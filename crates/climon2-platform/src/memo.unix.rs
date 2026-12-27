@@ -57,17 +57,9 @@ pub(super) fn filled(writer: &PipeWriter, parts: &[&[u8]]) -> io::Result<usize> 
 /// bytes more. A part that is longer than a part may be is refused.
 fn taken(writer: &PipeWriter, part: &[u8], room: usize) -> io::Result<bool> {
     if part.len() > PART_MOST {
-        return Err(too_long(part.len()));
+        return Err(super::too_long(part.len()));
     }
     Ok(part.len() <= room && written(writer, part)?)
-}
-
-/// The refusal of a part of `length` bytes.
-fn too_long(length: usize) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidInput,
-        format!("a part of a memo has {length} bytes, and may have {PART_MOST}"),
-    )
 }
 
 /// Whether `part` was written to `writer`: not when the pipe has no room
@@ -98,12 +90,7 @@ pub(super) fn pass(memo: Memo, command: &mut Command) -> io::Result<()> {
 /// that names no pipe is an error, and leaves what it named open and
 /// untouched.
 pub(super) fn take(value: &OsStr) -> io::Result<Vec<u8>> {
-    let refused = || {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{VARIABLE} does not name a memo: {value:?}"),
-        )
-    };
+    let refused = || super::no_memo(value);
     let descriptor = descriptor(value).ok_or_else(refused)?;
     // SAFETY: the descriptor stays unowned, so open, until it has proved to
     // be a pipe: the program that restarted gave it up, by `pass`, to this
@@ -129,10 +116,7 @@ fn read(memo: File) -> io::Result<Vec<u8>> {
         _ => {}
     }
     if bytes.len() > MOST {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{VARIABLE} names more than a memo holds"),
-        ));
+        return Err(super::too_much());
     }
     Ok(bytes)
 }

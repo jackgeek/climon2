@@ -482,8 +482,7 @@ pub(crate) mod tests {
                 Action::Drive(Drive::PasteWhole(_)) => Asked::Request("paste"),
                 // A web view's paste is whole before it is asked for.
                 Action::Drive(Drive::Paste(_)) => Asked::Never,
-                // Only a Windows console has it, and no web view sends it yet.
-                Action::Drive(Drive::Break) => Asked::Never,
+                Action::Drive(Drive::Break) => Asked::Report("break"),
                 // The protocol's two exceptions: a change of size and scrolling
                 // are part of a report.
                 Action::Drive(Drive::Resize) | Action::Look(Look::Scroll(_)) => {
@@ -596,8 +595,8 @@ pub(crate) mod tests {
         /// announcement, a link toast, one about keys that may not have
         /// arrived, the return to a session and the opening of a page on one
         /// are asked for by no message: the web monitor asks for them itself.
-        /// Nor is one part of a paste: the library is given a paste whole. Nor
-        /// is Ctrl+Break, which only a Windows console has.
+        /// Nor is one part of a paste: the library is given a paste whole.
+        /// Ctrl+Break has a message of its own, since it has no byte.
         #[test]
         fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
             let carried = carried();
@@ -617,7 +616,6 @@ pub(crate) mod tests {
                 Action::Choose(Choice::Return(returned.clone())),
                 Action::Choose(Choice::Reopen(returned.clone())),
                 Action::Drive(Drive::Paste(part)),
-                Action::Drive(Drive::Break),
                 Action::Look(Look::Toast(notice)),
                 Action::Look(Look::Toast(announcement)),
                 Action::Look(Look::Toast(link)),
@@ -629,10 +627,11 @@ pub(crate) mod tests {
                     Asked::Report("report") => assert_eq!(*actions, scrolling),
                     Asked::Never => assert_eq!(*actions, never),
                     Asked::Bytes => assert_eq!(*actions, typed),
+                    Asked::Report("break") => assert_eq!(*actions, [Action::Drive(Drive::Break)]),
                     _ => assert_eq!(actions.len(), 1, "{asked:?}: {actions:?}"),
                 }
             }
-            assert_eq!(messages().len(), 18);
+            assert_eq!(messages().len(), 19);
         }
     }
 

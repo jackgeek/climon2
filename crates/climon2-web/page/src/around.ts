@@ -49,6 +49,8 @@ export type Page = Composing & Copying & {
   announces(text: string): void;
   /** Sends the session `keys`, as if they were typed. */
   types(keys: string): void;
+  /** Gives the session Ctrl+Break. */
+  breaks(): void;
   /** Has the document and then the session's terminal hear `press`, which the page made. Whether nothing took it. */
   presses(press: KeyboardEvent): boolean;
   /** Has the session's terminal hear a copy of `press`, which a keyboard made elsewhere on the page. Whether nothing took it. */

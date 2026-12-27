@@ -195,6 +195,8 @@ pub(crate) enum Ask {
     Request(Request),
     /// Its user typed, or the mouse reported, this.
     Typed(Typed),
+    /// Its user pressed Ctrl+Break on the `show` with this number.
+    Break(u32),
     /// It acknowledged what it drew, and by that this.
     Drew(Drew),
     /// It did this with the toast it was told of. It has no answer.

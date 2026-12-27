@@ -105,7 +105,8 @@ pub enum Drive {
     /// the target takes none, and never sent again.
     Pointer(Vec<u8>),
     /// Ctrl+Break for the target taking input now, which has no byte
-    /// (#2295). It is dropped if the target takes none, does nothing where
+    /// (#2295). It is dropped if the target takes none, refused while a
+    /// [whole paste](Self::PasteWhole) still goes, does nothing where
     /// the session's console has no Ctrl+Break, and is never sent again.
     Break,
     /// One part of a paste, for the target that took input when it began.

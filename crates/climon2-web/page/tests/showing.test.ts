@@ -242,6 +242,46 @@ test("WTERM-06: what is typed in the middle of a paste goes nowhere", () => {
   expect(sent()).toEqual([[0, 0, 0, 1, 0, 0x61]]);
 });
 
+test("Ctrl+Break is sent where a key is, with the picture that is seen, and is not kept where none is", () => {
+  const { showing, pasting, sent, does } = view(true);
+  const drops = () => {
+    showing.breaks();
+    expect(sent()).toEqual([]);
+  };
+  drops();
+  showing.told(selection("a"));
+  showing.told(show(1));
+  drops();
+  does();
+  expect(sent()).toEqual([ack(1, 0)]);
+  showing.typed(KEYS, input);
+  showing.breaks();
+  showing.typed(KEYS, input);
+  const typed = [0, 0, 0, 1, 0, 0x61];
+  expect(sent()).toEqual([typed, { type: "break", restoration: 1 }, typed]);
+  // The screen still shows the picture before this one.
+  showing.told(show(2));
+  showing.breaks();
+  expect(sent()).toEqual([{ type: "break", restoration: 1 }]);
+  does();
+  sent();
+  pasting.under = true;
+  drops();
+  pasting.under = false;
+  showing.fits(false);
+  drops();
+  showing.fits(true);
+  showing.told(selection("a", "history"));
+  drops();
+  showing.told(selection("a", "placeholder"));
+  drops();
+  // Nothing of it comes later.
+  showing.told(selection("a"));
+  showing.told(show(3));
+  does();
+  expect(sent()).toEqual([ack(3, 0)]);
+});
+
 test("the picture of a session stays as its history, on which nothing is typed", () => {
   const { showing, sent, asked, does } = view();
   showing.told(selection("a"));

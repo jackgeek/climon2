@@ -66,6 +66,8 @@ mod tests {
             typed(2, keys, b"g"),
             drew(),
             typed(2, keys, b"h"),
+            Ask::Break(2),
+            typed(2, keys, b"i"),
         ];
         let expected = [
             typed(1, keys, b"abc"),
@@ -74,6 +76,8 @@ mod tests {
             typed(2, keys, b"g"),
             drew(),
             typed(2, keys, b"h"),
+            Ask::Break(2),
+            typed(2, keys, b"i"),
         ];
         assert_eq!(waiting(&asks), expected);
     }

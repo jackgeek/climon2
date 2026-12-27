@@ -223,6 +223,7 @@ spawn and wait:
 | `climon2-cli.exe` for `relay` | `climon2-relay.exe` |
 | `climon2-cli.exe` for `web` | `climon2-web.exe` |
 | `climon2-relay.exe` restarting for an upgrade | `c2.exe relay` with its original arguments, which runs the new version's relay |
+| `climon2-web.exe` restarting for an upgrade | `c2.exe web` with its original arguments, which runs the new version's web monitor |
 
 The daemon start above is the fourth, and its parent does not wait.
 
@@ -263,6 +264,16 @@ A relay that gave up on a library load or a client before it restarted
 A relay that gave up ends itself with `TerminateProcess`, so that it never
 waits for the loader lock, which a load under way holds
 ([#1275](https://github.com/jackgeek/climon2/issues/1275)).
+
+The web monitor's upgrade restart
+([#1438](https://github.com/jackgeek/climon2/issues/1438);
+[ADR 0025](../../adr/0025-web-monitor-windows-security.md), decision 6) goes
+the same way, through the same code and with the same limits. It hands over
+its two listening sockets and the web monitor's lock of its home. What it
+remembers of control goes too, in a pipe that `CLIMON2_WEB_MEMO` names as
+`CLIMON2_RELAY_HANDOVER` names the sockets. No program can inherit that pipe
+either. Before it waits, the old web monitor ends the thread that sends
+notifications.
 
 Each waiting parent:
 
@@ -351,8 +362,9 @@ There is no 143. After a close, sign-out or shutdown, Windows gives each
 process on the console 5 seconds, then ends it (#545's close budget). The
 relay's handler routine never returns, so the relay itself closes every
 link with its reason, leaves every session and exits within that time; a
-linked hub monitor hears the Close first. The relay does not yet restart
-itself for an upgrade on Windows (#551).
+linked hub monitor hears the Close first. After an
+[upgrade restart](#hand-offs) (#551) the relays that wait end with the one
+that runs.
 
 ## Ctrl+C and Ctrl+Break
 
@@ -396,6 +408,12 @@ ignoring key-up records keeps it from arriving as Ctrl+C.
 
 Injecting a win32-input-mode Ctrl+Break record into ConPTY input was set
 aside, because it may hold back a later lone Esc.
+
+The [web monitor](../behaviour/web-monitor/README.md) passes Ctrl+Break on to
+the session that has the keyboard in its page
+([#2373](https://github.com/jackgeek/climon2/issues/2373)). The browser tells
+the page of the key, so it works from a browser on another system too, on a
+keyboard that has the key.
 
 The VS Code terminal delivers nothing for Ctrl+Break, neither an event nor a
 record, so Ctrl+Break does not work there.

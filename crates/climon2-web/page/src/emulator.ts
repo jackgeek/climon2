@@ -66,6 +66,8 @@ export type User = {
   awaits(): boolean;
   /** The user pasted `text`, which has at least one character. */
   pasted(text: string): void;
+  /** The user pressed Ctrl+Break. */
+  breaks(): void;
   /** The user is at another place of the session. */
   reads(place: Place): void;
 };
@@ -174,6 +176,23 @@ export class Emulator implements Screen {
       this.reading.typed();
       this.reading.latest();
       this.user.pasted(text);
+    }
+  }
+
+  /**
+   * The user pressed Ctrl+Break, for which xterm.js has no input. It does
+   * what a key does here besides: this shows the newest output again, the
+   * selection ends, and what was typed before can be corrected no more. In a
+   * picture that takes no input it does nothing.
+   */
+  breaks(): void {
+    const { terminal, reading } = this;
+    if (!terminal.options.disableStdin) {
+      (terminal.textarea as HTMLTextAreaElement).value = "";
+      terminal.clearSelection();
+      reading.typed();
+      reading.latest();
+      this.user.breaks();
     }
   }
 

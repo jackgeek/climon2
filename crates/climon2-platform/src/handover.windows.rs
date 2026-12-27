@@ -33,7 +33,11 @@ use super::{Handover, VARIABLE};
 use crate::{
     home_lock::Held,
     link_socket::LinkListener,
-    windows::{Attributes, check, command_line, started, wide},
+    windows::{
+        Attributes, check, command_line,
+        giving::{Process, handle_number},
+        started, wide,
+    },
 };
 use std::{
     ffi::{OsStr, OsString},
@@ -64,11 +68,9 @@ use windows_sys::Win32::{
 /// longer owns any of them: each stays open until the program takes it or
 /// this process ends.
 pub(super) fn pass(handover: Handover, command: &mut Command) -> io::Result<()> {
-    let relay = std::process::id();
-    let started = crate::process::start_time(relay)?
-        .ok_or_else(|| io::Error::other("this process has no start time"))?;
+    let relay = Process::this()?;
     let handed = handles::given(handover.listeners, handover.lock);
-    command.env(VARIABLE, value(relay, started, &handed));
+    command.env(VARIABLE, relay.value(&handed));
     Ok(())
 }
 
@@ -120,21 +122,11 @@ fn kept(sockets: Vec<TcpListener>, file: File) -> io::Result<Handover> {
 /// What [`VARIABLE`] names: the relay that hands over, and its handles.
 #[derive(Debug, PartialEq)]
 struct Named {
-    /// The relay's process ID.
-    relay: u32,
-    /// When the relay started, in microseconds since the Unix epoch.
-    started: u64,
+    relay: Process,
     /// The relay's handles on its listening sockets.
     listeners: Vec<usize>,
     /// The relay's handle on its home's lock file.
     lock: usize,
-}
-
-/// [`VARIABLE`]'s value for the process `relay` that started at `started`
-/// and its `handed` handles: each listener's, then the lock's.
-fn value(relay: u32, started: u64, handed: &[usize]) -> String {
-    let numbers: Vec<_> = handed.iter().map(usize::to_string).collect();
-    format!("{relay}:{started}:{}", numbers.join(","))
 }
 
 /// Lets the program this process starts through a handle list that names
@@ -155,31 +147,17 @@ fn named(value: &OsStr) -> io::Result<Named> {
     })
 }
 
-/// What `value` says: a process ID, a start time, then the listeners' and
-/// the lock's handles, a colon between each two. The handles are at least
-/// two numbers that are not zero, none twice, a comma between each two, the
-/// lock's last.
+/// What `value` says: the relay ([`Process::named`]), then the listeners'
+/// and the lock's handles. The handles are at least two numbers that are not
+/// zero, none twice, a comma between each two, the lock's last.
 fn parsed(value: &OsStr) -> Option<Named> {
-    let [relay, started, handles] = fields(value)?;
+    let (relay, handles) = Process::named(value)?;
     let (listeners, lock) = super::value::listeners_and_lock(OsStr::new(handles), handle_number)?;
     Some(Named {
-        relay: relay.parse().ok()?,
-        started: started.parse().ok()?,
+        relay,
         listeners,
         lock,
     })
-}
-
-/// The three fields of `value`, a colon between each two. The last holds
-/// whatever follows the second colon, further colons included.
-fn fields(value: &OsStr) -> Option<[&str; 3]> {
-    let fields: Vec<&str> = value.to_str()?.splitn(3, ':').collect();
-    fields.try_into().ok()
-}
-
-/// A handle's number: not zero.
-fn handle_number(text: &str) -> Option<usize> {
-    text.parse().ok().filter(|number| *number != 0)
 }
 
 /// Starts `command`'s program in this console with inheritance limited to
@@ -310,8 +288,14 @@ mod tests {
     #[test]
     fn a_value_names_a_relay_and_its_listeners_and_lock() {
         let named = |text: &str| {
-            parsed(OsStr::new(text))
-                .map(|named| (named.relay, named.started, named.listeners, named.lock))
+            parsed(OsStr::new(text)).map(|named| {
+                (
+                    named.relay.id,
+                    named.relay.started,
+                    named.listeners,
+                    named.lock,
+                )
+            })
         };
         assert_eq!(named("7:9:4,8"), Some((7, 9, vec![4], 8)));
         assert_eq!(
@@ -346,22 +330,8 @@ mod tests {
         }
     }
 
-    /// A value has three fields; a colon past the second stays in the last,
-    /// where no handle's number has one.
     #[test]
-    fn a_value_has_three_fields_with_a_colon_between_each_two() {
-        let fields = |text: &'static str| fields(OsStr::new(text));
-        assert_eq!(fields("7:9:4,8"), Some(["7", "9", "4,8"]));
-        assert_eq!(fields("::"), Some(["", "", ""]));
-        assert_eq!(fields("7:9:4,8:1"), Some(["7", "9", "4,8:1"]));
-        assert_eq!(fields("7:9"), None);
-        assert_eq!(fields(""), None);
-    }
-
-    #[test]
-    fn a_value_is_the_relay_its_start_and_the_handles_in_decimal() {
-        assert_eq!(value(5120, 17, &[1180, 2724]), "5120:17:1180,2724");
-        assert_eq!(value(1, 2, &[4, 1180, 2724]), "1:2:4,1180,2724");
+    fn a_value_that_names_nothing_is_invalid_input() {
         let error = named(OsStr::new("x")).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(error.to_string().starts_with(VARIABLE), "{error}");

@@ -57,6 +57,10 @@ const ATTENTION: &str = "Needs attention";
 const TEST: &str = "Notifications are on";
 /// A day on the web monitor's clock, in milliseconds.
 const DAY: u64 = 24 * 60 * 60 * 1000;
+/// How long before the end of a pairing a web monitor that was started again
+/// stands. Each start takes its date from the system's clock, so that date is
+/// later by as long as the test has run: far less than this.
+const HOUR: u64 = DAY / 24;
 
 /// The `web` folder of the package's home.
 fn web_folder(package: &Package) -> PathBuf {
@@ -567,13 +571,22 @@ fn wpush_08_a_web_monitor_that_starts_late_says_the_days_that_are_left() {
     };
     assert_eq!(told(&desk.1), [warning("in 1 day")]);
     assert_eq!(told(&phone.1), [warning("in 2 days")]);
-    monitor.move_clock(&clock, 30 * DAY - 1000);
+    // Another day on, neither pairing has ended and nobody is warned again.
+    monitor.move_clock(&clock, 30 * DAY - HOUR);
+    let mut both = [&desk, &phone].map(|(browser, _)| browser.key_text());
+    let mut kept = subscribed(&hub).expect("a file");
+    both.sort_unstable();
+    kept.sort_unstable();
+    assert_eq!(kept, both);
     monitor.check_contacts();
     monitor.stopped();
 
-    // Another start in the last hours of the phone's pairing.
-    let (monitor, _clock) = started_again(&hub, &service, 31 * DAY - 1000);
-    subscribed_are(&hub, &[phone.0.key_text()]);
+    // Another start in the last hour of the phone's pairing: once its first
+    // turn has ended, the desk's subscription is gone with its pairing.
+    let last = 31 * DAY - HOUR;
+    let (mut monitor, clock) = started_again(&hub, &service, last);
+    monitor.move_clock(&clock, last);
+    assert_eq!(subscribed(&hub), Some(vec![phone.0.key_text()]));
     ended(&hub);
     monitor.stopped();
     assert_eq!(

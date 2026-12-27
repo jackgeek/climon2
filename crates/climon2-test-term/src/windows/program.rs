@@ -11,16 +11,18 @@ use std::{
     io::{self, Write as _},
     os::windows::io::AsRawHandle as _,
     path::{Path, PathBuf},
-    ptr, thread,
+    ptr,
+    sync::OnceLock,
+    thread,
 };
 use windows_sys::Win32::{
     Foundation::HANDLE,
     Globalization::CP_UTF8,
     System::Console::{
-        CONSOLE_SCREEN_BUFFER_INFO, ENABLE_EXTENDED_FLAGS, ENABLE_PROCESSED_OUTPUT,
-        ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+        CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, ENABLE_EXTENDED_FLAGS,
+        ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
         ENABLE_WRAP_AT_EOL_OUTPUT, GetConsoleScreenBufferInfo, ReadConsoleW, SetConsoleCP,
-        SetConsoleMode, SetConsoleOutputCP,
+        SetConsoleCtrlHandler, SetConsoleMode, SetConsoleOutputCP,
     },
 };
 
@@ -73,6 +75,17 @@ pub fn session_program(run: impl FnOnce(&Console, &str) -> i32) {
     console.write(b"\x1b[2J\x1b[3J\x1b[H");
     let status = run(&console, &program);
     std::process::exit(status);
+}
+
+/// Where this program says that it got Ctrl+Break ([`Console::keeps_breaks`]).
+static BREAKS: OnceLock<File> = OnceLock::new();
+
+/// Hears a console event, on a thread that Windows makes for it. Windows
+/// does with every other event what it does by itself.
+unsafe extern "system" fn hears(event: u32) -> i32 {
+    let kept = BREAKS.get().filter(|_| event == CTRL_BREAK_EVENT);
+    let kept = kept.is_some_and(|mut breaks| breaks.write_all(b"break ").is_ok());
+    i32::from(kept)
 }
 
 /// A session's console, which passes on what is written and typed as it is.
@@ -133,6 +146,19 @@ impl Console {
             i32::from(shown.Bottom - shown.Top) + 1,
             i32::from(shown.Right - shown.Left) + 1,
         )
+    }
+
+    /// Writes `break ` to the file `kept` for each Ctrl+Break from now on,
+    /// which this process then outlives.
+    ///
+    /// # Panics
+    ///
+    /// When the file cannot be made, or this is called twice.
+    pub fn keeps_breaks(&self, kept: &Path) {
+        let kept = File::create(kept).expect("a file of each Ctrl+Break");
+        BREAKS.set(kept).expect("one file for this program");
+        // A handler that lives as long as this process.
+        done(unsafe { SetConsoleCtrlHandler(Some(hears), 1) }).expect("hear Ctrl+Break");
     }
 
     /// Writes everything that is typed from now on to the file `kept`, as

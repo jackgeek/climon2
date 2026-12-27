@@ -326,7 +326,9 @@ What it promises:
   at the other end of the home's command socket, and the connection to it
   is still open. A number in a file alone stops nothing. When that cannot
   be shown the command stops nothing, says so and exits 125. Windows
-  reports no peer for the socket, so nothing is stopped there.
+  reports no process at the other end. There the web monitor's own state file
+  names it, by its process ID and when it was created, and the system must
+  say the same.
 - **What was written meanwhile goes too.** After the web monitor confirmed
   or ended, the files are removed again. When a web monitor that confirmed
   had written something, it is asked again, within the same 5 seconds.
@@ -654,7 +656,8 @@ a browser.
 
 When a new version of climon2 is installed, the web monitor restarts into it
 in place, on macOS and Linux
-([#1415](https://github.com/jackgeek/climon2/issues/1415)). It looks at the
+([#1415](https://github.com/jackgeek/climon2/issues/1415)) and on Windows
+([#1438](https://github.com/jackgeek/climon2/issues/1438)). It looks at the
 installation's `current` every 500 milliseconds of its clock, at the end of
 a turn, and restarts at once when that names another version. Nothing holds
 the restart back but [settings that a start would
@@ -662,8 +665,10 @@ refuse](#which-settings-the-restarted-web-monitor-has).
 
 What it promises:
 
-- The process stays the same, in the same terminal, and the new version's
-  web monitor runs in it with the flags that `c2 web` was given. The terminal
+- The new version's web monitor runs in the same terminal, with the flags that
+  `c2 web` was given. On macOS and Linux the process stays the same. Windows
+  cannot replace a running process, so there the old web monitor starts the
+  new one and [waits for it](#the-restart-on-windows). The terminal
   says `restarting into climon2 <version> for an upgrade`, and then what any
   start says.
 - The port never closes. The new web monitor is handed the listeners, still
@@ -714,8 +719,38 @@ Limits:
   hand, a page that comes back shows the take control screen.
 - Of several pages that showed or waited for one session, the first that is
   back has it.
-- Nothing of this is promised on Windows yet: the restart there is
-  [#1438](https://github.com/jackgeek/climon2/issues/1438).
+
+#### The restart on Windows
+
+The old web monitor's process waits for the new one, as does each program that
+started it: the launcher and the CLI. All of them are in the same console.
+
+- **Who serves is known.** The state file names the process that serves and
+  when it was created, and so does the note on the home's lock. `c2 web
+  status`, and `c2 web revoke --all` when the web monitor does not answer, act
+  on that process and never on one that waits. While neither names a web
+  monitor for certain, no process is stopped.
+- **All of them end together.** When the web monitor that serves ends, each
+  process that waits ends with its status: 130 after Ctrl+C and Ctrl+Break,
+  129 after the console closed, and the status of one that was killed.
+- **Only the listeners and the lock are handed on**, and only the new web
+  monitor gets them
+  ([ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md), decision
+  6). Of the old one's other files, sockets and pipes it holds the standard
+  handles and the console alone. A process that waits holds neither a listener
+  nor the lock.
+- **A process that waits does nothing.** It sends no notification, and has let
+  go of the subscriptions and the notification key.
+
+Limits of the restart there:
+
+- Each upgrade leaves the processes of one more version waiting until the web
+  monitor ends. The user cannot remove the files of those versions before.
+- When the old process is ended from outside before the new one has taken over,
+  the new one does not start, and the web monitor has stopped.
+- A client library that cannot be shown to have stopped stays in the old
+  process while that one waits. On macOS and Linux it is gone with the old
+  program.
 
 #### Which settings the restarted web monitor has
 
@@ -2583,6 +2618,16 @@ What it promises:
   the sidebar or leaves it.
 - **A paste runs no command.** After a prefix the session gets the prefix and
   then the text.
+- **Ctrl+Break is the session's.** Ctrl and the Pause key, pressed while the
+  keyboard is in the session, give its program Ctrl+Break on Windows, once for
+  each press ([#2373](https://github.com/jackgeek/climon2/issues/2373)). It is
+  no key that a command can have: it works in both key modes, and a prefix
+  that waits goes on waiting. Anywhere else it does nothing: in the sidebar, a
+  panel, a text field, Snapshot mode and history, and in a session that this
+  web view does not control or that is being drawn anew. In a session on macOS
+  or Linux it does nothing either. The page knows the key by the three names
+  that browsers have for it, `Cancel`, `Pause` and `Attn`. A Mac's keyboard
+  and an on-screen keyboard have no such key, and the key row offers none.
 - **A letter is the character that the user typed.** So a key keeps its name
   on every keyboard layout.
 - **Text that is being composed is no key.** An input method has its keys to
@@ -5382,12 +5427,21 @@ in `climon2-platform`.
   descriptor: the user as owner, and an access list that names the user alone.
   The command socket has the access list of its folder, the runtime directory.
 
+- **Public addresses are served as elsewhere**
+  ([#1437](https://github.com/jackgeek/climon2/issues/1437)): each one that is
+  listed or that a transport reports, exactly as it is written, and no other.
+  They change nothing of where it listens, which is loopback alone. It starts
+  no program for a transport: this release has no transport plugin.
+
 - **Notifications go out as elsewhere**
   ([#1439](https://github.com/jackgeek/climon2/issues/1439)): over HTTPS, to
   known and listed push hosts alone, with no redirect followed, and with the
   push service's certificate checked against the compiled-in authorities,
   never against Windows' certificate store. The notification key and the file
   of subscriptions carry the private descriptor and are replaced whole.
+
+- **It restarts for an upgrade** as [described above](#the-restart-on-windows)
+  (WLIFE-03-W, [#1438](https://github.com/jackgeek/climon2/issues/1438)).
 
 No test selects text in a real console, nor signs a user out or shuts the
 machine down.
@@ -5483,11 +5537,10 @@ The licences of the packages, the font and the icons are in
   for the paths that exist so far), `crates/climon2-e2e/tests/web_addresses.rs`
   (the public address cases of WREQ-02, WREQ-05 and WSIGN-12, the last two
   through the transport stand-in, `climon2-transport-stand-in`),
-  `crates/climon2-e2e/tests/web_start.rs` (WREQ-06 and WCMD-09, except
-  their halves that need a transport plugin's report: those are proven in
-  this crate through the seam of `src/transport.rs`, and the
-  [transport plugin specification](https://github.com/jackgeek/climon2/issues/895)'s
-  own tickets prove them at the Web layer),
+  `crates/climon2-e2e/tests/web_start.rs` (WREQ-06 and WCMD-09, an address
+  that a transport reports with the transport of a test build, which says
+  nothing of who reads or reaches it; the sentences for one that does say are
+  proven in this crate through the seam of `src/transport.rs`),
   `crates/climon2-e2e/tests/web_pairing.rs` (WSIGN-04 for a pairing that
   `c2 web pair` starts, and the parts of WCMD-03 at `localhost`),
   `crates/climon2-e2e/tests/web_pair_address.rs` (the rest of WCMD-03: the
@@ -5512,7 +5565,8 @@ The licences of the packages, the font and the icons are in
   the test loses and mends, `crates/climon2-e2e/tests/support/between.rs`),
   `crates/climon2-e2e/tests/web_delete.rs` (WSEL-11),
   `crates/climon2-e2e/tests/web_stop.rs` (WLIFE-02),
-  `crates/climon2-e2e/tests/web_restart.rs` (WLIFE-03 to WLIFE-05),
+  `crates/climon2-e2e/tests/web_restart.rs` (WLIFE-03 to WLIFE-05, and
+  WLIFE-03-W, on Windows too),
   `crates/climon2-e2e/tests/web_annotations.rs` (WANN-05, WANN-06 and
   WANN-11, the last with a session daemon stand-in,
   `crates/climon2-e2e/tests/support/session_daemon.rs`),
@@ -5621,7 +5675,11 @@ The licences of the packages, the font and the icons are in
   It presses every default key of the library's own table in both key modes.
   For each it asks the browser whether its own action was prevented, and the
   page what it sent. In the composer it undoes, redoes, selects all, cuts and
-  pastes by their keys. The bound key, the rest of WKEY-02, is in `key-bindings.spec.ts`. WKEY-01 at the
+  pastes by their keys. Ctrl+Break is sent once for a press in the session, in
+  both key modes and with a prefix that goes on waiting. Nothing is sent from
+  the sidebar, a panel, the annotations drawer, Snapshot mode or a session
+  controlled elsewhere, then or once the session is controlled again (WMSG-03).
+  The bound key, the rest of WKEY-02, is in `key-bindings.spec.ts`. WKEY-01 at the
   Contract layer is `page/tests/routing.test.ts`: every case of
   `climon2-monitor/key-and-search-cases.json`, which the library generates,
   goes through the page's routing.
@@ -6525,6 +6583,8 @@ scenario say `supplement` there instead of a layer.
 | WLIFE-03 Web: a new version is installed while web views show a kept session, another kept one and an ordinary one, and one shows none: the same process runs the new version's web monitor with its flags, on the same port, which answers a connection made meanwhile; a second `c2 web` is refused during and after; every web view is closed with 4001; every session is yielded at once; a page that is back by itself and one reloaded by hand have their session without a request, and one whose session a terminal controlled meanwhile shows the take control screen; the pairings are as they were, nothing more is in the `web` folder, the log has one restart record and two starts, and the terminal names the version once | `wlife_03_a_new_version_restarts_the_web_monitor_in_place_under_its_web_views` (`climon2-e2e/tests/web_restart.rs`) |
 | WLIFE-03 Web, with nobody connected: the same, a session that a terminal controls stays the terminal's, a browser paired before signs in and controls a session it chooses, and a later look restarts nothing | `wlife_03_a_new_version_restarts_the_web_monitor_in_place_with_nobody_connected` (`climon2-e2e/tests/web_restart.rs`) |
 | WLIFE-03 (supplement, #1415), in the crate: a due restart ends the loop after its turn and is recorded once; every web view is closed with 4001 within the 2 seconds of a stop; the library's thread parts every holder and says what its monitor remembers, and a recalled period waits until its session is listed; the web monitor gives up its listeners and its lock with the state file gone; the restart's command has the same flags and passes the periods outside its arguments and environment; a memo that holds anything else is nothing remembered, what does not fit is left out and nothing stale is passed on; a start takes the listeners and the lock that it is handed, serves on their port and writes its files anew, and refuses what does not listen on loopback at one port | `wlife_03_a_restart_that_is_due_ends_the_loop_after_its_turn` (`src/serve.rs`), `wlife_03_an_upgrade_restart_is_one_record_and_one_line_that_name_the_version` (`src/records.rs`), `wlife_03_every_web_view_is_closed_with_4001` (`src/views/stopping.rs`), `wlife_03_a_restart_closes_with_4001_and_stays_2_seconds_at_most` (`src/serve/stopping.rs`), `wlife_03_a_web_monitor_that_restarts_stops_too` (`src/showing/stopping.rs`), `wlife_03_every_holder_parts_and_what_is_remembered_is_said`, `wlife_03_a_period_is_recalled_once_its_session_is_listed` (`src/library/restarting.rs`), `wlife_03_a_library_that_restarts_says_what_its_monitor_remembers` (`src/library.rs`), `wlife_03_a_web_monitor_that_restarts_gives_up_its_sockets_and_its_lock` (`src/run.rs`), `wlife_03_the_restart_runs_web_with_the_same_arguments_and_passes_what_is_remembered`, `wlife_03_a_memo_that_holds_anything_else_is_nothing_remembered`, `wlife_03_what_does_not_fit_is_left_out_and_nothing_stale_is_passed_on`, `wlife_03_a_restart_that_fails_says_why` (`src/restart.rs`), `wlife_03_a_start_takes_the_listeners_and_the_lock_it_is_handed`, `wlife_03_a_start_that_cannot_take_what_it_is_handed_is_refused` (`src/start.rs`), `handed_listeners_are_on_loopback_at_one_port_or_refused` (`src/listen.rs`) |
+| WLIFE-03-W Web: WLIFE-03, WLIFE-04 and WLIFE-05 run on Windows as they do elsewhere, and there the process that serves is another one, which the state file and `c2 web status` name. What only Windows has to show, with the release zip too: of the old process's files, sockets and pipes the new one holds the two listeners, the lock, the standard handles and the console alone, and no process that waits holds a listener or the lock; after two restarts Ctrl+C and Ctrl+Break end every process with 130, and a web monitor that is killed takes every one that waits with it and with its status; closing the console after a restart ends every one with 129 | the tests of the rows above and below, and `wlife_03_w_the_new_process_holds_the_listeners_and_the_lock_and_nothing_else`, `wlife_03_w_ctrl_c_and_ctrl_break_end_every_process_with_130_after_two_restarts`, `wlife_03_w_a_web_monitor_that_is_ended_takes_every_process_that_waits_with_it`, `wlife_03_w_closing_the_console_ends_every_process_with_129_after_a_restart` (`climon2-e2e/tests/web_restart.rs`) |
+| WLIFE-03-W (supplement, #1438), in the crates: nothing sends notifications once the web monitor restarts; the new program takes the memo from the one that waits, which then holds nothing of it; it inherits nothing but the standard handles and the console | `wlife_03_nothing_sends_notifications_once_the_web_monitor_restarts` (`src/run.rs`), `wlife_03_w_the_program_that_is_started_takes_the_memo_from_the_one_that_waits` (`climon2-platform/tests/memo_windows.rs`), `the_program_that_is_started_inherits_nothing_but_the_standard_handles` (`climon2-platform/tests/handover_windows.rs`) |
 | WLIFE-04 Web: `config.toml` is changed under a web monitor that was started with `--transport none`, then a new version is installed: the restarted one has the new settings with the flag over them, which the file's transport would otherwise refuse, and the port it had; a web view at a public address that the file lists no longer is closed with 4004 and the others with 4001, a request there gets the 421, and the state file, `c2 web status` and `c2 web pair` do not offer it; the pairings are as they were; a damaged `keybindings.toml` holds nothing back; a start by hand uses the new port | `wlife_04_a_restart_has_the_new_settings_with_the_flags_over_them_and_the_port_it_had` (`climon2-e2e/tests/web_restart.rs`) |
 | WLIFE-05 Web: a new version is installed while `config.toml` has a setting out of its range: the old web monitor prints and records it once over several looks, its web view keeps its session and types in it, and a browser signs in; an unfinished edit is said as well; once the file is valid the web view is closed with 4001 and the web monitor restarts, with the corrected settings and the address of its flag still over them | `wlife_05_an_invalid_file_holds_the_restart_back_until_it_is_valid` (`climon2-e2e/tests/web_restart.rs`) |
 | WLIFE-04 and WLIFE-05 (supplement, #1416), in the crate: valid settings hold nothing back and are read only once another version is current; invalid ones hold the restart back without end, are read every 500 milliseconds to the millisecond and said once each; a version that is taken back is forgotten; the settings are judged with the words of a start, with the flags over them, and a transport's addresses stay while it is named; one record and one line; the web views at an address that goes get 4004 | `wlife_05_valid_settings_hold_nothing_back`, `wlife_05_settings_that_a_start_refuses_hold_the_restart_back`, `wlife_05_a_version_that_was_taken_back_is_forgotten` (`src/upgrade.rs`), `wlife_05_the_next_start_is_judged_as_a_start_is`, `wlife_05_an_unsafe_runtime_directory_refuses_the_next_start_too` (`src/start.rs`), `wlife_05_a_restart_that_waits_is_one_record_and_one_line_that_say_why` (`src/records.rs`), `wlife_04_a_restart_closes_the_web_views_at_an_address_that_goes_with_4004` (`src/serve/stopping.rs`), `wlife_03_a_restart_that_is_due_ends_the_loop_after_its_turn` (`src/serve.rs`) |
@@ -6542,9 +6602,9 @@ scenario say `supplement` there instead of a layer.
 | WREQ-02 Web, the public address cases: each listed public address is served exactly as it is listed; an unlisted name, and a listed name with another port, with port 443 written out or in another case, get 421 and the one fixed line; a page at a public address is that address over HTTPS and nothing else; `localhost` and the numeric addresses are answered as before; asked again afterwards, each address is answered as it was | `wreq_02_each_listed_public_address_is_served_and_no_other_name` (`climon2-e2e/tests/web_addresses.rs`) |
 | WREQ-02 (supplement, #1351): the same cases on the request checks themselves, the forwarded host headers at a public address, and the addresses a pairing is started for | `each_listed_public_address_is_served`, `a_public_address_is_served_only_as_it_is_listed`, `the_origin_of_a_public_address_is_that_address_over_https`, `a_forwarded_host_must_name_the_public_address_host_names`, `the_served_addresses_are_localhost_and_those_listed` (`src/request/host.rs`), `the_listed_public_addresses_are_served` (`src/serve.rs`), `a_pairing_is_started_for_a_listed_public_address` (`src/site.rs`) |
 | WREQ-05 Web: through the transport stand-in with both header options unchanged, the page is served at the listed address, and a browser is paired there and signs in; with the default rewriting every request gets the 421; no rule is loosened for a transport that rewrites one header alone, or both without saying so: its page's requests are refused, and a browser that came through it is paired at no public address and signs in at none | `wreq_05_unchanged_headers_work_and_rewritten_headers_are_refused` (`climon2-e2e/tests/web_addresses.rs`) |
-| WREQ-06 Web, except the address a plugin reports, which the transport plugin specification's own tickets prove at this layer: with no public address, and with public addresses and the one transport this release knows, `none`, the web monitor always starts; it prints `localhost`, then under each public address who can read its traffic and that it cannot tell whether the address is open to anyone, then the advice to stop the transport when the web monitor stops; a `web.transport` or `--transport` that names no installed plugin stops it at start with a climon2 error naming the setting | `wreq_06_with_no_public_address_c2_web_names_localhost_and_gives_the_advice`, `wreq_06_c2_web_says_who_can_read_the_traffic_of_each_public_address`, `wreq_06_a_transport_that_is_not_installed_stops_c2_web_naming_the_setting` (`climon2-e2e/tests/web_start.rs`) |
+| WREQ-06 Web: with no public address, and with public addresses and the one transport this release knows, `none`, the web monitor always starts; it prints `localhost`, then under each public address who can read its traffic and that it cannot tell whether the address is open to anyone, then the advice to stop the transport when the web monitor stops; a `web.transport` or `--transport` that names no installed plugin stops it at start with a climon2 error naming the setting. With the transport of a test build, which says nothing of who reads or reaches the address it reports: under that address, tagged with the transport, it prints that a third party can read and change the traffic and that anyone who knows the address can reach it; the sentences for a transport that does say are in the supplement | `wreq_06_with_no_public_address_c2_web_names_localhost_and_gives_the_advice`, `wreq_06_c2_web_says_who_can_read_the_traffic_of_each_public_address`, `wreq_06_a_transport_that_is_not_installed_stops_c2_web_naming_the_setting`, `wcmd_09_an_address_that_a_transport_reports_is_served_for_that_run_only` (`climon2-e2e/tests/web_start.rs`) |
 | WREQ-06 (supplement, #1352), the plugin half through the seam, and the lines themselves: an address a transport reported is tagged with it and has the fixed sentence of each value of its two facts, the worst one for a fact that is missing, a port open to anyone included; a report that is no `https` origin is not served and is one line that repeats nothing of it; a provider's name is cut to 40 printable characters; the chosen plugin is started once, with the loopback port, and only once the port is held | `wreq_06_with_no_public_address_it_names_localhost_and_gives_the_advice`, `wreq_06_a_listed_address_is_treated_as_readable_by_a_third_party`, `wreq_06_a_reported_address_has_the_sentence_of_each_fact`, `a_report_that_is_no_address_is_said_to_be_not_served` (`src/described.rs`), `a_transport_that_names_no_installed_plugin_refuses_the_start`, `the_chosen_plugin_is_started_with_the_port_and_its_reports_are_taken`, `a_reported_address_that_is_no_https_origin_is_not_served`, `a_providers_name_is_cut_to_40_printable_characters` (`src/transport.rs`), `a_transport_that_is_not_installed_stops_the_start_naming_the_setting`, `a_refused_start_starts_no_transport` (`src/start.rs`), `wreq_06_a_start_says_who_can_read_each_address_and_records_what_was_reported` (`src/records.rs`), `lines_said_together_take_one_place_and_are_all_printed` (`src/terminal.rs`) |
-| WCMD-09 Web, except the address a plugin reports, which the transport plugin specification's own tickets prove at this layer: `-p`, `-a` and `-t`, short and long, each replace their setting for that run: the port listened on and the addresses served; `config.toml` is byte for byte as it was, and none is made where there was none; the next run is as the file has it | `wcmd_09_each_flag_replaces_its_setting_for_that_run_and_nothing_is_written` (`climon2-e2e/tests/web_start.rs`) |
+| WCMD-09 Web: `-p`, `-a` and `-t`, short and long, each replace their setting for that run: the port listened on and the addresses served; `config.toml` is byte for byte as it was, and none is made where there was none; the next run is as the file has it. With the transport of a test build, an address it reports is served beside the listed one for that run, is not written to `config.toml`, and is refused at the next run | `wcmd_09_each_flag_replaces_its_setting_for_that_run_and_nothing_is_written`, `wcmd_09_an_address_that_a_transport_reports_is_served_for_that_run_only` (`climon2-e2e/tests/web_start.rs`) |
 | WCMD-09 (supplement, #1352), the plugin half through the seam, and the flags themselves: an address a transport reported is served and described for that run beside the listed ones, is never written to `config.toml`, and is gone at the next run; each flag replaces its own setting and no other; a value its setting would refuse is a usage error; the CLI hands the flags to the web monitor in their long forms | `wcmd_09_a_reported_address_is_served_and_described_for_that_run_only`, `wcmd_09_a_flag_replaces_its_setting_for_that_run_and_writes_no_config` (`src/start.rs`), `the_three_flags_are_read_in_both_forms_and_handed_on_long`, `a_flag_value_its_setting_would_refuse_is_a_usage_error`, `each_flag_replaces_its_own_setting_and_no_other` (`climon2-core/tests/web.rs`), `the_flags_of_web_are_handed_to_the_web_monitor_in_their_long_forms` (`climon2-cli/tests/web.rs`) |
 | WREQ-03 Web: on the socket and each `POST`, only an `Origin` that matches `Host` passes, and every other case is 403; a forwarded host header refuses a request and never admits one. A pairing request that passes and states no build of this web monitor gets the 409; a request for the socket that passes and is no WebSocket upgrade gets the 400; the passkey requests are not built yet, so one that passes gets the 404 | `wreq_03_only_a_matching_origin_passes_and_a_forwarded_host_only_refuses` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-04 Web: a page of another site, at another origin, a neighbouring one or none that a browser names, has the paired browser ask the web monitor; a file of the page is answered with nothing that lets the site read it and nothing for the browser to send again by itself; the socket and every `POST` get the 403, a made-up cookie or password included, and a request that asks first gets the 404; no browser is paired, an outstanding pairing code is neither taken nor counted against, and the paired browser's web view is told nothing | `wreq_04_another_site_reads_no_answer_opens_no_connection_and_changes_nothing` (`climon2-e2e/tests/web_impostor.rs`) |
@@ -6620,6 +6680,8 @@ scenario say `supplement` there instead of a layer.
 | WANN-05 (supplement, #1403), in the crate, against a monitor library the test plays: each save has one answer for the web view that asked, in the order asked when two ask the same; another monitor's change answers nothing; a web view waits for one answer and a gone one for none; a save of a session that is listed no longer is gone; a reason that goes on is cut; an answer is left for the web view of its holder alone; a save for a session that is not connected or not listed, whatever the web view selected | `a_save_has_one_answer_for_the_web_view_that_asked`, `wann_05_the_same_save_from_two_web_views_has_an_answer_each`, `a_web_view_waits_for_one_answer_and_a_gone_one_for_none`, `a_save_of_a_session_that_is_listed_no_longer_is_gone`, `a_reason_that_goes_on_is_cut`, `an_answer_is_left_for_the_web_view_of_its_holder` (`src/library/saving.rs`), `a_save_is_answered_once_whatever_its_web_view_shows` (`src/library/stepped.rs`) |
 | WANN-11 (supplement, #1403), in the crate: a row's colour is one of the sixteen names, each for its own colour, and a colour a browser sends is one of them exactly as written | `wann_11_a_rows_colour_is_one_of_the_sixteen_names` (`src/library.rs`), `a_colour_is_one_of_the_sixteen_known_names` (`src/annotating.rs`) |
 | WANN-11 Web, with a session daemon stand-in, evidence for THR-07: a name, a note and a colour outside a limit, each alone and all together, reach the browser as not set; the session is still listed with its command; a colour reaches the browser only as one of the sixteen names; nothing of a value outside a limit is in any message; values at their limits pass as they are | `wann_11_annotations_outside_a_limit_reach_the_browser_as_not_set` (`climon2-e2e/tests/web_annotations.rs`) |
+| WMSG-03 (supplement, #2373), in the crate and in the page's logic: Ctrl+Break is passed on between the keys around it, on every picture that takes keys and on no other, and not later; it is a violation where input is one; a held key and a paste under way send none; each browser's name for the key is known | `wterm_04_ctrl_break_is_passed_on_between_the_keys_around_it` (`src/views/showing.rs`), `wterm_04_ctrl_break_goes_where_the_keys_around_it_go` (`src/library/viewers.rs`), `wterm_06_input_that_waits_together_is_one` (`src/showing/waiting.rs`); `page/tests/named.test.ts`, `page/tests/emulator.test.ts`, `page/tests/showing.test.ts` |
+| WMSG-03 Web, for Ctrl+Break (#2373): a program on Windows gets it once, between the keys before and after it and as no byte; one made before the picture is whole, or for the session shown before, reaches no program. On macOS and Linux nothing happens and the session goes on. Its Page layer is held too (`browser/tests/keys.spec.ts`, above) | `wmsg_03_ctrl_break_reaches_the_program_of_the_session_shown_once` (`climon2-e2e/tests/web_show.rs`) |
 | WMSG-03 Web, for the actions of the library: beside real sessions, each request that asks for one gets exactly one `result` when it is done, and one with the code of the protocol's page when its session is not listed; reports get none. The errors that need a session in a state of its own are in the files of those requests | `wmsg_03_each_action_that_is_asked_for_has_one_result` (`climon2-e2e/tests/web_actions.rs`) |
 | WMSG-05 Web, for a paste (a snapshot and a clipboard copy are below), and WTERM-06 Web, its first half: 1 MiB comes in parts, each acknowledged, with session output, a ping and another request between them; the session is typed nothing before the last part, then all of it in one pair of brackets, then what is typed next; a run whose connection is lost is typed nowhere; one byte over the limit closes the socket and is typed nowhere | `wmsg_05_a_paste_of_1_mib_comes_in_parts_and_arrives_whole` (`climon2-e2e/tests/web_pasting.rs`) |
 | WTERM-06 Web, its second half (its Page layer is `browser/tests/pasting.spec.ts`, above): input for a session that takes none is taken from the web view all the same; what there was room for reaches the session in order, and the rest is said to be discarded and never comes; nothing is typed into the middle of a paste | `wterm_06_input_that_a_session_cannot_take_is_discarded_and_said`, `wterm_06_nothing_is_typed_into_the_middle_of_a_paste` (`climon2-e2e/tests/web_pasting.rs`) |
@@ -6675,6 +6737,7 @@ scenario say `supplement` there instead of a layer.
 | WREV-02 Web, on Windows (#1439, #2565), on a test build alone, while another program that lets nobody replace or remove a file has it open: a web monitor's change of the subscriptions, a command's change of the paired browsers and the start of a web monitor beside a left state file are each made once that program lets go. `c2 web revoke --all` waits for all four files together and for each alone, and nobody has the lock of the paired browsers meanwhile; with the paired browsers held to the end it fails and says so, and the other three files are gone | `wrev_02_a_file_is_replaced_though_another_program_has_it_open`, `wrev_02_paired_browsers_and_the_state_file_are_replaced_though_they_are_open`, `wrev_02_everything_is_revoked_though_another_program_has_the_files_open` (`climon2-e2e/tests/web_windows_notifications.rs`) |
 | WREV-02 (supplement, #1357): the files go and nothing beside them, with no web monitor, twice, and in a home with no folder; the web monitor is asked once the files are gone; a reread that finds nobody paired cancels the pairing under way; the subscriptions and the key a web monitor held are held no more after a reread; each removal stands for itself; a lock that a hung web monitor or anybody else holds keeps no file, and one never let go is a failure after 5 seconds | `wrev_02_with_no_web_monitor_the_files_go_and_nothing_else`, `wrev_02_a_web_monitor_that_confirms_is_asked_once_the_files_are_gone`, `what_cannot_be_removed_is_a_failure_and_the_rest_goes`, `wrev_02_the_files_go_while_a_web_monitor_that_hangs_holds_their_locks`, `a_lock_that_is_never_let_go_fails_the_command_and_keeps_no_file`, `wrev_02_with_nobody_paired_the_pairing_under_way_is_cancelled`, `wrev_02_what_a_command_removed_is_held_no_more`, `wrev_02_after_a_reread_the_key_that_was_held_is_used_no_more`, `wrev_02_the_subscriptions_and_the_key_are_removed`, `revoke_all_removes_the_files_with_no_web_monitor` |
 | WCMD-05 Web, without the ordinary session, which ends with a web monitor that controlled it: the web monitor controls no session yet. A web monitor kept from answering has its files removed first, is not stopped at 4,999 ms on the test's clock and is killed at 5,000 ms; the command names the process and says that a session may have ended; the web view's connection ends; the kept session runs on and a terminal attaches to it; a new web monitor starts and refuses the browser. Revoking one browser kills nothing, exits 125 and names `--all` | `wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds` (`climon2-e2e/tests/web_revoke_all.rs`), `revoking_one_browser_stops_no_web_monitor_that_does_not_answer` (`climon2-e2e/tests/web_revoke.rs`) |
+| WCMD-05 Web, after an upgrade restart (#1438): the process that serves is named and killed at 5,000 ms, on Windows every process that waited for it ends with it, the web view's connection ends, and a new web monitor starts and refuses the browser | `wcmd_05_a_web_monitor_that_restarted_is_killed_as_any_other` (`climon2-e2e/tests/web_revoke_all.rs`) |
 | WCMD-05 (supplement, #1357): the process stopped is the one the lock's note names and the system finds at the command socket, by its process ID and start time, or, where the system names nobody there as on Windows, the one the state file names by both; one that is not known for certain is not stopped and the command fails; the 5 seconds are counted once; what a web monitor wrote meanwhile goes and it is asked again; one that ended by itself was not killed; the executable's own run beside a web monitor its test started | `wcmd_05_a_web_monitor_that_does_not_confirm_is_stopped_at_5_seconds`, `wcmd_05_the_5_seconds_are_counted_once`, `wcmd_05_a_process_that_is_not_known_for_certain_is_not_stopped`, `thr_14_what_a_web_monitor_wrote_meanwhile_goes_and_it_is_asked_again`, `a_web_monitor_that_ended_by_itself_was_not_killed`, `wcmd_05_a_process_is_known_when_the_note_and_the_system_name_it`, `wcmd_05_a_process_the_system_does_not_name_is_known_by_its_id_and_start`, `wcmd_05_a_process_that_cannot_be_reached_is_not_known`, `wcmd_05_a_stop_returns_once_the_process_is_gone`, `revoke_all_kills_a_web_monitor_that_does_not_confirm_at_5_seconds_and_not_before` |
 | WCMD-06 Web: from a `c2` that states another build, revoking one browser and revoking everything both work, the web views close and the web monitor is not killed; `list` and `pair` are refused, naming the version that runs | `wcmd_06_a_c2_of_another_version_revokes_and_stops_nothing` (`climon2-e2e/tests/web_revoke_all.rs`) |
 | WCMD-06 (supplement, #1357): the bytes of the opening, of `reread` and of their answers, held on the command's side and on the web monitor's; a command of another build that asks at once is still told the version | `wcmd_06_the_bytes_of_the_opening_and_of_reread_never_change`, `wcmd_06_a_command_of_another_build_that_asks_at_once_is_told_the_version`, `revoke_all_from_another_build_is_confirmed_and_stops_nothing` |

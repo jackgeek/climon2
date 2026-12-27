@@ -177,14 +177,18 @@ impl Monitor {
     }
 
     /// Asks for Ctrl+Break on the console of the target taking input now;
-    /// without one it is dropped, never kept for a later one (#326).
+    /// without one it is dropped, never kept for a later one (#326). It is
+    /// refused while a whole paste still goes, as a key is (#2373).
     fn interrupt(&mut self, holder: HolderId, consumer: &dyn Consumer) {
         let target = self
             .target(holder, consumer)
             .map(|(id, _, authority)| (id.clone(), authority));
         if let Some((id, authority)) = target {
-            self.terminal(&id).return_live();
-            self.request(&id, Some(Request::Break(authority)));
+            let terminal = self.terminal(&id);
+            terminal.return_live();
+            let refused = terminal.refuses_break();
+            let stop = Request::Break(authority);
+            self.request(&id, Some(stop).filter(|_| !refused));
         }
     }
 
