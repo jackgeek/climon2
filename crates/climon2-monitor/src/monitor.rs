@@ -6,7 +6,7 @@
 //! passive client per live session, and once its first discovery pass's
 //! clients are ready selects and acquires the first eligible row (#266).
 use crate::{
-    Greeting,
+    Greeting, Transports,
     action::{Action, Choice, Drive, Look, Paste as Part, Toasting},
     annotations::{self, Annotated},
     attention::{HostReport, Notice},
@@ -135,6 +135,10 @@ pub struct Inputs {
     /// How long each toast's border draws and erases, holds and fades: the
     /// terminal interface gives its `tui.animation_ms` values (#859).
     pub toasts: Timings,
+    /// The transport plugins the monitor may run to reach relays whose
+    /// records name one (#2399). A consumer gives
+    /// [`Transports::installed`]; a test can give plugins of its own.
+    pub transports: Transports,
 }
 
 /// An effect on its consumer's device, or on the consumer's own state,
@@ -231,6 +235,7 @@ mod input;
 mod leaving;
 mod linking;
 mod presenting;
+mod prompting;
 mod reading;
 mod showing;
 mod snapshotting;
@@ -325,11 +330,13 @@ impl Monitor {
             schedule_clock,
             shutdown_clock,
             toasts,
+            transports,
         } = inputs;
         let limits = &config.settings().limits;
         let links = Links::new(admission::link(&limits.library()));
         let clocks = (link_clock, look_clock);
-        let remote = remote(&home, limits, clocks, &dispatch, links.clone())?;
+        let linking = (links.clone(), transports);
+        let remote = remote(&home, limits, clocks, &dispatch, linking)?;
         let relayed = (remote.streams(), links);
         let supervising = (load, filter, (schedule_clock, shutdown_clock));
         let supervisor = supervised(&home, supervising, &config, relayed, dispatch)?;
@@ -1056,13 +1063,15 @@ fn incomplete(progress: &Progress) -> Option<String> {
 }
 
 /// Records this monitor's greeting and starts the remote side, which
-/// dials each paired relay with it on `clocks`, the links' and the looks'.
+/// dials each paired relay with it on `clocks`, the links' and the looks',
+/// through the second of `linking` where a relay's record names a
+/// transport plugin.
 fn remote(
     home: &HomeLayout,
     limits: &climon2_core::config::Limits,
     clocks: (LinkClock, LinkClock),
     dispatch: &tracing::Dispatch,
-    links: Links,
+    linking: (Links, Transports),
 ) -> io::Result<Remote> {
     let greeting = Greeting::starting(limits.library().wire_frame_bytes);
     tracing::dispatcher::with_default(dispatch, || greeting.record());
@@ -1070,7 +1079,7 @@ fn remote(
         greeting,
         retry: limits.retry(),
     };
-    Remote::start(home, dialling, clocks, dispatch, links)
+    Remote::start(home, dialling, clocks, dispatch, linking)
 }
 
 #[cfg(test)]

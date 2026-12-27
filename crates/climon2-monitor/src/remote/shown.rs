@@ -114,6 +114,8 @@ mod tests {
             disconnected,
             forgotten_by_relay,
             release: None,
+            transport: None,
+            reached: None,
         }
     }
 
@@ -191,11 +193,13 @@ mod tests {
             disconnected: false,
             forgotten_by_relay: false,
             reconnects: 0,
+            transport: None,
         };
         remote.know(&record);
         let linked = Heard::Linked {
             relay: key,
             release: "0.1.0".to_owned(),
+            reached: None,
         };
         report.send((0, linked)).unwrap();
         remote.heard();

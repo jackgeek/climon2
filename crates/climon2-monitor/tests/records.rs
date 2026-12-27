@@ -25,6 +25,7 @@ fn relay(forgotten: bool) -> Relay {
         disconnected: false,
         forgotten_by_relay: forgotten,
         reconnects: 0,
+        transport: None,
     }
 }
 

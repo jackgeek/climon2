@@ -5,8 +5,10 @@ use std::path::Path;
 /// What judges a mutant of a file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Judge {
-    /// A platform file: the `climon2-platform` package's tests only, on every system.
-    Platform,
+    /// A platform file: the tests of its own package only, on every system. That is
+    /// `climon2-platform`, or for the first-party transport plugins, which may not use that
+    /// package (FP-09), `climon2-plugin-base` (#2417).
+    Platform(&'static str),
     /// A listed launcher or installer file on macOS or Windows: that package's own tests
     /// and the system's smoke test.
     OwnAndSmoke(&'static str),
@@ -17,10 +19,15 @@ pub(crate) enum Judge {
 /// The packages whose listed files keep their layout and get a choice of their own.
 const OWN_AND_SMOKE: &[&str] = &["climon2-launcher", "climon2-install"];
 
+/// The package of every platform file but the first-party plugins', and of those.
+const PLATFORM: &str = "climon2-platform";
+const PLUGIN_BASE: &str = "climon2-plugin-base";
+
 /// What judges a mutant of `path`, a workspace-relative source, on the system `os`.
 pub(crate) fn judge(path: &Path, os: &str) -> Judge {
     if crate::platform_file::is_platform_file(path) {
-        return Judge::Platform;
+        let of_plugins = path.starts_with(Path::new("crates").join(PLUGIN_BASE));
+        return Judge::Platform(if of_plugins { PLUGIN_BASE } else { PLATFORM });
     }
     if os == "linux" || crate::quality::native_source_os(path) != Some(os) {
         return Judge::Suite;
@@ -34,16 +41,10 @@ pub(crate) fn judge(path: &Path, os: &str) -> Judge {
 /// The `cargo test` runs that judge a mutant of `path` on `os`, or None where its mutants
 /// keep the suite.
 fn runs(path: &Path, os: &str) -> Option<Vec<Vec<String>>> {
-    let owned = |runs: &[&[&str]]| {
-        runs.iter()
-            .map(|run| run.iter().map(|&argument| argument.to_owned()).collect())
-            .collect()
-    };
     match judge(path, os) {
-        Judge::Platform => Some(owned(&[&["-p", "climon2-platform"]])),
+        Judge::Platform(package) => Some(own_runs(package)),
         Judge::OwnAndSmoke(package) => {
-            let mut runs = owned(needed_builds(package));
-            runs.extend(owned(&[&["-p", package]]));
+            let mut runs = own_runs(package);
             runs.extend(smoke_runs(os));
             Some(runs)
         }
@@ -51,15 +52,25 @@ fn runs(path: &Path, os: &str) -> Option<Vec<Vec<String>>> {
     }
 }
 
+/// A run of `package`'s tests alone, after the builds it needs.
+fn own_runs(package: &str) -> Vec<Vec<String>> {
+    let tests: &[&str] = &["-p", package];
+    let runs = needed_builds(package).iter().copied().chain([tests]);
+    runs.map(|run| run.iter().map(|&argument| argument.to_owned()).collect())
+        .collect()
+}
+
 /// The test builds that a run of `package`'s tests alone needs first, as `cargo test`
 /// argument lists. The installer's Unix tests install the launcher's own `c2` from the
 /// same build (`sibling_payload_runs_real_installed_launcher_with_literal_arguments` in
 /// `crates/climon2-install/tests/install.rs`), and a run of the installer alone does not
-/// build it. Every run of the gate's suite comes after these builds, and a launcher or
+/// build it. The plugin base's tests start the provider stand-in, a program of another
+/// package's. Every run of the gate's suite comes after these builds, and a launcher or
 /// installer mutant's own runs make them first.
 pub(crate) fn needed_builds(package: &str) -> &'static [&'static [&'static str]] {
     match package {
         "climon2-install" => &[&["-p", "climon2-launcher", "--no-run"]],
+        "climon2-plugin-base" => &[&["-p", "climon2-provider-stand-in", "--no-run"]],
         _ => &[],
     }
 }
@@ -134,7 +145,11 @@ pub(crate) fn told_here<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Option
 mod tests {
     use super::*;
 
-    const PLATFORM: &[&[&str]] = &[&["-p", "climon2-platform"]];
+    const PLATFORM_RUNS: &[&[&str]] = &[&["-p", "climon2-platform"]];
+    const PLUGIN_RUNS: &[&[&str]] = &[
+        &["-p", "climon2-provider-stand-in", "--no-run"],
+        &["-p", "climon2-plugin-base"],
+    ];
 
     fn chosen(path: &str, os: &str) -> Option<Vec<Vec<String>>> {
         runs(Path::new(path), os)
@@ -149,12 +164,15 @@ mod tests {
     }
 
     #[test]
-    fn a_suffixed_file_of_each_suffix_runs_the_platform_package_alone_on_every_system() {
+    fn a_suffixed_file_of_each_suffix_runs_its_own_package_alone_on_every_system() {
         for suffix in ["unix", "linux", "macos", "windows"] {
-            let path = format!("crates/climon2-platform/src/host_name.{suffix}.rs");
-            assert_eq!(judge(Path::new(&path), "linux"), Judge::Platform, "{path}");
-            for os in ["linux", "macos", "windows"] {
-                assert_eq!(chosen(&path, os), owned(PLATFORM), "{path} on {os}");
+            for (package, runs) in [(PLATFORM, PLATFORM_RUNS), (PLUGIN_BASE, PLUGIN_RUNS)] {
+                let path = format!("crates/{package}/src/host_name.{suffix}.rs");
+                let judged = judge(Path::new(&path), "linux");
+                assert_eq!(judged, Judge::Platform(package), "{path}");
+                for os in ["linux", "macos", "windows"] {
+                    assert_eq!(chosen(&path, os), owned(runs), "{path} on {os}");
+                }
             }
         }
     }

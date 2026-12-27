@@ -704,6 +704,7 @@ fn key_08_the_commands_fall_into_six_groups() {
                 "links.edit",
                 "links.disconnect",
                 "links.reconnect",
+                "links.answer",
                 "links.forget",
             ],
         ),

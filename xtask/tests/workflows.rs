@@ -487,7 +487,7 @@ fn the_windows_test_job_runs_the_whole_platform_package() {
     let macos = job(&check, "macos-platform");
     assert!(
         macos.iter().any(|line| line.trim()
-            == "run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install --no-fail-fast"),
+            == "run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install -p climon2-provider-stand-in -p climon2-plugin-base --no-fail-fast"),
         "{macos:#?}"
     );
 }

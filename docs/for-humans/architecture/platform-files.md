@@ -25,8 +25,12 @@ The [glossary](../../../GLOSSARY.md#testing) holds the first two terms.
 Platform-specific code goes in a platform file in `climon2-platform`, behind a
 neutral interface, with its tests in that package. Another crate keeps the
 policy (what it decides) in a neutral file and calls the seam for the
-mechanism. The only platform file outside `climon2-platform` is the client
-library's `library.linux.rs`, which holds a link attribute.
+mechanism. Two crates hold platform files of their own:
+
+- the client library has `library.linux.rs`, which holds a link attribute;
+- `climon2-plugin-base` holds those that climon2's own
+  [transport plugins](../../../GLOSSARY.md#protocol-and-plugin-concepts)
+  need, because a plugin may not use `climon2-platform`.
 
 A platform file sits beside its neutral file and is named by its suffix:
 
@@ -104,8 +108,9 @@ since the gates measure only `src`.
   `seam_<seam>.rs`, with no condition. No test file holds a condition below
   file level.
 
-Every mutant of a platform file must be caught by the `climon2-platform`
-package's tests alone, on that platform's runner. Linux mutates `.unix.rs`
+Every mutant of a platform file must be caught by the tests of its own
+package alone, `climon2-platform` or `climon2-plugin-base`, on that platform's
+runner. Linux mutates `.unix.rs`
 and `.linux.rs` files, macOS mutates `.macos.rs` files, and Windows mutates
 `.windows.rs` files.
 

@@ -12,6 +12,7 @@ pub mod view;
 use crate::{
     keys::{ClientSettings, ControlKey, TakeControlKey},
     layout::{HomeLayout, RuntimeLayout},
+    plugin::TransportChoice,
 };
 pub use limits::{
     Admission, Assembly, Backoff, Cadence, ClipboardLimit, DiscoveryLimits, Fitted, Lanes, Limits,
@@ -276,6 +277,8 @@ pub struct RelayConfig {
     /// `relay.limits`.
     pub limits: RelayLimits,
     pub runtime: RuntimeSettings,
+    /// `relay.transport` (#2408).
+    pub transport: TransportChoice,
 }
 
 /// The least record ceiling link revision 1 allows a Hello to state
@@ -307,6 +310,7 @@ impl RelayConfig {
         Ok(Self {
             limits,
             runtime: file.runtime,
+            transport: file.relay.transport,
         })
     }
 }
@@ -406,6 +410,14 @@ struct RelayFile {
 struct RelaySettings {
     #[serde(default, deserialize_with = "table")]
     limits: RelayLimits,
+    #[serde(default, deserialize_with = "transport")]
+    transport: TransportChoice,
+}
+
+/// Any string is taken: one that names no plugin is the relay's to warn of.
+fn transport<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TransportChoice, D::Error> {
+    let word = String::deserialize(deserializer)?;
+    Ok(TransportChoice::parse(&word))
 }
 
 /// The `client` section: both keys, checked against each other once read.

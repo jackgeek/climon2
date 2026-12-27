@@ -68,7 +68,7 @@ pub enum Artefact {
     SessionDaemon,
     /// The monitor: its configuration and what its limits return.
     Monitor,
-    /// The relay: its limits.
+    /// The relay: its limits and its transport.
     Relay,
 }
 
@@ -103,6 +103,8 @@ pub enum Kind {
     Border,
     /// A list of tables, each an `item` and an optional `width`.
     StatusItems,
+    /// `"none"` or a transport plugin's name.
+    Plugin,
     /// An absolute path a session's socket fits under.
     Directory,
 }
@@ -190,13 +192,14 @@ const EXEC_AND_MONITOR: &[Read] = &[Read::Exec, Read::Monitor];
 
 /// Every table's settings with the reads that check that table.
 static SETTINGS: LazyLock<Vec<Setting>> = LazyLock::new(|| {
-    let tables: [(&'static [Read], &[Setting]); 11] = [
+    let tables: [(&'static [Read], &[Setting]); 12] = [
         (&[Read::Exec, Read::Attach, Read::Monitor], &CLIENT),
         (&[Read::Exec], &SCROLLBACK),
         (&[Read::Exec, Read::Monitor, Read::Relay], &RUNTIME),
         (EXEC_AND_MONITOR, &limits::MONITOR_FIRST),
         (EXEC_AND_MONITOR, &limits::MONITOR_SHARED),
         (EXEC_AND_MONITOR, &limits::MONITOR_LAST),
+        (&[Read::Relay], &RELAY),
         (&[Read::Relay], &limits::RELAY_MEMORY),
         (&[Read::Relay], &limits::RELAY_SHARED),
         (EXEC_AND_MONITOR, &tui::TUI),
@@ -262,6 +265,14 @@ const RUNTIME: [Setting; 1] = [Setting {
         Artefact::Relay,
     ],
 }];
+
+const RELAY: [Setting; 1] = [Setting::new(
+    "relay.transport",
+    Kind::Plugin,
+    Value::Text("none"),
+    "The transport plugin that makes the relay reachable from elsewhere.",
+)
+.to(&[Artefact::Relay])];
 
 /// Every setting, in the order of the commented `config.toml`.
 pub fn settings() -> &'static [Setting] {

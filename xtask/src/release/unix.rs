@@ -67,14 +67,24 @@ fn test_artifacts(siblings: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// Every artifact a release build ships: the launcher, then the hooked rest.
+/// Every artifact a release build ships: the launcher, the transport
+/// plugins, then the hooked rest.
 fn shipped_names() -> impl Iterator<Item = String> {
-    iter::once(climon2_install::LAUNCHER.to_owned()).chain(hooked_names())
+    iter::once(climon2_install::LAUNCHER)
+        .chain(climon2_install::PLUGINS)
+        .map(str::to_owned)
+        .chain(hooked_names())
 }
 
 /// The shipped artifacts whose test builds carry hooks, which is all but the
-/// dependency-free launcher (ADR 0002): the installer, then the version
-/// folder's files, the executables before the client library.
+/// dependency-free launcher (ADR 0002) and the transport plugins, which use
+/// nothing of climon2 but the public contract (FP-09): the installer, then
+/// the version folder's files, the executables before the client library.
 fn hooked_names() -> impl Iterator<Item = String> {
-    iter::once("climon2-install".to_owned()).chain(climon2_install::version_files())
+    let plugins = |name: &String| {
+        let plugin = name.trim_end_matches(".toml");
+        climon2_install::PLUGINS.contains(&plugin)
+    };
+    let hooked = climon2_install::version_files().into_iter();
+    iter::once("climon2-install".to_owned()).chain(hooked.filter(move |name| !plugins(name)))
 }

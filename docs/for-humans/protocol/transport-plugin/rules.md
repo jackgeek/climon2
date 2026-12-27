@@ -1,6 +1,6 @@
 # Rules for authors
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code enforces every rule marked `Host`. No climon2 program starts a plugin yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code enforces every rule marked `Host`. A hub monitor starts the plugin a relay's record names (#2399), and a relay the one its user names (#2408); no web monitor starts one yet. `c2 monitor pair` starts one for a single pairing (#2402), and `c2 plugin check` an installed one to test it (#2435).**
 
 What the author of a
 [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts)
@@ -16,9 +16,9 @@ most rules rest with its author. The last column says who keeps each one:
 - **Author**: only the author can keep it. climon2 cannot tell, or does not
   act, when it is broken.
 
-`c2 plugin check`, which comes with
-[#2435](https://github.com/jackgeek/climon2/issues/2435), tests some of the
-author's rules and ends with a list of those no program can test, by number.
+The command `c2 plugin check transport <name>` runs an installed plugin and
+tests some of these rules. [What it tests](#what-c2-plugin-check-tests) says
+which, and what a pass does not show.
 
 The numbers are stable. A rule keeps its number for good, a new rule takes the
 next free number whatever its section, and the number of a rule that is
@@ -82,6 +82,41 @@ withdrawn is not used again.
 | <a id="rule-32"></a>32 | **Carry no [session](../../../../GLOSSARY.md#sessions) traffic through the plugin.** Set up the path with the provider's own means and report where it leads. | Author |
 | <a id="rule-33"></a>33 | **In the [web role](../../../../GLOSSARY.md#protocol-and-plugin-concepts), deliver the browser's `Host` and `Origin` headers unchanged.** The [web monitor](../../../../GLOSSARY.md#web-monitor) checks both and has no mode for changed ones. | Author |
 | <a id="rule-34"></a>34 | **Say what is weak.** List the security weaknesses of your transport in your plugin's documentation, in the [form below](#how-to-state-a-weakness). | Author |
+
+## What `c2 plugin check` tests
+
+`c2 plugin check transport <name>` plays the host against your installed
+plugin and prints one line for each check. The
+[commands guide](../../guide/commands.md#checking-a-plugin) shows a report.
+A line that says `FAILED` names the rule by its number here.
+
+| Rule | What the plugin must do to pass |
+|---|---|
+| [1](#rule-1) | Write only whole messages to stdout, in every run. |
+| [2](#rule-2) | Send nothing before its reply to `hello`, and nothing that must wait before its answer to `start`. |
+| [3](#rule-3) | Reply to `hello` for each role and end its metadata file states. Answer `unsupported-version` when offered only a version it cannot know. |
+| [5](#rule-5) | Reply as usual to a `hello` with two extra fields. Answer an unknown request with the number `-32601` and the code `unsupported`. Go on after an unknown notification. |
+| [15](#rule-15) | Answer a `start` whose one option it does not know with `bad-options`, and name that option in the message. |
+| [20](#rule-20) | Exit within 5 seconds of stdin closing without a `stop`. |
+| [21](#rule-21) | Exit within 5 seconds of `stop`, with every process it started already gone. |
+| [23](#rule-23) | Print one line, on stdout or stderr, and exit, when run without `serve` and with stdin closed. |
+
+The report also has lines for what no rule covers: the
+[plugin's files](files.md#the-check-before-every-start), the form of its
+[option tables](metadata-file.md#options), the user's
+[options file](options-file.md), and the two
+[10-second limits](limits.md#deadlines).
+
+**What a pass means.** The plugin kept each of these rules in the runs the
+command made. Apart from `hello`, which is tested for every role and end, each
+is tested for one of them only.
+
+**What it does not mean.** The command never starts the transport: the only
+`start` it sends must be refused. A pass says nothing about `state`,
+`resolve`, prompts, the provider, or who can reach the user's machine. The
+report ends with the numbers of the rules it did not test. Those are yours to
+keep, the rules on [trust](#trust) above all. A process that the plugin moved
+out of its process group is not seen either.
 
 ## How to state a weakness
 

@@ -119,6 +119,7 @@ fn a_running_monitors_file_holds_what_each_link_thread_last_reported() {
     let served = relay.serve_release("9.8.7", hub);
     let linked = Report::Linked {
         release: "9.8.7".to_owned(),
+        through: None,
     };
     let status = written_until(&mut monitor, &root, &reported(&relay, linked));
     assert_eq!(status.header.process, std::process::id());
@@ -277,6 +278,7 @@ fn a_monitor_whose_status_folder_cannot_be_written_runs_on_and_writes_it_later()
     beat_heard(&mut monitor, &clock, &served, 5);
     let linked = Report::Linked {
         release: "9.9.9".to_owned(),
+        through: None,
     };
     written_until(&mut monitor, &root, &reported(&relay, linked));
 

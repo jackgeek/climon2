@@ -12,7 +12,9 @@
 //! One redial attempt for one relay is a pass (#2398; resolution #901): it
 //! tries its candidates, the addresses the relay may be reached at, one at
 //! a time and in order, until one links or the relay answers. The backoff
-//! counts passes, not candidates.
+//! counts passes, not candidates. An "incompatible" reply comes before the
+//! pinned-key handshake, so nothing proves the relay sent it: it ends a
+//! pass only when no later candidate does (#2399; [`Answer::Unproven`]).
 
 use crate::{
     down::{Behind, Label},
@@ -179,34 +181,69 @@ pub(crate) fn ended(opening: &Opening, link: &HubLink) -> Ending {
     }
 }
 
-/// Whether the relay answered on a link connection whose opening exchange
-/// ended as `opening` and whose link ended as `link`: it linked, or it
-/// refused this monitor. Anything else, such as another key, garbage or a
-/// deadline passed, is a candidate that failed.
-pub(crate) fn answered(opening: &Opening, link: &HubLink) -> bool {
+/// What a candidate's link connection says of its relay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// The relay answered, as the pinned-key handshake proves: it linked,
+    /// or it refused this monitor.
+    Relay,
+    /// Something answered before the handshake, which proves nothing of
+    /// who it was.
+    Unproven,
+    /// Nothing answered: another key, garbage or a deadline passed.
+    Nothing,
+}
+
+/// What the link connection whose opening exchange ended as `opening` and
+/// whose link ended as `link` says of its relay. A reply that shares no
+/// link revision is unproven, which is the working rule of #2399; to end a
+/// pass at once with it, as item 13 of resolution #901 lists it, give
+/// [`Answer::Relay`] for it here.
+pub(crate) fn answered(opening: &Opening, link: &HubLink) -> Answer {
     let failed = matches!(link, Link::Pending | Link::Ended(Ended::Failed));
-    !failed || matches!(opening, Opening::Incompatible { .. })
+    match opening {
+        _ if !failed => Answer::Relay,
+        Opening::Incompatible { .. } => Answer::Unproven,
+        _ => Answer::Nothing,
+    }
 }
 
 /// How a pass, or a link connection, ended and how long it was linked;
 /// nothing when the store withdrew it or the monitor stops.
 pub(crate) type Outcome = Option<(Ending, Duration)>;
 
-/// What trying one candidate means for its pass: the pass goes on to the
-/// next candidate, or is over with this outcome.
-pub(crate) type Tried = ControlFlow<Outcome>;
+/// What trying one candidate means for its pass: the pass is over with
+/// this outcome, or goes on to the next candidate. A candidate that goes
+/// on may leave an ending, an unproven answer's, for a pass that no later
+/// candidate ends.
+pub(crate) type Tried = ControlFlow<Outcome, Option<Ending>>;
+
+/// What a link connection that ended as `ended` says, as `answer` gives
+/// it, means for its pass.
+pub(crate) fn tried(answer: Answer, ended: (Ending, Duration)) -> Tried {
+    match answer {
+        Answer::Relay => Tried::Break(Some(ended)),
+        Answer::Unproven => Tried::Continue(Some(ended.0)),
+        Answer::Nothing => Tried::Continue(None),
+    }
+}
 
 /// One pass: `dial` tries each of `candidates` in order, each only once
 /// the one before it has failed, until one ends the pass. A pass that runs
-/// out of candidates is one failed dial, however many there were.
+/// out of candidates is one failed dial, however many there were: a lost
+/// link, or the first ending a candidate left.
 pub(crate) fn pass<C>(
     candidates: impl IntoIterator<Item = C>,
-    dial: impl FnMut(C) -> Tried,
+    mut dial: impl FnMut(C) -> Tried,
 ) -> Outcome {
-    match candidates.into_iter().try_for_each(dial) {
-        ControlFlow::Break(outcome) => outcome,
-        ControlFlow::Continue(()) => Some((LOST, Duration::ZERO)),
+    let mut left = None;
+    for candidate in candidates {
+        match dial(candidate) {
+            Tried::Break(outcome) => return outcome,
+            Tried::Continue(ending) => left = left.or(ending),
+        }
     }
+    Some((left.unwrap_or(LOST), Duration::ZERO))
 }
 
 /// The ending a status file gives by its `cause`, and by `behind` for an
@@ -509,7 +546,7 @@ mod tests {
                 tried.push(candidate);
                 match candidate {
                     "b" => ControlFlow::Break(outcome),
-                    _ => ControlFlow::Continue(()),
+                    _ => ControlFlow::Continue(None),
                 }
             });
             assert_eq!((over, tried), (outcome, vec!["a", "b"]));
@@ -518,32 +555,83 @@ mod tests {
         let mut tried = Vec::new();
         let over = pass(["a", "b"], |candidate| {
             tried.push(candidate);
-            ControlFlow::Continue(())
+            ControlFlow::Continue(None)
         });
         assert_eq!((over, tried), (lost, vec!["a", "b"]));
         assert_eq!(pass([(); 0], |()| ControlFlow::Break(None)), lost);
     }
 
-    /// #2398 (resolution #901, items 12 and 13): a relay that linked,
-    /// closed the link for any reason or shares no link revision answered;
-    /// a connection that failed before its link was established did not.
+    /// #2399: an ending a candidate left ends its pass only when no later
+    /// candidate does, and then with no time linked. The first one left
+    /// is the one kept.
+    #[test]
+    fn an_ending_a_candidate_left_ends_only_a_pass_nothing_else_ends() {
+        let left = |behind| ControlFlow::Continue(Some(incompatible(behind)));
+        let linked = Some((LOST, 20 * SECOND));
+        let mut tried = Vec::new();
+        let over = pass(["a", "b", "c"], |candidate| {
+            tried.push(candidate);
+            match candidate {
+                "a" => left(Behind::Monitor),
+                "b" => ControlFlow::Break(linked),
+                _ => ControlFlow::Continue(None),
+            }
+        });
+        assert_eq!((over, tried), (linked, vec!["a", "b"]));
+
+        let mut tried = Vec::new();
+        let over = pass(["a", "b", "c", "d"], |candidate| {
+            tried.push(candidate);
+            match candidate {
+                "b" => left(Behind::Monitor),
+                "c" => left(Behind::Relay),
+                _ => ControlFlow::Continue(None),
+            }
+        });
+        let slow = Some((incompatible(Behind::Monitor), Duration::ZERO));
+        assert_eq!((over, tried), (slow, vec!["a", "b", "c", "d"]));
+        assert_eq!(
+            pass(["a"], |_| left(Behind::Relay)).unwrap().0.pace,
+            Pace::Slow
+        );
+    }
+
+    /// #2398 and #2399 (resolution #901, items 12 and 13): a relay that
+    /// linked or closed the link for any reason answered; a connection
+    /// that failed before its link was established did not; and a reply
+    /// that shares no link revision, which comes before the handshake, is
+    /// unproven.
     #[test]
     fn a_relay_answered_when_it_linked_or_refused() {
         let pending = Opening::Pending;
         for (reason, _) in RELAY_CLOSES {
             let link = Link::Ended(Ended::Closed(reason));
-            assert!(answered(&pending, &link), "{reason:?}");
+            assert_eq!(answered(&pending, &link), Answer::Relay, "{reason:?}");
         }
         let left = Link::Ended(Ended::Left(HubClose::ProtocolViolation));
-        assert!(answered(&pending, &left));
-        assert!(answered(&pending, &Link::Ended(Ended::Lost)));
+        assert_eq!(answered(&pending, &left), Answer::Relay);
+        assert_eq!(answered(&pending, &Link::Ended(Ended::Lost)), Answer::Relay);
         let theirs = Revisions::new(&[2]).unwrap();
         let incompatible = Opening::Incompatible { theirs };
         for failed in [Link::Pending, Link::Ended(Ended::Failed)] {
-            assert!(answered(&incompatible, &failed));
-            assert!(!answered(&pending, &failed));
-            assert!(!answered(&Opening::Failed, &failed));
+            assert_eq!(answered(&incompatible, &failed), Answer::Unproven);
+            assert_eq!(answered(&pending, &failed), Answer::Nothing);
+            assert_eq!(answered(&Opening::Failed, &failed), Answer::Nothing);
         }
+    }
+
+    /// #2399: the relay's answer ends the pass with how its connection
+    /// ended; an unproven one moves the pass on and leaves its ending;
+    /// no answer moves it on and leaves nothing.
+    #[test]
+    fn only_the_relays_answer_ends_a_pass_at_once() {
+        let ended = (closed(RelayClose::Busy), 3 * SECOND);
+        assert_eq!(tried(Answer::Relay, ended), Tried::Break(Some(ended)));
+        assert_eq!(
+            tried(Answer::Unproven, ended),
+            Tried::Continue(Some(ended.0))
+        );
+        assert_eq!(tried(Answer::Nothing, ended), Tried::Continue(None));
     }
 
     /// #793: every ending a link can end with is found again by the cause

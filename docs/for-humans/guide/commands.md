@@ -30,6 +30,7 @@ c2 config set scrollback.max_rows 50000
 c2 config unset scrollback.max_rows
 c2 plugin list
 c2 plugin options transport ngrok
+c2 plugin check transport mytunnel
 ```
 
 Every command has a one-letter shortcut that works exactly like the full name.
@@ -44,13 +45,13 @@ what the command works on:
 | `kill` | `k` | `[-f] <session-id>` |
 | `list` | `l` | `[-f] [-j]` |
 | `monitor` | `m` | `[-f] [<verb>]` |
-| `monitor pair` | `p` | `[-n <name>] <host:port>\|<relay>` |
+| `monitor pair` | `p` | `[-n <name>] [-t <name>\|none] <host:port>\|<relay>` |
 | `monitor list` | `l` | `[-j]` |
 | `monitor edit` | `e` | `[-n <name>] [-a <host:port>] <relay>` |
 | `monitor disconnect` | `d` | `<relay>` |
 | `monitor reconnect` | `r` | `<relay>` |
 | `monitor forget` | `f` | `<relay>` |
-| `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
+| `relay` | `r` | `[-f] [-l <ip>:<port>]... [-t <name>\|none]` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
@@ -59,6 +60,7 @@ what the command works on:
 | `plugin` | `p` | `<verb>` |
 | `plugin list` | `l` | `[-j]` |
 | `plugin options` | `o` | `transport <name>` |
+| `plugin check` | `c` | `[-n] transport <name>` |
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md).
@@ -86,16 +88,19 @@ given more than once, each time with its own value.
 | `list` | `-j, --json` | Print JSON instead of a table |
 | `monitor` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `monitor pair` | `-n, --name <name>` | The name to remember the relay by |
+| `monitor pair` | `-t, --transport <name>\|none` | Reach the relay through this transport plugin, or none, from now on |
 | `monitor list` | `-j, --json` | Print JSON instead of a table |
 | `monitor edit` | `-n, --name <name>` | The name to remember the relay by |
 | `monitor edit` | `-a, --address <host:port>` | The relay's new address |
 | `relay` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `relay` | `-l, --listen <ip>:<port>` | An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222 (can be repeated) |
+| `relay` | `-t, --transport <name>\|none` | Use this transport plugin, or none, for this run, in place of the relay.transport setting |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |
 | `config` | `-j, --json` | Print JSON instead of the commented config.toml |
 | `plugin list` | `-j, --json` | Print JSON instead of a table |
+| `plugin check` | `-n, --no-deadlines` | Wait for a late answer instead of failing it, however long it takes |
 
 ```sh
 c2 e vim
@@ -118,7 +123,7 @@ its help, and exits with status 2:
 
 ```text
 climon2: error: unknown option '-z' for 'relay'
-usage: c2 relay [-f] [-l <ip>:<port>]...
+usage: c2 relay [-f] [-l <ip>:<port>]... [-t <name>|none]
 Run 'c2 relay --help' for more.
 ```
 
@@ -705,13 +710,13 @@ from another device through a service such as Tailscale or an SSH forward.
 can be used. It starts none of them and changes nothing:
 
 ```text
-NAME       KIND       FROM     SUPPORTS         CHECK                         USED BY  OPTIONS  PATH
-tailscale  transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-tailscale
-devtunnel  transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-devtunnel
-ngrok      transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ngrok
-ssh        transport  climon2  -                not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ssh
-mytunnel   transport  plugins  web, link relay  ok                            relay    yes      /home/you/.climon2/plugins/climon2-transport-mytunnel
-other      transport  plugins  -                its metadata file is missing  -        -        /home/you/.climon2/plugins/climon2-transport-other
+NAME       KIND       FROM     SUPPORTS                   CHECK                         USED BY  OPTIONS  PATH
+tailscale  transport  climon2  web, link hub, link relay  ok                            -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-tailscale
+devtunnel  transport  climon2  web, link hub, link relay  ok                            -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-devtunnel
+ngrok      transport  climon2  -                          not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ngrok
+ssh        transport  climon2  -                          not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ssh
+mytunnel   transport  plugins  web, link relay            ok                            relay    yes      /home/you/.climon2/plugins/climon2-transport-mytunnel
+other      transport  plugins  -                          its metadata file is missing  -        -        /home/you/.climon2/plugins/climon2-transport-other
 ```
 
 **Where plugins are.** Each name has one possible place, and climon2 never
@@ -719,7 +724,10 @@ looks on `PATH` or in the working directory:
 
 - `tailscale`, `devtunnel`, `ngrok` and `ssh` are reserved for climon2's own
   plugins, which belong in the folder of the climon2 version you run (`FROM`
-  is `climon2`).
+  is `climon2`). Only `tailscale` and `devtunnel` are installed so far. A
+  [relay](links.md#through-tailscale) can use `tailscale`, and a monitor can use
+  it to [pair with a relay](links.md#pair-through-a-transport-plugin).
+  `devtunnel` can only sign you in so far: it sets up no connection.
 - Any other plugin is in the `plugins` folder of the climon2 home (`FROM` is
   `plugins`). climon2 never creates that folder.
 
@@ -736,7 +744,7 @@ plugin's two files in it: the program, `climon2-transport-<name>`
 | `KIND` | Always `transport`. |
 | `SUPPORTS` | What the metadata file says: `web`, for reaching the web monitor from a browser, and `link hub` and `link relay`, for the two ends of a [link between machines](links.md). |
 | `CHECK` | `ok`, or why the plugin cannot be used. |
-| `USED BY` | The settings in `config.toml` that name it: `web` for `web.transport`, `relay` for `relay.transport`. |
+| `USED BY` | What names it: `web` for the setting `web.transport` and `relay` for `relay.transport`, both in `config.toml`, and `link <name>` for each relay this machine's monitors remember as reached through it, by the name you gave that relay. |
 | `OPTIONS` | `yes` when the climon2 home holds the plugin's options file, `transport-<name>.toml`. |
 | `PATH` | The plugin's program, or where it would be. |
 
@@ -747,6 +755,12 @@ plugin's two files in it: the program, `climon2-transport-<name>`
 - `its metadata file cannot be read`: it is not a readable file, is larger
   than 16,384 bytes, is not valid TOML, or gives `web` or `link` a value of
   the wrong type. Settings in it that climon2 does not know are ignored.
+- On Windows, a path and what is wrong there, such as
+  `C:\plugins can be changed by NT AUTHORITY\Authenticated Users: only you and
+  Administrators may change it`. climon2 uses a plugin only when no other account
+  could have replaced its files, and only when they are no links. Your own
+  profile passes as it is, so keep the plugin there, or take that account's
+  rights away.
 
 Files in the `plugins` folder that climon2 never runs come last: `reserved
 name, never run` for one named like climon2's own plugins, and `not a plugin
@@ -787,11 +801,71 @@ value is the option's default or, where the default is not a fixed value, an
 example. Retired options come last: the plugin still accepts them but no
 longer uses them. `transport` is the plugin's kind, the only one there is.
 
+A monitor reads the options files once, when it starts. A file you add or edit
+takes effect for a monitor that is already running only after you leave it and
+start it again; until then it goes on using what it read, also for a plugin it
+restarts.
+
 The command always shows the defaults, not what your options file sets. It
 reads only the plugin's metadata file, starts no plugin and saves nothing.
 Control characters in the plugin's text are removed and a description longer
 than 500 characters is cut. When the kind or the plugin is unknown, or `CHECK`
 would not be `ok`, it prints why and exits 125.
+
+### Checking a plugin
+
+`c2 plugin check transport <name>` (`c2 p c t <name>`) runs an installed plugin
+the way climon2 would and says whether it does what climon2 expects of one. Use
+it to find out why a plugin does not load, or while you write one:
+
+```text
+Checking the transport plugin mytunnel: /home/you/.climon2/plugins/climon2-transport-mytunnel
+
+ok       files
+ok       option tables
+ok       options file
+ok       run by hand (rule 23)
+ok       `hello`, web role (rule 3)
+ok       unknown versions (rule 3)
+ok       order (rule 2)
+ok       messages (rule 1)
+ok       unknown fields (rule 5)
+ok       unknown request (rule 5)
+ok       unknown notification (rule 5)
+FAILED   unknown option (rule 15): expected the error bad-options, with a message that names the option; seen: a `start` it accepted
+ok       time to answer `hello`
+ok       time to answer `start`
+ok       `stop` (rule 21)
+ok       closed stdin (rule 20)
+ok       processes (rule 21)
+
+Not tested: rules 4, 6 to 14, 16 to 19, 22 and 24 to 34 for authors. Only the plugin's author can tell whether it keeps them:
+https://github.com/jackgeek/climon2/blob/main/docs/for-humans/protocol/transport-plugin/rules.md
+```
+
+Each line is one check: `ok`, `FAILED` with what was expected and what was seen,
+or `skipped` with why it was not made. `hello` is climon2's first message to a
+plugin, and it is checked once for each thing the plugin supports. The numbers
+are those of the
+[rules for plugin authors](../protocol/transport-plugin/rules.md), where you
+can look up what a line means and
+[what a pass does not show](../protocol/transport-plugin/rules.md#what-c2-plugin-check-tests).
+
+**It is safe to run anywhere.** climon2 never asks the plugin to connect to
+its provider, gives it none of your options, asks you nothing, saves nothing,
+and ends every process of the plugin. The plugin is still a program that runs
+as you, so check only one you would install.
+
+**How long it takes.** A good plugin takes a second or two. A plugin has 10
+seconds for each answer and for the run by hand, and 5 seconds to exit. A slow
+machine can make a good plugin late. With `--no-deadlines` the command
+waits as long as it takes and marks the four checks of a time `skipped`, which
+suits automated tests. It then never ends by itself if the plugin never
+answers: press Ctrl+C.
+
+The command exits 0 when nothing failed and 1 when a check failed. It prints
+why and exits 125 when it cannot check at all: the kind is unknown, the name
+is no plugin's name, or there is no climon2 home.
 
 ## On Windows
 
