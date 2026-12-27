@@ -4,6 +4,7 @@ mod support;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::process::Command;
 use support::{COMPANIONS, LIBRARY, METADATA, Workspace, script};
 
@@ -408,6 +409,19 @@ fn interruption_cleans_only_own_staging_and_rerun_recovers() {
     }
 }
 
+/// Moves each plugin's metadata file aside in `packages`, and leaves a link
+/// to it in its place.
+fn links_metadata(packages: &Path) {
+    for (plugin, metadata) in std::iter::zip(climon2_install::PLUGINS, METADATA) {
+        let (file, moved) = (
+            packages.join(plugin).join(metadata),
+            packages.join(metadata),
+        );
+        fs::rename(&file, &moved).unwrap();
+        std::os::unix::fs::symlink(moved, file).unwrap();
+    }
+}
+
 /// ADR 0004 / #33: packaged consumers reuse sibling binaries, including instrumentation.
 #[test]
 fn sibling_payload_runs_real_installed_launcher_with_literal_arguments() {
@@ -445,7 +459,11 @@ fn sibling_payload_runs_real_installed_launcher_with_literal_arguments() {
         "printf '%s\\000' \"$@\"; printf '%s' \"$CHECK\"; exit 42",
     );
     let destination = workspace.root.join("exe home 雪");
-    for version in ["3.2.1", "4.0.0", "4.0.0"] {
+    for (nth, version) in ["3.2.1", "4.0.0", "4.0.0"].into_iter().enumerate() {
+        if nth == 1 {
+            // A mutation worker's workspace links to what it leaves unchanged.
+            links_metadata(&packages);
+        }
         let payload = climon2_install::Payload::from_siblings(&source, &packages, version).unwrap();
         assert_eq!(payload.version().to_string(), version);
         climon2_install::install(&payload, &destination).unwrap();
@@ -455,6 +473,7 @@ fn sibling_payload_runs_real_installed_launcher_with_literal_arguments() {
         );
         for metadata in METADATA {
             let installed = destination.join(version).join(metadata);
+            assert!(fs::symlink_metadata(&installed).unwrap().is_file());
             assert_eq!(fs::read(installed).unwrap(), b"web = true\n");
         }
         let output = Command::new(destination.join("c2"))
@@ -632,6 +651,13 @@ fn invalid_payloads_and_version_targets_never_escape_their_layout() {
     fs::set_permissions(&cli, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(climon2_install::Payload::from_directory(&source, "1.2.3").is_err());
     fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+    let metadata = source.join("1.2.3").join(METADATA[0]);
+    let moved = workspace.root.join(METADATA[0]);
+    fs::rename(&metadata, &moved).unwrap();
+    symlink(&moved, &metadata).unwrap();
+    assert!(climon2_install::Payload::from_directory(&source, "1.2.3").is_err());
+    fs::remove_file(&metadata).unwrap();
+    fs::rename(&moved, &metadata).unwrap();
     let payload = climon2_install::Payload::from_directory(&source, "1.2.3").unwrap();
     let destination = workspace.root.join("installed");
     fs::create_dir(&destination).unwrap();

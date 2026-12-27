@@ -71,11 +71,18 @@ impl Payload {
 
     /// Build a test/coverage layout from Cargo output siblings, without rebuilding.
     /// Cargo builds no metadata file: each is in its plugin's package under
-    /// `packages`, the workspace's `crates` folder.
+    /// `packages`, the workspace's `crates` folder. A mutation worker's
+    /// workspace holds links to the files it does not change, so the file a
+    /// link there leads to is taken. A release's own files are never links.
     pub fn from_siblings(directory: &Path, packages: &Path, version: &str) -> io::Result<Self> {
-        Self::from_paths(version, directory.join(LAUNCHER), |name| {
-            metadata_source(packages, name).unwrap_or_else(|| cargo_output(directory, name))
-        })
+        Self::from_paths(
+            version,
+            directory.join(LAUNCHER),
+            |name| match metadata_source(packages, name) {
+                Some(source) => source.canonicalize().unwrap_or(source),
+                None => cargo_output(directory, name),
+            },
+        )
     }
 
     fn from_paths(
