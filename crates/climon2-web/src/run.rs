@@ -259,7 +259,7 @@ fn monitor(
 /// A web monitor that ended to restart in place gives its place up
 /// instead: its monitor gives every session up and is stopped, and
 /// `restart` is given the listeners, the lock and what the monitor
-/// remembers. By then nothing here sends notifications any longer.
+/// remembers. By then what sends notifications here is told to end.
 /// `restart` returns only when the web monitor does not
 /// restart after all, and then this run ends as any other does.
 fn served(

@@ -15,7 +15,7 @@
 use super::{MOST, PART_MOST, VARIABLE};
 use crate::windows::{
     check,
-    giving::{Process, handle_number},
+    giving::{Giver, Process, handle_number},
 };
 use std::{
     ffi::OsStr,
@@ -94,13 +94,19 @@ pub(super) fn pass(memo: Memo, command: &mut Command) -> io::Result<()> {
 /// that no longer runs, is an error, and leaves what it named open and
 /// untouched.
 pub(super) fn take(value: &OsStr) -> io::Result<Vec<u8>> {
-    let refused = |_| super::no_memo(value);
     let (process, handle) = named(value).ok_or_else(|| super::no_memo(value))?;
     let giver = process.opened(VARIABLE)?;
-    let memo = File::from(giver.copied(handle).map_err(refused)?);
-    let waiting = waiting(&memo).map_err(refused)?;
+    let (memo, waiting) = copied(&giver, handle).map_err(|_| super::no_memo(value))?;
     giver.closed(handle)?;
     read(memo, waiting)
+}
+
+/// This process's own copy of the pipe `handle` of `giver`'s, and how many
+/// bytes wait in it. An error when it is no pipe, which `giver` keeps.
+fn copied(giver: &Giver, handle: usize) -> io::Result<(File, usize)> {
+    let memo = File::from(giver.copied(handle)?);
+    let waiting = waiting(&memo)?;
+    Ok((memo, waiting))
 }
 
 /// The process and the one handle that `value` names.
