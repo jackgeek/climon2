@@ -524,18 +524,18 @@ mod tests {
         key_files::expose_folder(runtime.path());
         let exposed = key_files::access(runtime.path());
 
-        let mut still = Stepping::by(Duration::ZERO);
+        let mut clock = Stepping::by(SECOND);
         let why = format!(
             "cannot reach the web monitor: unsafe runtime directory {}: {}",
             runtime.path().display(),
             key_files::LOOSE
         );
         for question in [LIST, STATUS, REREAD] {
-            let reply = put(folder.path(), question, &mut still);
+            let reply = put(folder.path(), question, &mut clock);
             assert_eq!(reply, Reply::Silent(Some(why.clone())));
         }
-        assert!(!read_again(folder.path(), &mut still));
-        assert!(!confirmed(folder.path(), &mut still, SECOND));
+        assert!(!read_again(folder.path(), &mut clock));
+        assert!(!confirmed(folder.path(), &mut clock, SECOND));
 
         listener.set_nonblocking(true).unwrap();
         let nobody = listener.accept().map(drop).unwrap_err();
