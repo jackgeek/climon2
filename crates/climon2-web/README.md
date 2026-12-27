@@ -2913,6 +2913,14 @@ What it promises:
   browser's visual viewport how much the on-screen keyboard covers. The
   session gets one new size when the movement has settled, and none for a
   sheet.
+- **The key row stays whole above the on-screen keyboard.** Safari on an
+  iPhone on its side leaves less than the key row and the strip need
+  ([#2559](https://github.com/jackgeek/climon2/issues/2559)). While that is so
+  the strip gives way, and the key row is directly above the keyboard. Where
+  not even the row fits, it has all the room there is. The strip comes back as
+  soon as there is room for both, and it stays while it has the keyboard focus.
+  The session gets no size for any of this. A low window without a keyboard
+  keeps the strip.
 
 - **A phone's page is not zoomed by accident.** Two fingers, a double tap and
   a field that takes the keyboard zoom nothing, unless the user turned on
@@ -2929,7 +2937,7 @@ tested.
 
 What the page decides is in `page/src/`: `layout.ts` which parts show and
 where the keyboard goes, `swipe.ts` what counts as a swipe, and
-`uncovered.ts` what an on-screen keyboard leaves, and `zoom.ts` which device is a phone and who may zoom.
+`uncovered.ts` what an on-screen keyboard leaves and whether the strip gives way, and `zoom.ts` which device is a phone and who may zoom.
 `strip.ts` draws the strip.
 The styles are in `phone.css`, and those of the rows in `rows.css`.
 
@@ -5597,6 +5605,12 @@ The licences of the packages, the font and the icons are in
   phone or keyboard has a part in it. Key bindings that are
   view-only on a touch device, the last part of WUI-01, are in
   `key-bindings.spec.ts`.
+- `crates/climon2-e2e/browser/tests/keyboard-room.spec.ts` holds a part of
+  WUI-04 in Chromium, Firefox and WebKit: the strip that gives way to the key
+  row. The rooms that the on-screen keyboard leaves are those that Safari and
+  the web app of the Home Screen reported in the iOS Simulator with iOS 27.
+  That it costs a real session no size is Chromium's alone. The keyboard is the
+  test's, as in `phone.spec.ts`.
 - `crates/climon2-e2e/browser/tests/items.spec.ts` holds the Page layer of
   WUI-07 in Chromium, Firefox and WebKit, except for a pending prefix, which
   `keys.spec.ts` holds. It feeds the page each kind of list, and makes the window narrower five pixels at a time while it reads
@@ -6505,6 +6519,7 @@ scenario say `supplement` there instead of a layer.
 | WLIFE-02-W Web, the part with no web view: Ctrl+C and Ctrl+Break stop it with 130 and a console that closes with 129; the state file and the port are gone, and the home starts another | `wlife_02_w_ctrl_c_and_ctrl_break_stop_c2_web_with_130`, `wlife_02_w_closing_the_console_stops_c2_web_with_129` (`climon2-e2e/tests/web_windows.rs`) |
 | WLIFE-01 Web: a second web monitor in a home, on the same port or another, fails with the climon2 error code naming the first's process and port, and changes nothing; two homes do not affect each other | `wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first` (`climon2-e2e/tests/web.rs`) |
 | WLIFE-02 Web: stopped by SIGINT, SIGTERM, SIGHUP and Ctrl+C while it controls a kept session, an ordinary one and one it took from a terminal, with a web view on each, one that shows none and one that said no `hello`: every web view is closed with 4002, the exit status is 130, 143 or 129, what was typed just before reached each session, the terminal controls its session again and the others run on with no controller, and the next web monitor shows them; the state file, the command socket and the port are gone, `c2 web list` works and `c2 web pair` says that none runs; no session text is in the log | `wlife_02_an_interrupt_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_termination_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_a_hang_up_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_ctrl_c_leaves_every_session_and_closes_every_web_view_with_4002` (`climon2-e2e/tests/web_stop.rs`) |
+| WLIFE-02-W Web, with web views: WLIFE-02's sessions and web views, stopped by Ctrl+C typed in its console, by a Ctrl+C and a Ctrl+Break event, each with 130, and by closing its console, where the log says 129: every web view is closed with 4002 and every session is left as there. A sign-out and a shutdown reach the web monitor as a closed console does, and no test makes them | `wlife_02_an_interrupt_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_ctrl_c_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_w_ctrl_break_leaves_every_session_and_closes_every_web_view_with_4002`, `wlife_02_w_a_closed_console_leaves_every_session_and_closes_every_web_view_with_4002` (`climon2-e2e/tests/web_stop.rs`) |
 | WLIFE-02 Web, on the test's clocks: web views that never answer keep the web monitor for 2 seconds and no longer, while its sessions are left, and further signals change nothing; a session kept for a web view that lost its connection is left as any other; a paste that was taken is handed over whole, and so are the keys of a session that answers late; a session whose daemon does not answer holds up no web view and no other session, no second web monitor starts meanwhile, and at the monitor's own deadline, not a millisecond before, the status is 125 with that session named; web views that read the history of a session that ended and of one that waits for its next retry are closed as any other, and neither session is waited for. That a web monitor which is killed leaves its sessions to the same rules is WSEL-06 | `wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2_seconds`, `wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other`, `wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop`, `wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_session`, `wlife_02_web_views_that_read_history_are_closed_and_no_session_is_waited_for` (`climon2-e2e/tests/web_stop.rs`) |
 | WLIFE-02 (supplement, #1414), in the crate: every web view is closed with 4002 once, one closed before keeps its code, and each is let go once it answers; what comes after the close is read and not done; a browser that reads late finds the close behind the rest; the 2 seconds to the millisecond, and the last use that is saved; what was typed, pasted and saved before the stop is handed over in order, and no session is taken; the wait for what is still to be sent, and its bound; no web view is gone or away for the library's thread once the web monitor stops | `wlife_02_every_web_view_is_closed_with_4002_and_let_go_once_it_answers`, `wlife_02_what_a_browser_sends_after_the_close_is_read_and_not_done`, `wlife_02_a_browser_that_reads_late_finds_the_close_behind_what_it_was_sent` (`src/views/stopping.rs`), `wlife_02_a_browser_that_never_answers_holds_the_stop_for_2_seconds`, `wlife_02_a_stop_is_over_once_every_browser_answered`, `only_an_interrupted_wait_is_no_failure` (`src/serve/stopping.rs`), `wlife_02_what_was_typed_before_the_stop_is_still_handed_over`, `wlife_02_no_session_is_taken_once_the_web_monitor_stops`, `wlife_02_a_save_before_the_stop_is_handed_over`, `wlife_02_the_monitor_is_stepped_until_nothing_is_owed_or_the_time_is_over` (`src/library/leaving.rs`), `wlife_02_no_web_view_goes_or_is_away_once_the_web_monitor_stops` (`src/showing/stopping.rs`) |
 | WLIFE-03 Web: a new version is installed while web views show a kept session, another kept one and an ordinary one, and one shows none: the same process runs the new version's web monitor with its flags, on the same port, which answers a connection made meanwhile; a second `c2 web` is refused during and after; every web view is closed with 4001; every session is yielded at once; a page that is back by itself and one reloaded by hand have their session without a request, and one whose session a terminal controlled meanwhile shows the take control screen; the pairings are as they were, nothing more is in the `web` folder, the log has one restart record and two starts, and the terminal names the version once | `wlife_03_a_new_version_restarts_the_web_monitor_in_place_under_its_web_views` (`climon2-e2e/tests/web_restart.rs`) |

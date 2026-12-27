@@ -250,6 +250,19 @@ impl Terminal {
         self.pid
     }
 
+    /// Waits until the program on the terminal reads its input raw, as an
+    /// interactive program does once it waits for keys. The test binary must
+    /// declare [`console_interrupter!`](crate::console_interrupter), which
+    /// looks at the terminal's console.
+    ///
+    /// # Errors
+    ///
+    /// None: a program that never does fails the test.
+    pub fn wait_for_input_ready(&self) -> io::Result<()> {
+        crate::web::reads_raw(self);
+        Ok(())
+    }
+
     /// Whether ConPTY last asked this host for win32-input-mode.
     pub fn win32_input_mode(&self) -> bool {
         self.win32_input.lock().expect("input mode lock").on()

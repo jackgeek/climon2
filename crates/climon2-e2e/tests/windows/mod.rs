@@ -2,11 +2,15 @@
 //! they use on macOS and Linux (`tests/support/mod.rs`), so that each
 //! scenario is written once. The rest of the suites has its Windows forms
 //! in `climon2-cli/tests`.
-use climon2_test_term::{Isolation, Package as Product, Terminal, process_command};
+use climon2_test_term::{
+    Isolation, Package as Product, SESSION_PROGRAM, Terminal, hook_clock::StillClock,
+    process_command,
+};
 use portable_pty::CommandBuilder;
+use serde_json::Value;
 use std::{
     cell::RefCell,
-    env, io,
+    env, fs, io,
     path::{Path, PathBuf},
     process::{Output, Stdio},
     sync::{Arc, Mutex, Weak},
@@ -25,8 +29,6 @@ pub mod notifications;
 pub mod push;
 #[path = "../support/scene.rs"]
 pub mod scene;
-#[path = "../support/view.rs"]
-pub mod view;
 
 /// What `tests/support/library.rs` says of the product under test.
 pub mod library {
@@ -36,76 +38,50 @@ pub mod library {
     }
 }
 
-/// What `tests/support/remote.rs` says of the sessions that a test watches
-/// and steers.
-pub mod remote {
-    use super::{Package, library::archive, scripted_with};
-    use climon2_test_term::controlled_pwsh;
-    use std::{fs, path::Path, process::Stdio};
+/// The sessions a test watches and steers, the page that shows them, the
+/// drawer a monitor picks them from, and what stands between a session and
+/// its clients: the files that macOS and Linux use.
+#[path = "../support/between.rs"]
+pub mod between;
+#[path = "../support/drawer.rs"]
+pub mod drawer;
+#[path = "../support/falling.rs"]
+pub mod falling;
+#[path = "../support/frozen.rs"]
+pub mod frozen;
+#[path = "../support/pair.rs"]
+pub mod pair;
+#[path = "../support/remote.rs"]
+pub mod remote;
+#[path = "../support/view.rs"]
+pub mod view;
 
-    /// What a [`watched`] session runs. It ends too once its script is gone
-    /// with the test's home, as a failed test leaves it.
-    const WATCHED: &str = r#"param($Name, $Dir)
-$e = [char]27; $b = [char]7
-[Console]::TreatControlCAsInput = $true
-[Console]::Write("$e]7501;state=working$e\$e]2;$Name$b")
-$p = ''; $w = ''
-while ((Test-Path $PSCommandPath) -and -not (Test-Path "$Dir\finish")) {
-    $s = "$([Console]::WindowHeight) $([Console]::WindowWidth)"
-    if ($s -ne $p) { [Console]::Write("$e[2;1HSIZE $s$e[K"); $p = $s }
-    $r = ''
-    try { $r = [IO.File]::ReadAllText("$Dir\$Name.state") } catch {}
-    if ($r -and $r -ne $w) { [Console]::Write("$e]7501;state=$r$e\"); $w = $r }
-    Start-Sleep -Milliseconds 50
+/// What those sessions run here.
+pub mod programs;
+
+/// The command of a session that runs the program `script`, one of
+/// [`programs`], and the variable that says so.
+pub fn program(script: &str) -> (Vec<String>, Option<(&'static str, &Path)>) {
+    let named = (SESSION_PROGRAM, Path::new(script));
+    (climon2_test_term::session_command(), Some(named))
 }
-"#;
 
-    /// A kept session on `package`'s machine titled `title` that reports
-    /// `working`, shows its size on its second row as `SIZE <rows> <cols>`
-    /// and reports the state that [`report_state`] gives it, until
-    /// [`finish`]. Its ID.
-    pub fn watched(package: &Package, title: &str) -> String {
-        climon2_test_term::blanket::web::session_text(title);
-        let home = package.isolation.home();
-        let script = home.join("watched.ps1");
-        fs::write(&script, WATCHED).unwrap();
-        let clock = home.join("clock-0");
-        fs::write(&clock, "1800000000000").unwrap();
-        let hooks = [("CLIMON2_DAEMON_CLOCK", clock.as_path())];
-        let pwsh = controlled_pwsh().expect("PowerShell 7");
-        let text = |path: &Path| path.to_str().expect("a path in UTF-8").to_owned();
-        let (pwsh, script, home) = (text(&pwsh), text(&script), text(home));
-        let mut args = vec!["exec", "--detached", &pwsh, "-NoLogo", "-NoProfile"];
-        args.extend(["-ExecutionPolicy", "Bypass", "-File", &script, title, &home]);
-        let hooks = if archive() { &[][..] } else { &hooks[..] };
-        let output = scripted_with(package, "c2", &args, Stdio::piped(), hooks);
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    }
+/// Whether the status bar or drawer title `top` starts with the session
+/// label `label`, after the `machine: ` a remote session's label takes.
+pub fn names(top: &str, label: &str) -> bool {
+    let remote = top
+        .split_once(": ")
+        .is_some_and(|(machine, rest)| !machine.contains(' ') && rest.starts_with(label));
+    top.starts_with(label) || remote
+}
 
-    /// The IDs of the sessions `c2 list` shows on `package`'s machine.
-    pub fn listed(package: &Package) -> Vec<String> {
-        let output = super::scripted(package, "c2", &["list", "--json"]);
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        let listed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
-        let sessions = listed.as_array().expect("a list of sessions").iter();
-        sessions
-            .map(|session| session["session_id"].as_str().expect("an ID").to_owned())
-            .collect()
-    }
-
-    /// Has the [`watched`] session `title` report `state`.
-    pub fn report_state(package: &Package, title: &str, state: &str) {
-        let home = package.isolation.home();
-        let staged = home.join(format!("{title}.state.new"));
-        fs::write(&staged, state).unwrap();
-        fs::rename(staged, home.join(format!("{title}.state"))).unwrap();
-    }
-
-    /// Ends every [`watched`] session.
-    pub fn finish(package: &Package) {
-        fs::write(package.isolation.home().join("finish"), b"").unwrap();
-    }
+/// `c2 kill <id>` from a script: silent and status 0, which it returns
+/// only once the session has ended and is cleaned up.
+pub fn kill_session(package: &Package, id: &str) {
+    let output = scripted(package, "c2", &["kill", id]);
+    let said = (output.stdout.as_slice(), output.stderr.as_slice());
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(said, (&b""[..], &b""[..]));
 }
 
 /// Explicit detach: the escape prefix, Ctrl+], and then `d`, sent once.
@@ -124,6 +100,9 @@ static INSTALLED: Mutex<Weak<Product>> = Mutex::new(Weak::new());
 pub struct Package {
     pub isolation: Isolation,
     installed: Arc<Product>,
+    /// The clients' clock, which stands still: no session's start,
+    /// operation or result fails because a loaded machine answered late.
+    client_clock: StillClock,
 }
 
 impl Package {
@@ -133,10 +112,46 @@ impl Package {
             .unwrap_or_else(|failed| failed.into_inner());
         let installed = shared.upgrade().unwrap_or_else(|| Arc::new(Product::new()));
         *shared = Arc::downgrade(&installed);
+        Self::of(installed)
+    }
+
+    /// As [`Self::new`], with an installed product of its own.
+    pub fn private() -> Self {
+        Self::of(Arc::new(Product::new()))
+    }
+
+    fn of(installed: Arc<Product>) -> Self {
+        let isolation = Isolation::new();
         Self {
-            isolation: Isolation::new(),
+            client_clock: StillClock::stopped(isolation.home().join("client-clock")),
+            isolation,
             installed,
         }
+    }
+
+    /// The sessions `c2 list --json` reports.
+    pub fn list(&self) -> Vec<Value> {
+        let output = scripted(self, "c2", &["list", "--json"]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        serde_json::from_slice(&output.stdout).expect("a list of sessions")
+    }
+
+    /// The general logs of the home, and those of its sessions.
+    pub fn logs(&self) -> Vec<PathBuf> {
+        let mut folders = vec![self.isolation.climon2_home().join("logs")];
+        let mut files = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).into_iter().flatten() {
+                let path = entry.expect("a log").path();
+                let to = if path.is_dir() {
+                    &mut folders
+                } else {
+                    &mut files
+                };
+                to.push(path);
+            }
+        }
+        files
     }
 
     pub fn executable_home(&self) -> PathBuf {
@@ -152,13 +167,26 @@ impl Package {
         self.isolation.assert_clean();
     }
 
-    /// `executable` in the test's home, with the product first on `PATH`.
+    /// `executable` in the test's home, with the product first on `PATH`. A
+    /// launcher named alone is the product's, by its whole path: Windows
+    /// looks a program up beside the test binary and on the test's own
+    /// `PATH`, and not on the one that the command is given.
     pub fn command(&self, executable: impl AsRef<std::ffi::OsStr>) -> CommandBuilder {
-        let mut command = self.isolation.command(executable);
+        let installed = self.executable_home().join(executable.as_ref());
+        let installed = installed.with_extension(env::consts::EXE_EXTENSION);
+        let mut command = if installed.is_file() {
+            self.isolation.command(installed)
+        } else {
+            self.isolation.command(executable)
+        };
         let path = command.get_env("PATH").expect("a PATH").to_owned();
         let folders = [self.executable_home()].into_iter();
         let folders = folders.chain(env::split_paths(&path));
         command.env("PATH", env::join_paths(folders).expect("a PATH"));
+        // A release archive's clients have no test hooks.
+        if !library::archive() {
+            command.env("CLIMON2_CLIENT_CLOCK", self.client_clock.file());
+        }
         command
     }
 }

@@ -13,7 +13,7 @@ use crate::Terminal;
 use std::{
     collections::BTreeSet,
     ffi::c_void,
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     os::windows::{
@@ -34,8 +34,9 @@ use windows_sys::Win32::{
     Networking::WinSock::{AF_INET, AF_INET6},
     System::{
         Console::{
-            AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
-            INPUT_RECORD, KEY_EVENT, PeekConsoleInputW, SetConsoleCtrlHandler,
+            AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, ENABLE_LINE_INPUT, FreeConsole,
+            GenerateConsoleCtrlEvent, GetConsoleMode, INPUT_RECORD, KEY_EVENT, PeekConsoleInputW,
+            SetConsoleCtrlHandler,
         },
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
@@ -88,7 +89,7 @@ pub(super) fn started(child: u32, named: u32) -> bool {
 const INTERRUPTER: &str = "climon2_console_interrupter";
 
 /// Set in the copy of the test binary that joins a console: `<pid> event
-/// <event>` or `<pid> holds <keys>`.
+/// <event>`, `<pid> holds <keys>` or `<pid> raw 0`.
 const ASKED: &str = "CLIMON2_TEST_CONSOLE_EVENT_TO";
 
 /// Declares, in a test binary, the copy of it that sends the console of a
@@ -119,6 +120,12 @@ pub(super) fn send(pid: u32, signal: Signal) {
 /// command.
 pub(super) fn holds(terminal: &Terminal, keys: usize) {
     joining(terminal.pid(), &format!("holds {keys}"));
+}
+
+/// Returns once the console of `terminal`'s command gives its keys as they
+/// are typed, and no longer line by line.
+pub(crate) fn reads_raw(terminal: &Terminal) {
+    joining(terminal.pid(), "raw 0");
 }
 
 /// Runs the copy of the test binary that joins the console of the process
@@ -162,15 +169,33 @@ pub fn interrupter() {
     match what {
         "event" => interrupt(number.parse().expect("an event")),
         "holds" => await_keys(number.parse().expect("a number of keys")),
+        "raw" => await_raw(),
         other => panic!("nothing is called {other}"),
     }
+}
+
+/// The input of this process's console.
+fn console_input() -> File {
+    let input = OpenOptions::new().read(true).write(true).open("CONIN$");
+    input.expect("the console's input")
+}
+
+/// Waits until this process's console reads no lines.
+fn await_raw() {
+    let input = console_input();
+    crate::give_up::wait_for("the console to be raw", || {
+        let mut mode = 0;
+        // An open console handle, and room for its mode.
+        let looked = unsafe { GetConsoleMode(input.as_raw_handle(), &mut mode) };
+        assert_ne!(looked, 0, "{}", io::Error::last_os_error());
+        (mode & ENABLE_LINE_INPUT == 0).then_some(())
+    });
 }
 
 /// Waits until `keys` keys that type a character wait in this process's
 /// console, and takes none.
 fn await_keys(keys: usize) {
-    let input = OpenOptions::new().read(true).write(true).open("CONIN$");
-    let input = input.expect("the console's input");
+    let input = console_input();
     crate::give_up::wait_for("the console to hold the keys", || {
         let mut records = vec![INPUT_RECORD::default(); 256];
         let mut count = 0;

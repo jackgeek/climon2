@@ -8,22 +8,34 @@
 //!
 //! The session writes far more than the limits hold, in bursts that the
 //! test asks for: how fast the machine is decides nothing.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
+mod support;
 
-use climon2_test_term::blanket::web::session_text;
-use nix::sys::signal::Signal;
+use climon2_test_term::{
+    blanket::web::session_text, give_up, hook_clock::StillClock, rerun_outside,
+};
 use serde_json::Value;
 use std::fs;
 use support::{
     Package,
     library::archive,
-    remote::{finish, kept, report_state, watched},
+    remote::{finish, kept, kept_hooked, report_state, watched},
     view::{Page, gets, got, says},
     web::{pair, stopped_clock},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The most bytes that a web view was sent and has not acknowledged.
 const UNACKNOWLEDGED_MOST: u64 = 524_288;
@@ -36,6 +48,9 @@ const PING_EVERY: u64 = 5000;
 /// each number the test puts in `$HOME/burst` it writes 4 MiB and more,
 /// then `BURST <number> END` on the first row of a cleared screen, and has
 /// that as its title. What it is sent goes to `$HOME/Flood.got`.
+#[cfg(windows)]
+const FLOOD: &str = "flood";
+#[cfg(unix)]
 const FLOOD: &str = "printf '\\033]2;Flood\\007'; stty raw -echo; \
      cat </dev/tty >\"$HOME/Flood.got\" & printf 'READY'; \
      until [ -e \"$HOME/finish\" ]; do \
@@ -59,6 +74,87 @@ fn bursts(package: &Package, page: &mut Page, session: &str, number: u32) {
     page.caught_up();
 }
 
+/// Has the session write bursts `numbers` while nothing need read them, and
+/// returns once it has written all but the last whole: it takes a burst's
+/// number only after it wrote the one before.
+fn bursts_unread(package: &Package, numbers: std::ops::RangeInclusive<u32>) {
+    let asked = package.isolation.home().join("burst");
+    for number in numbers {
+        session_text(&format!("Burst {number}"));
+        fs::write(asked.with_extension("new"), number.to_string()).unwrap();
+        fs::rename(asked.with_extension("new"), &asked).unwrap();
+        give_up::wait_for("the session to take the burst", || {
+            (!asked.exists()).then_some(())
+        });
+    }
+}
+
+/// The number of the latest `show` of `page`.
+fn latest(page: &Page) -> u32 {
+    u32::try_from(page.show["restoration"].as_u64().unwrap()).unwrap()
+}
+
+/// WTERM-04 and ADR 0027 (#2114, #2548): the web monitor itself falls behind
+/// its session's output, by more than the 16 MiB that the daemon keeps for
+/// it, so the daemon restores the session for it again, at the size it has
+/// and in the same control period. Keys typed before that, and on either
+/// picture until the new one is drawn, reach the session, in order and once.
+///
+/// The web monitor falls behind because it is stopped. The daemon's timers
+/// clock stands still, so that it is not lost for reading nothing: a release
+/// archive has no such clock, and there this is not tested.
+#[test]
+fn wterm_04_keys_typed_as_the_web_monitor_falls_behind_its_session_reach_it() {
+    if archive() {
+        return;
+    }
+    if rerun_outside() {
+        return;
+    }
+    let package = Package::new();
+    for text in ["Flood", "FILLING-THE-WINDOW", "BURST 6 END"] {
+        session_text(text);
+    }
+    let timers = StillClock::stopped(package.isolation.home().join("timers-clock"));
+    let hooks = [("CLIMON2_DAEMON_TIMERS_CLOCK", timers.file())];
+    let flood = kept_hooked(&package, &[], FLOOD, &hooks, 0);
+    let (web, _clock) = stopped_clock(&package, "");
+    let browser = pair(&package, &web, "Phone");
+    let mut page = Page::open(&browser, 80, 24);
+    assert_eq!(page.selects(1, &flood), Value::Null);
+    page.shown(1, &flood, (80, 24), "READY");
+    page.acks();
+    page.types(1, "a");
+    gets(&package, "Flood", "a");
+
+    web.freeze();
+    bursts_unread(&package, 1..=6);
+    page.types(1, "b");
+    web.thaw();
+    gets(&package, "Flood", "ab");
+
+    page.until("the end of the bursts", |page| {
+        page.titles
+            .get(&flood)
+            .is_some_and(|title| title == "Burst 6")
+    });
+    page.caught_up();
+    page.acks();
+    page.until("another show", |page| page.show["restoration"] != 1);
+    page.types(1, "c");
+    page.types(latest(&page), "d");
+    gets(&package, "Flood", "abcd");
+    page.draws("BURST 6 END");
+    page.acks();
+    page.types(1, "DROPPED-KEYS");
+    page.types(latest(&page), "e");
+    gets(&package, "Flood", "abcde");
+
+    web.stopped();
+    finish(&package);
+    package.assert_clean();
+}
+
 /// WLIM-07 (B, M17-18, M20) and WTERM-04: a web view stops acknowledging
 /// while its session writes far more than may wait for it. It is sent
 /// 512 KiB that it did not acknowledge and no more, is still told the
@@ -72,6 +168,9 @@ fn bursts(package: &Package, page: &mut Page, session: &str, number: u32) {
 /// before reach none.
 #[test]
 fn wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     for text in ["Flood", "FILLING-THE-WINDOW", "BURST 1 END", "BURST 2 END"] {
         session_text(text);
@@ -168,7 +267,7 @@ fn wlim_07_a_web_view_that_stops_acknowledging_loses_frames_and_nothing_else() {
     ] {
         assert!(!log.contains(text), "{text}: {log}");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     package.assert_clean();
 }

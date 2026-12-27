@@ -79,6 +79,8 @@ pub use kept::exposed;
 pub use kept::{Kept, Kind, kept};
 #[cfg(windows)]
 pub use native::interrupter;
+#[cfg(windows)]
+pub(crate) use native::reads_raw;
 pub use printed::{
     ADVICE_LINE, NOTIFICATIONS_LINE, lines, localhost_lines, start_line, start_lines,
 };
@@ -600,6 +602,24 @@ pub fn reaches_beyond(pid: u32, ended: impl Fn() -> bool) -> Option<String> {
 /// `c2 web` itself never ends with.
 pub fn was_killed(status: ExitStatus) -> bool {
     run::was_killed(status)
+}
+
+/// Keeps the process `pid` from doing anything, without ending it, until
+/// [`thaw`]: a session's daemon, say. [`WebMonitor::freeze`] is for a web
+/// monitor.
+pub fn freeze(pid: u32) {
+    run::freeze(pid);
+}
+
+/// Lets the process `pid` go on after [`freeze`]. One that has ended
+/// meanwhile stays so.
+pub fn thaw(pid: u32) {
+    run::thaw(pid);
+}
+
+/// Ends the process `pid` outright: it runs nothing more.
+pub fn kill(pid: u32) {
+    run::kill(pid);
 }
 
 /// Types `keys` at the command in `terminal` while it reads nothing, and

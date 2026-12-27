@@ -15,15 +15,19 @@
 //!
 //! What the page shows of it is the Page layer's
 //! (`browser/tests/resume.spec.ts`).
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
-    Terminal, browser_pairing::Browser, browser_signin::Heard, give_up, web::WebMonitor,
+    Terminal, browser_pairing::Browser, browser_signin::Heard, give_up, rerun_outside,
+    web::WebMonitor,
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package, detach, kill_session,
@@ -33,6 +37,13 @@ use support::{
     view::{Page, gets, got},
     web::{pair, stopped_clock, unhurried, unhurried_command},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// What the take control screen says of a session that nobody took while
 /// the web view had it.
@@ -158,6 +169,9 @@ fn wloss_10_a_page_that_is_back_within_15_seconds_has_its_session_unseen() {
     if archive() {
         return;
     }
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let (mut web, clock) = stopped_clock(&package, "");
@@ -199,7 +213,7 @@ fn wloss_10_a_page_that_is_back_within_15_seconds_has_its_session_unseen() {
     assert_eq!(other.selection["view"], "placeholder");
     assert_eq!(other.show["restoration"], 1);
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     ends(&package);
 }
 
@@ -211,6 +225,9 @@ fn wloss_10_a_page_that_is_back_within_15_seconds_has_its_session_unseen() {
 #[test]
 fn wloss_10_after_the_15_seconds_a_session_comes_back_only_if_no_client_took_it() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -255,7 +272,7 @@ fn wloss_10_after_the_15_seconds_a_session_comes_back_only_if_no_client_took_it(
     page.types(1, "b");
     gets(&package, "Alpha", "atb");
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     ends(&package);
 }
 
@@ -268,6 +285,9 @@ fn wloss_10_after_the_15_seconds_a_session_comes_back_only_if_no_client_took_it(
 #[test]
 fn wloss_10_of_two_tabs_the_one_that_had_the_session_has_it_back() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -298,7 +318,7 @@ fn wloss_10_of_two_tabs_the_one_that_had_the_session_has_it_back() {
         }
     }
     assert_eq!(got(&package, "Alpha"), "");
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     ends(&package);
 }
 
@@ -310,6 +330,9 @@ fn wloss_10_of_two_tabs_the_one_that_had_the_session_has_it_back() {
 #[test]
 fn wloss_10_a_session_that_another_web_view_took_does_not_come_back() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     for late in [false, true] {
@@ -341,7 +364,7 @@ fn wloss_10_a_session_that_another_web_view_took_does_not_come_back() {
         refused(&mut page, &alpha);
         assert_eq!(held(&package, &alpha), (0, false));
         assert_eq!(got(&package, "Alpha"), "");
-        assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+        web.stopped();
         ends(&package);
     }
 }
@@ -352,12 +375,15 @@ fn wloss_10_a_session_that_another_web_view_took_does_not_come_back() {
 /// nobody, though nobody controls it.
 #[test]
 fn wloss_10_a_web_monitor_that_was_started_again_gives_a_page_nothing_back() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let web = unhurried(&package, "");
     let phone = pair(&package, &web, "Phone");
     let page = showing(&phone, FIRST, &alpha);
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     drop(page);
     let web = WebMonitor::start(&package.isolation, &unhurried_command(&package, &["web"]))
         .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));
@@ -369,7 +395,7 @@ fn wloss_10_a_web_monitor_that_was_started_again_gives_a_page_nothing_back() {
     assert_eq!(page.takes(1, &alpha), Value::Null);
     page.controls();
 
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     ends(&package);
 }
 
@@ -378,6 +404,9 @@ fn wloss_10_a_web_monitor_that_was_started_again_gives_a_page_nothing_back() {
 /// one that was deleted leaves it with no session, and with no error.
 #[test]
 fn wloss_10_a_page_finds_its_session_ended_or_gone() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -408,7 +437,7 @@ fn wloss_10_a_page_finds_its_session_ended_or_gone() {
     page.until("its text", |page| page.shows(AT_SIZE));
     assert_eq!(page.selection["session"], alpha);
 
-    web.stop(Signal::SIGTERM);
+    web.stopped();
     ends(&package);
 }
 
@@ -419,6 +448,9 @@ fn wloss_10_a_page_finds_its_session_ended_or_gone() {
 #[test]
 fn wloss_10_a_hidden_tab_keeps_its_session_and_takes_none_when_it_is_seen_again() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -452,6 +484,6 @@ fn wloss_10_a_hidden_tab_keeps_its_session_and_takes_none_when_it_is_seen_again(
     assert_eq!(page.selection["view"], "placeholder");
     assert_eq!(other.selection["view"], "live");
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     ends(&package);
 }

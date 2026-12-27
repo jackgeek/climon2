@@ -14,9 +14,13 @@
 //! hold still: the web monitor's for its web views, and the monitor's
 //! shutdown clock for its sessions. A release archive has neither, so the
 //! tests that need one do not run against one.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -25,9 +29,9 @@ use climon2_test_term::{
     browser_signin::{CLOSE, Heard, Socket},
     give_up,
     hook_clock::StillClock,
-    web::{State, WebClock, WebMonitor, loopback_addresses, state_file},
+    rerun_outside,
+    web::{INTERRUPT, STOP, Signal, State, WebClock, WebMonitor, loopback_addresses, state_file},
 };
-use nix::sys::signal::Signal;
 use serde_json::Value;
 use std::{fs, net::TcpStream, path::PathBuf};
 use support::{
@@ -40,6 +44,13 @@ use support::{
     view::{Page, gets, got, says},
     web::{c2, config, pair, pair_at, refusal, terminal, unhurried, unhurried_command},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The close code that says that the web monitor stopped.
 const STOPPED: u16 = 4002;
@@ -57,6 +68,12 @@ const SHUTDOWN: u64 = 10_000;
 const PATIENT: &str = "[monitor.limits.deadlines]\noperation_ms = 600000\nleave_ms = 600000\n";
 
 const IN_TERMINAL: &str = "SIZE 24 80";
+
+/// What more a web monitor is sent that [`STOP`] has stopped.
+#[cfg(unix)]
+const FURTHER: [Signal; 2] = [Signal::SIGINT, Signal::SIGHUP];
+#[cfg(windows)]
+const FURTHER: [Signal; 2] = [Signal::CtrlBreak, Signal::CtrlC];
 
 /// How many `attachments` the daemon of session `id` has, and whether one
 /// of them controls it.
@@ -220,7 +237,7 @@ impl Controlled {
             page.types(1, "+");
             gets(package, title, "typed+");
         }
-        assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+        web.stopped();
         drop(self.browser);
         finish(package);
         sessions_until(package, <[String]>::is_empty);
@@ -259,16 +276,38 @@ fn stopped_by(signal: Signal, status: i32) {
 
 #[test]
 fn wlife_02_an_interrupt_leaves_every_session_and_closes_every_web_view_with_4002() {
-    stopped_by(Signal::SIGINT, 130);
+    if rerun_outside() {
+        return;
+    }
+    stopped_by(INTERRUPT, 130);
 }
 
+/// Ctrl+Break, which only a Windows console has (WLIFE-02-W). Nothing there
+/// is a termination, and no stop gives 143.
+#[cfg(windows)]
+#[test]
+fn wlife_02_w_ctrl_break_leaves_every_session_and_closes_every_web_view_with_4002() {
+    if rerun_outside() {
+        return;
+    }
+    stopped_by(Signal::CtrlBreak, 130);
+}
+
+#[cfg(unix)]
 #[test]
 fn wlife_02_a_termination_leaves_every_session_and_closes_every_web_view_with_4002() {
-    stopped_by(Signal::SIGTERM, 143);
+    if rerun_outside() {
+        return;
+    }
+    stopped_by(STOP.0, STOP.1);
 }
 
+#[cfg(unix)]
 #[test]
 fn wlife_02_a_hang_up_leaves_every_session_and_closes_every_web_view_with_4002() {
+    if rerun_outside() {
+        return;
+    }
     stopped_by(Signal::SIGHUP, 129);
 }
 
@@ -276,20 +315,54 @@ fn wlife_02_a_hang_up_leaves_every_session_and_closes_every_web_view_with_4002()
 /// in: the same, with status 130.
 #[test]
 fn wlife_02_ctrl_c_leaves_every_session_and_closes_every_web_view_with_4002() {
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
+    let (mut web, state, mut controlled) = in_a_terminal(&package);
+    controlled.typing_until(|| web.send("\x03").unwrap());
+    assert_eq!(web.wait_exit().unwrap(), 130);
+    left_nothing(&package, &state);
+    controlled.left(&package);
+}
+
+/// `c2 web` in a terminal of its own, what its state file says, and the
+/// sessions that it controls.
+fn in_a_terminal(package: &Package) -> (Terminal, State, Controlled) {
     let home = package.isolation.climon2_home();
     let (port, taken) = climon2_test_term::web::taken_port();
     fs::write(home.join("config.toml"), config(port, "")).unwrap();
     drop(taken);
-    let mut web = Terminal::spawn(unhurried_command(&package, &["web"]), 24, 120).unwrap();
+    let mut web = Terminal::spawn(unhurried_command(package, &["web"]), 24, 120).unwrap();
     web.wait_for_text("Press Ctrl+C to stop.").unwrap();
     let state = State::parse(&fs::read_to_string(state_file(&home)).unwrap()).unwrap();
     let browser = Browser::open(loopback_addresses(port)[0]);
     let used = browser.origin();
-    pair_at(&package, &browser, "Phone", &used);
-    let mut controlled = Controlled::by(&package, browser);
-    controlled.typing_until(|| web.send("\x03").unwrap());
-    assert_eq!(web.wait_exit().unwrap(), 130);
+    pair_at(package, &browser, "Phone", &used);
+    let controlled = Controlled::by(package, browser);
+    (web, state, controlled)
+}
+
+/// WLIFE-02-W (PS4, PS7, L24, WN): the console that `c2 web` runs in is
+/// closed. Windows ends each of its processes 5 seconds after it was told,
+/// and before that every web view is closed with 4002, every session is left
+/// and the web monitor ends itself, with 129. The terminal that would show
+/// the status is gone, so it is read from the log. A sign-out and a shutdown
+/// reach the web monitor as this does, and no test can make them.
+#[cfg(windows)]
+#[test]
+fn wlife_02_w_a_closed_console_leaves_every_session_and_closes_every_web_view_with_4002() {
+    if rerun_outside() {
+        return;
+    }
+    let package = Package::new();
+    let (mut web, state, mut controlled) = in_a_terminal(&package);
+    controlled.typing_until(|| web.close());
+    give_up::wait_for("the web monitor to stop with 129", || {
+        let log = support::remote::logged(&package, "web-");
+        log.contains("web monitor stopped status=129 ")
+            .then_some(())
+    });
     left_nothing(&package, &state);
     controlled.left(&package);
 }
@@ -337,6 +410,9 @@ fn wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2
     if archive() {
         return;
     }
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -350,17 +426,18 @@ fn wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2
     // It took what Beta wrote: its first bytes are read, and no more.
     unread.until("what Beta writes", |page| page.shows("0123456789012345"));
 
-    web.signal(Signal::SIGTERM);
+    web.signal(STOP.0);
     held_as(&package, &alpha, (0, false));
     held_as(&package, &beta, (0, false));
     web.move_clock(&clocks.web, ANSWER - 2);
-    web.signal(Signal::SIGINT);
-    web.signal(Signal::SIGHUP);
+    for further in FURTHER {
+        web.signal(further);
+    }
     web.move_clock(&clocks.web, ANSWER - 1);
     assert!(web.runs());
     assert_eq!(code(&mut silent.view), STOPPED);
     clocks.web.set(ANSWER);
-    assert_eq!(web.ended().status.code(), Some(143));
+    assert_eq!(web.ended().status.code(), Some(STOP.1));
     assert_eq!(code(&mut unread.view), STOPPED);
     assert_eq!(silent.view.hear(), Heard::Ended);
     finish(&package);
@@ -377,6 +454,9 @@ fn wlife_02_a_web_view_that_never_answers_holds_up_no_session_and_the_stop_for_2
 #[test]
 fn wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -396,9 +476,9 @@ fn wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other() {
         (list["browsers"][0]["views"] == 1).then_some(())
     });
     assert_eq!(held(&package, &alpha), (2, true));
-    web.signal(Signal::SIGTERM);
+    web.signal(STOP.0);
     closed(&mut before.view);
-    assert_eq!(web.ended().status.code(), Some(143));
+    assert_eq!(web.ended().status.code(), Some(STOP.1));
     takes_over(&package, &mut attached, "Alpha", "typed");
     assert_eq!(held(&package, &alpha), (1, true));
     support::detach(&mut attached, &alpha);
@@ -420,6 +500,9 @@ fn wlife_02_a_session_kept_for_a_lost_web_view_is_left_as_any_other() {
 #[test]
 fn wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -445,7 +528,7 @@ fn wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop() {
     );
     typing.types(1, "typed");
     typing.caught_up();
-    web.signal(Signal::SIGTERM);
+    web.signal(STOP.0);
     closed(&mut page.view);
     closed(&mut typing.view);
     drop(pasted);
@@ -453,7 +536,7 @@ fn wlife_02_a_paste_that_was_taken_is_handed_over_whole_after_the_stop() {
     assert!(web.runs());
     assert_eq!(got(&package, "Beta"), "");
     drop(typed);
-    assert_eq!(web.ended().status.code(), Some(143));
+    assert_eq!(web.ended().status.code(), Some(STOP.1));
     gets(&package, "Beta", "typed");
     held_as(&package, &alpha, (0, false));
     held_as(&package, &beta, (0, false));
@@ -473,6 +556,9 @@ fn wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_ses
     if archive() {
         return;
     }
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -483,7 +569,7 @@ fn wlife_02_a_session_that_does_not_answer_holds_up_no_web_view_and_no_other_ses
     let mut second = controls(&browser, &beta);
     let frozen = Frozen::daemon(&package, &alpha);
     fs::write(&clocks.late, &beta).unwrap();
-    web.signal(Signal::SIGTERM);
+    web.signal(STOP.0);
     closed(&mut first.view);
     closed(&mut second.view);
     give_up::wait_for("the web monitor to serve nobody", || {
@@ -534,13 +620,16 @@ fn wlife_02_a_session_whose_client_is_not_gone_at_the_deadline_is_named() {
     if archive() {
         return;
     }
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let (web, clocks) = Clocks::still(&package, PATIENT);
     let browser = pair(&package, &web, "Phone");
     let mut page = controls(&browser, &alpha);
     fs::write(&clocks.late, &alpha).unwrap();
-    web.signal(Signal::SIGTERM);
+    web.signal(STOP.0);
     closed(&mut page.view);
     let held = format!("client's end held session={alpha}");
     give_up::wait_for("the client's end to be held", || {
@@ -571,13 +660,17 @@ fn wlife_02_web_views_that_read_history_are_closed_and_no_session_is_waited_for(
     if archive() {
         return;
     }
+    if rerun_outside() {
+        return;
+    }
     let package = Package::new();
     climon2_test_term::blanket::web::session_text("Alpha");
-    let alpha = kept(
-        &package,
-        "printf '\\033]2;Alpha\\007'; p=; until [ -e \"$HOME/alpha-ends\" ]; do s=$(stty size); \
-         if [ \"$s\" != \"$p\" ]; then printf 'SIZE %s\\r\\n' \"$s\"; p=$s; fi; sleep 0.05; done",
-    );
+    #[cfg(windows)]
+    let program = "sized";
+    #[cfg(unix)]
+    let program = "printf '\\033]2;Alpha\\007'; p=; until [ -e \"$HOME/alpha-ends\" ]; do s=$(stty size); \
+         if [ \"$s\" != \"$p\" ]; then printf 'SIZE %s\\r\\n' \"$s\"; p=$s; fi; sleep 0.05; done";
+    let alpha = kept(&package, program);
     let beta = watched(&package, "Beta");
     let between = Between::on(&package, &beta);
     // No retry begins before the stop.
@@ -598,12 +691,12 @@ fn wlife_02_web_views_that_read_history_are_closed_and_no_session_is_waited_for(
         page.types(1, "typed");
         page.caught_up();
     }
-    web.signal(Signal::SIGTERM);
+    web.signal(STOP.0);
     for page in &mut pages {
         closed(&mut page.view);
     }
     let ended = web.ended();
-    assert_eq!(ended.status.code(), Some(143), "{ended:?}");
+    assert_eq!(ended.status.code(), Some(STOP.1), "{ended:?}");
     between.mends();
     held_as(&package, &beta, (0, false));
     assert_eq!(got(&package, "Beta"), "");

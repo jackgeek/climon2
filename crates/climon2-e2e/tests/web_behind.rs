@@ -9,16 +9,16 @@
 //! relay's clock stands still and the scenario moves it to the millisecond
 //! the stream falls behind at; a release archive's relay reads no hook and
 //! keeps real time.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
+mod support;
 
-use climon2_test_term::{blanket::web::session_text, web::WebMonitor};
-use nix::{
-    sys::signal::{Signal, kill},
-    unistd::Pid,
-};
+use climon2_test_term::{blanket::web::session_text, rerun_outside, web::WebMonitor};
 use serde_json::{Value, json};
 use support::{
     Package,
@@ -32,6 +32,13 @@ use support::{
     view::Page,
     web::{self, config, unhurried_command},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 /// The words for a session that nobody took from the page: it was yielded
 /// before another client took control of it.
@@ -74,6 +81,9 @@ fn shown_again(page: &mut Page, restoration: u64, session: &str, text: &str) {
 /// page's user presses Take control.
 #[test]
 fn wsel_05_a_session_whose_stream_fell_behind_comes_back_unless_somebody_took_it() {
+    if rerun_outside() {
+        return;
+    }
     let hub = Package::new();
     let links = StillLinks::new(&hub);
     let limits = relay_limits(json!({"deadlines": {"delivery_stall_ms": STALL_MS}}));
@@ -87,9 +97,8 @@ fn wsel_05_a_session_whose_stream_fell_behind_comes_back_unless_somebody_took_it
     state_is(&relay.package, &flooded, &free());
     pair(&hub, &mut relay);
     let web = linked(&hub, &links);
-    let process = Pid::from_raw(web.pid().try_into().unwrap());
     let falls = |nth: usize| {
-        kill(process, Signal::SIGSTOP).unwrap();
+        web.freeze();
         flood(&relay, nth);
         let stream = (flooded.as_str(), nth + 1);
         left_behind(&relay.package, links.relay_clock(), stream, Reader::Stalls);
@@ -112,7 +121,7 @@ fn wsel_05_a_session_whose_stream_fell_behind_comes_back_unless_somebody_took_it
     state_is(&relay.package, &flooded, &controlled());
 
     falls(0);
-    kill(process, Signal::SIGCONT).unwrap();
+    web.thaw();
     shown_again(&mut page, 2, &session, "FLOODED 0");
     page.controls();
     state_is(&relay.package, &flooded, &controlled());
@@ -120,7 +129,7 @@ fn wsel_05_a_session_whose_stream_fell_behind_comes_back_unless_somebody_took_it
     falls(1);
     enter(&mut local, "Flood");
     state_is(&relay.package, &flooded, &controlled());
-    kill(process, Signal::SIGCONT).unwrap();
+    web.thaw();
     assert_eq!(page.loses(&session), NOT_CONTROLLED);
     page.caught_up();
     assert_eq!(page.show["restoration"], 2, "nothing more of it is shown");
@@ -132,7 +141,7 @@ fn wsel_05_a_session_whose_stream_fell_behind_comes_back_unless_somebody_took_it
     page.controls();
     shows(&mut local, VIEWED_ELSEWHERE);
 
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     local.send("\x1dx").unwrap();
     assert_eq!(local.wait_exit().unwrap(), 0, "{}", local.screen());
     kill_session(&relay.package, &flooded);

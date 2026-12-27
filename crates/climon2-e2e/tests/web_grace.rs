@@ -23,13 +23,16 @@
 //! controlled it since is held with real session daemons on the monitor
 //! library that the web monitor runs (`holders_library.rs`,
 //! `yielding_library.rs`).
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
+mod support;
 
-use climon2_test_term::{Terminal, give_up};
-use nix::sys::signal::Signal;
+use climon2_test_term::{Terminal, give_up, rerun_outside};
 use serde_json::{Value, json};
 use std::path::Path;
 use support::{
@@ -43,6 +46,13 @@ use support::{
     view::{Page, gets, got, says},
     web::{pair, stopped_clock},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
+#[cfg(windows)]
+climon2_test_term::session_program!(support::programs::run);
 
 const IN_TERMINAL: &str = "SIZE 24 80";
 
@@ -112,6 +122,9 @@ fn attach(package: &Package, id: &str) -> Terminal {
 #[test]
 fn wsel_04_control_is_kept_for_15_seconds_after_the_holder_is_lost_and_no_longer() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -195,7 +208,7 @@ fn wsel_04_control_is_kept_for_15_seconds_after_the_holder_is_lost_and_no_longer
     for text in ["PASTED", "SIZE 20 90", "SIZE 30 100"] {
         assert!(!log.contains(text), "{text}: {log}");
     }
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     sessions_until(&package, <[String]>::is_empty);
     package.assert_clean();
@@ -212,6 +225,9 @@ fn wsel_04_control_is_kept_for_15_seconds_after_the_holder_is_lost_and_no_longer
 #[test]
 fn wsel_05_a_return_takes_a_session_from_nobody_and_a_choice_always_takes_it() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -303,7 +319,7 @@ fn wsel_05_a_return_takes_a_session_from_nobody_and_a_choice_always_takes_it() {
     });
     assert_eq!(second.loses(&alpha), VIEWED_ELSEWHERE);
     detach(&mut terminal, &alpha);
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
     finish(&package);
     sessions_until(&package, <[String]>::is_empty);
     package.assert_clean();
@@ -320,6 +336,9 @@ fn wsel_05_a_return_takes_a_session_from_nobody_and_a_choice_always_takes_it() {
 #[test]
 fn wsel_06_a_web_monitor_with_no_web_view_holds_nothing_and_runs_on() {
     if archive() {
+        return;
+    }
+    if rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -367,11 +386,7 @@ fn wsel_06_a_web_monitor_with_no_web_view_holds_nothing_and_runs_on() {
     other.controls();
     assert_eq!(held(&package, &kept), (1, true));
     assert_eq!(held(&package, &plain), (1, true));
-    let ended = web.stop(Signal::SIGKILL);
-    assert_eq!(
-        std::os::unix::process::ExitStatusExt::signal(&ended.status),
-        Some(Signal::SIGKILL as i32)
-    );
+    web.kill();
     let left = format!("{kept}.pty");
     sessions_until(&package, |sessions| sessions == [left.clone()]);
     held_as(&package, &kept, (0, false));
@@ -388,7 +403,7 @@ fn wsel_06_a_web_monitor_with_no_web_view_holds_nothing_and_runs_on() {
     page.controls();
     page.types(1, "m");
     gets(&package, "Kept", "klm");
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    web.stopped();
 
     finish(&package);
     sessions_until(&package, <[String]>::is_empty);

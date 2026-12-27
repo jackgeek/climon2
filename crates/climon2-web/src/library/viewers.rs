@@ -25,6 +25,9 @@
 //!   never taken for another picture than the one it was made on, nor
 //!   from the moment the web view reports another size than that
 //!   picture's.
+//! - The daemon restores the session again at the size it has when this web
+//!   monitor itself fell behind its output (ADR 0027). Keys are for it as
+//!   over a change of size (#2548).
 //! - A web view that falls behind is the same: what it shows is past, so
 //!   its session is not viewed, and takes no mouse report and no paste.
 //!   Keys go to the session at once, so that a user can end a program that
@@ -36,9 +39,8 @@
 //!   Until the picture is drawn that waits, and a panel that opens over
 //!   the session meanwhile ends it ([`Presence`]).
 //! - Any other new `show`, of another session, of another control period
-//!   or with no change of size, begins anew: input for an older `show` is
-//!   dropped and reaches no session. A web view that had no room for a
-//!   while and has its size of before again did change its size.
+//!   or of a session that its user chose again, begins anew: input for an
+//!   older `show` is dropped and reaches no session.
 //!
 //! What was kept of a session that is not connected, or that ended, is
 //! drawn by the same rules, but for its size and that it takes no input
@@ -384,11 +386,8 @@ pub(super) struct Screen {
     /// The web view has drawn its restoration whole.
     painted: bool,
     pub(super) course: Course,
-    /// The web view reported another size, or that it has no room, since
-    /// this `show`. It may have reported the size of before again.
-    resized: bool,
-    /// The oldest `show` whose picture this one continues, by changes of
-    /// size and falling behind alone, when that one was drawn whole.
+    /// The oldest `show` whose picture this one continues, of the same
+    /// session in the same control period, when that one was drawn whole.
     since: Option<u32>,
     older_omitted: bool,
     filter: Filter,
@@ -427,16 +426,6 @@ impl Screen {
                 .is_some_and(|from| from <= restoration && restoration <= self.number),
             Kind::Pointer => self.is(restoration),
         }
-    }
-
-    /// What the next `show` continues of this screen: the `show` its keys
-    /// count from, when that is made for a change of size or because the
-    /// web view fell behind. Anything else begins anew. A
-    /// screen of another session or control period is there no longer when
-    /// a `show` is made ([`Viewer::keeps`]).
-    fn continued(&self) -> Option<u32> {
-        let continues = self.resized || self.course == Course::Behind;
-        self.keys_from().filter(|_| continues)
     }
 }
 
@@ -564,8 +553,8 @@ impl<H> Viewer<H> {
     /// How it presents its session to the library. A session whose
     /// picture is not drawn whole is undrawn, or covered when the web view
     /// covers it, so it is not viewed and takes no input: what waits for it
-    /// to be viewed goes on waiting only where nothing hides it. While a picture that was whole is made anew, for a
-    /// change of size or because the web view is behind, the session is
+    /// to be viewed goes on waiting only where nothing hides it. While a picture that was whole is made anew in its
+    /// control period, or the web view is behind, the session is
     /// seen at most: keys are still for it, and it is not viewed.
     pub(super) fn presence(&self) -> Presence {
         match &self.screen {
@@ -597,8 +586,6 @@ impl<H> Viewer<H> {
         let resized = self.report.size != report.size;
         self.report = report;
         self.toast.reported();
-        let screen = self.screen.iter_mut();
-        screen.for_each(|screen| screen.resized |= resized);
         self.due |= resized;
         resized
     }
@@ -739,12 +726,15 @@ impl<H> Viewer<H> {
     }
 
     /// The `show` of `restored`, a restoration `of` the session that
-    /// `stands` so: the screen is the web view's from now on.
+    /// `stands` so: the screen is the web view's from now on. It continues
+    /// the one before, if there is one: a screen of another session or
+    /// control period ([`Self::keeps`]), or of a session chosen again
+    /// ([`Self::chose`]), is there no longer.
     fn shows(&mut self, standing: &Standing, of: Of, restored: Restored) -> Show {
         let session = standing.session.clone().unwrap_or_default();
         let (columns, rows) = restored.size;
         let before = self.screen.as_ref();
-        let since = before.and_then(Screen::continued);
+        let since = before.and_then(Screen::keys_from);
         // No run reaches the last number: none is ever used twice.
         self.numbered = self.numbered.saturating_add(1);
         let mut filter = Filter::default();
@@ -762,7 +752,6 @@ impl<H> Viewer<H> {
             number: self.numbered,
             painted: false,
             course: Course::Followed,
-            resized: false,
             since,
             older_omitted: restored.older_omitted,
             filter,
@@ -2222,17 +2211,51 @@ pub(super) mod tests {
                 format!("Keys 1 b: {answered}")
             ]
         );
-        // What follows at the same size with no change of it begins anew.
-        shown.superseded(SESSION);
-        assert_eq!(shown.said()[0], show(3, SESSION, SIZE));
-        assert_eq!(shown.presence(), Presence::Undrawn);
-        assert_eq!(shown.asks([keys(1, "old"), keys(2, "old")]), [""; 0]);
     }
 
-    /// What begins anew: a `show` of another session, of the same session in
-    /// another control period, or at the same size again, also when the web
-    /// view was behind meanwhile. Its number is higher, and input for any `show` before it
-    /// is dropped, before and after the new one is drawn.
+    /// The daemon restores a session again, at the size it has and in the
+    /// control period it is in, when this web monitor fell behind its output
+    /// (ADR 0027, #2548). Keys typed on the picture before, or on the new one
+    /// until it is drawn, reach the session, also when the web view was behind
+    /// too. A mouse report and a paste do not. Once the new picture is drawn,
+    /// what was typed on the one before is dropped as ever.
+    #[test]
+    fn wterm_04_keys_typed_as_the_session_is_restored_at_its_size_are_kept() {
+        for behind in [false, true] {
+            let mut shown = Shown::painted();
+            if behind {
+                shown.falls_behind();
+            }
+            shown.superseded(SESSION);
+            shown.draws_again();
+            assert_eq!(shown.said()[0], show(2, SESSION, SIZE));
+            assert_eq!(shown.presence(), Presence::Glanced);
+            let pasted = Ask::Request(Request::Paste(Pasted {
+                session: SESSION.to_owned(),
+                restoration: 1,
+                bytes: b"pasted".to_vec(),
+            }));
+            let asked = shown.asks([keys(1, "a"), keys(2, "b"), pointer(1, "M"), pointer(2, "M")]);
+            let answered = "Glanced true Some((80, 24))";
+            assert_eq!(
+                asked,
+                [
+                    format!("Keys 1 a: {answered}"),
+                    format!("Keys 1 b: {answered}")
+                ],
+                "behind: {behind}"
+            );
+            assert_eq!(shown.asks([pasted]), [""; 0]);
+            let drawn = shown.asks([Ask::Drew(Drew::Whole(2)), keys(1, "old")]);
+            assert_eq!(drawn, [""; 0]);
+            assert_eq!(shown.presence(), Presence::Viewed);
+            assert_eq!(shown.asks([keys(2, "c")]).len(), 1);
+        }
+    }
+
+    /// What begins anew: a `show` of another session, or of the same session
+    /// in another control period. Its number is higher, and input for any
+    /// `show` before it is dropped, before and after the new one is drawn.
     #[test]
     fn wterm_04_input_for_an_older_restoration_reaches_no_session() {
         type Change = fn(&mut Shown);
@@ -2275,19 +2298,6 @@ pub(super) mod tests {
             let asked = shown.asks([Ask::Drew(Drew::Whole(2)), keys(1, "old"), pointer(1, "M")]);
             assert_eq!(asked, [""; 0], "{why}");
             assert_eq!(shown.asks([keys(2, "new")]).len(), 1, "{why}");
-        }
-
-        // The same size again is no change of size, behind or not.
-        for behind in [false, true] {
-            let mut shown = Shown::painted();
-            if behind {
-                shown.falls_behind();
-            }
-            shown.superseded(SESSION);
-            shown.draws_again();
-            assert_eq!(shown.said()[0], show(2, SESSION, SIZE));
-            assert_eq!(shown.presence(), Presence::Undrawn);
-            assert_eq!(shown.asks([keys(1, "old"), keys(2, "early")]), [""; 0]);
         }
     }
 

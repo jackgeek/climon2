@@ -279,10 +279,11 @@ form with its reason, agreed with the developer, and is never skipped
 silently.
 
 Pairing, signing in and the commands of `c2 web`
-([#1435](https://github.com/jackgeek/climon2/issues/1435)) run there against
-the release zip. The scenarios that move a clock or change the version a `c2`
-states need a build with test hooks, which the zip is not, so the same job
-runs those on such a build.
+([#1435](https://github.com/jackgeek/climon2/issues/1435)), and real sessions
+in web views ([#1436](https://github.com/jackgeek/climon2/issues/1436)), run
+there against the release zip. The scenarios that move a clock or change the
+version a `c2` states need a build with test hooks, which the zip is not, so
+the same job runs those on such a build.
 
 The notification scenarios `WPUSH-01` to `WPUSH-09` and `WPUSH-11` run there
 at Web with the same tests as on macOS and Linux
