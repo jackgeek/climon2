@@ -348,6 +348,22 @@ impl Process {
             .wait_for(what, |state| poll(&state.processes[self.index]))
     }
 
+    /// Waits until this side has recorded all that the process told of so
+    /// far. A process tells of a line as it reads it, by a way of its own,
+    /// so what comes of its answer can be seen first. It answers this in
+    /// turn, after every line it has read.
+    fn catch_up(&self) {
+        let before = self.read(|process| {
+            if !process.gone {
+                wire::send(&process.program, &ToProgram::Ping);
+            }
+            process.answers
+        });
+        self.wait_for("a process to answer or be gone", |process| {
+            (process.gone || process.answers > before).then_some(())
+        });
+    }
+
     fn wait_until_gone(&self) {
         let what = self.read(|process| process.kind.describe());
         self.wait_for(&format!("{what} to be gone"), |process| {
@@ -369,8 +385,9 @@ impl Run {
         })
     }
 
-    /// Every line its host wrote that it has read, whole.
+    /// Every line its host wrote that it has read by now, whole.
     pub fn heard(&self) -> Vec<String> {
+        self.0.catch_up();
         self.0.read(|process| process.heard.clone())
     }
 
