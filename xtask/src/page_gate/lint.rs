@@ -95,7 +95,6 @@ fn named(message: &Value) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::fs;
 
     /// The table of #1449: each of its kinds is among the fixture's faults,
@@ -167,6 +166,7 @@ mod tests {
     #[cfg(unix)]
     mod with_a_stand_in {
         use super::*;
+        use serde_json::json;
         use std::{cell::Cell, os::unix::process::ExitStatusExt, process::ExitStatus};
 
         fn output(code: i32, printed: &str) -> Output {

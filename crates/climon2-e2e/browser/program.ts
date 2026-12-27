@@ -21,8 +21,8 @@ export class Program {
     readonly session: string,
   ) {}
 
-  /** Starts it in a session of `web` with the title `title`. */
-  static async start(web: WebMonitor, title: string, used: Used): Promise<Program> {
+  /** Starts it in a session of `web` with the title `title`, whose clock stands `later` ms after that of the others. */
+  static async start(web: WebMonitor, title: string, used: Used, later = 0): Promise<Program> {
     used.sessionText(title);
     const named = join(web.folder, title);
     const tell = (command: string) => appendFile(`${named}.told`, `${command}\n`);
@@ -32,6 +32,7 @@ export class Program {
       `printf '\\033]2;${title}\\007'; stty raw -echo; cat </dev/tty >"$HOME/${title}.got" & ` +
         `exec 3<>"$HOME/${title}.told"; while read -r line <&3; do eval "$line"; done`,
       () => tell("kill $!; wait; exit"),
+      later,
     );
     return new Program(web.folder, title, session);
   }

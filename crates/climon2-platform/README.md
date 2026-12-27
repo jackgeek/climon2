@@ -778,8 +778,10 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   `ERROR_BROKEN_PIPE`. `Hosted::wait` is one `WSAPoll` over the caller's
   sockets and a `notifier::Waker`, which the output thread raises after each
   chunk it queued and a third thread raises once the leader ended, so the
-  daemon sleeps until something happens (#1926). The output side is
-  `src/pty.output.windows.rs`. `try_wait` reads the leader's handle; `close`, `end`
+  daemon sleeps until something happens (#1926). After a write that found the
+  input channel full, the input thread raises it too once there is room, so
+  `Hosted::wait_for_room` ends (#2251). The two sides are
+  `src/pty.output.windows.rs` and `src/pty.input.windows.rs`. `try_wait` reads the leader's handle; `close`, `end`
   (the job terminated with `0xC000013A`, then the leader's status) and
   `finish` are hang-up's steps. The output thread drops the pseudoconsole's
   start-up negotiation from the start of the output (#325), and the input
@@ -850,7 +852,9 @@ joins (#1788), and that a working directory over 260 characters fails to start
 (`WIN-11`). Those in `src/pty.output.windows.rs` prove, on waits without a
 timeout, that output queued after a wait looked and before it sleeps ends it,
 that everything queued ends waits until it is read, that the output's end ends
-one wait only (#1921), and that nothing does after a hang-up. Detached
+one wait only (#1921), and that nothing does after a hang-up. Those in
+`src/pty.input.windows.rs` prove the same way that a full input queue tells of
+room, and of its pipe's end (#2251). Detached
 `exec`'s tests in `climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
 `tests/native_path_windows.rs` and the new cases in `tests/connection_windows.rs`
 and `tests/process_windows.rs` prove the client library's seams;
@@ -877,7 +881,8 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
   UTF-8; its drop, or the panic hook, restores all four. `Bridged` reads
   console input on one thread and writes output on another, each through a
   bounded channel and each signalling an event that `watch_input` and
-  `watch_output` return. Only key-down characters become input, as UTF-8; a
+  `watch_output` return. Only key-down characters become input, as UTF-8,
+  and a chunk ends with an Escape only when the console holds no more (#2316); a
   window-size record sets the resize `Signals::take_resize` reports; output
   is cut only between whole characters (`climon2_core::utf8`) and drained
   when the bridge ends. The client's `Signals` take Ctrl+C as signal 2 and

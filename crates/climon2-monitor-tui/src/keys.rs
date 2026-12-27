@@ -20,12 +20,15 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::PrefixedMode
         | ConsumerCommand::SessionsList
         | ConsumerCommand::SessionsDrawer
+        | ConsumerCommand::CollapseDrawer
         | ConsumerCommand::Delete
         | ConsumerCommand::KeyBindings
         | ConsumerCommand::Links
         | ConsumerCommand::SendPrefix
         | ConsumerCommand::Chrome
         | ConsumerCommand::HideDrawers
+        | ConsumerCommand::FocusNext
+        | ConsumerCommand::FocusPrevious
         | ConsumerCommand::Bell
         | ConsumerCommand::Pair
         | ConsumerCommand::Edit
@@ -36,21 +39,17 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::Rename
         | ConsumerCommand::Colour
         | ConsumerCommand::Note
-        | ConsumerCommand::RevertField => true,
+        | ConsumerCommand::RevertField
+        | ConsumerCommand::CopySelection
+        | ConsumerCommand::Snapshot => true,
     }
 }
 
 const ESC: u8 = 0x1b;
-
-/// What chooses in a dialog: Enter, or the prefix twice when Enter is the
-/// prefix.
-pub(crate) fn select_key(prefix: climon2_core::keys::ControlKey) -> String {
-    if prefix.byte() == b'\r' {
-        format!("{prefix} then {prefix}")
-    } else {
-        "Enter".to_owned()
-    }
-}
+/// The byte of Tab, and of `Ctrl+I`.
+pub(crate) const TAB: u8 = 0x09;
+/// Shift+Tab, as a legacy host sends it.
+const SHIFT_TAB: &[u8] = b"\x1b[Z";
 
 /// The key `key` is, if the registry can name it. A bare Escape is
 /// `Ctrl+[`, the byte it sends.
@@ -66,10 +65,21 @@ pub(crate) fn decode(key: &router::Key) -> Option<Key> {
 /// The key a host sent as `bytes`: one byte, or an `ESC [` sequence.
 fn sent(bytes: &[u8]) -> Option<Key> {
     match bytes {
+        [TAB] | SHIFT_TAB => Some(tab(bytes == SHIFT_TAB)),
         [byte] => single(*byte),
         [ESC, b'[', body @ ..] => sequence(body),
         _ => None,
     }
+}
+
+fn tab(shift: bool) -> Key {
+    Key::new(Code::Tab, false, false, shift)
+}
+
+/// The control key that sends the byte `key` does: `Ctrl+I` for Tab, which
+/// is one byte on a host that does not tell them apart; none for any other.
+pub(crate) fn same_byte(key: Key) -> Option<Key> {
+    (key == tab(false)).then(|| ctrl('i'))
 }
 
 fn ctrl(character: char) -> Key {
@@ -217,6 +227,8 @@ mod tests {
             (bytes(b"\x1b[1;2D"), "Shift+Left"),
             (bytes(b"\x1b[1;8H"), "Ctrl+Alt+Shift+Home"),
             (bytes(b"\x1b[3~"), "Delete"),
+            (bytes(b"\t"), "Tab"),
+            (bytes(b"\x1b[Z"), "Shift+Tab"),
             (bytes(b"\x1b[5~"), "PageUp"),
             (bytes(b"\x1b[6;5~"), "Ctrl+PageDown"),
         ] {
@@ -227,11 +239,15 @@ mod tests {
     }
 
     /// KEY-01 (pure supplement): the control byte of every letter is Ctrl
-    /// and that letter, Ctrl+A to Ctrl+Z.
+    /// and that letter, Ctrl+A to Ctrl+Z, but Ctrl+I's, which is Tab's.
     #[test]
     fn every_control_byte_of_a_letter_is_ctrl_and_the_letter() {
         for (byte, letter) in (0x01..=0x1a).zip('a'..='z') {
-            assert_eq!(decode(&bytes(&[byte])), Some(ctrl(letter)), "{letter}");
+            let key = match letter {
+                'i' => tab(false),
+                _ => ctrl(letter),
+            };
+            assert_eq!(decode(&bytes(&[byte])), Some(key), "{letter}");
         }
     }
 
@@ -250,7 +266,6 @@ mod tests {
             bytes(b"\x1b[1;xA"),
             bytes(b"\x1b[2;3A"),
             bytes(b"\x1b[1;3;5A"),
-            bytes(b"\x1b[Z"),
             bytes(b"\x1b["),
             bytes(b"\x1bx"),
             router::Key::Keypad(b'p'),

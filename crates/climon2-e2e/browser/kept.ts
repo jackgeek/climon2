@@ -1,7 +1,9 @@
 // What is kept of the web monitor of a test that failed, in the test's
 // output folder, beside the trace: what it had printed, and the connections
 // that its port had when the test failed. A request that was never answered
-// shows there which side was waiting (#2166).
+// shows there which side was waiting (#2166). And how each page stood: whether
+// the browser still draws it, what its clock and its terminal wait for, and
+// what of the session came to it and was drawn (#2314, #2452).
 //
 // Nothing secret is kept. A connection is addresses, a state, numbers of
 // bytes and the names of programs. What was printed goes through the blanket
@@ -9,8 +11,10 @@
 // anything or cannot be made.
 import { readFile, readdir, readlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { TestInfo } from "@playwright/test";
+import type { Browser, TestInfo } from "@playwright/test";
 import { type Used, leaked } from "./blanket";
+import type { Exchanges } from "./exchanged";
+import { type Standing, standing } from "./standing";
 import type { WebMonitor } from "./web-monitor";
 
 /** The file that is kept, in the test's output folder. */
@@ -126,13 +130,31 @@ async function printed(web: WebMonitor, used: Used): Promise<string> {
   }
 }
 
-/** Keeps what `web` had printed and the connections of its port, for the test of `info`, which failed. */
-export async function keep(web: WebMonitor, used: Used, info: TestInfo): Promise<void> {
+/** `lines`, set under the page that they are of. */
+function told(lines: string[] = []): string[] {
+  return lines.map((line) => `  ${line}`);
+}
+
+/**
+ * Keeps what `web` had printed, the connections of its port, how the pages of
+ * `browser` stand and what they `exchanged` with it, for the test of `info`,
+ * which failed.
+ */
+export async function keep(
+  web: WebMonitor,
+  browser: Browser,
+  exchanged: Exchanges,
+  used: Used,
+  info: TestInfo,
+): Promise<void> {
+  const pages = browser.contexts().flatMap((context) => context.pages());
   const ends = (await connections(web.port)).map(
     ({ near, far, state, unread, unsent, holders }) =>
       `${near} from ${far} ${state}, unread ${unread}, unsent ${unsent}, held by ${holders.join(" and ")}`,
   );
-  const text = [
+  const words = await printed(web, used);
+  const said = pages.map((page) => exchanged.of(page));
+  const text = (drawn: string[], stood: Standing[]) => [
     `The web monitor, process ${web.pid}, ${web.runs() ? "ran" : "had ended"} when this was written, after the test failed.`,
     "",
     `Each end of each connection at its port ${web.port}:`,
@@ -142,11 +164,23 @@ export async function keep(web: WebMonitor, used: Used, info: TestInfo): Promise
     "An ESTABLISHED end at that port that no program holds was not accepted yet.",
     "The unread of a LISTEN is how many connections it has not accepted.",
     "",
+    "Whether the browser still draws each page, in the order they were opened:",
+    "",
+    ...(drawn.length > 0 ? drawn : ["no page"]),
+    "",
+    "How each page stood, and what it and the web monitor had sent each other:",
+    "",
+    ...(pages.length > 0 ? pages.flatMap((_, at) => [`page ${at + 1}`, ...told(stood[at]?.lines), ...told(said[at])]) : ["no page"]),
+    "",
     "What it had printed:",
     "",
-    await printed(web, used),
-  ];
+    words,
+  ].join("\n");
   const path = info.outputPath(KEPT);
-  await writeFile(path, text.join("\n"));
+  // A browser that draws no page at all never answers, and the rest is kept all the same.
+  await writeFile(path, text(["the browser has not said"], []));
   info.attachments.push({ name: "web monitor", contentType: "text/plain", path });
+  const stood = await standing(browser, pages);
+  const drawn = stood?.map(({ drawn }, at) => `page ${at + 1}: ${drawn}`) ?? ["the browser cannot be asked"];
+  await writeFile(path, text(drawn, stood ?? []));
 }

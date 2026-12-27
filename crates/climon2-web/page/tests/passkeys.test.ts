@@ -226,7 +226,8 @@ test("only the answer to its own request moves a passkey on", async () => {
   const passkeys = new Passkeys(page);
   // Nothing is under way.
   passkeys.answered(begun(1));
-  passkeys.add("Phone");
+  // In the sentence that says it was added, the name has lost what changes the direction of writing.
+  passkeys.add("Pho\u202ene\u2067");
   passkeys.answered(begun(7));
   passkeys.answered(refused(0, "full"));
   expect([page.asked, page.said]).toEqual([[], []]);
@@ -320,7 +321,8 @@ test("a passkey is removed by its passkey ID, with nothing asked first, and the 
   // Removing is no adding, and goes on beside one.
   expect([passkeys.adding, page.changes]).toEqual([false, 0]);
   passkeys.add("Phone");
-  passkeys.remove({ id: "5a0f34de", name: "Tablet" });
+  // In the sentence a name loses what changes the direction of writing.
+  passkeys.remove({ id: "5a0f34de", name: "Tab\u202elet\u2067" });
   passkeys.answered(done(6));
   expect([page.said.at(-1), passkeys.adding]).toEqual(["The passkey Tablet was removed.", true]);
 });

@@ -134,6 +134,11 @@ impl Whose {
             address: address.to_owned(),
         }
     }
+
+    /// Its key and its address, as a file holds them.
+    pub(crate) fn texts(&self) -> (String, &str) {
+        (self.key.text(), &self.address)
+    }
 }
 
 /// Something that happened to a pairing.

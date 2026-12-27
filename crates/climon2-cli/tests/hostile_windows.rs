@@ -116,7 +116,7 @@ fn types(monitor: &mut Terminal, mark: &str) {
 fn drives_local(monitor: &mut Terminal, mark: &str) {
     support::drawer::open(monitor);
     monitor.send(ECHO).unwrap();
-    lists(monitor, &[&["Idle", "local", ECHO]]);
+    lists(monitor, &[&["Idle", ECHO]]);
     monitor.send("\r").unwrap();
     shows(monitor, "Controlling");
     shows(monitor, LOCAL);
@@ -153,7 +153,7 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
         let mut monitor = hub.monitor_with(MODEL, &still.monitor());
         let units = broken(&relay);
         assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-        lists(&mut monitor, &[&["local", ECHO], &["yak", RELAYED]]);
+        lists(&mut monitor, &[&[ECHO], &["yak", RELAYED]]);
         let later = yak.kept(
             "param($Dir)\n\
                  [Console]::Write(\"$([char]27)]2;Later$([char]7)\")\n\
@@ -161,7 +161,7 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
         );
         lists(
             &mut monitor,
-            &[&["local", ECHO], &["yak", RELAYED], &["yak", "Later"]],
+            &[&[ECHO], &["yak", RELAYED], &["yak", "Later"]],
         );
         escape(&mut monitor);
         drives_local(&mut monitor, "typed-after-the-break");
@@ -218,7 +218,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
 
         let mut monitor = hub.monitor_with(MODEL, &still.monitor());
         let all: [&[&str]; 4] = [
-            &["Idle", "local", ECHO],
+            &["Idle", ECHO],
             &["yak", RELAYED],
             &["Needs attention", "evil", "HIJACKED-LOCAL"],
             &["Needs attention", "evil", "HIJACKED-YAK"],
@@ -232,11 +232,11 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
         still.redial(&hub, 1);
         let units = broken(&relay);
         assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         let listed = lists(
             &mut monitor,
             &[
-                &["local", ECHO],
+                &[ECHO],
                 &["yak", RELAYED],
                 &["evil", "HIJACKED-LOCAL"],
                 &["evil", "HIJACKED-YAK"],

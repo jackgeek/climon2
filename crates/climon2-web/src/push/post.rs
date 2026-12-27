@@ -93,11 +93,16 @@ impl Post {
     }
 }
 
-/// What takes a request to a push service.
-pub(crate) trait Carrier: Send {
+/// What takes one request to a push service.
+pub(crate) trait Carrier: Send + Sync {
     /// Sends `post` to the push service its address names, following no
-    /// redirect. The status of the answer.
-    fn carry(&mut self, post: &Post) -> io::Result<u16>;
+    /// redirect. The status of the answer. An error of the kind
+    /// [`io::ErrorKind::TimedOut`] says that none came in time.
+    fn carry(&self, post: &Post) -> io::Result<u16>;
+
+    /// Gives the request up: its connection is closed, so [`Self::carry`]
+    /// ends, and it makes no other.
+    fn cut(&self);
 }
 
 #[cfg(test)]

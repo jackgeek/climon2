@@ -33,6 +33,13 @@ pub fn watched(package: &Package, title: &str) -> String {
     kept(package, &watching(title))
 }
 
+/// As [`watched`], its daemon's clock standing `later` milliseconds after
+/// that of the other sessions: what changes there is newer than what
+/// changes in them.
+pub fn watched_later(package: &Package, title: &str, later: u64) -> String {
+    kept_hooked(package, &[], &watching(title), &[], later)
+}
+
 /// What a [`watched`] session titled `title` runs. The title is session
 /// text, which the blanket check of a web monitor scenario looks for.
 fn watching(title: &str) -> String {
@@ -53,21 +60,66 @@ fn watching(title: &str) -> String {
     )
 }
 
+/// A kept session titled `title`, reporting Running, that prints
+/// whatever `$HOME/<title>.copy` holds, then removes it, until
+/// `$HOME/finish` exists. The title is session text, which the blanket
+/// check of a web monitor scenario looks for.
+pub fn copying(package: &Package, title: &str) -> String {
+    climon2_test_term::blanket::web::session_text(title);
+    let script = format!(
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
+         until [ -e \"$HOME/finish\" ]; do \
+         if [ -e \"$HOME/{title}.copy\" ]; then cat \"$HOME/{title}.copy\"; \
+         rm \"$HOME/{title}.copy\"; fi; sleep 0.05; done"
+    );
+    kept(package, &script)
+}
+
+/// Waits until the [`copying`] session has printed what `pending` gave it.
+pub fn printed(pending: &Path) {
+    climon2_test_term::give_up::wait_for("the session to print", || {
+        (!pending.exists()).then_some(())
+    });
+}
+
+/// Has the [`copying`] session `title` print `bytes`, once it has printed
+/// what it was given before.
+pub fn print(package: &Package, title: &str, bytes: &[u8]) {
+    let home = package.isolation.home();
+    let pending = home.join(format!("{title}.copy"));
+    printed(&pending);
+    let staged = home.join(format!("{title}.copy.new"));
+    fs::write(&staged, bytes).unwrap();
+    fs::rename(staged, pending).unwrap();
+}
+
+/// An OSC 52 write of `text` to the clipboard, ended by ST.
+pub fn osc52(text: &[u8]) -> Vec<u8> {
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, text);
+    format!("\x1b]52;c;{encoded}\x1b\\").into_bytes()
+}
+
 /// As [`watched`], but an ordinary session, started attached in a
 /// terminal of its own, which then detaches: it runs with no client, and
 /// would end if a client that was its last participant went without
 /// leaving. Its ID.
 pub fn ordinary(package: &Package, title: &str) -> String {
+    ordinary_running(package, title, &watching(title), "SIZE 24 80")
+}
+
+/// [`ordinary`], running `script` in bash, which shows `started` once it
+/// runs, and what `$HOME/<title>.say` holds, as [`watched`] does.
+pub fn ordinary_running(package: &Package, title: &str, script: &str, started: &str) -> String {
     let before: Vec<_> = package.list().iter().map(id_of).collect();
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
     let mut command = package.command("c2");
-    command.args(["exec", "/bin/bash", "-c", &watching(title)]);
+    command.args(["exec", "/bin/bash", "-c", script]);
     if !archive() {
         command.env("CLIMON2_DAEMON_CLOCK", &clock);
     }
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal.wait_for_text("SIZE 24 80").unwrap();
+    terminal.wait_for_text(started).unwrap();
     let id = package
         .list()
         .iter()
@@ -92,7 +144,12 @@ pub fn listed(package: &Package) -> Vec<String> {
 /// its daemon reading a turn clock nothing advances ([`T0`]): its status
 /// never times out, and it never loses a reader for taking no progress.
 pub fn kept(package: &Package, script: &str) -> String {
-    kept_with(package, script, &[])
+    kept_with(package, &[], script)
+}
+
+/// [`kept`], started with `options` of `c2 exec`.
+pub fn kept_with(package: &Package, options: &[&str], script: &str) -> String {
+    kept_hooked(package, options, script, &[], 0)
 }
 
 /// As [`watched`], by a session daemon that does not offer the capability
@@ -100,21 +157,29 @@ pub fn kept(package: &Package, script: &str) -> String {
 /// before that family.
 pub fn watched_without(package: &Package, title: &str, family: &Path) -> String {
     let withheld = [("CLIMON2_DAEMON_WITHHOLD", family)];
-    kept_with(package, &watching(title), &withheld)
+    kept_hooked(package, &[], &watching(title), &withheld, 0)
 }
 
-/// [`kept`], its daemon given `more` test hooks too.
-fn kept_with(package: &Package, script: &str, more: &[(&str, &Path)]) -> String {
-    let clock = package.isolation.home().join("clock");
-    fs::write(&clock, T0.to_string()).unwrap();
+/// [`kept_with`], its daemon given `more` test hooks too, and a clock that
+/// stands `later` milliseconds after [`T0`].
+pub fn kept_hooked(
+    package: &Package,
+    options: &[&str],
+    script: &str,
+    more: &[(&str, &Path)],
+    later: u64,
+) -> String {
+    let clock = package.isolation.home().join(format!("clock-{later}"));
+    fs::write(&clock, (T0 + later).to_string()).unwrap();
     let mut hooks = more.to_vec();
     if !archive() {
         hooks.push(("CLIMON2_DAEMON_CLOCK", clock.as_path()));
     }
+    let command = ["--detached", "/bin/bash", "-c", script];
     let output = super::scripted_with(
         package,
         "c2",
-        &["exec", "--detached", "/bin/bash", "-c", script],
+        &[&["exec"], options, &command].concat(),
         std::process::Stdio::piped(),
         &hooks,
     );
@@ -157,6 +222,33 @@ pub fn received_by(package: &Package, title: &str, expected: &[u8]) {
     })
 }
 
+/// Waits until the daemon of the [`watched`] session `title` has served
+/// everything `monitor`, which shows the session at its own `size`, asked
+/// of it, before another client takes control: types `key`, and waits
+/// until the session has received exactly `all`, which ends with it.
+///
+/// Enter on a session takes control of it. Where the monitor controls the
+/// session already, as after its initial selection chose it, the daemon
+/// answers with no grant and no restoration, so nothing on the screen says
+/// whether that request has arrived; one that arrives after another client
+/// took control takes it back (#2379). A client's requests are served in
+/// the order they were made, so the key arrives only after it.
+pub fn settled(
+    package: &Package,
+    monitor: &mut Terminal,
+    (title, size): (&str, &str),
+    (key, all): (&str, &[u8]),
+) {
+    // Keys typed before the restoration is ready are discarded.
+    let ready = monitor.wait_for_screen(|screen| {
+        let top = screen.lines().next().unwrap_or_default();
+        super::names(top, title) && top.contains("   Controlling") && screen.contains(size)
+    });
+    assert!(ready.is_ok(), "{title} not ready:\n{}", monitor.screen());
+    monitor.send(key).unwrap();
+    received_by(package, title, all);
+}
+
 /// Ends every [`watched`] session on `package`'s machine. Stopping a
 /// [`RelayHome`] writes the same file.
 pub fn finish(package: &Package) {
@@ -184,26 +276,47 @@ pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
 }
 
 /// Opens the large sessions drawer, searches for `text` and selects its
-/// one row once
-/// it is Running: Enter acquires only a row whose client is connected,
-/// and a row shows its status only then. A title can come before.
+/// one row once it is Running: Enter acquires only a row whose client is
+/// connected, and a row shows its status only then. A title can come before.
+pub fn enter(monitor: &mut Terminal, text: &str) {
+    monitor.send("\x07").unwrap();
+    let open = |screen: &str| super::drawer::large(screen).is_some();
+    monitor.wait_for_screen(open).unwrap();
+    highlights(monitor, "Running", text);
+    monitor.send("\r").unwrap();
+    // The centred drawer leaves the session's text in sight, so only its
+    // going says the Enter was taken.
+    super::drawer::wait_closed(monitor);
+}
+
+/// Searches the open large sessions drawer for `text`, and waits until its
+/// one row has the status `status` and is highlighted: a key that acts on
+/// the highlighted row then acts on that session, whatever rows come.
 ///
 /// A row with no title yet is labelled by its command, which can match the
 /// search by its letters: the highlight can then stay on a row whose title
-/// stops it matching, and is cleared until the user moves it (#663, #1018).
-/// So once the row is the one match, Down highlights it, or keeps it
-/// there, and Enter waits until the screen shows it highlighted: an Enter
-/// with no row highlighted would do nothing, and nothing would show it.
-pub fn enter(monitor: &mut Terminal, text: &str) {
-    monitor.send("\x1dg").unwrap();
-    let open = |screen: &str| super::drawer::large(screen).is_some();
-    monitor.wait_for_screen(open).unwrap();
+/// stops it matching, and is cleared until the user moves it or changes the
+/// search (#663, #1018). So while the row is not highlighted, the search's
+/// last letter is typed again: that highlights the first match, and leaves
+/// the highlight on a row that has it. Down would not: with a row that came
+/// to match since the screen was read, it moves on to that one (#2495).
+pub fn highlights(monitor: &mut Terminal, status: &str, text: &str) {
     monitor.send(text).unwrap();
-    lists(monitor, &[&["Running", text]]);
-    monitor.send("\x1b[B").unwrap();
-    let what = format!("{text} highlighted");
-    climon2_test_term::give_up::wait_for(&what, || highlighted(monitor, text).then_some(()));
-    monitor.send("\r").unwrap();
+    lists(monitor, &[&[status, text]]);
+    let last = text.chars().next_back().expect("a search");
+    let mut read = None;
+    climon2_test_term::give_up::until(|gave_up| {
+        // Counted before the screen is read, so what comes since is news.
+        let received = monitor.received_total();
+        if highlighted(monitor, text) {
+            return Some(());
+        }
+        assert!(!gave_up, "{text} not highlighted:\n{}", monitor.screen());
+        if read.replace(received) != Some(received) {
+            monitor.send(format!("\x7f{last}")).unwrap();
+        }
+        None
+    });
 }
 
 /// Whether the open large drawer's row naming `text` is highlighted: it
@@ -272,7 +385,11 @@ pub fn local_monitor(package: &Package) -> Terminal {
     let home = package.isolation.climon2_home();
     let suppressed = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
     fs::write(home.join("monitor-preferences.toml"), suppressed).unwrap();
-    fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
+    fs::write(
+        home.join("config.toml"),
+        "tui = { show_key_hints = false, show_tips = false }\n",
+    )
+    .unwrap();
     let mut command = package.command("c2");
     command.arg("monitor");
     Terminal::spawn(command, 28, 110).unwrap()

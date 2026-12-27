@@ -22,7 +22,7 @@ pub use climon2_core::{
     keys::{Code, Key},
 };
 pub use keymap::{Keymap, Resolved, Source};
-pub use ranking::{Ranked, ranked};
+pub use ranking::{Ranked, grouped, ranked};
 pub use routing::Routing;
 
 use crate::machine::SessionAt;
@@ -46,7 +46,7 @@ pub enum LibraryCommand {
     /// Sends the target session's held copy to the user's clipboard.
     Copy,
     /// Takes control of the selected session while it shows the
-    /// placeholder.
+    /// take control screen.
     TakeControl,
 }
 
@@ -61,6 +61,9 @@ pub enum ConsumerCommand {
     SessionsDrawer,
     /// Opens the sessions drawer large.
     SessionsList,
+    /// Collapses the sessions drawer, or restores it, from every state
+    /// (sessions-drawer.md, "The collapsed drawer").
+    CollapseDrawer,
     Delete,
     Annotations,
     Rename,
@@ -72,7 +75,21 @@ pub enum ConsumerCommand {
     SendPrefix,
     /// Sends the next key to the target session unchanged.
     SendKey,
+    /// Copies the text selection its consumer holds to the user's
+    /// clipboard, as a right-click on it does (text-selection.md,
+    /// "Copying").
+    CopySelection,
+    /// Turns Snapshot mode on or off: its consumer freezes its whole
+    /// screen so that anything on it can be selected and copied
+    /// (text-selection.md, "Snapshot mode").
+    Snapshot,
     HideDrawers,
+    /// Moves the keys to the next area: from the session, into the sessions
+    /// drawer, small (#1499).
+    FocusNext,
+    /// Moves the keys to the area before, which from the session is the
+    /// drawer too.
+    FocusPrevious,
     Chrome,
     Bell,
     KeyBindings,
@@ -87,11 +104,11 @@ pub enum ConsumerCommand {
 }
 
 /// Where a command's keys act: everywhere, or only inside one element, as
-/// the take-control key acts only on the placeholder.
+/// the take-control key acts only on the take control screen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Scope {
     Everywhere,
-    Placeholder,
+    TakeControlScreen,
     AnnotationsEditor,
     LinksDialog,
 }
@@ -101,6 +118,7 @@ struct Entry {
     command: Command,
     id: &'static str,
     name: &'static str,
+    group: Group,
     scope: Scope,
     /// The default keys, as the saved key bindings file spells them.
     defaults: &'static [&'static str],
@@ -110,6 +128,7 @@ const fn entry(
     command: Command,
     id: &'static str,
     name: &'static str,
+    group: Group,
     scope: Scope,
     defaults: &'static [&'static str],
 ) -> Entry {
@@ -117,6 +136,7 @@ const fn entry(
         command,
         id,
         name,
+        group,
         scope,
         defaults,
     }
@@ -125,23 +145,28 @@ const fn entry(
 use Command::{Consumer as C, Library as L};
 use ConsumerCommand as K;
 use LibraryCommand as A;
-use Scope::{AnnotationsEditor, Everywhere, LinksDialog, Placeholder};
+use Scope::{AnnotationsEditor, Everywhere, LinksDialog, TakeControlScreen};
 
 /// The command table, in the palette's order (docs/tui/keyboard.md,
-/// "Commands and default keys"). A plain key is a prefix command; the
-/// take-control key is `client.take_control_key`'s, not a default.
-const TABLE: [Entry; 29] = [
+/// "Commands and default keys"). A command has one default key, the same in
+/// both key modes; Next and Previous session alone have a second, because a
+/// macOS terminal may not send Alt with an arrow. A plain key is a prefix
+/// command; the take-control key is `client.take_control_key`'s, not a
+/// default. The focus commands' keys are [fixed](Command::fixed).
+const TABLE: [Entry; 34] = [
     entry(
         C(K::Palette),
         "palette",
         "Command palette",
+        Group::Monitor,
         Everywhere,
-        &["Ctrl+P", "P"],
+        &["Ctrl+P"],
     ),
     entry(
         C(K::DirectMode),
         "mode.direct",
         "Direct keys mode",
+        Group::Monitor,
         Everywhere,
         &["1"],
     ),
@@ -149,6 +174,7 @@ const TABLE: [Entry; 29] = [
         C(K::PrefixedMode),
         "mode.prefixed",
         "Prefixed keys mode",
+        Group::Monitor,
         Everywhere,
         &["2"],
     ),
@@ -156,6 +182,7 @@ const TABLE: [Entry; 29] = [
         C(K::SessionsDrawer),
         "sessions.focus",
         "Open sessions drawer",
+        Group::Sessions,
         Everywhere,
         &["Ctrl+S"],
     ),
@@ -163,13 +190,23 @@ const TABLE: [Entry; 29] = [
         C(K::SessionsList),
         "sessions.large",
         "Open sessions list",
+        Group::Sessions,
         Everywhere,
-        &["Ctrl+G", "G"],
+        &["Ctrl+G"],
+    ),
+    entry(
+        C(K::CollapseDrawer),
+        "sessions.collapse",
+        "Toggle collapsed sessions drawer",
+        Group::Sessions,
+        Everywhere,
+        &[],
     ),
     entry(
         L(A::NextSession),
         "sessions.next",
         "Next session",
+        Group::Sessions,
         Everywhere,
         &["Alt+Down", "Down"],
     ),
@@ -177,6 +214,7 @@ const TABLE: [Entry; 29] = [
         L(A::PreviousSession),
         "sessions.previous",
         "Previous session",
+        Group::Sessions,
         Everywhere,
         &["Alt+Up", "Up"],
     ),
@@ -184,55 +222,79 @@ const TABLE: [Entry; 29] = [
         L(A::Jump),
         "attention.jump",
         "Jump to session needing attention",
+        Group::Sessions,
         Everywhere,
-        &["J"],
+        &["Ctrl+F"],
     ),
     entry(
         L(A::Copy),
         "clipboard.copy",
         "Copy session clipboard",
+        Group::Session,
         Everywhere,
         &["Ctrl+Y"],
+    ),
+    entry(
+        C(K::CopySelection),
+        "selection.copy",
+        "Copy selection",
+        Group::Session,
+        Everywhere,
+        &[],
+    ),
+    entry(
+        C(K::Snapshot),
+        "session.snapshot",
+        "Toggle snapshot mode",
+        Group::Session,
+        Everywhere,
+        &[],
     ),
     entry(
         L(A::TakeControl),
         "session.take_control",
         "Take control",
-        Placeholder,
+        Group::Session,
+        TakeControlScreen,
         &[],
     ),
     entry(
         C(K::Delete),
         "session.delete",
         "Delete session",
+        Group::Session,
         Everywhere,
-        &["K"],
+        &["Ctrl+K"],
     ),
     entry(
         C(K::Annotations),
         "session.annotations",
         "Edit annotations",
+        Group::Session,
         Everywhere,
-        &["D"],
+        &["Ctrl+E"],
     ),
     entry(
         C(K::Rename),
         "session.rename",
         "Rename session",
+        Group::Session,
         Everywhere,
-        &["R"],
+        &["Ctrl+R"],
     ),
     entry(
         C(K::Colour),
         "session.colour",
         "Colour session",
+        Group::Session,
         Everywhere,
-        &["C"],
+        &["Ctrl+U"],
     ),
     entry(
         C(K::Note),
         "session.note",
         "Edit session note",
+        Group::Session,
         Everywhere,
         &["N"],
     ),
@@ -240,6 +302,7 @@ const TABLE: [Entry; 29] = [
         C(K::RevertField),
         "session.revert_field",
         "Revert field",
+        Group::Session,
         AnnotationsEditor,
         &["Ctrl+R"],
     ),
@@ -247,6 +310,7 @@ const TABLE: [Entry; 29] = [
         C(K::SendPrefix),
         "session.send_prefix",
         "Send prefix to session",
+        Group::Session,
         Everywhere,
         &[],
     ),
@@ -254,6 +318,7 @@ const TABLE: [Entry; 29] = [
         C(K::SendKey),
         "session.send_key",
         "Send next key to session",
+        Group::Session,
         Everywhere,
         &[],
     ),
@@ -261,37 +326,79 @@ const TABLE: [Entry; 29] = [
         C(K::HideDrawers),
         "drawers.toggle",
         "Hide all drawers",
+        Group::Screen,
         Everywhere,
-        &["H"],
+        &["Ctrl+O"],
+    ),
+    entry(
+        C(K::FocusNext),
+        "focus.next",
+        "Focus next area",
+        Group::Screen,
+        Everywhere,
+        &["Tab"],
+    ),
+    entry(
+        C(K::FocusPrevious),
+        "focus.previous",
+        "Focus previous area",
+        Group::Screen,
+        Everywhere,
+        &["Shift+Tab"],
     ),
     entry(
         C(K::Chrome),
         "chrome.toggle",
         "Toggle chrome",
+        Group::Screen,
         Everywhere,
         &[],
     ),
-    entry(C(K::Bell), "bell.toggle", "Toggle bell", Everywhere, &[]),
+    entry(
+        C(K::Bell),
+        "bell.toggle",
+        "Toggle bell",
+        Group::Screen,
+        Everywhere,
+        &[],
+    ),
     entry(
         C(K::KeyBindings),
         "keys.list",
         "Key bindings",
+        Group::Monitor,
         Everywhere,
-        &["?"],
+        &["Ctrl+B"],
     ),
     entry(
         C(K::Links),
         "links.open",
         "Monitor links",
+        Group::Links,
         Everywhere,
-        &["L"],
+        &["Ctrl+L"],
     ),
-    entry(C(K::Pair), "links.pair", "Pair relay", LinksDialog, &["P"]),
-    entry(C(K::Edit), "links.edit", "Edit relay", LinksDialog, &["E"]),
+    entry(
+        C(K::Pair),
+        "links.pair",
+        "Pair relay",
+        Group::LinksDialog,
+        LinksDialog,
+        &["P"],
+    ),
+    entry(
+        C(K::Edit),
+        "links.edit",
+        "Edit relay",
+        Group::LinksDialog,
+        LinksDialog,
+        &["E"],
+    ),
     entry(
         C(K::Disconnect),
         "links.disconnect",
         "Disconnect relay",
+        Group::LinksDialog,
         LinksDialog,
         &["D"],
     ),
@@ -299,6 +406,7 @@ const TABLE: [Entry; 29] = [
         C(K::Reconnect),
         "links.reconnect",
         "Reconnect relay",
+        Group::LinksDialog,
         LinksDialog,
         &["R"],
     ),
@@ -306,10 +414,18 @@ const TABLE: [Entry; 29] = [
         C(K::Forget),
         "links.forget",
         "Forget relay",
+        Group::LinksDialog,
         LinksDialog,
         &["Delete"],
     ),
-    entry(C(K::Exit), "exit", "Exit the monitor", Everywhere, &["X"]),
+    entry(
+        C(K::Exit),
+        "exit",
+        "Exit the monitor",
+        Group::Monitor,
+        Everywhere,
+        &["X"],
+    ),
 ];
 
 impl Command {
@@ -343,6 +459,11 @@ impl Command {
         self.entry().name
     }
 
+    /// The group the key bindings screen lists it under.
+    pub fn group(self) -> Group {
+        self.entry().group
+    }
+
     pub fn scope(self) -> Scope {
         self.entry().scope
     }
@@ -351,8 +472,9 @@ impl Command {
         self.entry().defaults
     }
 
-    /// Whether it acts on a session: the target [`Context`] gives.
-    fn on_session(self) -> bool {
+    /// Whether it acts on a session: the target [`Context`] gives, or the
+    /// selected one if it [sends](Self::sends) a key.
+    pub fn on_session(self) -> bool {
         matches!(
             self,
             L(A::Copy | A::TakeControl)
@@ -365,6 +487,18 @@ impl Command {
                     | K::SendPrefix
                     | K::SendKey)
         )
+    }
+
+    /// Whether it sends a key to the selected session, whatever row the
+    /// sessions drawer highlights (keys.md, "What session commands act on").
+    pub fn sends(self) -> bool {
+        matches!(self, C(K::SendPrefix | K::SendKey))
+    }
+
+    /// Whether its keys are built into routing, as the prefix twice is: no
+    /// change removes them or gives it another (keys.md, "Areas and Tab").
+    pub fn fixed(self) -> bool {
+        matches!(self, C(K::FocusNext | K::FocusPrevious))
     }
 
     /// Whether it opens the annotations editor.
@@ -381,55 +515,71 @@ impl Command {
     }
 
     /// Whether this is one of `modal`'s own commands: Revert field in the
-    /// annotations editor, the relay commands and the palette in the links
-    /// dialog.
+    /// annotations editor, which the focus commands also leave, as it is an
+    /// area; the relay commands in the links dialog; Toggle collapsed
+    /// sessions drawer in the sessions list, which is that drawer, large;
+    /// and the palette over what it opens over.
     fn owned_by(self, modal: Modal) -> bool {
+        self.belongs_to(modal) || self.opens_over(modal)
+    }
+
+    /// Whether this is one of `modal`'s own commands.
+    fn belongs_to(self, modal: Modal) -> bool {
         match modal {
-            Modal::AnnotationsEditor => self == C(K::RevertField),
-            Modal::LinksDialog => self == C(K::Palette) || self.scope() == LinksDialog,
+            Modal::AnnotationsEditor => {
+                [C(K::RevertField), C(K::FocusNext), C(K::FocusPrevious)].contains(&self)
+            }
+            Modal::LinksDialog => self.scope() == LinksDialog,
+            Modal::SessionsList => self == C(K::CollapseDrawer),
             _ => false,
         }
+    }
+
+    /// Whether this is the palette and it opens over `modal`: the links
+    /// dialog and the key bindings screen.
+    fn opens_over(self, modal: Modal) -> bool {
+        self == C(K::Palette) && [Modal::LinksDialog, Modal::KeyBindings].contains(&modal)
     }
 }
 
 /// The groups the key bindings screen lists commands under, in its order
-/// (#853): the relay commands under `Links dialog`.
+/// (#853, #1501; docs/tui/keyboard.md, "Commands and default keys").
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Group {
-    General,
+    /// The monitor itself: the palette, the key modes and its exit.
+    Monitor,
+    /// The list of sessions, and moving among them.
     Sessions,
-    Annotations,
+    /// One session.
+    Session,
+    /// What is drawn, and the bell.
+    Screen,
+    Links,
+    /// The relay commands, whose keys act in the links dialog.
     LinksDialog,
 }
 
 impl Group {
-    pub const ALL: [Self; 4] = [
-        Self::General,
+    pub const ALL: [Self; 6] = [
+        Self::Monitor,
         Self::Sessions,
-        Self::Annotations,
+        Self::Session,
+        Self::Screen,
+        Self::Links,
         Self::LinksDialog,
     ];
 
     /// Its heading.
     pub fn name(self) -> &'static str {
-        ["General", "Sessions", "Annotations", "Links dialog"][self as usize]
-    }
-}
-
-impl Command {
-    /// The group the key bindings screen lists it under.
-    pub fn group(self) -> Group {
-        match self {
-            _ if self.scope() == LinksDialog => Group::LinksDialog,
-            C(K::Annotations | K::Rename | K::Colour | K::Note | K::RevertField) => {
-                Group::Annotations
-            }
-            L(_)
-            | C(K::SessionsDrawer | K::SessionsList | K::Delete | K::SendPrefix | K::SendKey) => {
-                Group::Sessions
-            }
-            C(_) => Group::General,
-        }
+        let names = [
+            "Monitor",
+            "Sessions",
+            "Session",
+            "Screen",
+            "Links",
+            "Links dialog",
+        ];
+        names[self as usize]
     }
 }
 
@@ -449,7 +599,8 @@ pub enum Modal {
 
 /// What a consumer tells the library of itself when it asks about a
 /// command: the modal element open, if any, whether the sessions drawer has
-/// focus, the row it highlights, and the links dialog's highlighted relay.
+/// focus, the row it highlights, the links dialog's highlighted relay,
+/// whether it holds a text selection, and whether it is in Snapshot mode.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Context {
     pub modal: Option<Modal>,
@@ -461,6 +612,15 @@ pub struct Context {
     /// The host is too small for the annotations editor, under 5 rows
     /// (annotations.md, "Opening").
     pub too_small: bool,
+    /// The consumer holds a text selection, which Copy selection copies
+    /// (text-selection.md, "Copying"). Only the consumer knows: the
+    /// library holds no text selection.
+    pub text_selected: bool,
+    /// The consumer is in Snapshot mode, where Copy selection copies its
+    /// whole screen while nothing is selected (text-selection.md, "Copying
+    /// in Snapshot mode"). Only the consumer knows: the library holds no
+    /// picture.
+    pub snapshot: bool,
 }
 
 /// The links dialog's highlighted relay: its key, and which link actions
@@ -479,9 +639,8 @@ pub enum Unavailable {
     /// A modal element is open and the command does not act over it.
     Covered,
     InAnnotationsEditorOnly,
-    InLinksDialogOnly,
-    /// The selected session does not show the placeholder.
-    NoPlaceholder,
+    /// The selected session does not show the take control screen.
+    NoTakeControlScreen,
     /// A relay command that acts on a relay, with none highlighted.
     NoRelay,
     /// Disconnect relay, on a relay that is not dialled.
@@ -492,6 +651,8 @@ pub enum Unavailable {
     /// A command that opens the annotations editor, on a host under 5
     /// rows.
     HostTooSmall,
+    /// Copy selection, while its consumer holds no text selection.
+    NoTextSelected,
 }
 
 /// Each reason's text, in [`Unavailable`]'s order.
@@ -499,12 +660,12 @@ const REASONS: [&str; 9] = [
     "No session selected",
     "Not while this is open",
     "Only in the annotations editor",
-    "Open the links dialog first",
-    "You already have control",
+    "Only on the take control screen",
     "No relay highlighted",
     "The relay is not dialled",
     "The relay is already dialled",
     "Host too small",
+    "No text selected",
 ];
 
 impl fmt::Display for Unavailable {
@@ -515,6 +676,8 @@ impl fmt::Display for Unavailable {
 
 /// The session a session command acts on (KEY-05): the highlighted row
 /// while the sessions drawer has focus, otherwise the selected session.
+/// The two commands that [send](Command::sends) a key act on the selected
+/// session always.
 pub(crate) fn target<'a>(
     context: &'a Context,
     selected: Option<&'a SessionAt>,
@@ -529,8 +692,8 @@ pub(crate) fn target<'a>(
 /// What the library knows of the session a command would act on.
 pub(crate) struct Situation<'a> {
     pub(crate) selected: Option<&'a SessionAt>,
-    /// Whether `target` shows the placeholder.
-    pub(crate) placeholder: &'a dyn Fn(&SessionAt) -> bool,
+    /// Whether `target` shows the take control screen.
+    pub(crate) take_control_screen: &'a dyn Fn(&SessionAt) -> bool,
 }
 
 /// Whether `command` can run now, and if not, why.
@@ -543,8 +706,25 @@ pub(crate) fn availability(
         return Err(Unavailable::Covered);
     }
     within(command, context.modal)?;
-    relayed(command, context.relay)?;
-    targeted(command, target(context, situation.selected), situation).and(sized(command, context))
+    relayed(command, context)?;
+    let target = if command.sends() {
+        situation.selected
+    } else {
+        target(context, situation.selected)
+    };
+    targeted(command, target, situation)
+        .and(sized(command, context))
+        .and(copyable(command, context))
+}
+
+/// Whether there is anything for Copy selection to copy: a text selection
+/// its consumer holds, or, in Snapshot mode (#1508), its whole screen.
+fn copyable(command: Command, context: &Context) -> Result<(), Unavailable> {
+    let nothing = !context.text_selected && !context.snapshot;
+    failed(
+        command == C(K::CopySelection) && nothing,
+        Unavailable::NoTextSelected,
+    )
 }
 
 /// Whether the host has room for what `command` opens: the annotations
@@ -556,14 +736,20 @@ fn sized(command: Command, context: &Context) -> Result<(), Unavailable> {
     )
 }
 
-/// Whether a relay command applies to the highlighted `relay`: pair
-/// always, edit and forget to any relay, disconnect to one that is dialled
-/// and reconnect to one disconnected or waiting to be dialled again.
-fn relayed(command: Command, relay: Option<HighlightedRelay>) -> Result<(), Unavailable> {
+/// Whether a relay command applies to the relay `context`'s open links
+/// dialog highlights: pair always, edit and forget to any relay, disconnect
+/// to one that is dialled and reconnect to one disconnected or waiting to
+/// be dialled again. While the dialog is closed each can run, because it
+/// opens the dialog, where its user chooses the relay (links-dialog.md,
+/// "From the palette").
+fn relayed(command: Command, context: &Context) -> Result<(), Unavailable> {
     let C(relayed @ (K::Edit | K::Forget | K::Disconnect | K::Reconnect)) = command else {
         return Ok(());
     };
-    let offers = relay.ok_or(Unavailable::NoRelay)?.offers;
+    let Some(Modal::LinksDialog) = context.modal else {
+        return Ok(());
+    };
+    let offers = context.relay.ok_or(Unavailable::NoRelay)?.offers;
     match relayed {
         K::Disconnect => failed(!offers.disconnect, Unavailable::NotDialled),
         K::Reconnect => failed(!offers.reconnect, Unavailable::NothingToReconnect),
@@ -572,7 +758,7 @@ fn relayed(command: Command, relay: Option<HighlightedRelay>) -> Result<(), Unav
 }
 
 /// Whether `command` can act on `target`: a session command needs one,
-/// and take control needs it to show the placeholder.
+/// and take control needs it to show the take control screen.
 fn targeted(
     command: Command,
     target: Option<&SessionAt>,
@@ -582,8 +768,8 @@ fn targeted(
         return failed(command.on_session(), Unavailable::NoSession);
     };
     failed(
-        command == L(A::TakeControl) && !(situation.placeholder)(id),
-        Unavailable::NoPlaceholder,
+        command == L(A::TakeControl) && !(situation.take_control_screen)(id),
+        Unavailable::NoTakeControlScreen,
     )
 }
 
@@ -592,16 +778,15 @@ fn failed(fails: bool, reason: Unavailable) -> Result<(), Unavailable> {
     if fails { Err(reason) } else { Ok(()) }
 }
 
-/// A command whose keys act only inside one element runs only while it is
-/// open.
+/// Revert field, whose key acts only inside the annotations editor, runs
+/// only while it is open. A relay command runs while the links dialog is
+/// closed too: it opens it.
 fn within(command: Command, modal: Option<Modal>) -> Result<(), Unavailable> {
-    match (command.scope(), modal) {
-        (AnnotationsEditor, Some(Modal::AnnotationsEditor))
-        | (LinksDialog, Some(Modal::LinksDialog))
-        | (Everywhere | Placeholder, _) => Ok(()),
-        (AnnotationsEditor, _) => Err(Unavailable::InAnnotationsEditorOnly),
-        (LinksDialog, _) => Err(Unavailable::InLinksDialogOnly),
-    }
+    let outside = modal != Some(Modal::AnnotationsEditor);
+    failed(
+        command.scope() == AnnotationsEditor && outside,
+        Unavailable::InAnnotationsEditorOnly,
+    )
 }
 
 #[cfg(test)]
@@ -624,7 +809,7 @@ mod tests {
         let shows = |id: &SessionAt| *id == at(9);
         let situation = Situation {
             selected,
-            placeholder: &shows,
+            take_control_screen: &shows,
         };
         availability(command, context, &situation)
     }
@@ -636,9 +821,60 @@ mod tests {
         }
     }
 
+    /// CLP-04 and KEY-11 (#1507): Copy selection is `selection.copy`, among
+    /// the session commands after Copy session clipboard, which keeps its
+    /// ID and name; it has no default key and can be given one. It runs
+    /// only while its consumer holds a text selection, with a session
+    /// selected or not, and otherwise says `No text selected`; under a
+    /// modal element it is covered as any other command. A text selection
+    /// makes no other command available or unavailable.
+    #[test]
+    fn clp_04_copy_selection_needs_a_text_selection() {
+        let copy = C(K::CopySelection);
+        assert_eq!(Command::by_id("selection.copy"), Some(copy));
+        assert_eq!(
+            (copy.id(), copy.name(), copy.scope()),
+            ("selection.copy", "Copy selection", Everywhere)
+        );
+        assert_eq!(copy.group(), Group::Session);
+        assert_eq!(copy.defaults(), &[] as &[&str]);
+        let order: Vec<_> = Command::all().collect();
+        let place = order.iter().position(|each| *each == copy).unwrap();
+        assert_eq!(order[place - 1], L(A::Copy));
+        assert_eq!(L(A::Copy).id(), "clipboard.copy");
+        assert_eq!(L(A::Copy).name(), "Copy session clipboard");
+
+        let selected = at(1);
+        let none = Context::default();
+        let some = Context {
+            text_selected: true,
+            ..Context::default()
+        };
+        for session in [None, Some(&selected)] {
+            let refused = check(copy, &none, session);
+            assert_eq!(refused, Err(Unavailable::NoTextSelected));
+            assert_eq!(check(copy, &some, session), Ok(()));
+        }
+        assert_eq!(Unavailable::NoTextSelected.to_string(), "No text selected");
+        let covered = Context {
+            text_selected: true,
+            ..open(Modal::Palette)
+        };
+        let refused = check(copy, &covered, Some(&selected));
+        assert_eq!(refused, Err(Unavailable::Covered));
+        for command in Command::all().filter(|each| *each != copy) {
+            for session in [None, Some(&selected)] {
+                let without = check(command, &none, session);
+                assert_eq!(check(command, &some, session), without, "{}", command.id());
+                assert_ne!(without, Err(Unavailable::NoTextSelected));
+            }
+        }
+    }
+
     /// KEY-04: under each modal element only exit, the jump and the
-    /// element's own commands act, and the palette over the links dialog;
-    /// while a pairing runs, only exit.
+    /// element's own commands act, and the palette over the links dialog and
+    /// the key bindings screen; the focus commands act from the annotations
+    /// editor alone; while a pairing runs, only exit.
     #[test]
     fn key_04_only_exit_the_jump_and_an_elements_own_commands_act_under_it() {
         let selected = at(1);
@@ -653,10 +889,14 @@ mod tests {
         ] {
             for command in Command::all() {
                 let own = match modal {
-                    Modal::AnnotationsEditor => command == C(K::RevertField),
+                    Modal::AnnotationsEditor => {
+                        [C(K::RevertField), C(K::FocusNext), C(K::FocusPrevious)].contains(&command)
+                    }
+                    Modal::KeyBindings => command == C(K::Palette),
                     Modal::LinksDialog => {
                         command == C(K::Palette) || command.scope() == LinksDialog
                     }
+                    Modal::SessionsList => command.id() == "sessions.collapse",
                     _ => false,
                 };
                 let acts = command == C(K::Exit)
@@ -686,7 +926,9 @@ mod tests {
 
     /// KEY-05: a session command acts on the highlighted row while the
     /// sessions drawer has focus, otherwise on the selected session, and
-    /// with neither is unavailable with `No session selected`.
+    /// with neither is unavailable with `No session selected`. Send prefix
+    /// and Send next key to session act on the selected session whatever has
+    /// the focus.
     #[test]
     fn key_05_a_session_command_acts_on_the_highlighted_row_or_the_selected_session() {
         let (selected, highlighted) = (at(1), at(2));
@@ -710,7 +952,16 @@ mod tests {
             if command.on_session() && command.scope() != AnnotationsEditor {
                 assert_eq!(none, Err(Unavailable::NoSession), "{}", command.id());
                 assert_eq!(none.unwrap_err().to_string(), "No session selected");
-                assert_eq!(check(command, &empty, Some(&selected)), none);
+                let sends = [C(K::SendPrefix), C(K::SendKey)].contains(&command);
+                let unhighlighted = if sends { Ok(()) } else { none };
+                assert_eq!(check(command, &empty, Some(&selected)), unhighlighted);
+                let elsewhere = if sends { none } else { Ok(()) };
+                let focused = check(command, &focused, None);
+                if command != L(A::TakeControl) {
+                    assert_eq!(focused, elsewhere, "{}", command.id());
+                }
+            } else if command == C(K::CopySelection) {
+                assert_eq!(none, Err(Unavailable::NoTextSelected));
             } else if command.scope() == Everywhere {
                 assert_eq!(none, Ok(()), "{}", command.id());
             }
@@ -719,11 +970,14 @@ mod tests {
         assert_eq!(check(copy, &focused, None), Ok(()));
     }
 
-    /// The relay commands and Revert field are unavailable outside their
-    /// element, with why; take control is available only on the
-    /// placeholder.
+    /// LNK-03 and KEY-07 (Library, #1502): while the links dialog is closed
+    /// every relay command is available, whatever relay it would act on,
+    /// because it opens the dialog. Revert field is unavailable outside
+    /// its element, with why; CTL-02 and SET-05 (Library, #1468): take control
+    /// is available only on the take control screen, and elsewhere is
+    /// unavailable with `Only on the take control screen`.
     #[test]
-    fn an_elements_commands_need_it_open_and_take_control_the_placeholder() {
+    fn an_elements_commands_need_it_open_and_take_control_its_screen() {
         let selected = at(1);
         let outside = Context::default();
         for command in [
@@ -733,12 +987,8 @@ mod tests {
             C(K::Reconnect),
             C(K::Forget),
         ] {
-            let refused = check(command, &outside, Some(&selected));
-            assert_eq!(refused, Err(Unavailable::InLinksDialogOnly));
-            assert_eq!(
-                refused.unwrap_err().to_string(),
-                "Open the links dialog first"
-            );
+            assert_eq!(check(command, &outside, Some(&selected)), Ok(()));
+            assert_eq!(check(command, &outside, None), Ok(()), "{}", command.id());
         }
         let revert = check(C(K::RevertField), &outside, Some(&selected));
         assert_eq!(revert, Err(Unavailable::InAnnotationsEditorOnly));
@@ -750,8 +1000,11 @@ mod tests {
         assert_eq!(check(C(K::RevertField), &drawer, Some(&selected)), Ok(()));
         let take = L(A::TakeControl);
         let held = check(take, &outside, Some(&selected));
-        assert_eq!(held, Err(Unavailable::NoPlaceholder));
-        assert_eq!(held.unwrap_err().to_string(), "You already have control");
+        assert_eq!(held, Err(Unavailable::NoTakeControlScreen));
+        assert_eq!(
+            held.unwrap_err().to_string(),
+            "Only on the take control screen"
+        );
         assert_eq!(check(take, &outside, Some(&at(9))), Ok(()));
         assert_eq!(Unavailable::Covered.to_string(), "Not while this is open");
     }

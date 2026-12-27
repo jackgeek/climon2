@@ -166,16 +166,23 @@ of what remained of the command's terminal session failed before it reaped
 the command, it sends no Command final: the streams end without one.
 
 As the session ends, the daemon writes everything still queued for its
-connections, then closes them. A client that sent requests the daemon will not
-read, before that or during it, still reads every record up to the end of its
-stream. Windows discards what a client had not read when a connection closes
-with such requests unread, or when the client writes to it once it is closed.
-There the daemon therefore ends its own side first, discards what the client
-still sends, and closes the connection only once the client has closed its end
-([#2224](https://github.com/jackgeek/climon2/issues/2224)). Writing and that
-wait together last at most one second; a client that has not read its records
-by then can lose them. A client should close its end once it reads the end of
-the stream.
+connections, Command final included, and closes each connection once it has it
+all. It goes on until every connection is closed, until no client has taken any
+of it for one second, or for 30 seconds at most. A client that is behind but
+goes on reading so still receives Command final, and holds up no other client's
+close. One that stops reading for that second may not: its stream then ends
+without it, maybe within a frame
+([#2136](https://github.com/jackgeek/climon2/issues/2136)).
+
+A client that sent requests the daemon will not read, before that or during it,
+still reads every record up to the end of its stream. Windows discards what a
+client had not read when a connection closes with such requests unread, or when
+the client writes to it once it is closed. There the daemon therefore ends its
+own side first, discards what the client still sends, and closes the connection
+only once the client has closed its end, within the same second and the same 30
+([#2224](https://github.com/jackgeek/climon2/issues/2224)). A client that has
+not read its records by then can lose them. A client should close its end once
+it reads the end of the stream.
 
 For the one monitor connection owed the session's
 [last screen](event-restoration-begin.md#last-screen), that screen's records

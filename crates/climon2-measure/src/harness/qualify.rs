@@ -16,7 +16,7 @@ use std::{
 /// The descriptors a daemon holds without a client, from sessions no client
 /// ever sees, in `user`'s home of their own. They end with their fleet, also
 /// when one of them does not start (#1220).
-fn unseen(measure: &Path, user: User) -> io::Result<Baseline> {
+pub(super) fn unseen(measure: &Path, user: User) -> io::Result<Baseline> {
     let mut fleet = Fleet::of(user, Baseline::default());
     // Two: on Windows the first daemon in a home holds more handles than
     // those after it, and the qualified fleet's daemons all come after the
@@ -25,7 +25,7 @@ fn unseen(measure: &Path, user: User) -> io::Result<Baseline> {
         let session = fleet.user.start(measure, title, 0, false, false)?;
         fleet.sessions.push(session);
     }
-    let mode = Baseline::of(&fleet.daemons()).mode;
+    let mode = Baseline::settled(&fleet.daemons(), SETUP)?.mode;
     Ok(Baseline::from_counts(&[(0, mode)], false))
 }
 

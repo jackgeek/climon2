@@ -2,13 +2,17 @@
 //! hold and ends.
 use super::*;
 
-/// A toast waiting to show, and whether its bell already rang: one handed
-/// back by its consumer's layout never rings twice.
+/// A toast waiting to show.
 pub(super) struct Queued {
     pub(super) toast: Toast,
-    pub(super) rang: bool,
+    /// The views in which its bell rings no more (`bells`): one handed back
+    /// by its consumer's layout never rings twice.
+    pub(super) rang: Views,
     /// The views it is for: one at least.
     pub(super) views: Views,
+    /// How long it holds, for a tip alone: every other toast holds as the
+    /// timings say.
+    pub(super) tip: Option<Duration>,
 }
 
 impl Queued {
@@ -16,8 +20,9 @@ impl Queued {
     pub(super) fn new(toast: Toast, views: Views) -> Self {
         Self {
             toast,
-            rang: false,
+            rang: Views::new(),
             views,
+            tip: None,
         }
     }
 
@@ -27,6 +32,7 @@ impl Queued {
             content: self.toast,
             rang: self.rang,
             views: self.views,
+            tip: self.tip,
             seen: Views::new(),
             roomless,
             began: now,
@@ -39,9 +45,12 @@ impl Queued {
 /// The toast on screen.
 pub(super) struct Shown {
     pub(super) content: Toast,
-    pub(super) rang: bool,
+    /// The views in which its bell rings no more (`bells`).
+    pub(super) rang: Views,
     /// The views it is for: one at least.
     pub(super) views: Views,
+    /// How long it holds, for a tip alone.
+    pub(super) tip: Option<Duration>,
     /// Those that showed its full title.
     pub(super) seen: Views,
     /// Those with no room for it, as they last said.
@@ -56,8 +65,8 @@ pub(super) struct Shown {
 
 impl Toasts {
     /// Advances to `now`: a toast that has disappeared goes, and the next
-    /// one begins drawing if none shows and its consumer says it `fits`.
-    /// For a consumer with one view.
+    /// one begins drawing if none shows, or only a tip does, and its
+    /// consumer says it `fits`. For a consumer with one view.
     pub fn advance(&mut self, now: Instant, fits: impl Fn(&Toast) -> bool) {
         self.advance_in(now, |_, toast| fits(toast));
     }
@@ -71,18 +80,29 @@ impl Toasts {
         if announced.is_some() {
             self.give_way(now);
         }
-        if self.shown.is_some() {
+        if self.shown.as_ref().is_some_and(|shown| shown.stays(now)) {
             return;
         }
         let next = match announced {
             Some(at) => self.announcements.remove(at),
             None => self.next(&fits),
         };
-        self.shown = next.map(|next| {
+        let next = next.or_else(|| self.tipped(&fits)).map(|next| {
             let without = |view: &HolderId| !fits(*view, &next.toast);
             let roomless = next.views.iter().copied().filter(without).collect();
             next.begin(now, roomless)
         });
+        // A tip on screen stays while nothing takes its place.
+        self.shown = next.or_else(|| self.shown.take());
+    }
+
+    /// The waiting tip, taken, if no toast shows or waits and some view has
+    /// room for it.
+    fn tipped(&mut self, fits: &impl Fn(HolderId, &Toast) -> bool) -> Option<Queued> {
+        let queued = self.waiting.len() + self.announcements.len();
+        let idle = self.shown.is_none() && queued == 0 && !self.more;
+        self.tip
+            .take_if(|tip| idle && tip.views.iter().any(|view| fits(*view, &tip.toast)))
     }
 
     /// A toast that has disappeared goes, and one no view has room for any
@@ -99,8 +119,10 @@ impl Toasts {
 
     /// The shown toast gives way to an announcement, unless it is one, or
     /// began at this very `now`: when it began tells a toast from the next.
+    /// A tip gives way as it does to any toast, for good.
     fn give_way(&mut self, now: Instant) {
-        let ordinary = |shown: &Shown| shown.content.kind != Kind::Announcement;
+        let ordinary =
+            |shown: &Shown| shown.tip.is_none() && shown.content.kind != Kind::Announcement;
         if (self.shown.as_ref()).is_some_and(|shown| ordinary(shown) && shown.began < now) {
             self.requeue(now);
         }
@@ -120,8 +142,9 @@ impl Toasts {
 
     /// Its consumer's layout no longer has room for the shown toast at
     /// `now` (TST-04): erased at once, it goes back to the front of the
-    /// queue to show again in full later, never ringing twice. One already
-    /// disappearing, dismissed or fading, just goes.
+    /// queue to show again in full later, never ringing twice; a tip waits as
+    /// it did before it showed. One already disappearing, dismissed or
+    /// fading, just goes.
     pub fn requeue(&mut self, now: Instant) {
         let Some(shown) = self.shown.take() else {
             return;
@@ -134,17 +157,19 @@ impl Toasts {
         }
     }
 
-    /// `shown` waits again, before the others of its queue.
+    /// `shown` waits again, before the others of its queue, or as the tip.
     fn put_back(&mut self, shown: Shown) {
-        let queue = match shown.content.kind {
-            Kind::Announcement => &mut self.announcements,
-            _ => &mut self.waiting,
-        };
-        queue.push_front(Queued {
+        let back = Queued {
             toast: shown.content,
             rang: shown.rang,
             views: shown.views,
-        });
+            tip: shown.tip,
+        };
+        match (back.tip, back.toast.kind) {
+            (Some(_), _) => self.tip = Some(back),
+            (None, Kind::Announcement) => self.announcements.push_front(back),
+            (None, _) => self.waiting.push_front(back),
+        }
     }
 
     /// `shown` is over, but for an announcement in the views that have yet
@@ -179,7 +204,8 @@ impl Toasts {
     }
 
     /// [`Toasts::titled`] in `view`: the first view to show the full title
-    /// of a toast starts its hold in all of them, and rings its bell.
+    /// of a toast starts its hold in all of them, and its bell rings in each
+    /// that has room for it (`bells`). Whether it rings in `view`.
     pub(crate) fn titled_in(&mut self, view: HolderId, toast: Instant, at: Instant) -> bool {
         let shown = self.shown.as_mut();
         let Some(shown) = shown.filter(|shown| shown.began == toast && shown.meant_for(view))
@@ -195,8 +221,9 @@ impl Toasts {
         let content = &shown.content;
         let session = content.session.as_ref().map(tracing::field::display);
         tracing::info!(kind = ?content.kind, session, "toast shown");
-        let rings = shown.content.kind.rings() && !shown.rang;
-        shown.rang |= rings;
+        let ringing = shown.first_shown();
+        let rings = ringing.contains(&view);
+        self.bells.extend(ringing);
         rings
     }
 
@@ -211,6 +238,13 @@ impl Toasts {
 }
 
 impl Shown {
+    /// Whether it stays when another toast can show at `now`: all but a tip
+    /// do, and one that began at this very `now`, as when it began tells a
+    /// toast from the next.
+    fn stays(&self, now: Instant) -> bool {
+        self.tip.is_none() || self.began >= now
+    }
+
     /// Whether it is for `view`.
     pub(super) fn meant_for(&self, view: HolderId) -> bool {
         self.views.contains(&view)
@@ -225,8 +259,14 @@ impl Shown {
         now.saturating_duration_since(self.began)
     }
 
+    /// `timings`, with a tip's own hold.
+    pub(super) fn timings(&self, timings: Timings) -> Timings {
+        let hold = self.tip.unwrap_or(timings.hold);
+        Timings { hold, ..timings }
+    }
+
     pub(super) fn schedule(&self, timings: Timings) -> Schedule {
-        schedule(timings, self.titled, self.dismissed)
+        schedule(self.timings(timings), self.titled, self.dismissed)
     }
 
     pub(super) fn ended(&self, now: Instant, timings: Timings) -> bool {

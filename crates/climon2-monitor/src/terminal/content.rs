@@ -79,7 +79,7 @@ impl Terminal {
             }
             self.dropped = true;
             self.opening = Opening::Withheld;
-            self.error = Some(why);
+            self.error = Some(why.into());
         }
     }
 
@@ -111,6 +111,7 @@ mod tests {
         let tight = Limits {
             bytes: 1,
             history_rows: 1000,
+            history_bytes: usize::MAX,
         };
         let held = authority(2, 3);
         let mut terminal = Terminal::new(tight);
@@ -148,6 +149,7 @@ mod tests {
         let limits = Limits {
             bytes: 2 * mandatory.current_model + 40_000,
             history_rows: 1000,
+            history_bytes: usize::MAX,
         };
         let held = authority(2, 3);
         let mut terminal = Terminal::new(limits);
@@ -203,6 +205,7 @@ mod tests {
         let mut terminal = Terminal::new(Limits {
             bytes: 64 << 20,
             history_rows: 3000,
+            history_bytes: usize::MAX,
         });
         let held = authority(2, 3);
         terminal.present(&mut parser, Presentation::Granted(held, geometry(10, 3)));

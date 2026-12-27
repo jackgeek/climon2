@@ -21,7 +21,7 @@ use std::{
 };
 use support::{
     drawer,
-    hub::{Hub, LINKS, escape, hub_size, in_box, lists, names},
+    hub::{Hub, LINKS, escape, hub_size, in_box, lists, names, table_row},
     pair::{RELAYED, RelayHome, host_name, links_file, says, times},
     remote::*,
     still::StillLinks,
@@ -31,9 +31,9 @@ climon2_test_term::outside_relay!();
 
 const MODEL: HostModel = HostModel::WindowsTerminal;
 const RECONNECTING: &str = "Reconnecting...";
-/// The hub monitor's start of a non-controller placeholder: what a
+/// The hub monitor's start of a take control screen: what a
 /// selected session it does not control shows.
-const PLACEHOLDER: &str = "This session is ";
+const TAKE_CONTROL_SCREEN: &str = "This session is ";
 /// The release every packaged program of this build names.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
@@ -219,7 +219,7 @@ fn loss_06_only_the_selected_session_is_taken_back_whoever_took_it() {
         settled(&hub, &beta, before, "loss-06 beta settled");
         assert!(!controlled(&relay, &beta), "Beta was not selected");
         assert!(
-            !monitor.screen().contains(PLACEHOLDER),
+            !monitor.screen().contains(TAKE_CONTROL_SCREEN),
             "{}",
             monitor.screen()
         );
@@ -237,7 +237,7 @@ fn loss_06_only_the_selected_session_is_taken_back_whoever_took_it() {
         shows(&mut local, VIEWED_ELSEWHERE);
         shows(&mut monitor, &hub_size());
         assert!(
-            !monitor.screen().contains(PLACEHOLDER),
+            !monitor.screen().contains(TAKE_CONTROL_SCREEN),
             "{}",
             monitor.screen()
         );
@@ -253,7 +253,7 @@ fn loss_06_only_the_selected_session_is_taken_back_whoever_took_it() {
 /// LOSS-06 at the Pair and Fault layers: a local client takes control of
 /// Alpha from the hub monitor and holds it through the drop, then detaches
 /// during the gap, so nobody controls Alpha at the reconnect. The hub
-/// monitor, which was not its controller at the drop, shows the placeholder
+/// monitor, which was not its controller at the drop, shows the take control screen
 /// and takes nothing.
 #[test]
 fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
@@ -277,17 +277,17 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
         shows(&mut monitor, &hub_size());
         let mut local = attach(&relay, &alpha);
         shows(&mut local, "SIZE 24 80");
-        shows(&mut monitor, PLACEHOLDER);
+        shows(&mut monitor, TAKE_CONTROL_SCREEN);
 
         let before = settles(&hub, &alpha);
         gap(&mut relay, &mut monitor, &cutting, 0, |relay| {
             detach(relay, &mut local, "Alpha", &alpha);
             controlled_until(relay, &alpha, false);
         });
-        shows(&mut monitor, PLACEHOLDER);
+        shows(&mut monitor, TAKE_CONTROL_SCREEN);
         settled(&hub, &alpha, before, "loss-06 passive settled");
         assert!(
-            monitor.screen().contains(PLACEHOLDER),
+            monitor.screen().contains(TAKE_CONTROL_SCREEN),
             "{}",
             monitor.screen()
         );
@@ -335,19 +335,6 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
     });
 }
 
-/// The table row whose cells are `cells`, padded as the dialog pads them
-/// on a hub monitor's host 300 wide: the dialog takes 80% of it, and its
-/// ADDRESS column what the others leave.
-fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 171, 11];
-    let padded: Vec<_> = cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| format!("{cell:width$}"))
-        .collect();
-    padded.join("  ").trim_end().to_owned()
-}
-
 /// Waits until the links dialog's table row reads `cells`.
 fn row(monitor: &mut Terminal, cells: &[&str]) {
     in_box(monitor, LINKS, &[&table_row(cells)]);
@@ -384,8 +371,8 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         // the monitor starts with (KEY-04, #851).
         escape(&mut monitor);
         drawer::wait_closed(&mut monitor);
-        monitor.send("\x1dl").unwrap();
-        in_box(&mut monitor, LINKS, &["P Pair"]);
+        monitor.send("\x0c").unwrap();
+        in_box(&mut monitor, LINKS, &["[ P Pair ]"]);
         let proxied = proxy.address().to_string();
         row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);
         row(&mut monitor, &["held", "On hold"]);
@@ -408,7 +395,7 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         in_box(
             &mut monitor,
             LINKS,
-            &["Edit the relay", &format!("Address {proxied}")],
+            &["Edit the relay", &format!("Address [ {proxied}")],
         );
         monitor.send("\x7f".repeat(proxied.len())).unwrap();
         let address = relay.listen().to_string();

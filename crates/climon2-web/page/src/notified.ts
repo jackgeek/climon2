@@ -18,6 +18,9 @@
 //   whatever the notification holds.
 import { OWN_SCRIPT } from "./own";
 
+/** The number of the notification that says that more occurred. It stands for no session: a tap opens the sessions list. */
+export const MORE = 0;
+
 /** The mark of the declarative format of Web Push. */
 const FORMAT = 8030;
 

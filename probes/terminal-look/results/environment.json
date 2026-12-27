@@ -1,0 +1,17 @@
+{
+  "Product": "Windows 10 Pro (EditionID Professional)",
+  "DisplayVersion": "25H2",
+  "Build": "26200.10251",
+  "Scaling": "96 dpi",
+  "WindowsTerminal": "1.25.3551.0",
+  "WindowsTerminalSettingsSet": {},
+  "VSCode": "1.147.0 8a14f0cc1b08d531eb83255ea3764ae22aa932b5 x64",
+  "VSCodeSettingsSet": {},
+  "CascadiaFonts": [
+    "CascadiaCode.ttf",
+    "CascadiaMono.ttf"
+  ],
+  "PowerShell": "7.7.1",
+  "Rust": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+  "Date": "2026-12-23"
+}

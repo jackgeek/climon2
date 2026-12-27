@@ -11,8 +11,8 @@
 //! What `c2 web status` says of notifications and of a push host that was
 //! refused is #1420's: it is here for a web monitor with nothing listed,
 //! and in `web_notifications.rs` (WPUSH-03) with a listed host that is
-//! removed and listed again. Turning a browser's notifications off comes
-//! with #1423.
+//! removed and listed again. Turning a browser's notifications off is
+//! held in `web_following.rs`.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -194,6 +194,7 @@ fn wcmd_02_status_tells_a_web_monitor_that_runs_from_one_that_does_not() {
         let request = json!({
             "type": "notifications_on", "id": id, "endpoint": endpoint,
             "key": at.p256dh(), "secret": at.auth(),
+            "renewal": false,
         });
         view.say(&request.to_string());
         let error = json!({ "code": "push_host", "text": null });
@@ -270,8 +271,8 @@ fn assert_exits(package: &Package, args: &[&str], code: i32) {
 /// has done it, with 2 for bad usage and with 125 for a climon2 error.
 /// `c2 web status` alone has 1, for no web monitor (WCMD-02). `c2 web`
 /// itself runs until a signal stops it, and then exits as that signal has
-/// it. Turning a browser's notifications off is no option of `c2 web edit`
-/// before #1423.
+/// it. `c2 web edit` turns a browser's notifications off and has no way
+/// to say on.
 #[test]
 fn wcmd_01_every_verb_and_its_shortcut_exits_0_2_or_125() {
     let package = Package::new();
@@ -289,6 +290,8 @@ fn wcmd_01_every_verb_and_its_shortcut_exits_0_2_or_125() {
         &["l", "-j", "-j"],
         &["edit", "Phone"],
         &["e", "-n", "Pocket"],
+        &["edit", "--notifications", "on", "Phone"],
+        &["e", "-N", "Phone"],
         &["revoke"],
         &["r", "-a", "Phone"],
     ] {
@@ -304,6 +307,8 @@ fn wcmd_01_every_verb_and_its_shortcut_exits_0_2_or_125() {
         &["w", "p"],
         &["web", "edit", "--name", "Pocket", "Phone"],
         &["w", "e", "-n", "Pocket", "Phone"],
+        &["web", "edit", "--notifications", "off", "Phone"],
+        &["w", "e", "-N", "off", "Phone"],
         &["web", "revoke", "Phone"],
         &["w", "r", "Phone"],
     ] {

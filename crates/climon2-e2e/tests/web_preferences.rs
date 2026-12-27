@@ -85,10 +85,7 @@ fn wpref_01_one_shared_set_is_applied_at_once_and_kept() {
         ("drawers_hidden", json!(true)),
         ("font_size_wide", json!(16)),
         ("font_size_phone", json!(10)),
-        (
-            "key_row",
-            json!(["Esc", "sessions.large", "F5", "|", "web.settings"]),
-        ),
+        ("key_row", json!(["Esc", "F5", "|", "web.settings"])),
         ("bell", json!(true)),
         ("first_run_hint_shown", json!(true)),
         ("strip_decorations", json!(false)),

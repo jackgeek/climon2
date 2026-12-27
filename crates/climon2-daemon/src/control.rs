@@ -21,8 +21,10 @@
 //!    at most once and replaces at most one restoration.
 //! 3. Report each restoration whose every byte was sent with
 //!    [`Control::restored`].
-//! 4. Admit an attachment's application input only while
-//!    [`Control::admits_input`] holds for it.
+//! 4. Restore a ready controller that fell behind the session's output, and
+//!    caught up, with [`Control::redraw`].
+//! 5. Admit an attachment's application input only as [`Control::authorize`]
+//!    allows.
 
 mod attachments;
 mod authority;
@@ -89,7 +91,8 @@ pub enum Effect {
     },
     /// The size the controller's restoration is serialized for changed,
     /// before readiness or, for a canonical controller, at a new session
-    /// geometry: its current restoration ends now, and `authority` replaces
+    /// geometry, or the controller fell behind the session's output and is
+    /// redrawn: its current restoration ends now, and `authority` replaces
     /// it within the same period, snapshotted for a host of size `host`.
     Restore {
         conn: ConnectionId,
@@ -100,7 +103,11 @@ pub enum Effect {
     EnableInput { conn: ConnectionId },
     /// Admission ended: drop this attachment's unwritten input.
     DiscardPendingInput { conn: ConnectionId },
-    /// Admission ended: queue PTY cleanup bytes for an open application paste.
+    /// This attachment leaves on purpose: its unwritten input stays, ahead of
+    /// any later controller's (#2251).
+    LeavePendingInput { conn: ConnectionId },
+    /// Admission ended: once the input that stays is written, close an
+    /// application paste it leaves open.
     ClosePaste,
     /// End this attachment's presentation: commit its release bytes.
     Release { conn: ConnectionId },
@@ -228,7 +235,8 @@ impl Control {
     }
 
     /// Whether `conn` is the controller and has confirmed readiness for its
-    /// current restoration.
+    /// current restoration. While a redraw catches it up it has not, though
+    /// its input is still admitted ([`Control::authorize`]).
     pub fn admits_input(&self, conn: ConnectionId) -> bool {
         match &self.stage {
             Stage::Open(Open::Attached(attachments)) => attachments.controller.admits(conn),
@@ -533,6 +541,26 @@ impl Control {
         if !restoring {
             return Vec::new();
         }
+        self.fail(conn)
+    }
+
+    /// The controller `conn`, ready, fell behind the session's output and
+    /// has caught up: a new restoration within its period, or its loss when
+    /// none can be issued.
+    pub fn redraw(&mut self, conn: ConnectionId) -> Vec<Effect> {
+        if !self.admits_input(conn) {
+            return Vec::new();
+        }
+        if !self.grants.issued.can_restore() {
+            return self.fail(conn);
+        }
+        attached(&mut self.stage)
+            .map(|attachments| attachments.controller.redraw(&mut self.grants.issued))
+            .unwrap_or_default()
+    }
+
+    /// Closes `conn`, which counts as lost.
+    fn fail(&mut self, conn: ConnectionId) -> Vec<Effect> {
         [vec![Effect::Disconnect { conn }], self.lost(conn)].concat()
     }
 
@@ -673,6 +701,7 @@ mod tests {
             Ok(Controlling {
                 authority: authority(period, restoration),
                 phase,
+                open_since: None,
             })
         }
 
@@ -705,7 +734,8 @@ mod tests {
             ordinary(host()).issued_after(authority(period, restoration))
         }
 
-        /// A ready controller's departure: its admission ends.
+        /// A ready controller's loss, takeover or termination: its admission
+        /// ends.
         pub(in crate::control) fn ended_admission(conn: ConnectionId) -> [Effect; 2] {
             [DiscardPendingInput { conn }, ClosePaste]
         }
@@ -754,7 +784,7 @@ mod tests {
         /// The effects of a ready controller's deliberate detach, before
         /// succession.
         pub(in crate::control) fn detached(conn: ConnectionId) -> [Effect; 3] {
-            [DiscardPendingInput { conn }, ClosePaste, Release { conn }]
+            [LeavePendingInput { conn }, ClosePaste, Release { conn }]
         }
     }
 

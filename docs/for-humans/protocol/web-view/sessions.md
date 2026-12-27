@@ -8,8 +8,7 @@ longer listed. See the
 **Status: implemented
 ([#1337](https://github.com/jackgeek/climon2/issues/1337)). `history`
 is always false so far: [`selection`](selection.md) says of the session that
-a web view selected whether it is history. `copy` is always null until a web
-view can fetch a copy.**
+a web view selected whether it is history.**
 
 ## The web monitor sends
 
@@ -41,7 +40,7 @@ A row has exactly these fields:
 | `changed` | whole number | When its status changed, in milliseconds since the Unix epoch. |
 | `order` | whole number from 0 | Its place among the monitor's groups. |
 | `history` | true or false | Whether its earlier output is kept for this monitor. |
-| `copy` | object or null | `number` and `size` of its latest clipboard copy. |
+| `copy` | object or null | The latest [clipboard copy](../../../../GLOSSARY.md#status-and-attention) that the session announced: `number`, which counts the session's copies from 1, and `size` in [bytes](../TERMS.md#byte). Null while it announced none. Never the copy itself: a [`clipboard_pull`](clipboard-pull.md) fetches that. The copy of a session that has ended went with it. |
 | `delete` | text | What Delete offers: `terminate`, `remove`, or `pending` while one is under way. See [`session_delete`](session-delete.md). |
 | `delete_label` | text or null | What the button that confirms the Delete says, in the monitor's own words. Null while one is under way. |
 | `delete_error` | text or null | Why the latest Delete did not end the session, or that nobody can tell whether it did. Null otherwise. Cut to 1,000 bytes as JSON. |

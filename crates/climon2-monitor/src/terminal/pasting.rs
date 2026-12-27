@@ -7,7 +7,10 @@
 //! paste. The rest of a paste never outlives the restoration it was made
 //! on. A paste that is cut short is said to be, and its application is owed
 //! the end marker of a bracketed one.
-use super::{Authority, Paste, Request, Terminal, answers::PASTE_TRUNCATED, answers::not_sent};
+use super::{
+    Authority, Failure, Paste, Request, Terminal,
+    answers::{PASTE_TRUNCATED, not_sent},
+};
 
 /// The most bytes of one part.
 const PART: usize = 64 << 10;
@@ -45,12 +48,14 @@ impl Terminal {
     /// Whether `bytes` of input typed now are refused, which the error slot
     /// says: part of a paste still has to go.
     pub(crate) fn refuses(&mut self, bytes: usize) -> bool {
-        let refused = self.parts_left();
-        if refused {
-            self.error = Some(not_sent(bytes, "a paste is under way"));
-            self.unsent = true;
-        }
-        refused
+        let going = |pasting: &&Pasting| !pasting.rest.is_empty();
+        let Some(pasting) = self.pasting.as_ref().filter(going) else {
+            return false;
+        };
+        let why = not_sent(bytes, "a paste is under way");
+        self.error = Some(Failure::lost(why, pasting.authority));
+        self.unsent = true;
+        true
     }
 
     /// Whether part of a paste still has to go.
@@ -105,7 +110,8 @@ impl Terminal {
     /// part at most.
     fn cut_short(&mut self) {
         if let Some(pasting) = self.pasting.take() {
-            self.error = Some(PASTE_TRUNCATED.to_owned());
+            let why = PASTE_TRUNCATED.to_owned();
+            self.error = Some(Failure::lost(why, pasting.authority));
             self.unsent = true;
             if pasting.bracketed {
                 self.cut_paste(pasting.authority);

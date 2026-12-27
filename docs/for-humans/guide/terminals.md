@@ -36,16 +36,18 @@ How the commands behave on Windows is in [Commands](commands.md#on-windows).
   modifyOtherKeys are removed. Application keypad keys may not come through
   exactly.
 - **Unmarked pastes look like typing.** Only bracketed pastes skip key
-  bindings. A paste that is not bracketed and contains Ctrl+] or Ctrl+T can
-  trigger them.
+  bindings. A paste that is not bracketed and contains Ctrl+] or one
+  of the monitor's own keys can trigger them.
 - **Bindings hide keys from apps.** The escape prefix is always caught (press
-  it twice to send it). The take-control key is caught in the placeholder. You
-  can change or turn off both in the config file.
+  it twice to send it). The take-control key is caught on the take control
+  screen. You can change both in the config file, but not turn them off.
 - **Repeats on reattach.** Every attach sends all saved history again, so your
   terminal's scrollback can hold copies of it.
 - **Not restored on attach:** colour palette changes, keyboard protocol modes
-  and hyperlinks. Your terminal's own title is not restored when you leave. It
-  keeps the session's title (by default `c2 exec <command> <args...>`).
+  and hyperlinks. Your terminal's own title is not restored when you leave
+  `c2 exec` or `c2 attach`. It keeps the session's title (by default
+  `c2 exec <command> <args...>`). The monitor sets
+  [a title of its own](monitor.md#your-terminals-title) and puts yours back.
 - **Saved cursor on the alternate screen.** If a session is redrawn while an
   app is on the alternate screen, the normal screen's saved cursor is set to
   the current cursor. They usually match, but can differ after a resize while
@@ -87,8 +89,13 @@ fetches it and sends it to your clipboard. `c2 exec` and `c2 attach` drop
 every copy: they have no way to ask you first. A program asking to read
 your clipboard gets nothing.
 
-The monitor writes the copy as OSC 52 too, and cannot tell whether your
-terminal accepted it. These need the feature switched on:
+Text you select in the monitor yourself goes to your clipboard when you
+right-click or run the Copy selection command, in
+[Snapshot mode](monitor.md#snapshot-mode) too. Such a copy is at most 64 KiB.
+See [Selecting and copying text](monitor.md#selecting-and-copying-text).
+
+The monitor writes both kinds of copy as OSC 52, and cannot tell whether your
+terminal accepted one. These need the feature switched on:
 
 - **tmux**: `set -g set-clipboard on` in `~/.tmux.conf`. Its default,
   `external`, ignores copies from programs inside it.
@@ -99,7 +106,8 @@ terminal accepted it. These need the feature switched on:
 
 Windows Terminal, kitty, WezTerm, Alacritty, foot and Ghostty accept copies
 with their default settings. GNOME Terminal and other VTE-based terminals,
-macOS Terminal and GNU screen do not support OSC 52 at all.
+macOS Terminal and GNU screen do not support OSC 52 at all. There, use the
+terminal's own selection, which in many terminals is Shift and drag.
 
 #### Large copies
 
@@ -107,7 +115,9 @@ The monitor always writes a copy as one OSC 52 sequence, and some terminals
 limit how long one may be. None of them tells the monitor. So after a copy
 over about 439 KiB the monitor says
 `Sent to your terminal's clipboard. Check it: some terminals cut or drop a copy this large`.
-Paste it somewhere and look at its end. These limits were read from each
+Paste it somewhere and look at its end. Text you select yourself stays under
+every limit below but the last, that of an xterm built without graphics.
+These limits were read from each
 terminal's source code in December 2026, at the version named:
 
 | Terminal | Largest copy it takes | A larger copy |
@@ -149,6 +159,11 @@ copy and say so, where the terminal would cut or drop it silently.
 - **Ctrl+Break does nothing in the VS Code integrated terminal.** That terminal
   delivers neither an event nor a key for it. In Windows Terminal, Ctrl+Break
   reaches the session's command as it would outside climon2.
+- **A right-click in the VS Code integrated terminal also pastes.** With its
+  default settings on Windows, VS Code pastes the clipboard on every
+  right-click. When the right-click copies text you selected in the
+  [monitor](monitor.md#selecting-and-copying-text), the monitor drops that
+  paste. Any other right-click pastes into the session.
 - **Reloading the VS Code window ends a session started from a task.** VS Code
   ends a task terminal's programs on "Reload Window", so the attached client
   is lost and an ordinary session ends with it. A session in a regular

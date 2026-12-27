@@ -60,3 +60,12 @@ test("two fingers, another finger and a touch that was taken are no swipe", () =
   swipe.lifts(5, 0, 500);
   expect(went()).toEqual([]);
 });
+
+test("WANN-08: a finger that was lifted made a swipe or not, so that a swipe along the label is no tap on it", () => {
+  const { swipe } = strip();
+  const lifts = (across: number, id = 1) => {
+    swipe.touches(1, 200, 500, true);
+    return swipe.lifts(id, 200 + across, 500);
+  };
+  expect([lifts(-LEAST), lifts(LEAST), lifts(0), lifts(-LEAST, 2)]).toEqual([true, true, false, false]);
+});

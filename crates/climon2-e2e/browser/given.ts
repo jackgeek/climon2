@@ -5,7 +5,7 @@
 // may tell it more messages too (`tell` of fed.ts), and end the socket
 // (`ends`). A web view that is fed messages alone is in fed.ts.
 import { type Page, expect } from "@playwright/test";
-import { PREFERENCES, SETUP } from "./fed";
+import { BINDINGS, PREFERENCES, SETUP } from "./fed";
 import type { WebMonitor } from "./web-monitor";
 
 declare global {
@@ -26,7 +26,7 @@ export async function given(page: Page, web: WebMonitor, output: string, older =
   await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
   const size = { columns: COLUMNS, rows: ROWS };
   await page.evaluate(
-    async ({ script, output, size, setup, preferences, older }) => {
+    async ({ script, output, size, setup, bindings, preferences, older }) => {
       const { signedIn } = await import(script);
       globalThis.sent = [];
       const socket = {
@@ -41,6 +41,7 @@ export async function given(page: Page, web: WebMonitor, output: string, older =
       globalThis.says = says;
       globalThis.ends = (code) => socket.onclose?.({ code });
       says(setup);
+      says(bindings);
       says(preferences);
       const selected = { control: "controlling", message: null, older_omitted: older };
       says({ type: "selection", session: "1", view: "live", ...selected });
@@ -54,7 +55,7 @@ export async function given(page: Page, web: WebMonitor, output: string, older =
       };
       gives(output);
     },
-    { script: script as string, output, size, setup: SETUP, preferences: PREFERENCES, older },
+    { script: script as string, output, size, setup: SETUP, bindings: BINDINGS, preferences: PREFERENCES, older },
   );
   // The load screen lies over the page until it has faded: the pointer then reaches the terminal.
   await expect(page.locator("#load-screen")).toBeHidden();

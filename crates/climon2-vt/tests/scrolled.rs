@@ -15,6 +15,7 @@ fn model(history_rows: usize) -> Model {
     let limits = Limits {
         bytes: ROOMY,
         history_rows,
+        history_bytes: usize::MAX,
     };
     Model::new(Geometry::for_host(8, 2).unwrap(), limits).unwrap()
 }
@@ -106,6 +107,7 @@ fn a_scrolled_view_stays_anchored_while_output_continues() {
     let limits = Limits {
         bytes: ROOMY,
         history_rows: 100,
+        history_bytes: usize::MAX,
     };
     let mut tall = Model::new(Geometry::for_host(8, 4).unwrap(), limits).unwrap();
     feed(&mut tall, &rows(0, 8));

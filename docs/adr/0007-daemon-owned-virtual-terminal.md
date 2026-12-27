@@ -142,6 +142,14 @@ The model keeps to its limit this way:
   The row vector keeps the capacity its largest limit took, so that capacity
   stays charged. `Model::shorten_history()` discards a chunk the same way for
   the monitor's pressure policy across sessions (#119).
+  **Amended (#2485):** a model also has a limit on its history's bytes,
+  `Limits::history_bytes`, which the monitor sets to
+  `memory.history_bytes_per_session`. A further chunk is admitted only within
+  it, in a staged model too, and the current model's history yields until both
+  are within it together, down to its first chunk. The monitor used to
+  shorten a history only once a step was over. Sixteen restorations at 200x60
+  then stood at up to 10,000 rows each at the same time, and took the web
+  monitor past `memory.total_bytes`.
 - **Rejection.** The first token that does not fit once history has yielded
   all it can is rejected before the engine sees it, and so is the rest of the
   update. The model keeps the page its accepted tokens produced, with every
@@ -387,6 +395,13 @@ presentation. No history/retry binding is added. Selector removal discards cache
 only after definitive termination and local instance cleanup/join, for this
 monitor run only. The monitor implements these behaviors (#108, #112, #116,
 #117), which leave daemon query authority and ordinary presentation unchanged.
+
+**Note (2026-12-18, [#1455](https://github.com/jackgeek/climon2/issues/1455)):**
+the `Reconnecting...` wording above now sits in the monitor's read-only
+history tab, for example `Disconnected · Reconnecting... · read-only history`,
+in place of the overlay; see
+[read-only history](../for-humans/behaviour/monitor/chrome.md#read-only-history).
+The decision recorded here is unchanged.
 
 ## Restoration: three phases, produced incrementally
 

@@ -30,6 +30,9 @@ use std::{
     thread,
 };
 
+#[path = "bridge/detaching.rs"]
+mod detaching;
+
 const ID: &str = "01234567-89ab-4cde-8fab-0123456789ab";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Which open-file descriptions of the terminal the client gets as stdin and stdout.
@@ -1075,15 +1078,15 @@ fn wait_received(stream: &UnixStream) {
 #[cfg(target_os = "macos")]
 fn wait_received(_: &UnixStream) {}
 
-const PLACEHOLDER: &[u8] =
+const TAKE_CONTROL_SCREEN: &[u8] =
     b"\x1b[H\x1b[2JThis session is being viewed elsewhere.\r\nPress Ctrl+T to take control";
 
 /// COM-01 Monitor parity case (#9): after its release bytes a revoked
 /// client blanks the screen without losing what was visible, redraws on
 /// resize, asks to take control with the configured key (Acquire), and ends
-/// the placeholder below itself before restoring the terminal.
+/// the take control screen below itself before restoring the terminal.
 #[test]
-fn a_revoked_client_shows_the_placeholder_until_the_session_ends() {
+fn a_revoked_client_shows_the_take_control_screen_until_the_session_ends() {
     let (home, metadata, listener) = setup();
     let mut pty = Pty::spawn(home.path(), &metadata, None);
     let mut peer = Peer::accept(&listener);
@@ -1095,11 +1098,11 @@ fn a_revoked_client_shows_the_placeholder_until_the_session_ends() {
     let mut expected = b"release\x1b[31;1H".to_vec();
     expected.extend([b'\n'; 31]);
     expected.extend(b"\x1b[H");
-    expected.extend(&PLACEHOLDER[7..]);
+    expected.extend(&TAKE_CONTROL_SCREEN[7..]);
     assert_eq!(pty.read_until(b"take control"), expected);
 
     pty.resize(132, 44);
-    assert_eq!(pty.read_until(b"take control"), PLACEHOLDER);
+    assert_eq!(pty.read_until(b"take control"), TAKE_CONTROL_SCREEN);
     pty.master.write_all(b"typed\x14").unwrap();
     let acquire = peer.json(0x33);
     assert_eq!(acquire, json!({ "request_id": acquire["request_id"] }));
@@ -1115,7 +1118,7 @@ fn a_revoked_client_shows_the_placeholder_until_the_session_ends() {
 fn a_resized_observer_tells_the_session_its_size_once_it_holds_control() {
     let (_home, mut pty, mut peer) = observing();
     pty.resize(132, 44);
-    assert_eq!(pty.read_until(b"take control"), PLACEHOLDER);
+    assert_eq!(pty.read_until(b"take control"), TAKE_CONTROL_SCREEN);
     pty.master.write_all(b"\x14").unwrap();
     let acquire = peer.json(0x33);
     let second = (2, 2);
@@ -1143,7 +1146,7 @@ fn a_resized_observer_tells_the_session_its_size_once_it_holds_control() {
 const CONSERVATIVE_RESET: &[u8] = b"\x1b[?2026l\x1b[0m\x1b[?25h\
 \x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>";
 
-/// A client that shows the placeholder after a revocation.
+/// A client that shows the take control screen after a revocation.
 fn observing() -> (tempfile::TempDir, Pty, Peer) {
     let (home, metadata, listener) = setup();
     let mut pty = Pty::spawn(home.path(), &metadata, None);
@@ -1157,10 +1160,10 @@ fn observing() -> (tempfile::TempDir, Pty, Peer) {
 }
 
 /// COM-01 Monitor parity case (section 3.5 exit ordering): a daemon's fatal
-/// error ends the placeholder below itself before the terminal is restored
+/// error ends the take control screen below itself before the terminal is restored
 /// and the one-line diagnostic is printed.
 #[test]
-fn an_error_while_observing_ends_the_placeholder_before_the_diagnostic() {
+fn an_error_while_observing_ends_the_take_control_screen_before_the_diagnostic() {
     let (_home, mut pty, mut peer) = observing();
     peer.fatal("refused");
     let (bytes, error) = pty.finish(125);
@@ -1170,9 +1173,9 @@ fn an_error_while_observing_ends_the_placeholder_before_the_diagnostic() {
 }
 
 /// COM-01 Monitor parity case: a termination signal keeps its status but
-/// never leaves the placeholder's cursor at the top of the screen.
+/// never leaves the take control screen's cursor at the top of the screen.
 #[test]
-fn a_signal_while_observing_ends_the_placeholder_and_keeps_the_signal_status() {
+fn a_signal_while_observing_ends_the_take_control_screen_and_keeps_the_signal_status() {
     let (_home, mut pty, _peer) = observing();
     assert_eq!(
         unsafe { libc::kill(pty.child.id() as i32, libc::SIGTERM) },
@@ -1182,9 +1185,9 @@ fn a_signal_while_observing_ends_the_placeholder_and_keeps_the_signal_status() {
 }
 
 /// COM-01 Monitor parity case (section 1.7.1 item 3): unexpected loss writes
-/// the conservative reset, then still ends the placeholder it knows it drew.
+/// the conservative reset, then still ends the take control screen it knows it drew.
 #[test]
-fn a_lost_connection_while_observing_resets_conservatively_and_ends_the_placeholder() {
+fn a_lost_connection_while_observing_resets_conservatively_and_ends_the_take_control_screen() {
     let (_home, mut pty, peer) = observing();
     drop(peer);
     let (bytes, error) = pty.finish(125);
@@ -1224,6 +1227,87 @@ fn a_paste_spanning_role_changes_is_never_replayed_or_read_as_keys() {
     peer.ready(second);
     pty.master.write_all(b"\x1dd\x14tail\x1b[201~live").unwrap();
     assert_eq!(peer.input_under(second), b"live");
+    peer.exit(0);
+    pty.finish(0);
+}
+
+/// #2114: a client that fell behind is restored again within its control
+/// period (ADR 0027). Keys typed before the new restoration's Ready go at
+/// once, under the authority the client was ready under, a paste begun
+/// before it goes on after it.
+#[test]
+fn keys_and_a_paste_go_on_through_a_redraw() {
+    const REDRAWN: Authority = (1, 2);
+    let (home, metadata, listener) = setup();
+    let mut pty = Pty::spawn(home.path(), &metadata, None);
+    let mut peer = Peer::accept(&listener);
+    peer.attach();
+    peer.begin();
+    pty.wait_raw();
+    let mut begin = ids(REDRAWN);
+    begin["geometry"] = json!({ "cols": 97, "rows": 31 });
+    begin["last_screen"] = false.into();
+    peer.send(0x48, &begin);
+    peer.display(REDRAWN, b"redrawn");
+    pty.read_until(b"redrawn");
+    pty.master.write_all(b"\x03\x1b[200~ab").unwrap();
+    assert_eq!(peer.input_under(FIRST), b"\x03\x1b[200~ab");
+    peer.complete(REDRAWN);
+    peer.ready(REDRAWN);
+    pty.master.write_all(b"c\x1b[201~d").unwrap();
+    assert_eq!(peer.input_under(REDRAWN), b"c\x1b[201~d");
+    peer.exit(0);
+    pty.finish(0);
+}
+
+/// #2114: a restoration drops what is typed during it again once control was
+/// lost and came back, though the client was ready before: a paste begun
+/// during it is discarded through its closing marker.
+#[test]
+fn a_paste_begun_as_control_comes_back_is_dropped_whole() {
+    let (_home, mut pty, mut peer) = observing();
+    pty.master.write_all(b"\x14").unwrap();
+    let second = (2, 2);
+    peer.acquired(second);
+    peer.display(second, b"regained");
+    pty.read_until(b"regained");
+    pty.type_consumed(b"\x1b[200~early");
+    peer.complete(second);
+    peer.ready(second);
+    pty.master.write_all(b"tail\x1b[201~live").unwrap();
+    assert_eq!(peer.input_under(second), b"live");
+    peer.exit(0);
+    pty.finish(0);
+}
+
+/// #2114: only a Ready that the daemon accepts admits the client's input. One
+/// that a newer restoration overtook is refused, and that restoration still
+/// drops what is typed during it, a paste begun then through its closing
+/// marker.
+#[test]
+fn a_refused_ready_admits_no_input() {
+    let (home, metadata, listener) = setup();
+    let mut pty = Pty::spawn(home.path(), &metadata, None);
+    let mut peer = Peer::accept(&listener);
+    peer.attach();
+    pty.wait_raw();
+    peer.grant(FIRST, "attach");
+    peer.complete(FIRST);
+    let overtaken = peer.json(0x34);
+    let replacement = (1, 2);
+    let mut begin = ids(replacement);
+    begin["geometry"] = json!({ "cols": 97, "rows": 31 });
+    begin["last_screen"] = false.into();
+    peer.send(0x48, &begin);
+    let stale = json!({ "code": "stale_restoration", "message": "a newer restoration began" });
+    peer.respond(&overtaken["request_id"], "rejected", Value::Null, stale);
+    peer.display(replacement, b"redrawn");
+    pty.read_until(b"redrawn");
+    pty.type_consumed(b"\x1b[200~early");
+    peer.complete(replacement);
+    peer.ready(replacement);
+    pty.master.write_all(b"tail\x1b[201~live").unwrap();
+    assert_eq!(peer.input_under(replacement), b"live");
     peer.exit(0);
     pty.finish(0);
 }
@@ -1283,46 +1367,6 @@ fn a_confirmed_leave_detaches_with_the_notice() {
         format!("climon2: detached from session {ID}; reattach with: c2 attach {ID}\n")
     );
 }
-
-/// #1854: the escape prefix and `d` typed once the client is attached but
-/// still restoring are dropped with the other typed-ahead keys, so the
-/// client sends Ready and no Leave. The client logs `client ready` before
-/// the Ready leaves, and never before; the same keys typed after that line
-/// detach. A test that detaches waits for the line, not `client attached`.
-#[test]
-fn a_detach_typed_while_restoring_is_dropped_and_one_after_client_ready_detaches() {
-    let (home, metadata, listener) = setup();
-    let mut pty = Pty::spawn(home.path(), &metadata, None);
-    let mut peer = Peer::accept(&listener);
-    peer.attach();
-    pty.wait_raw();
-    assert!(client_log(home.path()).contains("client attached"));
-
-    pty.type_consumed(b"\x1dd");
-    assert!(!client_log(home.path()).contains(CLIENT_READY));
-    peer.grant(FIRST, "attach");
-    peer.complete(FIRST);
-    peer.ready(FIRST);
-    let log = client_log(home.path());
-    assert_eq!(log.matches(CLIENT_READY).count(), 1, "{log}");
-
-    pty.master.write_all(b"\x1dd").unwrap();
-    let leave = peer.json(0x37);
-    peer.answer(
-        &leave,
-        json!({ "kind": "left", "attachment_detached": true }),
-    );
-    drop(peer);
-    let (bytes, error) = pty.finish(0);
-    assert!(bytes.is_empty());
-    assert_eq!(
-        error,
-        format!("climon2: detached from session {ID}; reattach with: c2 attach {ID}\n")
-    );
-}
-
-/// What the client logs once it is the ready controller (#1854).
-const CLIENT_READY: &str = "client ready";
 
 /// COM-01 Monitor parity case (#19/#20): signals are statuses even while
 /// waiting for the Open's answer, never errors.
@@ -2060,7 +2104,7 @@ fn pending_detach_while_stdout_is_blocked_ends_within_the_bound() {
 
 /// COM-01 Monitor parity case (section 1.7.1): the end of the session's
 /// stream starts the closing deadline. When stdout is already blocked, the
-/// placeholder's end can never be written; the client gives up within the
+/// take control screen's end can never be written; the client gives up within the
 /// bound.
 #[test]
 fn exit_read_while_stdout_is_blocked_ends_within_the_closing_deadline() {
@@ -2518,17 +2562,19 @@ fn a_result_known_at_the_open_ends_the_client_with_that_status() {
     assert_eq!(error, "");
 }
 
-/// COM-01 Monitor parity case: a replacement restoration within the period
-/// (a Restoration begin without a grant) is a new restoration: keys typed
-/// during it are drained and dropped, and Ready and later Input name it.
+/// COM-01 Monitor parity case: a replacement restoration before the first
+/// Ready (a Restoration begin without a grant) is a new restoration: keys
+/// typed during it are drained and dropped, and Ready and later Input name
+/// it. One that follows a Ready drops none
+/// (`keys_and_a_paste_go_on_through_a_redraw`).
 #[test]
 fn a_replacement_restoration_drops_typed_keys_until_ready() {
     let (home, metadata, listener) = setup();
     let mut pty = Pty::spawn(home.path(), &metadata, None);
     let mut peer = Peer::accept(&listener);
     peer.attach();
-    peer.begin();
     pty.wait_raw();
+    peer.grant(FIRST, "attach");
     let replacement = (1, 2);
     let mut begin = ids(replacement);
     begin["geometry"] = json!({ "cols": 97, "rows": 31 });
@@ -2636,10 +2682,10 @@ fn output_read_ahead_of_a_blocked_terminal_is_bounded() {
 }
 
 /// COM-01 Monitor parity case: an observer can detach too; once it asked
-/// to, a resize no longer redraws the placeholder, and the confirmed Leave
-/// ends the placeholder below itself and detaches.
+/// to, a resize no longer redraws the take control screen, and the confirmed Leave
+/// ends the take control screen below itself and detaches.
 #[test]
-fn an_observer_detaching_ignores_resizes_and_ends_the_placeholder() {
+fn an_observer_detaching_ignores_resizes_and_ends_the_take_control_screen() {
     let (home, mut pty, mut peer) = observing();
     let clock = still_clock(home.path());
     pty.master.write_all(b"\x1dd").unwrap();

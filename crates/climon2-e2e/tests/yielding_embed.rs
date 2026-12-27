@@ -19,7 +19,6 @@ use climon2_core::{
 };
 use climon2_embed::{
     instance::{Drain, Instance as _, Leave, Local, Stop},
-    load,
     owner::{self, Environment, Owner, Role, Signal, Startup},
     request::Request,
 };
@@ -34,7 +33,7 @@ use std::{
 use support::{
     Package,
     control::Session,
-    library::{VERSION, archive, home},
+    library::{VERSION, archive, home, loader},
     passive::root,
 };
 
@@ -161,7 +160,7 @@ impl Consumer {
         let metadata = SessionMetadata::from_json(metadata, &fs::read(metadata).unwrap()).unwrap();
         let home = HomeLayout::resolve(Some(&path(HOME)), Path::new("/")).unwrap();
         let executables = ExecutableHome::new(Path::new(&path(EXECUTABLES))).unwrap();
-        let loaded = load::loader(executables)(&VERSION.parse().unwrap()).unwrap();
+        let loaded = loader(executables)(&VERSION.parse().unwrap()).unwrap();
         let runtime = path(RUNTIME);
         let environment = Environment {
             home: &home,

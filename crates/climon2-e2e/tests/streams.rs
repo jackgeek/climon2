@@ -60,7 +60,7 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
     shows(&mut monitor, &hub_size());
 
     report_state(&relay.package, "Alpha", "idle");
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     monitor.send("\x7f\x7f\x7f\x7f\x7f").unwrap();
     lists(
         &mut monitor,
@@ -237,7 +237,7 @@ fn client_library(package: &Package) -> PathBuf {
 /// STR-06 at the Pair and Fault layers (U14, and the standing requirement
 /// of #198): while the hub monitor controls a remote session, `c2 attach`
 /// and a local monitor on the relay's machine each take it; the hub
-/// monitor shows the placeholder, and a local client that loses control to
+/// monitor shows the take control screen, and a local client that loses control to
 /// the hub monitor sees the ordinary viewed-elsewhere screen, naming no
 /// remote controller. With the on-path proxy silently carrying nothing,
 /// the link not yet declared lost, a local client still takes it at once:
@@ -273,7 +273,12 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
     );
     enter(&mut monitor, "Alpha");
-    shows(&mut monitor, &hub_size());
+    settled(
+        &relay.package,
+        &mut monitor,
+        ("Alpha", &hub_size()),
+        ("k", b"k"),
+    );
 
     let mut attach = relay.package.command("c2");
     attach.args(["attach", &alpha]);
@@ -292,7 +297,12 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     // Enter closes the large drawer: no Escape is needed, and one typed
     // now would reach the session.
     enter(&mut local, "Alpha");
-    shows(&mut local, "SIZE 27 110");
+    settled(
+        &relay.package,
+        &mut local,
+        ("Alpha", "SIZE 27 110"),
+        ("l", b"kl"),
+    );
     shows(&mut monitor, VIEWED_ELSEWHERE);
     monitor.send(TAKE_CONTROL).unwrap();
     shows(&mut monitor, &hub_size());
@@ -308,7 +318,7 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     climon2_test_term::release_timing::mark("str-06 taken");
     past_restoration(&relay.package, &mut attach, "Alpha", "LIVE-attach");
     attach.send("from the relay's machine").unwrap();
-    received_by(&relay.package, "Alpha", b"from the relay's machine");
+    received_by(&relay.package, "Alpha", b"klfrom the relay's machine");
 
     local.send("\x1dx").unwrap();
     assert_eq!(local.wait_exit().unwrap(), 0);
@@ -388,7 +398,7 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
         let awaiting = rows.iter().filter(|row| row.contains("Awaiting resources"));
         let started = rows
             .iter()
-            .filter(|row| row.starts_with("Running") || row.starts_with("Idle"));
+            .filter(|row| row.ends_with("Running") || row.ends_with("Idle"));
         rows.len() == 3 && awaiting.count() == 1 && started.count() == 2
     };
     if monitor.wait_for_screen(admitted_two).is_err() {
@@ -437,7 +447,7 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
     monitor.send("through the flood").unwrap();
     received_by(&relay.package, "Beta", b"through the flood");
     watched(&relay.package, "Gamma");
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     lists(
         &mut monitor,
         &[

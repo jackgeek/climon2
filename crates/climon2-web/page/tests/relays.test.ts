@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { origin, slot, trouble } from "../src/relays";
-import type { Relay } from "../src/messages";
+import { type Relay, origin, slot, trouble } from "../src/relays";
 
 const [YAK, LAPTOP, LOCAL] = ["aa".repeat(32), "bb".repeat(32), "cc".repeat(32)];
 

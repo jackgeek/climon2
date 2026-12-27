@@ -226,6 +226,7 @@ mod tests {
         let tight = Limits {
             bytes: 1,
             history_rows: 1000,
+            history_bytes: usize::MAX,
         };
         let mut terminal = Terminal::new(tight);
         assert_eq!(last(&mut terminal, b"final"), None);

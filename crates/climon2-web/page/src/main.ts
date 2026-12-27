@@ -43,7 +43,8 @@ import { Schedule } from "./schedule";
 import { secured, styled } from "./secure";
 import { type Page, enter, start } from "./signin";
 import { drop, keep, kept } from "./store";
-import { Versions } from "./versions";
+import { waits } from "./upgraded";
+import { type Resumed, Versions } from "./versions";
 import { Violations } from "./violations";
 import { type WebView, webView } from "./web-view";
 
@@ -92,6 +93,12 @@ const outage = new Outage(
  */
 let tap = new Once<number>(null);
 
+/**
+ * What the page comes back to if it reloaded itself after an upgrade, until
+ * it shows a web view. A page that is not signed in comes back to nothing.
+ */
+let resumed = new Once<Resumed>(null);
+
 /** The page's address, for a notification's number to be taken out of. */
 const address = () => ({
   hash: location.hash,
@@ -133,7 +140,7 @@ export function signedIn(
   element("pairing").hidden = true;
   failing.draws(true);
   try {
-    shown ??= webView({ bar, outage, violations, forgets, tapped: () => tap.take() });
+    shown ??= webView({ bar, outage, violations, forgets, tapped: () => tap.take(), resumed: resumed.take() });
     return shown.begins(wire, asked);
   } catch (error) {
     // What signs the page in waits for it, and the browser would not tell of it.
@@ -242,12 +249,24 @@ function page(): Page {
   const section = element("pairing");
   const reload = () => location.reload();
   element("reload").addEventListener("click", reload);
+  element("upgraded-reload").addEventListener("click", reload);
   element("lost-reload").addEventListener("click", reload);
   element("draw-again").addEventListener("click", reload);
   const connecting = attempts();
   fails = () => broken(() => connecting.stops());
   leaves(connecting);
-  const versions = new Versions({ storage: () => sessionStorage, reload, stop });
+  const versions = new Versions({
+    storage: () => sessionStorage,
+    reload,
+    stop,
+    session: () => shown?.session() ?? null,
+    held: () => shown?.held() ?? [],
+    waits(held) {
+      discard();
+      waits(held);
+    },
+  });
+  resumed = new Once(versions.resumed);
   let pairing: Pairing;
   // Whether the browser keeps a key that the web monitor refused.
   let held = false;
@@ -286,8 +305,10 @@ function page(): Page {
   const pairs = (said: Unpaired | null, kept: boolean) => {
     // Nothing of a session stays on a page that is not signed in, and the
     // number of a notification is said by no page that had to pair first.
+    // Nor does such a page come back to a session: its user had it pair.
     discard();
     tap.take();
+    resumed.take();
     held = kept;
     pairing = new Pairing({
       make: made,

@@ -79,6 +79,8 @@ climon2-web = { path = ".", features = ["test-hooks"] }
 # The give-up limit, and on macOS and Linux the Web layer's harness, which
 # starts the executable in a test home.
 climon2-test-term = { path = "../climon2-test-term" }
+# Homes whose runtime directories go with them.
+climon2-test-home = { path = "../climon2-test-home" }
 # The platform's owner-only checks lift the umask.
 libc = "0.2.191"
 # The tests of the page's build include the build script's own modules.

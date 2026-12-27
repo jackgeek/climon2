@@ -516,7 +516,11 @@ fn wlim_08_the_limits_are_recorded_shown_and_counted_when_reached() {
     let package = Package::new();
     let set = "web.pairing_days = 7\nweb.limits.show_bytes = 1048576";
     let (mut web, clock) = stopped_clock_logging(&package, set, Some("info"));
-    let log = web.log();
+    // The record is written once the web monitor serves, which is after
+    // it can be found.
+    let log = give_up::wait_for("the start record", || {
+        Some(web.log()).filter(|log| log.contains("web monitor started"))
+    });
     let started: Vec<&str> = log
         .lines()
         .filter(|line| line.contains("web monitor started"))
@@ -563,6 +567,10 @@ fn wlim_08_the_limits_are_recorded_shown_and_counted_when_reached() {
         "paste_bytes_most": 1_048_576,
         "notification_hold_seconds_most": 3_600,
         "notification_send_ms_most": 10_000,
+        "notification_retries_ms": [5_000, 30_000],
+        "notifications_a_minute_most": 5,
+        "notifications_at_once_most": 4,
+        "notifications_waiting_most": 9,
     });
     assert_eq!(limits, expected);
 

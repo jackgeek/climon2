@@ -5,7 +5,7 @@ use std::{
     env,
     ffi::OsString,
     io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
 
@@ -52,14 +52,14 @@ fn main() -> ExitCode {
     if args == ["clear-test-tmp"] {
         return exit_code(test_tmp::clear());
     }
-    let _run = match test_tmp::enter() {
+    let run = match test_tmp::enter() {
         Ok(run) => run,
         Err(error) => return exit_code(Err(error)),
     };
     let result = if let Some(result) = unix_command(&args) {
         result
     } else if let Some(workspace) = test_options(&args) {
-        test(workspace)
+        test(workspace, &run)
     } else if args == ["dist"] {
         dist::run(workspace_root())
     } else if args == ["install"] {
@@ -138,6 +138,20 @@ fn unix_command(args: &[OsString]) -> Option<io::Result<()>> {
 #[cfg(not(unix))]
 fn unix_command(_: &[OsString]) -> Option<io::Result<()>> {
     None
+}
+
+/// The folder of the page tests' pinned tools, for the measurements that a
+/// real browser takes.
+#[cfg(unix)]
+fn browser_tools(root: &Path) -> io::Result<PathBuf> {
+    page_tests::provided(root)
+}
+
+#[cfg(not(unix))]
+fn browser_tools(_: &Path) -> io::Result<PathBuf> {
+    Err(io::Error::other(
+        "the measurements with a browser run on x86_64 GNU/Linux only",
+    ))
 }
 
 /// `test [--workspace]`: whether the whole workspace's tests run on every system.
@@ -459,12 +473,19 @@ fn checks_sources(os: &str, workspace: bool) -> bool {
     os != "windows" || workspace
 }
 
-fn test(workspace: bool) -> io::Result<()> {
+/// Runs the source checks and the test runs, then says which runtime directories the
+/// tests left in `run`, whether they passed or not.
+fn test(workspace: bool, run: &test_tmp::RunDirectory) -> io::Result<()> {
     let os = env::consts::OS;
     if checks_sources(os, workspace) {
         source_checks()?;
     }
-    cargo_steps(test_runs(os, workspace))
+    let tested = cargo_steps(test_runs(os, workspace));
+    let left = run.no_runtime_directory_left();
+    if let (Err(_), Err(left)) = (&tested, &left) {
+        eprintln!("xtask: {left}");
+    }
+    tested.and(left)
 }
 
 /// What `cargo xtask test` checks before its workspace tests: ShellCheck,

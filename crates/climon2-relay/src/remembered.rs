@@ -66,6 +66,7 @@ mod tests {
     use super::*;
     use crate::start::Startup;
     use climon2_core::relay::{self, RelayArgs};
+    use climon2_test_home::{TempHome, temp_home};
     use std::{
         net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
         path::PathBuf,
@@ -80,7 +81,7 @@ mod tests {
     const ANY_PORT: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
     /// The home's remembered-address file.
-    fn file(home: &tempfile::TempDir) -> PathBuf {
+    fn file(home: &TempHome) -> PathBuf {
         home.path().join("links/relay.listen")
     }
 
@@ -107,7 +108,7 @@ mod tests {
     /// did; a flag overrides that and becomes the address remembered.
     #[test]
     fn the_last_address_listened_on_is_the_default_and_the_flag_overrides_it() {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         let first = free();
         drop(started(home.path(), &[first]).unwrap());
         let again = started(home.path(), &[]).unwrap();
@@ -122,7 +123,7 @@ mod tests {
     /// a port in use never becomes the default.
     #[test]
     fn an_address_that_could_not_be_listened_on_is_not_remembered() {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         let first = free();
         drop(started(home.path(), &[first]).unwrap());
         let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -137,7 +138,7 @@ mod tests {
     /// monitors paired with it still reach it.
     #[test]
     fn port_zero_is_remembered_as_the_port_bound() {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         let first = started(home.path(), &[ANY_PORT]).unwrap();
         let bound = only(&first);
         drop(first);
@@ -152,7 +153,7 @@ mod tests {
     /// back to the default rather than refusing to start over it.
     #[test]
     fn a_damaged_remembered_address_falls_back_to_the_default() {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         drop(started(home.path(), &[ANY_PORT]).unwrap());
         fs::write(file(&home), "localhost:1\n").unwrap();
         // The default port may be taken on this machine: either outcome
@@ -172,7 +173,7 @@ mod tests {
     /// descriptor on Windows.
     #[test]
     fn the_remembered_address_is_an_owner_only_file() {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         drop(started(home.path(), &[ANY_PORT]).unwrap());
         crate::key_files::assert_owner_only_file(&file(&home));
     }
@@ -191,7 +192,7 @@ mod tests {
     /// remembers them all, in order, with the ports it got.
     #[test]
     fn a_relay_listens_on_every_address_given_and_remembers_them_all() {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         let mut asked = vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))];
         if ipv6() {
             asked.push(SocketAddr::from((Ipv6Addr::LOCALHOST, 0)));
@@ -230,7 +231,7 @@ mod tests {
     /// home is free, and nothing is remembered.
     #[test]
     fn one_address_that_cannot_be_listened_on_refuses_them_all() {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         let first = free();
         drop(started(home.path(), &[first]).unwrap());
         let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -252,10 +253,7 @@ mod tests {
     /// #1279: a home whose remembered address is `first`, and what refuses
     /// every read of the file until it is dropped. None as root, which
     /// reads any file.
-    fn unreadable_file(
-        home: &tempfile::TempDir,
-        first: SocketAddr,
-    ) -> Option<unreadable::Unreadable> {
+    fn unreadable_file(home: &TempHome, first: SocketAddr) -> Option<unreadable::Unreadable> {
         drop(started(home.path(), &[first]).unwrap());
         unreadable::make_unreadable(&file(home))
     }
@@ -271,7 +269,7 @@ mod tests {
     /// where the old one did.
     #[test]
     fn addresses_given_do_not_replace_remembered_ones_that_cannot_be_read() {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         let first = free();
         let Some(unreadable) = unreadable_file(&home, first) else {
             return;
@@ -300,7 +298,7 @@ mod tests {
     /// listened on, as when another relay on this machine has the port.
     #[test]
     fn remembered_addresses_that_cannot_be_read_give_the_default_for_one_run() {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         let first = free();
         let Some(unreadable) = unreadable_file(&home, first) else {
             return;

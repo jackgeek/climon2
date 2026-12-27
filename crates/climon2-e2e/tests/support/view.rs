@@ -53,6 +53,8 @@ pub struct Page {
     greeted: bool,
     /// The toast it was told to show last: null for none.
     pub toast: Value,
+    /// The toast of each `bell` it was sent, in the order they came.
+    pub bells: Vec<Value>,
     /// The latest `relays`: null before the first.
     pub relays: Value,
     /// How often it was told that its session could not take input.
@@ -120,6 +122,7 @@ impl Page {
             pongs: 0,
             greeted: false,
             toast: Value::Null,
+            bells: Vec::new(),
             relays: Value::Null,
             discarded: 0,
             acknowledged: Vec::new(),
@@ -189,6 +192,7 @@ impl Page {
             "pong" => self.pongs += 1,
             "pairing" => self.greeted = true,
             "toast" => self.toast = message["toast"].clone(),
+            "bell" => self.bells.push(message["toast"].clone()),
             "relays" => self.relays = message,
             "input_discarded" => self.discarded += 1,
             "part_ack" => self.acknowledged.push(message["number"].as_u64().unwrap()),
@@ -201,6 +205,7 @@ impl Page {
                 let limits = Limits {
                     bytes: 1 << 30,
                     history_rows: 100_000,
+                    history_bytes: usize::MAX,
                 };
                 self.model = Some((Model::new(geometry, limits).unwrap(), Parser::new()));
                 self.drawn = 0;
@@ -339,7 +344,17 @@ impl Page {
     /// a message, says: `toast_shown`, `toast_blocked` or
     /// `toast_dismissed`.
     pub fn answers_toast(&mut self, how: &str) {
-        let answer = json!({ "type": how, "toast": self.toast["id"] });
+        let mut answer = json!({ "type": how, "toast": self.toast["id"] });
+        if how == "toast_blocked" {
+            answer["held"] = json!(false);
+        }
+        self.view.say(&answer.to_string());
+    }
+
+    /// Says that it holds back the toast it was told to show last, as a
+    /// page does whose Snapshot mode is on.
+    pub fn holds_toast(&mut self) {
+        let answer = json!({ "type": "toast_blocked", "toast": self.toast["id"], "held": true });
         self.view.say(&answer.to_string());
     }
 
@@ -392,6 +407,13 @@ impl Page {
     pub fn asks_snapshot(&mut self, id: u64, session: &str) {
         let take = json!({ "type": "snapshot_take", "id": id, "session": session });
         self.view.say(&take.to_string());
+    }
+
+    /// Asks with the request number `id` for the clipboard copy of
+    /// `session`, without reading what comes of it.
+    pub fn asks_copy(&mut self, id: u64, session: &str) {
+        let pull = json!({ "type": "clipboard_pull", "id": id, "session": session });
+        self.view.say(&pull.to_string());
     }
 
     /// Acknowledges the part `number` of the request `id`, and every one

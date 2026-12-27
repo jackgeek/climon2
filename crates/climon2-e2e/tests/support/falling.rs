@@ -1,12 +1,13 @@
 //! What the suites that make a relay's stream fall behind share (LIM-11,
-//! LIM-15; #514, #2127): a hub monitor stand-in's end of a link over
-//! loopback, made from the link code, and the relay's still clock moved to
-//! the millisecond a waiting stream falls behind at.
+//! LIM-15, WSEL-05; #514, #2127): a hub monitor stand-in's end of a link
+//! over loopback, made from the link code, a session that floods, and the
+//! relay's still clock moved to the millisecond a waiting stream falls
+//! behind at.
 
 use super::{
     Package,
     library::archive,
-    pair::{RelayHome, links_file, logged},
+    pair::{RelayHome, links_file, logged, says},
 };
 use climon2_link::{
     Carrier, Hello, HubEnd, HubRecord, HubStream, PublicKey, Randomness, Revisions, StaticKey,
@@ -18,6 +19,7 @@ use nix::unistd::Pid;
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
+    fs,
     io::{self, Read, Write},
     net::TcpStream,
     time::Duration,
@@ -293,4 +295,77 @@ pub fn falls_behind_again(
         "not kept just short of the wait: {log}"
     );
     assert_eq!(set, since + BEHIND_MS, "fell behind before the wait: {log}");
+}
+
+/// What the relay logs for each session it yields as its stream falls
+/// behind, and for each stream that does.
+pub const YIELDED: &str = "session yielded as its stream fell behind";
+
+/// A kept session titled Flood on `relay`'s machine that reports
+/// `working` and, each time the next of `$HOME/go0`, `$HOME/go1` and so
+/// on exists, writes 4 MB at once and then `FLOODED` with that number. Its
+/// daemon reads a clock nothing advances ([`super::remote::kept`]), so
+/// it never drops a client for taking no progress, and 4 MB is well
+/// within what it queues for one client: how fast the machine runs never
+/// decides whether the daemon drops the relay's client before the relay's
+/// stream falls behind.
+pub fn flooding(relay: &RelayHome) -> String {
+    let script = "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Flood\\007'; \
+         n=0; while :; do if [ -e \"$HOME/go$n\" ]; then \
+         head -c 4000000 /dev/zero | tr '\\0' x; printf '\\r\\nFLOODED %s\\r\\n' \"$n\"; \
+         n=$((n+1)); fi; sleep 0.05; done";
+    super::remote::kept(&relay.package, script)
+}
+
+/// Has the Flood session of `relay`'s machine write its flood `nth`.
+pub fn flood(relay: &RelayHome, nth: usize) {
+    let go = relay.package.isolation.home().join(format!("go{nth}"));
+    fs::write(go, b"").unwrap();
+}
+
+/// Waits until the daemon of `package`'s session `id` reports `expected`
+/// as its state. `c2 list` leaves out a session whose busy daemon misses
+/// its probe (#1547), so one look proves nothing: it looks until the
+/// state is there.
+pub fn state_is(package: &Package, id: &str, expected: &Value) {
+    let state = || {
+        let listed = package.list();
+        let session = listed.iter().find(|session| session["session_id"] == id);
+        session.map(|session| session["state"].clone())
+    };
+    if give_up::poll_for(|| (state().as_ref() == Some(expected)).then_some(())).is_none() {
+        panic!("{id} is {:?}, not {expected}", state());
+    }
+}
+
+/// What the session daemon says of a session with no attachment and no
+/// controller: a monitor's passive connection is no attachment.
+pub fn free() -> Value {
+    json!({"lifecycle": "detached", "attachments": 0, "controlled": false})
+}
+
+/// What the session daemon says of a session its one attachment
+/// controls.
+pub fn controlled() -> Value {
+    json!({"lifecycle": "attached", "attachments": 1, "controlled": true})
+}
+
+/// In a test build, moves the still `clock` of the relay in the home
+/// `relay` until the `nth` stream of `flood` has fallen behind, at the
+/// millisecond its events have waited three quarters of
+/// `deadlines.delivery_stall_ms` in a wait that lasts with such a `reader`
+/// ([`falls_behind_again`]). Then, and against a release archive in real
+/// time, waits until the relay has ended that stream: it has left the
+/// session by then.
+pub fn left_behind(
+    relay: &Package,
+    clock: Option<&StillClock>,
+    (flood, nth): (&str, usize),
+    reader: Reader,
+) {
+    if let Some(clock) = clock {
+        falls_behind_again(relay, clock, (flood, nth), reader);
+    }
+    let ended = format!("session stream ended session={flood} ");
+    says(relay, "relay-", &ended, nth);
 }

@@ -87,7 +87,7 @@ mod tests {
         assert_eq!(
             control.detach(A),
             [
-                DiscardPendingInput { conn: A },
+                LeavePendingInput { conn: A },
                 ClosePaste,
                 Release { conn: A },
                 grant(C, (5, 5), host(), HandBack)
@@ -157,14 +157,7 @@ mod tests {
         let authority = granted(control.attach(A, size(100, 30)).unwrap());
         control.apply_pending();
         restore(&mut control, A, authority);
-        assert_eq!(
-            control.detach(A),
-            [
-                DiscardPendingInput { conn: A },
-                ClosePaste,
-                Release { conn: A },
-            ]
-        );
+        assert_eq!(control.detach(A), detached(A));
         assert_eq!(control.snapshot(), state(Detached, 0, false));
         assert_eq!(control.apply_pending(), NONE);
         assert_eq!(control.initial_deadline(), NONE);
@@ -198,14 +191,7 @@ mod tests {
     fn leaving_an_open_session_is_a_detach() {
         let mut control = session(&[A, B]);
         assert_eq!(control.leave(A), NONE);
-        assert_eq!(
-            control.leave(B),
-            [
-                DiscardPendingInput { conn: B },
-                ClosePaste,
-                Release { conn: B },
-            ]
-        );
+        assert_eq!(control.leave(B), detached(B));
         assert_eq!(control.snapshot(), state(Detached, 0, false));
     }
 
@@ -251,14 +237,7 @@ mod tests {
     #[test]
     fn a_kept_session_survives_the_departure_of_its_last_attachment() {
         let mut control = with_attachments(Control::new(host(), Lifetime::Kept), &[A]);
-        assert_eq!(
-            control.detach(A),
-            [
-                DiscardPendingInput { conn: A },
-                ClosePaste,
-                Release { conn: A },
-            ]
-        );
+        assert_eq!(control.detach(A), detached(A));
         assert_eq!(control.snapshot(), state(Detached, 0, false));
         let mut control = with_attachments(control, &[B]);
         assert_eq!(
@@ -327,9 +306,8 @@ mod tests {
     #[test]
     fn once_exhausted_a_departing_controller_hands_back_nothing_and_the_rest_fail() {
         let mut control = with_attachments(issued(LAST - 2, LAST - 2), &[A, B]);
-        let detached = [Release { conn: B }];
         let failed = [Disconnect { conn: A }];
-        let effects = [ended_admission(B).as_slice(), &detached, &failed].concat();
+        let effects = [detached(B).as_slice(), &failed].concat();
         assert_eq!(control.detach(B), effects);
         assert_eq!(control.snapshot(), state(Detached, 0, false));
         assert_eq!(control.controlling(A), Err(OperationalCode::NotAttached));
@@ -350,8 +328,7 @@ mod tests {
     fn once_exhausted_no_registration_is_promoted_and_the_leave_policy_applies() {
         let mut control = with_attachments(issued(LAST - 1, LAST - 1), &[A]);
         control.register(M);
-        let detached = [ended_admission(A).to_vec(), vec![Release { conn: A }]].concat();
-        assert_eq!(control.detach(A), detached);
+        assert_eq!(control.detach(A), detached(A));
         assert_eq!(control.snapshot(), state(Detached, 0, false));
         let refused = (Err(OperationalCode::ResourceLimit), Vec::new());
         assert_eq!(control.acquire(M), refused);

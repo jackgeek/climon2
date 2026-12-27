@@ -4,7 +4,7 @@
 // timers are Bun's fake ones, which the test moves.
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { Toast } from "../src/messages";
-import { Toasts, texts, tint, urgent } from "../src/toasts";
+import { Toasts, detailed, texts, tint, urgent } from "../src/toasts";
 import { row } from "./row";
 
 beforeEach(() => jest.useFakeTimers());
@@ -24,7 +24,7 @@ const toast = (id: number, rest: Partial<Toast> = {}): Toast => ({
 
 /** Toasts on a page that has a clear spot, can be seen and is connected, until the test says otherwise. */
 function page() {
-  const page = { room: true, visible: true, lost: false };
+  const page = { room: true, visible: true, lost: false, holds: false };
   /** What was sent, said and asked of the page, in its order. */
   const log: string[] = [];
   let drawn: number | undefined;
@@ -40,20 +40,82 @@ function page() {
     },
     {
       visible: () => page.visible,
+      holds: () => page.holds,
       thrown() {
         if (page.lost) {
           log.push("thrown");
         }
         return page.lost;
       },
-      answers: (how, id) => void log.push(`${how} ${id}`),
+      answers: (how, id, held) => void log.push(`${how} ${id}${held ? " held" : ""}`),
       again: () => void log.push("again"),
       changed: () => void log.push(toasts.shown ? "over" : "clear"),
       goes: (session) => void log.push(`goes ${session}`),
+      links: (name) => void log.push(`links ${JSON.stringify(name)}`),
     },
   );
   return { page, toasts, drawn: () => drawn, took: () => log.splice(0) };
 }
+
+test("WTERM-10: a toast waits for Snapshot mode to end, and an announcement does not", () => {
+  const { page: around, toasts, drawn, took } = page();
+  toasts.tells(toast(1));
+  took();
+  // The mode comes on over a toast that shows: the web monitor hears that there is no spot for it.
+  around.holds = true;
+  toasts.places();
+  expect(drawn()).toBeUndefined();
+  expect(took()).toEqual(["toast_blocked 1 held", "quiet", "clear"]);
+  toasts.tells(null);
+  toasts.places();
+  expect(took()).toEqual([]);
+  toasts.tells(toast(2, { kind: "announcement" }));
+  expect(drawn()).toBe(2);
+  expect(took()).toEqual(["says 2", "toast_shown 2", "over"]);
+  toasts.tells(toast(3, { kind: "notice" }));
+  expect(drawn()).toBeUndefined();
+  expect(took()).toEqual(["quiet", "clear", "toast_blocked 3 held"]);
+  toasts.tells(null);
+  // With the mode off there is room again, and the web monitor sends what waits.
+  around.holds = false;
+  toasts.places();
+  expect(took()).toEqual(["again"]);
+});
+
+test("WTERM-10: the web monitor hears when what a toast waits for is another thing", () => {
+  const { page: around, toasts, took } = page();
+  around.room = false;
+  toasts.tells(toast(1));
+  toasts.places();
+  expect(took()).toEqual(["toast_blocked 1"]);
+  around.holds = true;
+  toasts.places();
+  toasts.places();
+  expect(took()).toEqual(["toast_blocked 1 held"]);
+  around.holds = false;
+  toasts.places();
+  toasts.places();
+  expect(took()).toEqual(["toast_blocked 1"]);
+  // An announcement is not held back, though it may have no spot.
+  around.holds = true;
+  toasts.tells(toast(2, { kind: "announcement" }));
+  expect(took()).toEqual(["toast_blocked 2"]);
+});
+
+test("WTOAST-04, TST-07: the bell rings for the toast that is on the page, and for each while toasts are held back", () => {
+  const { page: around, toasts } = page();
+  expect([toasts.rings(null), toasts.rings(1)]).toEqual([false, false]);
+  toasts.tells(toast(1));
+  expect([toasts.rings(1), toasts.rings(2), toasts.rings(null)]).toEqual([true, false, false]);
+  toasts.dismissed();
+  expect(toasts.rings(1)).toBe(false);
+  // One with no clear spot is not on the page.
+  around.room = false;
+  toasts.tells(toast(2));
+  expect(toasts.rings(2)).toBe(false);
+  around.holds = true;
+  expect([toasts.rings(2), toasts.rings(null)]).toEqual([true, true]);
+});
 
 test("wtoast_01: a toast is shown, said once and answered once, until the web monitor takes it away", () => {
   const { toasts, drawn, took } = page();
@@ -105,6 +167,24 @@ test("wtoast_01: a tap goes to the toast's session, and a dismissal goes nowhere
   toasts.tapped();
   toasts.dismissed();
   expect(took()).toEqual([]);
+});
+
+test("wlink_03: a tap on a link toast goes to its relay in the links dialog", () => {
+  const { toasts, took } = page();
+  toasts.tells(toast(1, { session: null, kind: "link", machine: "yak", state: "link_lost" }));
+  took();
+  toasts.tapped();
+  expect(took()).toEqual(["toast_dismissed 1", "quiet", "clear", 'links "yak"']);
+  // One that names no relay opens the dialog as it is.
+  toasts.tells(toast(2, { session: null, kind: "link", machine: null }));
+  took();
+  toasts.tapped();
+  expect(took()).toEqual(["toast_dismissed 2", "quiet", "clear", "links null"]);
+  // A toast about a session goes to the session, whatever its machine.
+  toasts.tells(toast(3, { machine: "yak" }));
+  took();
+  toasts.tapped();
+  expect(took()).toEqual(["toast_dismissed 3", "quiet", "clear", "goes b/a"]);
 });
 
 test("wtoast_02: with no clear spot it waits, says so once, and shows as soon as there is one", () => {
@@ -304,8 +384,16 @@ test("a toast's words are its session's name in its colour, and what comes after
   expect(texts(toast(1, { text: "api • cargo build" }), undefined)).toEqual(plain);
 });
 
+test("#1427: a toast says what happened to its session, which its colour tells too, unless the web monitor says more", () => {
+  const second = (kind: Toast["kind"], detail: string | null = null) => detailed({ kind, detail });
+  expect([second("attention"), second("failed"), second("succeeded")]).toEqual(["Needs attention", "Failed", "Succeeded"]);
+  // The words of every other kind say it.
+  expect([second("copy"), second("link"), second("announcement")]).toEqual(["", "", ""]);
+  expect([second("failed", "exit 2"), second("copy", "2 lines")]).toEqual(["exit 2", "2 lines"]);
+});
+
 test("only attention and an announcement interrupt a screen reader", () => {
-  const kinds = ["attention", "announcement", "failed", "succeeded", "copy", "overflow", "notice", "hint"] as const;
+  const kinds = ["attention", "announcement", "failed", "succeeded", "copy", "overflow", "notice", "hint", "unconfirmed"] as const;
   expect(kinds.filter(urgent)).toEqual(["attention", "announcement"]);
 });
 

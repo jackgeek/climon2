@@ -22,10 +22,12 @@ use crate::{
     browsers::Life,
     control::Control,
     described,
+    library::Keys,
     listen::{self, Bind},
     preferences::Preferences,
     push::Subscribers,
-    serve::Doors,
+    request::Addresses,
+    serve::{self, Doors},
     settings,
     setup::Setup,
     state::{self, LOCK, Running, StateFile},
@@ -84,6 +86,8 @@ pub(crate) struct Serving {
     board: Board,
     /// What each web view is told of the configuration.
     setup: Setup,
+    /// The keys of the commands, read once the lock was held.
+    keys: Keys,
     /// The web view preferences, read once the lock was held.
     preferences: Preferences,
     /// Where it runs, for `c2 web status`.
@@ -99,6 +103,12 @@ impl Serving {
         &self.listeners
     }
 
+    /// Every address it is served at as it starts: `localhost` on its
+    /// port, and each public address.
+    pub(crate) fn addresses(&self) -> io::Result<Addresses> {
+        Ok(Addresses::new(serve::port(&self.listeners)?, &self.served))
+    }
+
     /// Where it is reached and where it keeps what it remembers, for the
     /// loop that serves.
     pub(crate) fn doors<'a>(&'a mut self, notifications: &'a mut Subscribers) -> Doors<'a> {
@@ -112,6 +122,7 @@ impl Serving {
             life: Life::days(self.config.web().pairing_days),
             board: &self.board,
             setup: &self.setup,
+            keys: &mut self.keys,
             preferences: &mut self.preferences,
             notifications,
             facts: &self.facts,
@@ -146,6 +157,10 @@ impl Serving {
 
     pub(crate) fn config(&self) -> &WebConfig {
         &self.config
+    }
+
+    pub(crate) fn keys(&self) -> &Keys {
+        &self.keys
     }
 
     pub(crate) fn preferences(&self) -> &Preferences {
@@ -346,6 +361,7 @@ impl Serving {
             .cloned()
             .collect();
         let facts = Facts::of(running, config.web(), &reported);
+        let keys = Keys::read(home, &config);
         let state = StateFile::write(&folder, running, &served)?;
         Ok(Self {
             listeners,
@@ -357,6 +373,7 @@ impl Serving {
             folder,
             board: Board::default(),
             setup,
+            keys,
             preferences: Preferences::read(home, settings),
             facts,
             _state: state,
@@ -576,7 +593,7 @@ pub(crate) mod tests {
 
     /// A climon2 home of a test's own, whose runtime directory goes when
     /// it does.
-    pub(crate) struct Home(tempfile::TempDir);
+    pub(crate) struct Home(climon2_test_home::TempHome);
 
     impl Home {
         pub(crate) fn path(&self) -> &Path {
@@ -590,14 +607,8 @@ pub(crate) mod tests {
         }
     }
 
-    impl Drop for Home {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(self.runtime());
-        }
-    }
-
     pub(crate) fn home() -> Home {
-        Home(tempfile::tempdir().unwrap())
+        Home(climon2_test_home::temp_home())
     }
 
     fn configured(home: &Home, text: &str) {

@@ -284,14 +284,23 @@ test("WSEL-10: in every state the keyboard reaches the session list and the stat
 const MESSAGES = [
   "ack",
   "acted",
+  "attention_jump",
+  "binding_remove",
+  "binding_reset",
   "browser_rename",
   "browser_revoke",
+  "browser_mute",
   "hello",
   "pairing_approve",
   "pairing_cancel",
   "pairing_start",
   "passkey_begin",
   "preference_set",
+  "relay_disconnect",
+  "relay_edit",
+  "relay_forget",
+  "relay_pair",
+  "relay_reconnect",
   "report",
   "session_acknowledge",
   "session_delete",
@@ -319,8 +328,9 @@ test("WSEL-10: no button of the page stops the web monitor, in name or in what i
         // One that asks for the page anew, or signs it out, ends this page and nothing else.
         const [id, name] = await button.evaluate((button) => [
           button.id,
-          // A row's button has its session's own texts.
-          button.closest("li") ? "" : (button.getAttribute("aria-label") ?? (button.textContent as string)),
+          // A row's button has its session's own texts, and one of the key row
+          // or of its editor is called what its key is, as `End`.
+          button.closest("li") || button.dataset.key ? "" : (button.getAttribute("aria-label") ?? (button.textContent as string)),
         ]);
         // The way to the end of a kept history (#2211) ends nothing. It is pressed as every other is.
         if (id !== "live" || name !== "↓ End") {
@@ -357,6 +367,8 @@ const BROWSER = {
   views: 1,
   since: 1_890_000_000,
   notifications: false,
+  notifications_working: false,
+  notifications_ended: false,
   hide_names: false,
 };
 

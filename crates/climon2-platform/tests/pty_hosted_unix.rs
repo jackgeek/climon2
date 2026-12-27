@@ -257,6 +257,39 @@ fn a_wait_ends_on_output_or_on_another_handle() {
     hosted.end_hangup().unwrap();
 }
 
+/// The terminal took all the input it holds for a command that does not read:
+/// each wait for room ends once the command reads, until all of it arrived
+/// (#2251). Without a timeout, a wait that missed the room would never end.
+#[test]
+fn a_wait_for_room_ends_once_the_command_reads() {
+    const MUCH: usize = 512 * 1024;
+    let script = format!(
+        "stty raw -echo; echo ready; until [ -e go ]; do sleep 0.01; done
+        head -c {MUCH} | wc -c; exec sleep 600"
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let mut hosted = started(&["sh", "-c", &script], folder.path()).unwrap();
+    read_until(&hosted, "ready");
+    let input = vec![b'p'; MUCH];
+    let mut sent = 0;
+    let mut write = |hosted: &mut Hosted| match hosted.write(&input[sent..]) {
+        Ok(count) => {
+            sent += count;
+            Some(sent == MUCH)
+        }
+        Err(error) => {
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+            None
+        }
+    };
+    while write(&mut hosted).is_some() {}
+    std::fs::write(folder.path().join("go"), "").unwrap();
+    while write(&mut hosted) != Some(true) {
+        hosted.wait_for_room(Vec::new(), Duration::MAX);
+    }
+    read_until(&hosted, &MUCH.to_string());
+}
+
 /// A command that closed its terminal and goes on: nothing waits to be read,
 /// so a wait is not ended by it, only by what a process prints there again,
 /// be it a job that kept the terminal open or the command once it opened it

@@ -238,12 +238,13 @@ impl Hosted {
         Ok(())
     }
 
-    /// The command's output, or its end, while the terminal is open.
-    fn output(&self) -> Option<Watch<'_>> {
+    /// What `interest` names of the terminal while it is open: the command's
+    /// output or its end, to read, and room for its input, to write.
+    fn terminal(&self, interest: Interest) -> Option<Watch<'_>> {
         self.master.as_ref()?;
         // The master stays open while `self` holds it, so the borrow is valid.
         let master = unsafe { BorrowedFd::borrow_raw(self.fd()) };
-        Some(Watch::new(master, Interest::Read))
+        Some(Watch::new(master, interest))
     }
 
     pub(super) fn wait_readable<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) -> bool {
@@ -254,8 +255,17 @@ impl Hosted {
         true
     }
 
-    pub(super) fn wait<'a>(&'a self, mut watches: Vec<Watch<'a>>, timeout: Duration) {
-        watches.extend(self.output());
+    pub(super) fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+        self.wait_on(others, Interest::Read, timeout);
+    }
+
+    /// The master is writable once the kernel takes input again.
+    pub(super) fn wait_for_room<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+        self.wait_on(others, Interest::ReadWrite, timeout);
+    }
+
+    fn wait_on<'a>(&'a self, mut watches: Vec<Watch<'a>>, interest: Interest, timeout: Duration) {
+        watches.extend(self.terminal(interest));
         // An interrupted or failed wait only ends this wait early; the
         // caller's next turn reports errors.
         let _ = wait(&mut watches, timeout);

@@ -69,6 +69,7 @@ mod tests {
         for path in [
             "client.escape_prefix",
             "monitor.limits.memory.total_bytes",
+            "monitor.limits.payload.clipboard_kib",
             "tui.keys.mode",
             "web.port",
             "web.limits.show_bytes",

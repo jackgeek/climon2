@@ -102,7 +102,7 @@ test("it closes its browser and fails", async ({ page, web, browser }) => {
 
 test("it fails for another reason", async ({ page, web }) => {
   await page.goto(web.address);
-  await expect(page).toHaveTitle("climon2");
+  await expect(page).toHaveTitle("🔗 climon2");
   expect("one thing").toBe("another");
 });
 

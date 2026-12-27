@@ -79,7 +79,7 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
         shows(&mut monitor, &hub_size());
 
         report_state(&relay, "Alpha", "idle");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         monitor.send("\x7f\x7f\x7f\x7f\x7f").unwrap();
         lists(
             &mut monitor,
@@ -219,7 +219,7 @@ fn str_04_a_library_that_fails_to_load_is_a_failed_start() {
 
 /// STR-06 at the Pair and Fault layers (U14): while the hub monitor
 /// controls a remote session, `c2 attach` and a local monitor on the
-/// relay's machine each take it; the hub monitor shows the placeholder, and
+/// relay's machine each take it; the hub monitor shows the take control screen, and
 /// a local client that loses control to the hub monitor sees the ordinary
 /// viewed-elsewhere screen, naming no remote controller. With the on-path
 /// proxy silently carrying nothing, the link not yet declared lost, a
@@ -428,17 +428,17 @@ fn str_07_a_remote_copy_is_announced_and_pulled_only_on_the_copy_key() {
         controlling(&mut monitor, "Alpha");
 
         print(&relay, "Alpha", &osc52(b"Hello"));
-        shows(&mut monitor, "Alpha on yak: copied 5 B");
+        shows(&mut monitor, "yak  Alpha: copied 5 B");
         assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
         assert!(!monitor.screen().contains("Hello"), "{}", monitor.screen());
         monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("Hello")]);
         shows(&mut monitor, "Sent to your terminal's clipboard");
-        gone(&mut monitor, "Alpha on yak: copied 5 B");
+        gone(&mut monitor, "yak  Alpha: copied 5 B");
 
         let largest = "x".repeat(65_536);
         print(&relay, "Alpha", &osc52(largest.as_bytes()));
-        shows(&mut monitor, "Alpha on yak: copied 64 KiB");
+        shows(&mut monitor, "yak  Alpha: copied 64 KiB");
         monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("Hello"), stored(&largest)]);
         assert!(!monitor.screen().contains("xxxxxxxx"));
@@ -475,20 +475,20 @@ fn str_07_a_copy_made_during_a_link_gap_is_announced_when_the_link_returns() {
         let reached = climon2_test_term::give_up::poll_for(|| (!pending.exists()).then_some(()));
         assert!(reached.is_some(), "the session never printed");
         relay.start_again();
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         lists(
             &mut monitor,
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
         );
         escape(&mut monitor);
-        shows(&mut monitor, "Alpha on yak: copied 6 B");
+        shows(&mut monitor, "yak  Alpha: copied 6 B");
         assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
         monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("During")]);
-        gone(&mut monitor, "Alpha on yak: copied 6 B");
+        gone(&mut monitor, "yak  Alpha: copied 6 B");
 
         print(&relay, "Alpha", &osc52(b"After"));
-        shows(&mut monitor, "Alpha on yak: copied 5 B");
+        shows(&mut monitor, "yak  Alpha: copied 5 B");
         monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("During"), stored("After")]);
 

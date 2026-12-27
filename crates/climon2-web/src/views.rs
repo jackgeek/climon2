@@ -44,11 +44,13 @@ use crate::{
     clock::Now,
     heartbeat::Heartbeat,
     hello::{self, Hello, Message, PreferenceSet},
+    library::Keys,
     pairing::Starter,
     passkeys::Passkeys,
     policy::{Seen, Violations},
     preferences::{Choice, Preferences},
     push::Subscribers,
+    records,
     setup::Setup,
     showing::{Exchange, Said},
     site::Site,
@@ -61,17 +63,21 @@ use serde_json::Value;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 mod annotating;
+mod binding;
 mod browsers;
 mod copying;
 mod counted;
 mod deleting;
+mod ending;
 mod lingering;
+mod linking;
 mod memory;
 mod notifications;
 mod pairing;
 mod passkeys;
 mod pasting;
 mod policy;
+mod pulling;
 mod remembering;
 mod revoking;
 mod seats;
@@ -82,6 +88,9 @@ mod window;
 mod withdrawing;
 
 pub(crate) use browsers::Arrived;
+#[cfg(test)]
+pub(crate) use ending::{Carried, Drawn, Reason};
+pub(crate) use ending::{Counters, Ended};
 pub(crate) use lingering::GRACE;
 use pairing::{approves, starts};
 pub(crate) use pasting::PASTE_MOST;
@@ -118,6 +127,8 @@ pub(crate) struct News<'a> {
     /// Where a web view asks for a session, and is told what it shows.
     pub(crate) lines: &'a Exchange,
     pub(crate) setup: &'a Setup,
+    /// The keys of the commands, which a web view may change.
+    pub(crate) keys: &'a mut Keys,
     pub(crate) preferences: &'a mut Preferences,
     /// The paired browsers, of which a web view may revoke one.
     pub(crate) revoking: &'a mut Revoking,
@@ -184,8 +195,14 @@ struct Open {
     paste: Option<pasting::Begun>,
     /// The latest snapshot that it asked for.
     copying: Option<copying::Run>,
+    /// Its latest request for a session's clipboard copy.
+    pulling: Option<pulling::Run>,
+    /// The number of its `relay_pair` whose pairing runs (`linking`).
+    pairing: Option<u64>,
     /// The cases of a policy violation it reported.
     violations: Seen,
+    /// How often it was told that its session could not take its input.
+    discarded: usize,
 }
 
 /// What a web view is said next.
@@ -207,6 +224,18 @@ struct View {
     /// Which challenge it answered ([`Signed::challenge`]).
     challenge: u64,
     stage: Stage,
+    /// When its connection was accepted, on the web monitor's clock.
+    accepted: Duration,
+    /// The close code that the web monitor closed its socket with.
+    closed: Option<u16>,
+    /// What came from it and what it was sent (`ending`).
+    received: ending::Carried,
+    sent: ending::Carried,
+    /// What it was sent of its sessions before it was closed.
+    drawn: ending::Drawn,
+    /// How many notifications its paired browser had been sent when it
+    /// signed in.
+    notified: u64,
 }
 
 impl Stage {
@@ -318,7 +347,10 @@ impl Open {
             shows: showing::Shows::on(line),
             paste: None,
             copying: None,
+            pulling: None,
+            pairing: None,
             violations: Seen::default(),
+            discarded: 0,
         }
     }
 
@@ -346,11 +378,14 @@ impl Open {
             .shows(message)
             .and_then(|message| self.reports(message, browser, news))
             .and_then(|message| self.pastes(message))
+            .and_then(|message| self.pulls(message))
             .and_then(|message| self.copies(message))
             .and_then(|message| self.annotates(message))
             .and_then(|message| self.deletes(message))
             .and_then(|message| self.toasts(message))
             .and_then(|message| self.taps(message, news))
+            .and_then(|message| self.binds(message, news))
+            .and_then(|message| self.links(message, browser))
             .and_then(|message| self.settles(message, browser, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
@@ -450,7 +485,8 @@ impl Open {
     }
 
     /// Takes `message` when it is a request that changes the notifications
-    /// of the web view's `browser`. Gives whether it was taken, as an
+    /// of the web view's `browser`, or one that turns another browser's
+    /// off ([`Self::silences`]). Gives whether it was taken, as an
     /// error, and otherwise the message back.
     fn notifies(
         &mut self,
@@ -464,8 +500,10 @@ impl Open {
                 endpoint,
                 key,
                 secret,
+                renewal,
             } => {
-                let turns_on = || notifications::turns_on(&endpoint, &key, &secret, browser, news);
+                let subscription = (endpoint.as_str(), key.as_str(), secret.as_str());
+                let turns_on = || notifications::turns_on(subscription, renewal, browser, news);
                 Err(self.requests.answers(id, turns_on))
             }
             Message::NotificationsOff { id } => {
@@ -475,6 +513,19 @@ impl Open {
             Message::NotificationsHideNames { id, hide } => {
                 let hides = || Some(notifications::hides(hide, browser, news));
                 Err(self.requests.answers(id, hides))
+            }
+            other => self.silences(other, news),
+        }
+    }
+
+    /// Takes `message` when it turns the notifications of a paired browser
+    /// off, which any web view may ask of any. Gives whether it was taken,
+    /// as an error, and otherwise the message back.
+    fn silences(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+        match message {
+            Message::BrowserMute { id, browser } => {
+                let mutes = || Some(notifications::mutes(&browser, news));
+                Err(self.requests.answers(id, mutes))
             }
             other => Ok(other),
         }
@@ -497,8 +548,9 @@ impl Open {
     /// The `input_discarded` message, when its session could not take some
     /// of its input since it was last told so.
     fn discards(&mut self) -> Option<String> {
-        let discarded = self.shows.line().discarded();
-        discarded.map(|()| INPUT_DISCARDED.to_owned())
+        self.shows.line().discarded()?;
+        self.discarded += 1;
+        Some(INPUT_DISCARDED.to_owned())
     }
 
     /// The next text message for the web view of `browser` that is not
@@ -521,16 +573,24 @@ impl Open {
         let setup = || news.setup.message(&browser.paired, offered);
         let pairing = news.site.standing(&browser.place, news.now);
         let selection = self.shows.line().selection();
+        let availability = self.shows.line().availability();
         let toast = self.shows.line().toast();
         let lists = [
             &selection,
+            news.keys.message(),
+            &availability,
             news.preferences.message(),
             news.browsers,
             &toast,
         ];
         let told = self.told.next(news.shown, lists, &pairing, setup);
-        // After everything else there is to tell: a snapshot is long.
-        told.or_else(|| self.copied())
+        // A bell rings for a toast that the web view was told of before.
+        // After everything else there is to tell: a copy and a snapshot
+        // are long. The copy goes first: its user waits for it.
+        told.or_else(|| self.shows.line().bell())
+            .or_else(|| self.paired())
+            .or_else(|| self.pulled())
+            .or_else(|| self.copied())
     }
 }
 
@@ -545,8 +605,9 @@ fn drawn(said: Said) -> Next {
 impl View {
     /// The web view of a connection that signed in at `now`. Its
     /// connection was accepted as long before the date of `now` as before
-    /// its time.
-    fn of(signed: Signed, now: Now) -> Self {
+    /// its time. Its paired browser had been sent `notified` notifications
+    /// by then.
+    fn of(signed: Signed, now: Now, notified: u64) -> Self {
         let Signed {
             stream,
             socket,
@@ -569,6 +630,12 @@ impl View {
                 until: now.monotonic + HELLO_WITHIN,
                 hello: None,
             },
+            accepted: since,
+            closed: None,
+            received: ending::Carried::default(),
+            sent: ending::Carried::default(),
+            drawn: ending::Drawn::default(),
+            notified,
         }
     }
 
@@ -614,8 +681,10 @@ impl View {
     /// Something came in the turn of `news`: what the protocol does not
     /// allow closes the socket.
     fn hears(&mut self, heard: &Heard, news: &mut News<'_>) {
+        self.received.hears(heard);
         self.stage.heard(news.now.monotonic);
         if !self.stage.allows(heard, &self.browser, news) {
+            records::protocol_violation(&self.browser.paired);
             self.closes(close::VIOLATION, news.now.monotonic);
         }
     }
@@ -625,7 +694,8 @@ impl View {
     fn closes(&mut self, code: u16, now: Duration) {
         // One whose close cannot be written is over at its next write.
         self.socket.close(&self.stream, code);
-        self.stage = Stage::Closing(now + CLOSE_WITHIN);
+        self.closed = Some(code);
+        self.ends_by(now + CLOSE_WITHIN);
     }
 
     /// Closes its socket with `code` at `now`, unless it is closed already.
@@ -652,8 +722,14 @@ impl View {
             return true;
         }
         match open.next(&self.browser, news) {
-            Some(Next::Text(text)) => self.socket.say(&self.stream, text),
-            Some(Next::Bytes(bytes)) => self.socket.send(&self.stream, bytes),
+            Some(Next::Text(text)) => {
+                self.sent.takes(text.len());
+                self.socket.say(&self.stream, text)
+            }
+            Some(Next::Bytes(bytes)) => {
+                self.sent.takes(bytes.len());
+                self.socket.send(&self.stream, bytes)
+            }
             None => true,
         }
     }
@@ -709,14 +785,23 @@ pub(crate) struct Views {
     /// The paired browser of each web view that was displaced, or found no
     /// room in the monitor's memory, and that nobody was told of yet.
     displaced: Vec<(Paired, Why)>,
+    /// The web views that ended, and that nobody was told of yet.
+    ended: Vec<Ended>,
 }
 
 impl Views {
     /// Takes the connections that signed in at `now`, and gives each as
     /// it arrived: with the web views its paired browser has from then on.
-    pub(crate) fn admit(&mut self, signed: Vec<Signed>, now: Now) -> Vec<Arrived> {
+    /// `notifications` says what each browser was sent until now.
+    pub(crate) fn admit(
+        &mut self,
+        signed: Vec<Signed>,
+        now: Now,
+        notifications: &Subscribers,
+    ) -> Vec<Arrived> {
         let arrived = signed.into_iter().map(|signed| {
-            self.views.push(View::of(signed, now));
+            let notified = notifications.sent_to(&signed.browser.id());
+            self.views.push(View::of(signed, now, notified));
             self.arrived()
         });
         arrived.collect()
@@ -743,8 +828,8 @@ impl Views {
     /// that one is told that it was done.
     /// A browser that one renames is known by its new name to every web
     /// view before that one is told that it was done. Lets go of those
-    /// whose connections are over: the line of one whose connection was
-    /// lost is kept for its grace (`lingering`).
+    /// whose connections are over: each ended (`ending`), and the line of
+    /// one whose connection was lost is kept for its grace (`lingering`).
     pub(crate) fn attend(&mut self, ready: &[bool], news: &mut News<'_>) {
         self.lingering.turn(news.now.monotonic);
         let mut ready = ready.iter().copied();
@@ -760,6 +845,7 @@ impl Views {
             .views
             .extract_if(.., |_| !stay.next().unwrap_or_default());
         for view in over.collect::<Vec<_>>() {
+            self.ends(&view, news.now.monotonic, news.notifications);
             self.leaves(&view);
             self.lingering.lost(view, news.now.monotonic);
         }
@@ -791,6 +877,7 @@ mod tests {
     use crate::{
         board::tests::{row, shown},
         hello::tests::HELLO,
+        library::keys_in,
         passkeys::tests::counted,
         preferences::tests::preferences_in,
         push::tests::{Kept, offered},
@@ -814,7 +901,7 @@ mod tests {
         // WMSG-02 and WMSG-03 of the web monitor acceptance documents, at
         // Contract: what every message of a web view is held to, whatever it
         // says, and that the message of each action of the monitor library is
-        // read or still to come.
+        // read.
         // Each expectation is written from those rows and from the web view
         // protocol's Framing, Requests and Errors sections.
         use super::{AT, FIRST, Frame, HERE, Hall, MILLI, SECOND, WALL, quiet, said, set, told};
@@ -1070,6 +1157,22 @@ mod tests {
             hall.site.post(&posting, body.as_bytes(), now);
         }
 
+        /// The fetch of the one web view's `clipboard_pull` with the number
+        /// `id` came to `pulled`.
+        fn fetched(hall: &mut Hall, id: u64, pulled: Result<crate::copy::Copy, Code>) {
+            let view = hall.lines.asked()[0].view;
+            let pulled = pulled.map_err(|code| crate::asked::Refusal { code, text: None });
+            hall.lines.pulled(view, id, pulled);
+        }
+
+        /// The pairing with a relay that the one web view's `relay_pair`
+        /// with the number `id` asks for came to `paired`.
+        fn relay_paired(hall: &mut Hall, id: u64, paired: Result<Vec<crate::asked::Field>, Code>) {
+            let view = hall.lines.asked()[0].view;
+            let paired = paired.map_err(|code| crate::asked::Refusal { code, text: None });
+            hall.lines.paired(view, id, paired);
+        }
+
         /// Every request that is built so far. A ticket that builds one adds it
         /// here: [`wmsg_03_every_request_has_exactly_one_result`] fails for one
         /// that is read and is not listed.
@@ -1082,6 +1185,14 @@ mod tests {
                     request: |id| json!({ "type": "session_select", "id": id, "session": "0b7c" }),
                     before: |hall| hall.answers = Some(Ok(())),
                     fails: vec![("gone", |hall| hall.answers = Some(Err(Code::Gone)))],
+                },
+                Built {
+                    kind: "attention_jump",
+                    request: |id| json!({ "type": "attention_jump", "id": id }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![("unavailable", |hall| {
+                        hall.answers = Some(Err(Code::Unavailable))
+                    })],
                 },
                 Built {
                     kind: "session_take_control",
@@ -1130,6 +1241,28 @@ mod tests {
                         hall.answers = Some(Err(Code::Unavailable))
                     })],
                 },
+                // The copy, or why there is none, waits under the number
+                // that the request then has: 3 when it is done, and one
+                // more for each way it fails.
+                Built {
+                    kind: "clipboard_pull",
+                    request: |id| json!({ "type": "clipboard_pull", "id": id, "session": "0b7c" }),
+                    before: |hall| fetched(hall, 3, Ok(crate::copy::tests::copy("a copy"))),
+                    fails: vec![
+                        ("gone", |hall| fetched(hall, 4, Err(Code::Gone))),
+                        ("no_copy", |hall| fetched(hall, 5, Err(Code::NoCopy))),
+                        ("ended", |hall| fetched(hall, 6, Err(Code::Ended))),
+                        ("unreachable", |hall| {
+                            fetched(hall, 7, Err(Code::Unreachable))
+                        }),
+                        ("not_arrived", |hall| {
+                            fetched(hall, 8, Err(Code::NotArrived))
+                        }),
+                        ("too_large", |hall| fetched(hall, 9, Err(Code::TooLarge))),
+                        ("not_text", |hall| fetched(hall, 10, Err(Code::NotText))),
+                        ("abandoned", |hall| fetched(hall, 11, Err(Code::Abandoned))),
+                    ],
+                },
                 Built {
                     kind: "snapshot_take",
                     request: |id| json!({ "type": "snapshot_take", "id": id, "session": "0b7c" }),
@@ -1148,12 +1281,96 @@ mod tests {
                     ],
                 },
                 Built {
+                    kind: "binding_set",
+                    request: |id| json!({ "type": "binding_set", "id": id, "command": "exit", "key": "Ctrl+A", "replace": false }),
+                    before: |_| {},
+                    fails: vec![
+                        ("conflict", |hall| {
+                            hall.keys.binds("palette", "Ctrl+A", true);
+                        }),
+                        ("not_saved", bindings_unwritable),
+                    ],
+                },
+                Built {
+                    kind: "binding_remove",
+                    request: |id| json!({ "type": "binding_remove", "id": id, "command": "exit", "key": "X" }),
+                    before: |_| {},
+                    fails: vec![("not_saved", bindings_unwritable)],
+                },
+                Built {
+                    kind: "binding_reset",
+                    request: |id| json!({ "type": "binding_reset", "id": id, "command": null }),
+                    before: |_| {},
+                    fails: vec![("not_saved", |hall| {
+                        hall.keys.binds("exit", "Ctrl+A", true);
+                        bindings_unwritable(hall);
+                        hall.keys.binds("exit", "Ctrl+X", true);
+                    })],
+                },
+                Built {
                     kind: "preference_set",
                     request: |id| json!({ "type": "preference_set", "id": id, "name": "bell", "value": true }),
                     before: |_| {},
                     fails: vec![("not_saved", |hall| {
                         let file = hall.home.path().join(climon2_core::layout::WEB_PREFERENCES);
                         std::fs::create_dir(file).unwrap();
+                    })],
+                },
+                Built {
+                    kind: "relay_pair",
+                    request: |id| json!({ "type": "relay_pair", "id": id, "relay": null, "address": "yak.lan:7222", "pin": "1234-5678" }),
+                    before: |hall| {
+                        let paired = ["relay", "name", "suggested", "fingerprint"]
+                            .map(|field| (field, json!("x")));
+                        let known = [("known", json!(false))];
+                        relay_paired(hall, 3, Ok(paired.into_iter().chain(known).collect()));
+                    },
+                    fails: vec![
+                        ("busy", |hall| relay_paired(hall, 4, Err(Code::Busy))),
+                        ("invalid", |hall| relay_paired(hall, 5, Err(Code::Invalid))),
+                        ("unavailable", |hall| {
+                            relay_paired(hall, 6, Err(Code::Unavailable))
+                        }),
+                        ("gone", |hall| relay_paired(hall, 7, Err(Code::Gone))),
+                    ],
+                },
+                Built {
+                    kind: "relay_edit",
+                    request: |id| json!({ "type": "relay_edit", "id": id, "relay": "07".repeat(32), "name": "yak", "address": null }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("invalid", |hall| hall.answers = Some(Err(Code::Invalid))),
+                    ],
+                },
+                Built {
+                    kind: "relay_disconnect",
+                    request: |id| json!({ "type": "relay_disconnect", "id": id, "relay": "07".repeat(32) }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("unavailable", |hall| {
+                            hall.answers = Some(Err(Code::Unavailable))
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "relay_reconnect",
+                    request: |id| json!({ "type": "relay_reconnect", "id": id, "relay": "07".repeat(32) }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![
+                        ("gone", |hall| hall.answers = Some(Err(Code::Gone))),
+                        ("unavailable", |hall| {
+                            hall.answers = Some(Err(Code::Unavailable))
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "relay_forget",
+                    request: |id| json!({ "type": "relay_forget", "id": id, "relay": "07".repeat(32) }),
+                    before: |hall| hall.answers = Some(Ok(())),
+                    fails: vec![("unavailable", |hall| {
+                        hall.answers = Some(Err(Code::Unavailable))
                     })],
                 },
                 Built {
@@ -1227,6 +1444,23 @@ mod tests {
                         ("unavailable", |hall| {
                             std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
                         }),
+                    ],
+                },
+                Built {
+                    kind: "browser_mute",
+                    request: |id| {
+                        let phone = paired_at(HERE, "Phone").browser.key.browser_id();
+                        json!({ "type": "browser_mute", "id": id, "browser": phone })
+                    },
+                    before: subscribed,
+                    // Nobody has that ID, not offered, and not written.
+                    fails: vec![
+                        ("gone", |hall| {
+                            let phone = paired_at(HERE, "Phone").browser.key.browser_id();
+                            browsers::remove(hall.home.path(), &phone, &mut || false).unwrap();
+                        }),
+                        ("unavailable", not_offered),
+                        ("unavailable", unwritable),
                     ],
                 },
                 Built {
@@ -1352,7 +1586,7 @@ mod tests {
         fn subscribe(id: u64, endpoint: &str) -> Value {
             let [_, key, secret] = SUBSCRIPTION;
             json!({ "type": "notifications_on", "id": id, "endpoint": endpoint, "key": key,
-                "secret": secret })
+                "secret": secret, "renewal": false })
         }
 
         /// Notifications are not offered.
@@ -1363,9 +1597,28 @@ mod tests {
         /// The paired browser of the one web view has notifications on.
         fn subscribed(hall: &mut Hall) {
             let phone = paired_at(HERE, "Phone").browser;
+            // A subscription is kept for a browser that is paired.
+            if !browsers::read(hall.home.path())
+                .unwrap()
+                .iter()
+                .any(|paired| paired.browser == phone)
+            {
+                browsers::add(hall.home.path(), &phone, AT).unwrap();
+            }
             let [endpoint, key, secret] = SUBSCRIPTION;
-            let turned = hall.notifications.turn_on(&phone, endpoint, key, secret);
+            let turned = hall
+                .notifications
+                .turn_on(&phone, (endpoint, key, secret), false);
             assert_eq!(turned, Some(Ok(())));
+        }
+
+        /// The keys are the defaults, and their file cannot be written: a
+        /// folder is in its place.
+        fn bindings_unwritable(hall: &mut Hall) {
+            hall.keys.resets(None);
+            let file = hall.home.path().join(climon2_core::layout::KEYBINDINGS);
+            let _ = std::fs::remove_file(&file);
+            std::fs::create_dir(&file).unwrap();
         }
 
         /// The file of subscriptions cannot be replaced: a folder that is
@@ -1395,6 +1648,18 @@ mod tests {
                     },
                     "invalid",
                 ),
+                // A key that moves between areas, and the key of a command
+                // that a setting decides.
+                (
+                    "binding_set",
+                    |id| json!({ "type": "binding_set", "id": id, "command": "exit", "key": "Tab", "replace": true }),
+                    "invalid",
+                ),
+                (
+                    "binding_remove",
+                    |id| json!({ "type": "binding_remove", "id": id, "command": "session.take_control", "key": "T" }),
+                    "invalid",
+                ),
                 // No passkey was begun on its connection.
                 (
                     "passkey_add",
@@ -1422,8 +1687,12 @@ mod tests {
         /// done, and those fields. The `result` of every other request,
         /// and of these when they were not done, holds its type, its
         /// number and its error, and nothing else.
-        const GIVES: [(&str, &[&str]); 3] = [
+        const GIVES: [(&str, &[&str]); 4] = [
             ("snapshot_take", &["older_omitted"]),
+            (
+                "relay_pair",
+                &["relay", "name", "suggested", "fingerprint", "known"],
+            ),
             ("passkey_begin", &["challenge", "user", "exclude"]),
             ("notifications_key", &["key"]),
         ];
@@ -1561,20 +1830,6 @@ mod tests {
             assert_eq!(all(&mut hall, &mut browser), BTreeMap::new());
         }
 
-        /// The messages that carry an action and are still to come: the web
-        /// monitor reads none of them yet. A ticket that builds one takes it off
-        /// this list, and may add none: the list only gets shorter, and is gone
-        /// when the last request is built.
-        const TO_COME: [Asked; 7] = [
-            Asked::Request("attention_jump"),
-            Asked::Request("clipboard_pull"),
-            Asked::Request("relay_disconnect"),
-            Asked::Request("relay_edit"),
-            Asked::Request("relay_forget"),
-            Asked::Request("relay_pair"),
-            Asked::Request("relay_reconnect"),
-        ];
-
         /// Whether the web monitor takes a binary message from a web view that
         /// said `hello`.
         fn takes_bytes() -> bool {
@@ -1591,14 +1846,12 @@ mod tests {
 
         /// WMSG-03 (B, LB, W10): each message that carries an action of the
         /// monitor library is a request or a report of the protocol, as the
-        /// library's own list says, and is either read by the web monitor or on
-        /// the list of those still to come, and never both, so that the list is
-        /// shortened as they are built.
+        /// library's own list says, and is read by the web monitor.
         #[test]
-        fn wmsg_03_every_message_of_an_action_is_read_or_still_to_come() {
+        fn wmsg_03_every_message_of_an_action_is_read() {
             let requests = listed("\n### Requests\n");
             let reports = listed("\n### Reports\n");
-            let mut to_come = Vec::new();
+            let mut unread = Vec::new();
             for asked in messages() {
                 let read = match asked {
                     Asked::Request(kind) => {
@@ -1613,10 +1866,10 @@ mod tests {
                     Asked::Never => continue,
                 };
                 if !read {
-                    to_come.push(asked);
+                    unread.push(asked);
                 }
             }
-            assert_eq!(to_come, TO_COME, "what is read is taken off the list");
+            assert_eq!(unread, [], "the web monitor reads every message");
         }
     }
 
@@ -1642,6 +1895,7 @@ mod tests {
         pub(super) views: Views,
         pub(super) shown: Arc<Shown>,
         pub(super) setup: Setup,
+        pub(super) keys: Keys,
         pub(super) preferences: Preferences,
         pub(super) site: Site,
         pub(super) revoking: Revoking,
@@ -1703,6 +1957,7 @@ mod tests {
                 notifications,
                 carried,
                 preferences: preferences_in(home.path()),
+                keys: keys_in(home.path()),
                 site: Site::new(home.path(), Addresses::new(7280, &[]), zeros, LIFE),
                 passkeys: Passkeys::of(home.path(), counted),
                 access: Access::default(),
@@ -1750,7 +2005,7 @@ mod tests {
                 monotonic: now,
                 wall: WALL,
             };
-            self.views.admit(vec![signed], now);
+            self.views.admit(vec![signed], now, &self.notifications);
             browser
         }
 
@@ -1783,6 +2038,7 @@ mod tests {
                 shown: &self.shown,
                 lines: &self.lines,
                 setup: &self.setup,
+                keys: &mut self.keys,
                 preferences: &mut self.preferences,
                 site: &mut self.site,
                 revoking: &mut self.revoking,
@@ -1858,11 +2114,13 @@ mod tests {
     }
 
     /// What a web view is told after its `hello`, in this order.
-    pub(super) const FIRST: [&str; 7] = [
+    pub(super) const FIRST: [&str; 9] = [
         "setup",
         "monitor",
         "sessions",
         "selection",
+        "bindings",
+        "availability",
         "preferences",
         "browsers",
         "pairing",
@@ -1979,7 +2237,18 @@ mod tests {
         for message in after {
             let mut hall = Hall::new();
             let mut browser = hall.opened();
-            hall.sent(browser.get_ref(), vec![message.clone()], AT + SECOND);
+            let held = crate::log::tests::Held::with_room(usize::MAX);
+            crate::log::tests::logged(&held, |_| {
+                hall.sent(browser.get_ref(), vec![message.clone()], AT + SECOND);
+            });
+            // WLOG-01 (D2): it is one record with the browser, and
+            // nothing of what was sent.
+            let phone = paired_at(HERE, "Phone");
+            let violation = format!("protocol violation browser=\"Phone\" id={}", phone.id());
+            let log = held.text();
+            let records: Vec<&str> = log.lines().collect();
+            assert_eq!(records.len(), 1, "{log}");
+            assert!(records[0].ends_with(&violation), "{log}");
             let closed = browser.read().unwrap();
             let Frame::Close(Some(frame)) = closed else {
                 panic!("{message:?}: {closed:?}");

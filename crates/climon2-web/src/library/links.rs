@@ -7,6 +7,12 @@
 //!   first half of the session reference of each of its sessions, and by
 //!   the name that this web monitor remembers it by. Nothing a session
 //!   says is in the message.
+//! - What the links dialog shows of a relay is told with it (#1409): the
+//!   state of its link as the library words it, the release, the address,
+//!   the days, the key fingerprint, why its link is down, and which relay
+//!   commands apply to it now. Which apply is decided here and nowhere in
+//!   the page. Each text is cut so that every relay a home remembers fits
+//!   one message.
 //! - Whether a relay's link is down is decided here and nowhere in the
 //!   page, by the terminal interface's rule (chrome.md, "The links slot"):
 //!   one its user disconnected is not down, nor is one that is dialled.
@@ -17,10 +23,12 @@
 //!   raised yet: web views are told that changes are not followed.
 use super::{
     library::{
-        Action, HolderId, Look, Monitor, PublicKey, RelayView, SessionState, Toasting as Does,
+        Action, HolderId, Look, Monitor, Offers, PublicKey, RelayView, SessionState,
+        Toasting as Does,
     },
     stepped::Stepped,
     viewers::Viewers,
+    word,
 };
 use crate::{board::within, socket::MESSAGE_MOST};
 use climon2_core::pairing::MAX_PAIRINGS;
@@ -29,13 +37,39 @@ use serde_json::{Value, json};
 /// The most bytes that a relay's name takes in a message, as JSON.
 pub(super) const NAME_MOST: usize = 256;
 
-/// More than a row takes without its name: the key and the names of the
-/// fields.
-const ROW_REST: usize = 128;
+/// The most bytes that a relay's address takes in a message, as JSON: an
+/// address as long as a web view may send one is told whole.
+const ADDRESS_MOST: usize = 256;
+
+/// The most bytes of why a link is down, and what happens next.
+const REASON_MOST: usize = 120;
+
+/// The most bytes of the release that a relay named.
+const VERSION_MOST: usize = 24;
+
+/// The most bytes of a key fingerprint, and of a day.
+const FINGERPRINT_MOST: usize = 40;
+const DAY_MOST: usize = 12;
+
+/// More than a row takes without those texts: the key, the state in both
+/// its forms, the commands and the names of the fields.
+const ROW_REST: usize = 300;
+
+/// A row at its largest.
+const ROW_MOST: usize = NAME_MOST
+    + ADDRESS_MOST
+    + REASON_MOST
+    + VERSION_MOST
+    + FINGERPRINT_MOST
+    + 2 * DAY_MOST
+    + ROW_REST;
+
+/// More than a message takes around its rows.
+const AROUND: usize = 64;
 
 /// Every relay that a home remembers fits one message, each row at its
 /// largest.
-const _: () = assert!(MAX_PAIRINGS * (NAME_MOST + ROW_REST) + ROW_REST <= MESSAGE_MOST);
+const _: () = assert!(MAX_PAIRINGS * ROW_MOST + AROUND <= MESSAGE_MOST);
 
 /// The public key of `relay` as web views name it: in hexadecimal.
 pub(super) fn key(relay: &PublicKey) -> String {
@@ -73,11 +107,48 @@ impl Links {
     }
 }
 
+/// The state of `relay`'s link as one word of a closed set, by which a
+/// web view colours it.
+fn state(relay: &RelayView) -> &'static str {
+    relay.value.map_or("linked", word)
+}
+
+/// The relay commands that apply to `relay` now, in the order of the links
+/// dialog's buttons (links-dialog.md, "Relay commands"). One that forgot
+/// this home is paired with again, in place of pairing with a new one.
+fn commands(relay: &RelayView) -> Vec<&'static str> {
+    let Offers {
+        disconnect,
+        reconnect,
+        pair_again,
+    } = relay.offers;
+    let offered = [
+        (!pair_again, "pair"),
+        (pair_again, "pair_again"),
+        (true, "edit"),
+        (disconnect, "disconnect"),
+        (reconnect, "reconnect"),
+        (true, "forget"),
+    ];
+    let applying = offered.into_iter().filter(|(applies, _)| *applies);
+    applying.map(|(_, command)| command).collect()
+}
+
 fn row(relay: &RelayView) -> Value {
+    let cut = |text: &Option<String>, most| text.as_deref().map(|text| within(text, most));
     json!({
         "relay": key(&relay.relay),
         "name": within(&relay.name, NAME_MOST),
         "down": down(relay),
+        "state": state(relay),
+        "label": relay.state,
+        "version": cut(&relay.release, VERSION_MOST),
+        "address": within(&relay.address, ADDRESS_MOST),
+        "last_linked": within(&relay.last_linked, DAY_MOST),
+        "fingerprint": within(&relay.fingerprint, FINGERPRINT_MOST),
+        "paired": within(&relay.paired, DAY_MOST),
+        "reason": cut(&relay.down, REASON_MOST),
+        "commands": commands(relay),
     })
 }
 
@@ -155,11 +226,7 @@ pub(super) mod tests {
     // proved at the Web layer (`climon2-e2e/tests/web_links.rs`). Each
     // expectation is written from chrome.md, "The links slot", toasts.md,
     // "Link toasts", and the web view protocol's `relays`.
-    use super::super::{
-        library::{Offers, toast::Kind},
-        stepped::tests::Stood,
-        tests::uncertain,
-    };
+    use super::super::{library::toast::Kind, stepped::tests::Stood, tests::uncertain};
     use super::*;
     use crate::showing::{Line, tests::VIEWED};
     use SessionState::{
@@ -199,6 +266,17 @@ pub(super) mod tests {
         serde_json::from_str(&links.message()).unwrap()
     }
 
+    /// What `links` tells of where a session comes from: each relay's key,
+    /// name and whether its link is down, and the notice.
+    fn slot(links: &Links) -> Value {
+        let mut told = told(links);
+        for row in told["rows"].as_array_mut().unwrap() {
+            let row = row.as_object_mut().unwrap();
+            row.retain(|field, _| ["relay", "name", "down"].contains(&field.as_str()));
+        }
+        told
+    }
+
     /// WLINK-01, WLINK-02 (crate): web views are told of each relay by its
     /// key in hexadecimal and its remembered name, in the monitor's order,
     /// and whether its link is down: not while it is linked or dialled,
@@ -228,7 +306,7 @@ pub(super) mod tests {
             json!({ "relay": key, "name": named(byte), "down": down })
         });
         assert_eq!(
-            told(&links(relays.collect(), true)),
+            slot(&links(relays.collect(), true)),
             json!({ "type": "relays", "rows": rows.collect::<Vec<_>>(), "notice": true })
         );
         // The library says why a relay is not linked: without that, none is down.
@@ -244,7 +322,23 @@ pub(super) mod tests {
     #[test]
     fn the_relays_always_fit_a_message() {
         let long = "\u{1}".repeat(10_000);
-        let relays = (0..MAX_PAIRINGS).map(|byte| relay(byte as u8, &long, Some(LinkLost)));
+        let largest = |byte: u8| RelayView {
+            state: "Disconnected",
+            value: Some(LinkDisconnected),
+            release: Some(long.clone()),
+            address: long.clone(),
+            last_linked: long.clone(),
+            fingerprint: long.clone(),
+            paired: long.clone(),
+            down: Some(long.clone()),
+            offers: Offers {
+                disconnect: true,
+                reconnect: true,
+                pair_again: true,
+            },
+            ..relay(byte, &long, None)
+        };
+        let relays = (0..MAX_PAIRINGS).map(|byte| largest(byte as u8));
         let all = links(relays.collect(), true);
         let size = all.message().len();
         assert!(size <= MESSAGE_MOST, "{size}");
@@ -256,8 +350,119 @@ pub(super) mod tests {
         let whole = links(vec![relay(1, &short, None)], false);
         assert_eq!(told(&whole)["rows"][0]["name"], short);
         // A row at its largest is within what the limit counts for it.
-        let largest = row(&relay(1, &long, Some(LinkLost))).to_string();
-        assert!(largest.len() <= NAME_MOST + ROW_REST, "{}", largest.len());
+        let row = row(&largest(1));
+        let size = row.to_string().len();
+        assert!(size <= ROW_MOST, "{size}");
+        // Each text is cut to its own most, and says so.
+        let cut = |most: usize| format!("{}…", "\u{1}".repeat((most - 3) / 6));
+        for (field, most) in [
+            ("address", ADDRESS_MOST),
+            ("reason", REASON_MOST),
+            ("version", VERSION_MOST),
+            ("fingerprint", FINGERPRINT_MOST),
+            ("last_linked", DAY_MOST),
+            ("paired", DAY_MOST),
+        ] {
+            assert_eq!(row[field], cut(most), "{field}");
+        }
+        // An address as long as a web view may send one is told whole.
+        let typed = "a".repeat(crate::linking::TYPED_MOST);
+        let whole = RelayView {
+            address: typed.clone(),
+            ..relay(1, "yak", None)
+        };
+        assert_eq!(super::row(&whole)["address"], typed);
+    }
+
+    /// WLINK-04 (crate): a row holds what the links dialog shows of a
+    /// relay, as the library says it: the state in its words and as one
+    /// word of the closed set, the release, the address, the days, the key
+    /// fingerprint and why the link is down. What it has not is null.
+    #[test]
+    fn wlink_04_a_row_holds_what_the_links_dialog_shows() {
+        let lost = RelayView {
+            state: "Link lost",
+            release: Some("0.9.0".to_owned()),
+            address: "yak.lan:7222".to_owned(),
+            last_linked: "2026-12-10".to_owned(),
+            fingerprint: "630d:cd29".to_owned(),
+            paired: "2026-11-30".to_owned(),
+            offers: Offers {
+                disconnect: true,
+                ..Offers::default()
+            },
+            ..relay(1, "yak", Some(LinkLost))
+        };
+        assert_eq!(
+            row(&lost),
+            json!({
+                "relay": "01".repeat(32), "name": "yak", "down": true,
+                "state": "link_lost", "label": "Link lost", "version": "0.9.0",
+                "address": "yak.lan:7222", "last_linked": "2026-12-10",
+                "fingerprint": "630d:cd29", "paired": "2026-11-30",
+                "reason": "why; what next",
+                "commands": ["pair", "edit", "disconnect", "forget"],
+            })
+        );
+        let linked = RelayView {
+            state: "Linked",
+            last_linked: "never".to_owned(),
+            ..relay(2, "desk", None)
+        };
+        let told = row(&linked);
+        assert_eq!(told["state"], "linked");
+        assert_eq!(told["label"], "Linked");
+        assert_eq!(told["version"], Value::Null);
+        assert_eq!(told["reason"], Value::Null);
+        assert_eq!(told["last_linked"], "never");
+        let words = [
+            (Dialling, "dialling"),
+            (LinkDisconnected, "link_disconnected"),
+            (OnHold, "on_hold"),
+            (RelayFull, "relay_full"),
+            (Upgrade, "upgrade"),
+            (PairAgain, "pair_again"),
+        ];
+        for (value, word) in words {
+            assert_eq!(row(&relay(1, "yak", Some(value)))["state"], word);
+        }
+    }
+
+    /// WLINK-04 (crate): the relay commands that apply to a relay are told
+    /// in the order of the dialog's buttons. Pair, Edit and Forget always
+    /// apply, Disconnect and Reconnect as the library offers them, and a
+    /// relay that forgot this home is paired with again.
+    #[test]
+    fn wlink_04_the_commands_that_apply_are_told_in_the_dialogs_order() {
+        let offered = |disconnect, reconnect, pair_again| {
+            let offers = Offers {
+                disconnect,
+                reconnect,
+                pair_again,
+            };
+            let relay = RelayView {
+                offers,
+                ..relay(1, "yak", None)
+            };
+            commands(&relay)
+        };
+        assert_eq!(offered(false, false, false), ["pair", "edit", "forget"]);
+        assert_eq!(
+            offered(true, false, false),
+            ["pair", "edit", "disconnect", "forget"]
+        );
+        assert_eq!(
+            offered(false, true, false),
+            ["pair", "edit", "reconnect", "forget"]
+        );
+        assert_eq!(
+            offered(false, false, true),
+            ["pair_again", "edit", "forget"]
+        );
+        assert_eq!(
+            offered(true, true, true),
+            ["pair_again", "edit", "disconnect", "reconnect", "forget"]
+        );
     }
 
     fn fell(name: &str, state: SessionState) -> (String, SessionState) {
@@ -306,12 +511,12 @@ pub(super) mod tests {
     }
 
     /// The key of the relay that the homes of these tests remember.
-    const KEY: [u8; 32] = [7; 32];
+    pub(in crate::library) const KEY: [u8; 32] = [7; 32];
 
     /// Has the home at `home` remember one relay, `laptop`, which no monitor
     /// dials: its user disconnected it, or else it has `forgotten` this
     /// home.
-    fn remembers(home: &Path, forgotten: bool) {
+    pub(in crate::library) fn remembers(home: &Path, forgotten: bool) {
         let record = Relay {
             name: "laptop".to_owned(),
             address: "relay.example.net:7222".to_owned(),
@@ -331,7 +536,7 @@ pub(super) mod tests {
     }
 
     /// A monitor whose home remembers the relay, with two web views.
-    fn two() -> (Stood, [Line; 2]) {
+    pub(in crate::library) fn two() -> (Stood, [Line; 2]) {
         let mut stood = Stood::on(|home| {
             uncertain(home);
             remembers(home, false);
@@ -362,7 +567,7 @@ pub(super) mod tests {
         let (mut stood, _lines) = two();
         let listed = json!({ "relay": "07".repeat(32), "name": "laptop", "down": false });
         assert_eq!(
-            told(&Links::of(&stood.stepped.monitor)),
+            slot(&Links::of(&stood.stepped.monitor)),
             json!({ "type": "relays", "rows": [listed], "notice": false })
         );
         assert_eq!(shown(&stood), [None, None]);

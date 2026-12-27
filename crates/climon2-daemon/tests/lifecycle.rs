@@ -1527,6 +1527,28 @@ fn record_lines() -> ! {
     std::process::exit(1);
 }
 
+/// Floods the terminal while the fixture's other thread goes on reading its
+/// input (#2114): once the test writes `flood-<n>`, `n` counting from 1,
+/// prints as many MiB of `x` as the file says, setting the title
+/// `flood-<n>-<i>` after each, `i` counting from 1, and `fixture-ready`
+/// again, then creates `flooded-<n>`.
+fn flood_when_asked() {
+    thread::spawn(|| {
+        for flood in 1.. {
+            let asked = format!("flood-{flood}");
+            wait_file(Path::new(&asked));
+            let mib: usize = fs::read_to_string(&asked).unwrap().parse().unwrap();
+            let bytes = vec![b'x'; 1024 * 1024];
+            for written in 1..=mib {
+                io::stdout().write_all(&bytes).unwrap();
+                print!("\x1b]2;flood-{flood}-{written}\x07");
+            }
+            println!("\nfixture-ready");
+            fs::write(format!("flooded-{flood}"), b"").unwrap();
+        }
+    });
+}
+
 /// The `bytes` bytes the fixture's `copy` command copies: every byte
 /// value, in a run that no chunk boundary repeats.
 fn patterned(bytes: usize) -> Vec<u8> {
@@ -1632,6 +1654,7 @@ fn follow_script() -> ! {
 
 /// A raw bracketed-paste application recording every byte it reads until
 /// `END`; with a `query`, it asks the terminal once its first input arrives.
+/// In the mode `reads-late` it reads nothing until the file `reads` exists.
 fn record_input(file: &str, query: Option<&str>) -> ! {
     let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
     assert_eq!(unsafe { libc::tcgetattr(0, termios.as_mut_ptr()) }, 0);
@@ -1642,6 +1665,9 @@ fn record_input(file: &str, query: Option<&str>) -> ! {
     assert_eq!(unsafe { libc::tcsetattr(0, libc::TCSANOW, &termios) }, 0);
     print!("\x1b[?2004hfixture-ready");
     io::stdout().flush().unwrap();
+    if std::env::var("DAEMON_FIXTURE_MODE").unwrap() == "reads-late" {
+        wait_file(Path::new("reads"));
+    }
     let mut pasted = Vec::new();
     let mut buffer = [0; 4096];
     while !pasted.ends_with(b"END") {
@@ -1857,7 +1883,7 @@ fn fixture_child() {
         print!("INPUT-ACCEPTED");
         std::process::exit(42);
     }
-    if mode == "paste-record" {
+    if mode == "paste-record" || mode == "reads-late" {
         record_input("pasted", None);
     }
     if mode == "reply-record" {
@@ -1875,6 +1901,10 @@ fn fixture_child() {
     print!("fixture-ready");
     io::stdout().flush().unwrap();
     if mode == "lines" {
+        record_lines();
+    }
+    if mode == "behind" {
+        flood_when_asked();
         record_lines();
     }
     if mode == "close-terminal" {

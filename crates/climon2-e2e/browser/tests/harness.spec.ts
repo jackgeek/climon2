@@ -40,7 +40,7 @@ test("the browser loads the document and its script draws the pairing page @all"
   const response = await page.goto(web.address);
 
   expect(response?.status()).toBe(200);
-  await expect(page).toHaveTitle("climon2");
+  await expect(page).toHaveTitle("🔗 climon2");
   await expect(page.locator("html")).toHaveAttribute("data-build", /^[0-9a-f]{16}$/);
   await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
   expect(failures).toEqual(browserName === "chromium" ? NOT_IN_CHROMIUM_ON_LINUX : []);
@@ -55,7 +55,7 @@ test("a timer of the page fires at its time and not before @all", async ({ page,
   });
 
   await clocks.advance(14_999);
-  await expect(page).toHaveTitle("climon2");
+  await expect(page).toHaveTitle("🔗 climon2");
   expect(await page.evaluate(() => Date.now())).toBe(START + 14_999);
 
   await clocks.advance(1);

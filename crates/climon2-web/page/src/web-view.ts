@@ -21,8 +21,7 @@
 //   shows the web view again once a connection has told its state. What
 //   outlives that is beside the parts: which page this is, the session it
 //   showed last, by which it has its session back, and the user's drafts:
-//   what the composer holds, and unsaved annotations once there are any
-//   (#1407).
+//   what the composer holds, and the annotations that are not saved.
 // - `close`, when the browser is signed out or its user leaves the page.
 //   Everything goes, the drafts too, and nothing comes back.
 //
@@ -30,18 +29,27 @@
 // the web monitor told, is made in `made` and discarded in `discards`, or
 // it is the view's (view.ts) and discarded by its `close`. Then both ways
 // reach it. What a connection holds is its `Link`, which goes with it.
+import type { Told } from "./around";
 import { Acts, hears as hearsActs } from "./acted";
+import { Annotating } from "./annotating";
+import { Announced } from "./announced";
 import type { Bar } from "./bar";
+import { Bell, hears as hearsBell } from "./bell";
 import { BrowsersPanel } from "./browsers-panel";
 import type { Bytes } from "./bytes";
 import { Choices } from "./choices";
+import { Copies, gives, writer } from "./clipboard";
 import { Composer } from "./composer";
 import { type Live, type Wire, begin } from "./connection";
 import { Emulator } from "./emulator";
+import { FirstRun, HINT, LOADED, words } from "./first-run";
+import { Following } from "./following";
+import { MODES } from "./header";
 import { HistoryView } from "./history";
 import { HistoryPane } from "./history-pane";
 import { Layout } from "./layout";
 import { Loss, type Outage, typed } from "./loss";
+import { Marked } from "./marked";
 import {
   type Browser,
   type Invited,
@@ -56,19 +64,26 @@ import {
 import { PairDialog } from "./pair-dialog";
 import { Answers } from "./paired";
 import { NotificationsPanel } from "./notifications-panel";
+import { MORE } from "./notified";
 import { PasskeysPanel } from "./passkeys-panel";
 import { Pasting } from "./pasting";
+import type { Change } from "./rebinding";
 import { Reports, reported, room, tooSmall } from "./report";
 import { Requests } from "./requests";
 import { Rows } from "./rows";
 import { Said } from "./said";
 import { type Fitted, type Opened, opened } from "./screen";
+import { MoreContrast } from "./more-contrast";
+import { ScreenReader } from "./screen-reader";
 import { Settled } from "./settled";
 import { type Screen, Showing } from "./showing";
 import { ToastBox } from "./toast-box";
 import { Toasts } from "./toasts";
 import { Snapshots } from "./snapshot";
-import { type Told, View } from "./view";
+import { sound } from "./sound";
+import { View } from "./view";
+import { POINTER } from "./typed";
+import type { Held, Resumed } from "./versions";
 import { presence } from "./viewing";
 import type { Violations } from "./violations";
 
@@ -87,7 +102,12 @@ export type Around = {
   forgets: (revoke: () => void) => void;
   /** The number of the notification whose tap opened the page, the first time it is asked for. */
   tapped: () => number | null;
+  /** What the page comes back to, if it reloaded itself after an upgrade. */
+  resumed: Resumed | null;
 };
+
+/** What a screen reader says of a key, a press or a tap that is thrown away while the connection is lost. */
+const THROWN = "Not sent: the connection is lost";
 
 /** What a connection has of the web monitor's settings before the web monitor says them. */
 const UNSAID: Setup = {
@@ -97,6 +117,7 @@ const UNSAID: Setup = {
   wide_from_px: 0,
   header_items: null,
   strip_items: null,
+  show_key_hints: false,
   notifications: false,
 };
 
@@ -106,12 +127,19 @@ const UNSAID: Setup = {
  * Each holds what it shows, and is discarded with it.
  */
 type Parts = {
+  announced: Announced;
+  following: Following;
   emulator: Emulator;
+  marked: Marked;
   pane: HistoryPane;
+  contrast: MoreContrast;
+  reader: ScreenReader;
   history: HistoryView;
   said: Said;
   toasts: Toasts;
+  first: FirstRun;
   toast: ToastBox;
+  bell: Bell;
   settled: Settled<Fitted>;
   browsers: BrowsersPanel;
   passkeys: PasskeysPanel;
@@ -134,10 +162,12 @@ type Link = {
   reports: Reports;
   pasting: Pasting;
   snapshots: Snapshots;
+  /** The command Copy session clipboard, which alone asks for the copy that a session's program made. */
+  copies: Copies;
   showing: Showing;
   rows: Rows;
   /** What it told of the web view so far. */
-  news: Pick<Told, "rows" | "selection" | "starting" | "incomplete" | "pairing" | "relays" | "unfollowed">;
+  news: Pick<Told, "rows" | "selection" | "starting" | "incomplete" | "attention" | "pairing" | "relays" | "unfollowed" | "bindings" | "unavailable">;
   setup: Setup;
   /** The requests about the paired browsers and a pairing that wait for their result. Their numbers are this connection's. */
   answers: Answers;
@@ -162,11 +192,15 @@ export type WebView = {
    * and which session it showed last stay, and so do the user's drafts.
    */
   empty(): void;
+  /** The session that it showed last, by its reference. */
+  session(): string | null;
+  /** What the user typed and has neither inserted nor saved, also once the web view was emptied. */
+  held(): Held[];
   /** Discards everything that the web view shows and holds, for good. */
   close(): void;
 };
 
-export function webView({ bar, outage, violations, forgets, tapped }: Around): WebView {
+export function webView({ bar, outage, violations, forgets, tapped, resumed }: Around): WebView {
   /** The latest connection: the one that is there or on its way, or was lost last. */
   let link: Link | undefined;
   let shown: { view: View; layout: Layout; choices: Choices; setup: Setup } | undefined;
@@ -177,14 +211,23 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
    */
   const id = pageId();
   /**
-   * Whether the page has shown a web view. From then on it connects again
-   * by itself, also once it is emptied: no user opened it anew.
+   * Whether the page has shown a web view, or reloaded itself. From then on
+   * it connects again by itself, also once it is emptied: no user opened it
+   * anew.
    */
-  let resumes = false;
-  /** The session that the page showed last: its reference, which says nothing of the session. It stays when the page is emptied. */
-  let session: string | null = null;
+  let resumes = resumed !== null;
+  /** The session that the page showed last: its reference, which says nothing of the session. It stays when the page is emptied, and comes with a page that reloaded itself. */
+  let session = resumed?.session ?? null;
   /** What the user wrote to be inserted, and what they inserted. It stays when the page is emptied, for it is theirs and nothing that the web monitor told. */
   const composer = new Composer();
+  /** The annotations that the user edits. What is not saved of them stays when the page is emptied, by the reference of its session. */
+  const annotating = new Annotating({
+    thrown: () => thrown(),
+    save: (session, field, value) => (link as Link).requests.make("annotations_set", { session, [field]: value }),
+    says: (text) => parts.said.say(text),
+  });
+  /** The commands that the user ran from the palette, by their IDs, the latest first. They stay too. */
+  const recent: string[] = [];
   let size: Size | null = null;
   const told: Told = {
     rows: undefined,
@@ -192,19 +235,28 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     back: false,
     starting: null,
     incomplete: null,
+    attention: 0,
     small: false,
     lost: false,
     pairing: false,
     relays: [],
     unfollowed: false,
+    bindings: undefined,
+    unavailable: new Map(),
   };
 
+  /** What the user just did is thrown away, and they are told: a screen reader says it once for all that is typed in one go. */
+  const flashes = () => {
+    if (bar.flash()) {
+      parts.announced.says(THROWN);
+    }
+  };
   /** Whether what the user just did is thrown away, for there is no connection. The bar says so. */
   const thrown = () => {
     if (link?.loss.there) {
       return false;
     }
-    bar.flash();
+    flashes();
     return true;
   };
   const report = () =>
@@ -217,7 +269,8 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       scrolled: told.back,
     });
   const says = () => {
-    // What changed what the page shows may have changed where a toast can be.
+    // What changed what the page shows may have changed what the first-run hint says, and where a toast can be.
+    parts.first.looks();
     parts.toasts.places();
     if (link?.loss.there) {
       link.reports.now(report());
@@ -240,6 +293,9 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     // The user tapped a notification while the page was open: the web monitor is handed its number.
     tapped(notification: number) {
       if (!thrown()) {
+        if (notification === MORE) {
+          shown?.view.visits(null);
+        }
         link?.send(JSON.stringify({ type: "notification_tap", notification }));
       }
     },
@@ -247,8 +303,16 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
 
   /** Makes what the web view has on the page, with nothing in it. */
   const made = (): Parts => {
+    const announced = new Announced(element("announced"));
     const emulator = new Emulator({
-      typed: (kind, input) => link?.showing.typed(kind, input),
+      typed(kind, input) {
+        // No mouse reaches a program while Snapshot mode is on, a button that was down before neither.
+        if (kind !== POINTER || !shown?.view.snapshot) {
+          link?.showing.typed(kind, input);
+        }
+      },
+      made: (text) => shown?.view.typed(text) ?? true,
+      awaits: () => shown?.view.awaits ?? false,
       pasted: (text) => link?.showing.pasted(text),
       reads(place) {
         told.back = place.back;
@@ -266,19 +330,50 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     });
     const toasts: Toasts = new Toasts(toast, {
       visible: () => document.visibilityState === "visible",
+      holds: () => shown?.view.snapshot === true,
       thrown,
-      answers: (type, id) => link?.send(JSON.stringify({ type, toast: id })),
+      answers(type, id, held) {
+        if (id !== HINT) {
+          link?.send(JSON.stringify({ type, toast: id, held }));
+        } else if (type === "toast_shown") {
+          first.appears();
+        } else if (type === "toast_dismissed") {
+          first.stops();
+        }
+      },
       again: () => link?.loss.there && link.reports.again(report()),
       changed: says,
       goes: (session) => shown?.view.visits(session),
+      links: (name) => shown?.view.linked(name ?? ""),
+    });
+    const first = new FirstRun({
+      words: () => shown && words({ ...shown, now: shown.choices.now, bindings: told.bindings }),
+      shows: (toast) => toasts.tells(toast),
+      shown() {
+        shown?.choices.choose("first_run_hint_shown", true);
+        // A toast of the web monitor's may have found no room before it.
+        link?.reports.again(report());
+      },
     });
     return {
+      announced,
+      following: new Following((text) => announced.says(text)),
       emulator,
+      // An open palette says whether Copy selection can run.
+      marked: new Marked(emulator.terminal, () => shown?.view.draw()),
       pane,
+      contrast: new MoreContrast(emulator.terminal, element("terminal")),
+      reader: new ScreenReader(emulator.terminal),
       history,
       said: new Said(element("said"), says),
       toasts,
       toast,
+      bell: new Bell({
+        sound,
+        focused: () => document.visibilityState === "visible" && document.hasFocus(),
+        says: (text) => parts.said.say(text),
+      }),
+      first,
       settled: new Settled<Fitted>((fitted) => {
         size = room(fitted);
         told.small = tooSmall(fitted);
@@ -297,11 +392,12 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
 
   /** Discards what the web view has on the page, with all that it shows and holds. */
   const discards = () => {
-    const { settled, history, pane, said, toasts, toast, screen, browsers, passkeys, notifications, dialog } = parts;
+    const { announced, settled, history, pane, contrast, reader, said, toasts, toast, bell, first, screen, browsers, passkeys, notifications, dialog } = parts;
     settled.stop();
     history.close();
     pane.close();
     said.clear();
+    first.stops();
     toasts.clear();
     toast.close();
     screen.close();
@@ -310,6 +406,11 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     notifications.close();
     dialog.close();
     shown?.view.close();
+    // After the view, whose last drawing has it on still.
+    bell.close();
+    contrast.turns(false);
+    reader.close();
+    announced.clear();
   };
 
   /** A new connection on `wire`, whose `hello` holds `first`. */
@@ -350,6 +451,11 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         send,
         (taken) => shown?.view.copied(taken),
       ),
+      copies: new Copies({
+        make: (type, fields) => requests.make(type, fields),
+        send,
+        says: (text) => parts.said.say(text),
+      }),
       showing: new Showing(send, screen, pasting, told.lost, told.small),
       rows: new Rows(),
       // The dialog of a pairing stays as it is until this connection says how the pairing stands.
@@ -358,10 +464,13 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         selection: undefined,
         starting: null,
         incomplete: null,
+        attention: 0,
         pairing: told.pairing,
         // No relay is known of until this connection says so: a mark is the web monitor's alone.
         relays: [],
         unfollowed: false,
+        bindings: undefined,
+        unavailable: new Map(),
       },
       answers: new Answers(),
       browsers: undefined,
@@ -372,10 +481,26 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     };
   };
 
+  /** The browser's write of the device's clipboard, as it is now: none where the browser has no such function. */
+  const clipboard = () => writer(navigator.clipboard, globalThis.ClipboardItem);
+
   /** What the view asks of the page. */
   const page = {
+    writes: () => clipboard() !== undefined,
+    // The write begins here, in the turn of the key or the tap that ran the
+    // command. Nothing is asked for where there is no write, nor while the
+    // connection is lost.
+    copies(session: string | null) {
+      const write = clipboard();
+      if (session !== null && write && !thrown()) {
+        (link as Link).copies.copies(session, write);
+      }
+    },
+    marked: () => parts.marked,
+    gives: (text: string) => gives(text, clipboard(), (says) => parts.said.say(says)),
     thrown,
     composer,
+    recent,
     drives: () => link?.loss.there === true && link.showing.drives,
     takes: (text: string) => !thrown() && (link as Link).pasting.takes(text),
     // It goes the way of every paste.
@@ -392,11 +517,15 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       }
       return asked;
     },
+    jump: () => (link as Link).requests.make("attention_jump", {}),
     take: (session: string) => (link as Link).requests.make("session_take_control", { session }),
     // Not while the connection is lost, nor later: it goes nowhere then.
     acknowledge: (session: string) => void (link as Link).requests.make("session_acknowledge", { session }),
     remove: (session: string, offer: string) =>
       (link as Link).requests.make("session_delete", { session, offer }),
+    annotating,
+    rebinds: ([type, fields]: Change) => (link as Link).requests.make(type, fields),
+    links: (type: string, fields: Record<string, string | null>) => (link as Link).requests.make(type, fields),
     unpair() {
       told.pairing = false;
       if (!thrown()) {
@@ -405,6 +534,10 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     },
     says: (text: string) => parts.said.say(text),
     unsays: (texts: string[]) => parts.said.unsay(texts),
+    announces: (text: string) => parts.announced.says(text),
+    types: (keys: string) => parts.emulator.types(keys),
+    presses: (press: KeyboardEvent) => parts.emulator.presses(press),
+    passes: (press: KeyboardEvent) => (parts.emulator.terminal.textarea as HTMLTextAreaElement).dispatchEvent(new KeyboardEvent(press.type, press)),
     focus: () => parts.emulator.terminal.focus(),
     presents: says,
     sizes(pixels: number) {
@@ -414,14 +547,24 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         parts.screen.measures();
       }
     },
+    exposes(now: Choices["now"], told: Told, waits: boolean) {
+      parts.following.follows(told, waits);
+      parts.contrast.turns(now.minimum_contrast);
+      parts.reader.draw(now, told);
+      parts.bell.turns(now.bell);
+    },
     holds: (held: boolean) => (held ? parts.settled.hold() : parts.settled.release()),
   };
 
   /** Shows the web view for the first time, so that it never moves on the way. */
   const show = (preferences: Preferences, setup: Setup) => {
-    const choices = new Choices(preferences, (change) =>
-      (link as Link).requests.make("preference_set", change),
-    );
+    const choices = new Choices(preferences, (change) => {
+      // Only a mode that is chosen here is news to who is here.
+      if (change.name === "key_mode") {
+        parts.announced.says(`${MODES[change.value as Preferences["key_mode"]]} mode`);
+      }
+      return (link as Link).requests.make("preference_set", change);
+    });
     const layout = new Layout(choices);
     shown = { view: new View(layout, choices, page, told, setup), layout, choices, setup };
     resumes = true;
@@ -473,10 +616,13 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     link.loss.arrives();
     if (told.lost) {
       // The picture is another connection's, whose session may be shown
-      // elsewhere by now.
-      parts.emulator.blank();
+      // elsewhere by now. A `show` of this connection took its place.
+      if (!link.showing.began) {
+        parts.emulator.blank();
+      }
       parts.pane.reads(undefined);
       told.lost = false;
+      parts.announced.says("Reconnected");
     }
     // No toast of the connection before is shown on this one.
     parts.toasts.clear();
@@ -501,6 +647,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     } else {
       show(preferences, link.setup);
     }
+    parts.first.begins(Math.max(0, LOADED - performance.now()));
     // After the view: what had the keyboard in the bar gave it back.
     bar.clear();
     violations.connected(link.send);
@@ -528,9 +675,16 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         news.relays = message.rows;
         news.unfollowed = message.notice;
         break;
+      case "bindings":
+        news.bindings = message;
+        break;
+      case "availability":
+        news.unavailable = new Map(message.commands.map(({ id, reason }) => [id, reason]));
+        break;
       case "monitor":
         news.starting = message.starting;
         news.incomplete = message.discovery_error;
+        news.attention = message.attention;
         break;
       case "selection":
         news.selection = message;
@@ -547,7 +701,12 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
         link.pasting.acknowledged(message);
         return;
       case "part":
-        link.snapshots.came(message);
+        // A snapshot's has rows, and a clipboard copy's has text.
+        if ("rows" in message) {
+          link.snapshots.came(message);
+        } else {
+          link.copies.came(message);
+        }
         return;
       case "input_discarded":
         parts.said.say("Some input was not sent: the session could not take it");
@@ -555,6 +714,7 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       case "result":
         link.pasting.answered(message);
         link.snapshots.answered(message);
+        link.copies.answered(message);
         // A choice that was not saved is told in a toast.
         shown?.choices.answered(message);
         undone(shown?.view.answered(message));
@@ -583,7 +743,12 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       case "toast":
         // None comes before the web view is there: it is for one that shows.
         if (link.loss.there) {
-          parts.toasts.tells(message.toast);
+          parts.first.tells(message.toast);
+        }
+        return;
+      case "bell":
+        if (link.loss.there && parts.toasts.rings(message.toast)) {
+          parts.bell.rings();
         }
         return;
       case "notice":
@@ -616,13 +781,14 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
     ended.over = true;
     const heard = ended.loss.lose();
     ended.snapshots.loses();
+    ended.copies.loses();
     told.lost = true;
     // The session is read and not typed into: the terminal takes nothing,
     // and its keys are those of a history.
     parts.emulator.freeze(true);
     parts.pane.reads((key) => {
       if (typed(key)) {
-        bar.flash();
+        flashes();
       }
     });
     parts.browsers.loses(true);
@@ -650,10 +816,13 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       back: false,
       starting: null,
       incomplete: null,
+      attention: 0,
       small: false,
       pairing: false,
       relays: [],
       unfollowed: false,
+      bindings: undefined,
+      unavailable: new Map(),
     });
     if (link?.over) {
       // It told all that it ever will, and nothing of that is kept.
@@ -670,6 +839,8 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
   const { signal } = closed;
   element("terminal").addEventListener("paste", thrown, { capture: true, signal });
   hearsActs(document, () => link?.acts, signal);
+  hearsBell(document, () => parts.bell, signal);
+  document.addEventListener("mouseup", () => parts.marked.looks(), { signal });
   document.addEventListener("visibilitychange", says, { signal });
   window.addEventListener("focus", says, { signal });
   window.addEventListener("blur", says, { signal });
@@ -706,12 +877,17 @@ export function webView({ bar, outage, violations, forgets, tapped }: Around): W
       });
     },
     empty,
+    session: () => session,
+    // The composer calls its field so (index.html).
+    held: () => [...composer.held.map((text) => ({ name: "Text to insert", text })), ...annotating.held],
     close() {
       closed.abort();
       violations.lost();
       link?.loss.lose();
       link?.snapshots.loses();
+      link?.copies.loses();
       composer.forgets();
+      annotating.forgets();
       discards();
     },
   };

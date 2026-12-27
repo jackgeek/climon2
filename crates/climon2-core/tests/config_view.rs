@@ -114,19 +114,19 @@ max_rows = 50000"
     let theme = block(&view, "[tui.theme.status]");
     let running = "\
 # How a running session is drawn.
-# Default: { color = \"blue\", inverted = true }
+# Default: { color = \"green\", fill = true }
 running = { color = \"green\" }";
     assert!(theme.contains(running), "{theme}");
     assert!(
         theme.starts_with(
-            "[tui.theme.status]\n# A style is { color, bold, inverted, italic }. \
+            "[tui.theme.status]\n# A style is { color, bold, inverted, italic, fill, brighten }. \
              A member left out keeps its default.\n"
         ),
         "{theme}"
     );
     assert!(view.ends_with("\n# show_bytes = 4194304\n"), "{view}");
     let styles = view
-        .matches("\n# A style is { color, bold, inverted, italic }.")
+        .matches("\n# A style is { color, bold, inverted, italic, fill, brighten }.")
         .count();
     assert_eq!(styles, 1, "only the first theme table says what a style is");
 }
@@ -135,14 +135,14 @@ running = { color = \"green\" }";
 fn settings_without_a_default_show_what_unset_does_and_an_example() {
     let view = every("");
     let items = "\
-# What the status drawer and the status bar show, in order, and how wide.
-# Unset: The status drawer and the status bar show their default items. Example:
+# What the band and the status bar show, in order, and how wide.
+# Unset: The band and the status bar show their default items. Example:
 # [[tui.status_bar.items]]
 # item = \"status\"
 # [[tui.status_bar.items]]
 # item = \"label\"
 # width = \"50%\"";
-    assert_eq!(block(&view, "# What the status drawer"), items);
+    assert_eq!(block(&view, "# What the band"), items);
 }
 
 #[test]
@@ -157,15 +157,15 @@ width = 30
 ";
     let view = every(text);
     let items = "\
-# What the status drawer and the status bar show, in order, and how wide.
+# What the band and the status bar show, in order, and how wide.
 [[tui.status_bar.items]]
 item = \"status\"
 [[tui.status_bar.items]]
 item = \"label\"
 width = 30";
-    assert_eq!(block(&view, "# What the status drawer"), items);
+    assert_eq!(block(&view, "# What the band"), items);
     let none = every("tui.status_bar.items = []\n");
-    let empty = block(&none, "# What the status drawer");
+    let empty = block(&none, "# What the band");
     assert!(empty.ends_with("\n[tui.status_bar]\nitems = []"), "{empty}");
 }
 
@@ -310,6 +310,7 @@ fn a_path_narrows_the_view_to_its_table_or_setting() {
     assert_eq!(
         headers,
         [
+            "[tui.theme]",
             "[tui.theme.status]",
             "[tui.theme.toast]",
             "[tui.theme.drawer]",
@@ -666,7 +667,7 @@ fn every_kind_of_setting_says_what_it_may_hold() {
         "a percentage of the terminal. At least 8 cells, or \"1%\" to \"100%\".\n",
         "\"default\" draws none. \"auto\", a colour name, \"color(N)\" or \"#rrggbb\".\n",
         "# The border of a hint toast. Its color: a colour name, \"color(N)\" or \"#rrggbb\".\n",
-        "# How a running session is drawn.\n# running = { color = \"blue\", inverted = true }\n",
+        "# How a running session is drawn.\n# running = { color = \"green\", fill = true }\n",
         "# needs_attention = { color = \"yellow\", bold = true, inverted = true }\n",
         "# unavailable = { color = \"default\", italic = true }\n",
         "# hint = { color = \"magenta\" }\n",
@@ -768,7 +769,9 @@ fn json_holds_every_field_in_registry_order() {
     assert_eq!(animations["value"], true);
     assert_eq!(animations["allowed"], Value::Null);
     let running = setting(&object, "tui.theme.status.running");
-    let style = json!({ "color": "blue", "bold": false, "inverted": true, "italic": false });
+    let style = json!({
+        "color": "green", "bold": false, "inverted": false, "italic": false, "fill": true, "brighten": false,
+    });
     assert_eq!(running["value"], style);
     assert_eq!(running["default"], style);
     let items = setting(&object, "tui.status_bar.items");
@@ -816,7 +819,7 @@ fn a_total_raised_for_a_web_view_is_shown_once() {
         (
             "monitor.limits.resources.release_bytes",
             600_000_000_u64,
-            634_890_191,
+            635_021_263,
         ),
         (
             "monitor.limits.memory.client_bytes",

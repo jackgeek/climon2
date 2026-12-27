@@ -1,5 +1,5 @@
 //! What a web view asks and is told of the session it shows (web view
-//! protocol, `session_select`, `session_take_control`, `session_acknowledge`,
+//! protocol, `session_select`, `attention_jump`, `session_take_control`, `session_acknowledge`,
 //! `report`, `ack`, `show` and Terminal bytes). What it asks goes to the thread that owns the monitor library,
 //! and what that thread answers is said here ([`crate::showing`]).
 //!
@@ -8,7 +8,7 @@
 //! that it was not sent. A message that says otherwise is a protocol
 //! violation. Whether what the user typed reaches the session is decided
 //! where the session is ([`crate::library`]).
-use super::{Member, News, Open, window::Window};
+use super::{Member, News, Open, ending::Drawn, window::Window};
 use crate::{
     hello::Message,
     showing::{Act, Ask, Drew, Line, Request, Said, Typed},
@@ -24,6 +24,12 @@ pub(super) struct Shows {
     /// The session that its user chose, or asked for control of, until the
     /// library's thread has answered.
     chosen: Option<String>,
+    /// How many `show` messages it was sent.
+    restorations: usize,
+    /// How often its window had no room for what waited, and whether it
+    /// has none now.
+    stalls: usize,
+    stalled: bool,
 }
 
 impl Shows {
@@ -32,6 +38,10 @@ impl Shows {
             line,
             window: Window::default(),
             chosen: None,
+            restorations: 0,
+            stalls: 0,
+            // A window that nothing was sent through has room.
+            stalled: bool::default(),
         }
     }
 
@@ -93,26 +103,58 @@ impl Shows {
         if self.window.is_clear() {
             self.line.resumes();
         }
-        let said = self.line.next(self.window.room())?;
+        let said = self.line.next(self.window.room());
+        self.stalls(said.is_none());
+        let said = said?;
         match &said {
             Said::Show {
                 number,
                 restoration,
                 ..
-            } => self.window.shows(*number, *restoration),
+            } => {
+                self.restorations += 1;
+                self.window.shows(*number, *restoration);
+            }
             Said::Bytes(bytes) => self.window.sends(bytes.len()),
         }
         Some(said)
     }
+
+    /// Counts a stall of the acknowledged window: `held` says that
+    /// nothing was given to send, and it is a stall when something of the
+    /// session waits all the same. One stall lasts until something is
+    /// sent again.
+    fn stalls(&mut self, held: bool) {
+        let stalled = held && self.line.waits(usize::MAX);
+        self.stalls += usize::from(stalled && !self.stalled);
+        self.stalled = stalled;
+    }
 }
 
 impl Open {
+    /// What the web view was sent of its sessions until now.
+    pub(super) fn drawn(&self) -> Drawn {
+        Drawn {
+            restorations: self.shows.restorations,
+            stalls: self.shows.stalls,
+            discarded: self.discarded,
+        }
+    }
+
     /// Takes `message` when it is about the session the web view shows: a
     /// request about a session ([`Self::asked_of_a_session`]), a `report` or an
     /// `ack`. Gives whether it was taken, as an error, and otherwise the
     /// message back.
     pub(super) fn shows(&mut self, message: Message) -> Result<Message, bool> {
-        match self.asked_of_a_session(message)? {
+        let message = self.jumps(message)?;
+        let message = self.asked_of_a_session(message)?;
+        self.told(message)
+    }
+
+    /// Takes `message` when it is a `report` or an `ack`, and otherwise gives
+    /// it back, as [`Self::shows`] does.
+    fn told(&mut self, message: Message) -> Result<Message, bool> {
+        match message {
             Message::Report(report) => {
                 self.shows.line.ask(Ask::Report(report.shown()));
                 Err(true)
@@ -120,6 +162,17 @@ impl Open {
             Message::Ack { restoration, bytes } => Err(self.shows.acked(restoration, bytes)),
             other => Ok(other),
         }
+    }
+
+    /// Takes `message` when it is an `attention_jump`, whose `result` comes
+    /// once the library's thread has answered. That thread says which
+    /// session it went to. Gives whether it was taken, as an error, and
+    /// otherwise the message back.
+    fn jumps(&mut self, message: Message) -> Result<Message, bool> {
+        if let Message::AttentionJump { id } = message {
+            return Err(self.asks(id, Ask::Request(Request::Jump)));
+        }
+        Ok(message)
     }
 
     /// Takes `message` when it is a `session_select`, a
@@ -160,7 +213,7 @@ impl Open {
     }
 
     /// The answer of the library's thread to the web view's
-    /// `session_select`, `session_take_control`, `paste`,
+    /// `session_select`, `attention_jump`, `session_take_control`, `paste`,
     /// `annotations_set`, `session_delete` or `snapshot_take`, when it waits for one and the answer is there,
     /// is its `result` from now on, but for a snapshot that is there, which goes first. A session that its user has so is the
     /// one that its `browser` showed last, before the web view is told.
@@ -168,7 +221,9 @@ impl Open {
         if self.requests.is_awaiting()
             && let Some(answer) = self.shows.line.answer()
         {
+            let jumped = self.shows.line.jumped();
             let chosen = self.shows.chosen.take().filter(|_| answer.is_ok());
+            let chosen = chosen.or(jumped);
             news.revoking.remembers(&browser.paired, chosen);
             if !self.sends_copy(&answer) {
                 self.requests.settles(&answer);
@@ -178,7 +233,7 @@ impl Open {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     // WTERM-04 of the web monitor acceptance documents, in the crate: what
     // a web view may say of what it drew and typed. Each expectation is
     // written from the web view protocol's "Terminal bytes" and its pages
@@ -270,14 +325,18 @@ mod tests {
     }
 
     /// The `ack` of `bytes` bytes for the `show` `restoration`.
-    fn acks(restoration: u32, bytes: usize) -> Frame {
+    pub(in crate::views) fn acks(restoration: u32, bytes: usize) -> Frame {
         text(&json!({ "type": "ack", "restoration": restoration, "bytes": bytes }))
     }
 
     /// Reads messages until `bytes` bytes of the session came, and has the
     /// web monitor turn meanwhile, as often as it says that it needs no
     /// wait.
-    fn draws(hall: &mut Hall, browser: WebSocket<TcpStream>, bytes: usize) -> WebSocket<TcpStream> {
+    pub(in crate::views) fn draws(
+        hall: &mut Hall,
+        browser: WebSocket<TcpStream>,
+        bytes: usize,
+    ) -> WebSocket<TcpStream> {
         let mut browser = browser;
         let reading = std::thread::spawn(move || {
             let mut drawn = 0;

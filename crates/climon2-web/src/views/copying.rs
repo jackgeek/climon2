@@ -2,7 +2,7 @@
 //! `snapshot_take`, `part` and `part_ack`). The library's thread takes it
 //! ([`crate::library`]), and from then on it is there for the web view
 //! ([`crate::showing`]). Here it goes in parts, each made as it is sent, no
-//! more than [`UNACKNOWLEDGED_MOST`] of them before the web view has taken
+//! more than [`crate::parts::UNACKNOWLEDGED_MOST`] of them before the web view has taken
 //! the first, and its `result` follows the last.
 //!
 //! Other messages pass between the parts: a part goes when there is no other
@@ -14,7 +14,7 @@ use super::Open;
 use crate::{
     asked::{Answer, Code, Refusal, Requests},
     hello::Message,
-    parts::UNACKNOWLEDGED_MOST,
+    parts::Going,
     showing::{Act, Ask, Request},
     snapshot::{self, Place, Plain},
 };
@@ -42,10 +42,8 @@ pub(super) struct Run {
     stage: Stage,
     /// What of it goes next.
     place: Place,
-    /// How many parts that are not the last were sent, and how many of them
-    /// the web view has taken.
-    sent: u32,
-    taken: u32,
+    /// Its parts that are not the last, as they went and were taken.
+    parts: Going,
 }
 
 impl Run {
@@ -54,34 +52,18 @@ impl Run {
             id,
             stage: Stage::Asked,
             place: Place::default(),
-            sent: 0,
-            taken: 0,
+            parts: Going::default(),
         }
-    }
-
-    /// The web view took the part `number`, and every one before it. False
-    /// for a violation: a part that was not sent, that was acknowledged
-    /// before, or the last, which its `result` follows.
-    fn takes(&mut self, number: u32) -> bool {
-        let owed = (self.taken..self.sent).contains(&number);
-        if owed {
-            self.taken = number + 1;
-        }
-        owed
-    }
-
-    /// Whether another part may go before the web view takes one.
-    fn has_room(&self) -> bool {
-        ((self.sent - self.taken) as usize) < UNACKNOWLEDGED_MOST
     }
 
     /// The next part of `snapshot`.
     fn part(&mut self, snapshot: &dyn Plain) -> String {
-        let (part, last) = snapshot::part(snapshot, &mut self.place, self.id, self.sent);
+        let number = self.parts.next();
+        let (part, last) = snapshot::part(snapshot, &mut self.place, self.id, number);
         if last {
             self.stage = Stage::Sent(snapshot.older_omitted());
         } else {
-            self.sent += 1;
+            self.parts.went();
         }
         part
     }
@@ -90,7 +72,7 @@ impl Run {
     /// history was left out, or that its session went from the web view.
     fn ends(&mut self, sent: Option<bool>) -> String {
         self.stage = Stage::Over;
-        let came = sent.map(|omitted| ("older_omitted", Value::from(omitted)));
+        let came = sent.map(|omitted| vec![("older_omitted", Value::from(omitted))]);
         let gone = Refusal {
             code: Code::Unavailable,
             text: None,
@@ -107,7 +89,7 @@ impl Open {
             Message::SnapshotTake { id, session } => Err(self.takes_snapshot(id, session)),
             Message::PartAck { id, number } => {
                 let run = self.copying.as_mut().filter(|run| run.id == id);
-                Err(run.is_some_and(|run| run.takes(number)))
+                Err(run.is_some_and(|run| run.parts.takes(number)))
             }
             other => Ok(other),
         }
@@ -160,12 +142,12 @@ impl Open {
         let Some(snapshot) = self.shows.line().snapshot() else {
             return Some(run.ends(None));
         };
-        run.has_room().then(|| run.part(&*snapshot))
+        run.parts.has_room().then(|| run.part(&*snapshot))
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     // WMSG-05 and WTERM-08 of the web monitor acceptance documents, in the
     // crate. Each expectation is written from the web view protocol's Parts
     // and its pages of `snapshot_take`, `part` and `part_ack`.
@@ -193,13 +175,17 @@ mod tests {
     }
 
     /// A web view as [`Hall::opened`], whose browser has room for its parts.
-    fn opened(hall: &mut Hall) -> WebSocket<TcpStream> {
+    pub(in crate::views) fn opened(hall: &mut Hall) -> WebSocket<TcpStream> {
         let browser = hall.opened();
         roomy(browser.get_ref());
         browser
     }
 
-    fn sends(hall: &mut Hall, browser: &WebSocket<TcpStream>, messages: &[Value]) {
+    pub(in crate::views) fn sends(
+        hall: &mut Hall,
+        browser: &WebSocket<TcpStream>,
+        messages: &[Value],
+    ) {
         let messages = messages
             .iter()
             .map(|message| Frame::text(message.to_string()));
@@ -210,12 +196,12 @@ mod tests {
         json!({ "type": "snapshot_take", "id": id, "session": "0b7c" })
     }
 
-    fn ack(id: u64, number: u32) -> Value {
+    pub(in crate::views) fn ack(id: u64, number: u32) -> Value {
         json!({ "type": "part_ack", "id": id, "number": number })
     }
 
     /// The error of a request that came to `code`.
-    fn error(id: u64, code: &str) -> Value {
+    pub(in crate::views) fn error(id: u64, code: &str) -> Value {
         json!({ "type": "result", "id": id, "error": { "code": code, "text": null } })
     }
 
@@ -235,12 +221,12 @@ mod tests {
         turns(hall);
     }
 
-    fn turns(hall: &mut Hall) {
+    pub(in crate::views) fn turns(hall: &mut Hall) {
         hall.turn(&[false], AT);
     }
 
     /// The next message that `browser` was sent, if there is one.
-    fn reads(browser: &mut WebSocket<TcpStream>) -> Option<Frame> {
+    pub(in crate::views) fn reads(browser: &mut WebSocket<TcpStream>) -> Option<Frame> {
         browser.get_ref().set_nonblocking(true).unwrap();
         let read = browser.read();
         browser.get_ref().set_nonblocking(false).unwrap();
@@ -252,19 +238,19 @@ mod tests {
 
     /// The next message that `browser` is sent. The web monitor's end has
     /// room for less than one part, so it has its turns meanwhile.
-    fn hears(hall: &mut Hall, browser: &mut WebSocket<TcpStream>) -> Frame {
+    pub(in crate::views) fn hears(hall: &mut Hall, browser: &mut WebSocket<TcpStream>) -> Frame {
         give_up::wait_for("a message", || {
             turns(hall);
             reads(browser)
         })
     }
 
-    fn told(hall: &mut Hall, browser: &mut WebSocket<TcpStream>) -> Value {
+    pub(in crate::views) fn told(hall: &mut Hall, browser: &mut WebSocket<TcpStream>) -> Value {
         serde_json::from_str(hears(hall, browser).to_text().unwrap()).unwrap()
     }
 
     /// Nothing more goes to `browser`, and nothing waits to.
-    fn quiet(hall: &mut Hall, browser: &mut WebSocket<TcpStream>) {
+    pub(in crate::views) fn quiet(hall: &mut Hall, browser: &mut WebSocket<TcpStream>) {
         turns(hall);
         assert!(!hall.views.views[0].socket.unsent());
         assert_eq!(reads(browser), None);
@@ -290,7 +276,7 @@ mod tests {
     }
 
     /// The socket of `browser` was closed as for a violation.
-    fn closed(hall: &mut Hall, browser: &mut WebSocket<TcpStream>) {
+    pub(in crate::views) fn closed(hall: &mut Hall, browser: &mut WebSocket<TcpStream>) {
         let Frame::Close(Some(frame)) = hears(hall, browser) else {
             panic!("no close");
         };

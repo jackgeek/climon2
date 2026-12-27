@@ -104,6 +104,7 @@ fn limits(bytes: usize, history_rows: usize) -> Limits {
     Limits {
         bytes,
         history_rows,
+        history_bytes: usize::MAX,
     }
 }
 
@@ -1185,6 +1186,109 @@ fn a_staged_restoration_takes_room_from_the_current_models_history_first() {
         assert_eq!(model.history(), restored[kept]);
         assert_eq!(model.screen(), restored[3100..]);
     }
+}
+
+/// What `history_bytes` counts of `model`: all but its fixed allocation.
+fn history_bytes(model: &Model) -> usize {
+    model.footprint() - Model::mandatory(model.geometry(), 10_000).current_model
+}
+
+/// LIM-03 Contract (#2485): history grows no further than `history_bytes`
+/// while it is fed, whatever room the model has: at the bytes of three
+/// chunks it keeps three of nine, one byte below them two, and with none at
+/// all its first. The allocator never holds more than that.
+#[test]
+fn history_never_grows_past_its_bytes() {
+    let at = geometry(4, 1);
+    let rows: Vec<String> = (0..9500).map(|n| format!("{n:04}")).collect();
+    let fed = |history_bytes, rows: &[String]| {
+        let meter = Meter::watch();
+        let mut model = Model::new(
+            at,
+            Limits {
+                history_bytes,
+                ..limits(ROOMY, 10_000)
+            },
+        )
+        .unwrap();
+        model.feed_shared(rows.join("\r\n").as_bytes()).unwrap();
+        let bound = model.footprint();
+        assert!(meter.peak() <= bound, "{} > {bound}", meter.peak());
+        model
+    };
+    let three = history_bytes(&fed(usize::MAX, &rows[..2500]));
+    for (bytes, chunks) in [(three, 3), (three - 1, 2), (0, 1)] {
+        let model = fed(bytes, &rows);
+        assert_eq!(model.history(), rows[9499 - chunks * 1000..9499]);
+        assert_eq!(model.screen(), rows[9499..]);
+        assert!(chunks == 1 || history_bytes(&model) <= bytes);
+    }
+}
+
+/// LIM-03 Contract (#2485): a restoration is staged within the same bytes,
+/// so it never holds rows that it would give up once it is applied, and the
+/// current model's history yields to it as it grows, down to the first
+/// chunk. Three chunks beside three then hold no more than one beside
+/// three, and the restoration keeps its newest three.
+#[test]
+fn a_staged_restoration_and_the_current_history_share_their_bytes() {
+    let at = geometry(200, 60);
+    let rows: Vec<String> = (0..9500).map(|n| format!("{n:04}")).collect();
+    let output = rows.join("\r\n");
+    let current = |history_bytes| {
+        let limits = Limits {
+            history_bytes,
+            ..limits(ROOMY, 10_000)
+        };
+        let mut model = Model::new(at, limits).unwrap();
+        model
+            .feed_shared(rows[..3000].join("\r\n").as_bytes())
+            .unwrap();
+        model
+    };
+    let mut first = current(usize::MAX);
+    let three = first.footprint();
+    let bytes = history_bytes(&first);
+    while first.shorten_history() {}
+    let bound = first.footprint() + three;
+    drop(first);
+
+    let meter = Meter::watch();
+    let mut model = current(bytes);
+    assert_eq!(model.footprint(), three);
+    model.stage(at).unwrap();
+    model.feed_shared(&output.as_bytes()[..1500 * 6]).unwrap();
+    assert_eq!(model.history().len(), 1000, "two chunks leave room for one");
+    model.feed_shared(&output.as_bytes()[1500 * 6..]).unwrap();
+    assert_eq!(model.footprint(), bound);
+    assert!(meter.peak() <= bound, "{} > {bound}", meter.peak());
+    assert!(model.apply());
+    assert_eq!(model.history(), rows[6440..9440]);
+    assert_eq!(model.screen(), rows[9440..]);
+}
+
+/// LIM-03 Contract: a restoration too small to need the room leaves the
+/// current model's history as it was, to the byte, and one byte less has it
+/// give up a chunk.
+#[test]
+fn the_current_history_yields_to_a_staged_one_no_more_than_is_needed() {
+    let at = geometry(4, 1);
+    let rows: Vec<String> = (0..2500).map(|n| format!("{n:04}")).collect();
+    let feeds = |history_bytes, staged: &[String]| {
+        let limits = Limits {
+            history_bytes,
+            ..limits(ROOMY, 10_000)
+        };
+        let mut model = Model::new(at, limits).unwrap();
+        model.feed_shared(rows.join("\r\n").as_bytes()).unwrap();
+        model.stage(at).unwrap();
+        model.feed_shared(staged.join("\r\n").as_bytes()).unwrap();
+        model
+    };
+    let two = &rows[..1500];
+    let both = feeds(usize::MAX, two).footprint() - 2 * Model::mandatory(at, 10_000).current_model;
+    assert_eq!(feeds(both, two).history().len(), 2499);
+    assert_eq!(feeds(both - 1, two).history().len(), 2000);
 }
 
 /// LIM-03 Contract: the monitor can shorten a model's history under pressure

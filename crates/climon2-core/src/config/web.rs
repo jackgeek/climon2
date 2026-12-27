@@ -7,8 +7,8 @@
 //!
 //! [`WebConfig`] is the web monitor's read of the file. It checks every
 //! table, so a mistake anywhere stops `c2 web` at start (user story 13 of
-//! #1300; WCMD-08), and keeps `client`, `runtime`, `monitor` and `tui` as
-//! the monitor reads them, and `web`.
+//! #1300; WCMD-08), and keeps `client`, `runtime` and `monitor` as the
+//! monitor reads them, the two settings of `tui` that both use, and `web`.
 mod names;
 
 pub use names::{HostName, Origin, PluginName, Transport, port};
@@ -22,8 +22,9 @@ use serde_json::{Value as Json, json};
 use std::fmt;
 use toml::Value;
 
-/// The web monitor's read of `config.toml`: everything the monitor reads,
-/// and the `web` section. It is read once, at start.
+/// The web monitor's read of `config.toml`: what the monitor reads, but of
+/// `tui` only what the two share, and the `web` section. It is read once, at
+/// start.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WebConfig {
     monitor: MonitorConfig,
@@ -35,14 +36,18 @@ impl WebConfig {
     /// tables first, then `relay`.
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         ExecConfig::parse(text).and_then(|_| RelayConfig::parse(text))?;
-        let monitor = MonitorConfig::parse(text)?;
+        let read = MonitorConfig::parse(text)?;
+        let monitor = MonitorConfig {
+            tui: read.tui.shared(),
+            ..read
+        };
         let file = super::parse::<WebFile>(text)?;
         WebSettings::parse(file.web.as_ref()).map(|web| Self { monitor, web })
     }
 
     /// What the monitor library is given: `client`, `runtime`, `monitor`
-    /// and `tui`, of which the web monitor uses the keys, the key mode and
-    /// the key hints.
+    /// and `tui`. Of `tui` it holds the starting key mode and the key hints;
+    /// every other setting there is at its default.
     pub fn monitor(&self) -> &MonitorConfig {
         &self.monitor
     }
@@ -268,8 +273,9 @@ const PASTE_BYTES: u64 = 1_048_576;
 /// The most messages of a web view that wait for the monitor.
 const ASKS: u64 = 16;
 /// The state messages of which a web view's last is kept: `monitor`,
-/// `relays`, `selection`, `preferences`, `browsers` and `toast`.
-pub const WEB_VIEW_STATES: u64 = 6;
+/// `relays`, `selection`, `bindings`, `availability`, `preferences`,
+/// `browsers` and `toast`.
+pub const WEB_VIEW_STATES: u64 = 8;
 /// What a web view reserves beside its largest `show`: none of it is a
 /// setting. The web monitor holds its own limits to this.
 pub const WEB_VIEW_BESIDE_SHOW: u64 = LIVE_BYTES

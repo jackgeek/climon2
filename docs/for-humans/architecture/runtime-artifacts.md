@@ -205,7 +205,9 @@ sessions through the installed `climon2` with itself (its `workload` command)
 as their session command, measures the installed monitor against one
 installed `c2 attach` per session on emulated host terminals, and loads
 the candidate library through the shared loader only to read its embedded
-requirements. The [measurement workflow](../../../.github/workflows/measure.yml)
+requirements. It measures the installed `c2 web` too (#1430), with web views of its
+own and, with `--with-browser`, in Chromium, which it drives with the page
+tests' pinned Node and Playwright. The [measurement workflow](../../../.github/workflows/measure.yml)
 runs it on release candidates and on manual dispatch.
 
 **Current (#122):** `cargo xtask qualify` is release tooling, never a
@@ -261,7 +263,7 @@ passive client has its own owner thread. Clients start eagerly, newest created
 first, with bounded concurrent starts; continuous discovery adds clients for
 new sessions, and background clients never take control. Native client crashes
 can terminate the entire monitor. Ratatui draws the permanent top row, the
-body and the basic [selector](../../../GLOSSARY.md#attachment-and-control).
+body and the [sessions drawer](../../../GLOSSARY.md#monitor-interface).
 
 **Current (#108):** Enter acquires the selected session through its client,
 which relays its control, restorations and display. The monitor parses them
@@ -302,11 +304,12 @@ scrollback inspection and reconnects passively without automatic takeover.
 Known completion stops retries. These relationships do not introduce a session
 survival guarantee or a persisted archive of completed sessions.
 The [agreed lifecycle](../behaviour/monitor/lifecycle.md), implemented by #116 to #118, adds exponential
-passive recovery, read-only disconnected history with a `Reconnecting...` overlay,
+passive recovery, read-only disconnected history under a tab such as
+`Disconnected · Reconnecting... · read-only history`,
 and coordinated concurrent shutdown. Local instance cleanup and joins precede
-run-local selector dismissal; stalled cleanup ends the whole monitor process,
+run-local dismissal of the row; stalled cleanup ends the whole monitor process,
 never an individual thread or loaded library. Connected revoked sessions show
-their placeholder, not cached history. Selector Delete uses the existing Kill
+their take control screen, not cached history. Delete in the sessions drawer uses the existing Kill
 semantics and adds confirmed termination/removal, not another runtime artifact.
 
 The agreed [operational limits](../behaviour/monitor/operational-limits.md), implemented as

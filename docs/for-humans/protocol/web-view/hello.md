@@ -47,8 +47,10 @@ A field that may be null must still be there.
 
 Each of these once, in this order: [`setup`](setup.md),
 [`monitor`](monitor.md), [`sessions`](sessions.md), [`relays`](relays.md),
-[`selection`](selection.md), [`preferences`](preferences.md),
-[`browsers`](browsers.md) and [`pairing`](pairing.md). A long list takes several `sessions` messages.
+[`selection`](selection.md), [`bindings`](bindings.md),
+[`availability`](availability.md), [`preferences`](preferences.md),
+[`browsers`](browsers.md) and [`pairing`](pairing.md). A long list takes
+several `sessions` messages.
 From then on it sends one of them again only when it changes.
 
 ## Rules
@@ -88,6 +90,9 @@ From then on it sends one of them again only when it changes.
   session is not kept as the one that the paired browser showed last.
 - A page that is already open when its user taps a notification sends
   [`notification_tap`](notification-tap.md).
+- `opened` is `itself` also when the page reloaded itself because it was of
+  another [build](README.md#versions). `page` is then new, and `session` is
+  that of the page before it, null if that one showed none.
 - `opened` is `user` also when the user pressed Reconnect. `session` is then
   null, though the page has shown one.
 - When `opened` is `user`, the web monitor does not act on `session`.
@@ -111,6 +116,8 @@ From then on it sends one of them again only when it changes.
 <- {"type":"monitor",…}
 <- {"type":"sessions",…}
 <- {"type":"selection",…}
+<- {"type":"bindings",…}
+<- {"type":"availability",…}
 <- {"type":"preferences",…}
 <- {"type":"pairing","pairing":null}
 <- {"type":"selection","session":"0b7c…",…}
@@ -128,6 +135,8 @@ session was left alone:
 <- {"type":"monitor",…}
 <- {"type":"sessions",…}
 <- {"type":"selection","session":"0b7c…","view":"live",…}
+<- {"type":"bindings",…}
+<- {"type":"availability",…}
 <- {"type":"preferences",…}
 <- {"type":"pairing","pairing":null}
 <- {"type":"show","restoration":1,"session":"0b7c…",…}

@@ -1115,6 +1115,7 @@ mod tests {
                     "focus-v1",
                     "clipboard-v1",
                     "annotations-v1",
+                    "break-v1",
                 ]
                 .map(String::from)
                 .to_vec(),

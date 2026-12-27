@@ -53,12 +53,14 @@ pub const HELLO: &str = "{\"type\":\"hello\",\"opened\":\"itself\",\
 
 /// The types of what a web view is told after its `hello`, in this order,
 /// from the web view protocol's page `hello.md`.
-pub const GREETING: [&str; 8] = [
+pub const GREETING: [&str; 10] = [
     "setup",
     "monitor",
     "sessions",
     "relays",
     "selection",
+    "bindings",
+    "availability",
     "preferences",
     "browsers",
     "pairing",

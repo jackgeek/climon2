@@ -2,7 +2,7 @@
 // page's logic: which parts each layout shows, what each command does to
 // them, and where the keyboard goes.
 import { expect, test } from "bun:test";
-import { Layout, SESSION_LEAST, SIDEBAR_LEAST } from "../src/layout";
+import { Layout, SESSION_LEAST, SIDEBAR_LEAST, widest } from "../src/layout";
 import type { Preferences } from "../src/messages";
 import { type Panel, Panels } from "../src/panels";
 import { Spot } from "../src/spot";
@@ -175,6 +175,19 @@ test("the pairing's dialog opens over Settings, which is there again when it clo
   expect(mine.close()).toBe(beside);
 });
 
+test("WANN-08: the annotations sheet closes by itself, and leaves the keyboard to a pairing's dialog that lies over it", () => {
+  const { mine } = layout({}, false);
+  const row = spot();
+  mine.open("sessions", spot());
+  mine.open("annotations", row);
+  expect(mine.shuts("annotations")).toBe(row);
+  expect(mine.panel).toBe("sessions");
+  mine.open("annotations", row);
+  mine.open("pair", spot());
+  expect(mine.shuts("annotations")).toBeUndefined();
+  expect(mine.panels.open).toEqual(["sessions", "pair"]);
+});
+
 test("the panels of one sheet are its tabs", () => {
   const { mine } = layout({}, false);
   mine.open("sessions", spot());
@@ -245,6 +258,7 @@ test("the sidebar's width is kept within the page's limits, and what was saved i
   expect(mine.width(1000 + SESSION_LEAST)).toBe(1000);
   expect(mine.width(999 + SESSION_LEAST)).toBe(999);
   expect(mine.width(SESSION_LEAST)).toBe(SIDEBAR_LEAST);
+  expect([widest(WIDE), widest(1000 + SESSION_LEAST), widest(SESSION_LEAST)]).toEqual([WIDE - SESSION_LEAST, 1000, SIDEBAR_LEAST]);
   expect(layout({ sidebar_width: 1 }).mine.width(WIDE)).toBe(SIDEBAR_LEAST);
   expect(asked()).toEqual([]);
 });
@@ -359,27 +373,27 @@ test("WSEL-03: the keyboard goes to the session from the list a page opened with
 });
 
 test("WUI-13: each layout has a size of its own for the session's text", () => {
-  const { mine, asked } = layout({ font_size_wide: 20, font_size_phone: 10 });
+  const { mine, asked } = layout({ font_size_wide: 20, font_size_phone: 8 });
   expect(mine.fontSize).toBe(20);
   mine.enlarge(1);
   expect(mine.fontSize).toBe(21);
   mine.arranged(false, false);
-  expect(mine.fontSize).toBe(10);
-  mine.enlarge(-1);
-  mine.enlarge(-1);
   expect(mine.fontSize).toBe(8);
+  mine.enlarge(-1);
+  mine.enlarge(-1);
+  expect(mine.fontSize).toBe(6);
   mine.arranged(true, false);
   expect(mine.fontSize).toBe(21);
   expect(asked()).toEqual([
     ["font_size_wide", 21],
-    ["font_size_phone", 9],
-    ["font_size_phone", 8],
+    ["font_size_phone", 7],
+    ["font_size_phone", 6],
   ]);
 });
 
-test("WUI-13: the size ends at 8 and at 40 pixels, and nothing more is asked there", () => {
+test("WUI-13: the size ends at 6 and at 40 pixels, and nothing more is asked there", () => {
   for (const [near, by, end] of [
-    [9, -1, 8],
+    [7, -1, 6],
     [39, 1, 40],
   ] as const) {
     const { mine, asked } = layout({ font_size_wide: near });

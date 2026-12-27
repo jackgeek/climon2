@@ -23,7 +23,7 @@
   --kind: #e5c07b;
 }
 
-#toast[data-kind="failed"] {
+#toast:is([data-kind="failed"], [data-kind="unconfirmed"]) {
   --kind: #e06c75;
 }
 
@@ -72,8 +72,9 @@
   white-space: nowrap;
 }
 
-/* An announcement is read whole: its words wrap, and none is cut. */
-#toast[data-kind="announcement"] bdi {
+/* An announcement, the first-run hint and what is said of keys that may be
+   lost are read whole: their words wrap, and none is cut. */
+#toast:is([data-kind="announcement"], [data-kind="hint"], [data-kind="unconfirmed"]) bdi {
   overflow: visible;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -127,9 +128,4 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-/* The connection is lost, and what the toast says may be past. */
-#view.stale #toast {
-  opacity: 0.6;
 }

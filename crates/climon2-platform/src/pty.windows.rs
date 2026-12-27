@@ -46,7 +46,7 @@ use crate::{
 use climon2_core::exit::ExitStatus;
 use std::{
     ffi::OsStr,
-    io::{self, PipeReader, PipeWriter, Write},
+    io::{self, PipeReader, PipeWriter},
     os::windows::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
         process::CommandExt,
@@ -54,10 +54,7 @@ use std::{
     path::Path,
     process::{Command, Stdio},
     ptr,
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, SyncSender, TrySendError},
-    },
+    sync::Arc,
     time::Duration,
 };
 use windows_sys::{
@@ -101,10 +98,13 @@ const QUEUED: usize = 4;
 /// asks for the cursor position nor changes how it measures widths.
 const NO_FLAGS: u32 = 0;
 
+#[path = "pty.input.windows.rs"]
+mod input;
 #[path = "pty.output.windows.rs"]
 mod output;
 #[path = "pty.start.windows.rs"]
 mod start;
+use input::Input;
 use output::Output;
 pub(super) use start::{
     Allocation, Breaker, CTRL_BREAK, Startup, allocation, break_helper, exec_helper,
@@ -422,16 +422,14 @@ pub(super) struct Hosted {
     leader: OwnedHandle,
     pid: u32,
     output: Output,
-    input: SyncSender<Vec<u8>>,
+    input: Input,
 }
 
 impl Hosted {
     fn new(opened: Opened, leader: OwnedHandle, pid: u32) -> io::Result<Self> {
         let waker = Arc::new(Notifier::waker()?);
         announce_end(leader.try_clone()?, Arc::clone(&waker));
-        let (input, queued) = mpsc::sync_channel(QUEUED);
-        let mut sink = opened.input;
-        std::thread::spawn(move || pump_input(&mut sink, &queued));
+        let input = Input::pumped(opened.input, Arc::clone(&waker));
         Ok(Self {
             console: opened.console,
             leader,
@@ -450,14 +448,7 @@ impl Hosted {
     /// queue is `WouldBlock`, and input after the pseudoconsole ended is a
     /// broken pipe.
     pub(super) fn write(&self, bytes: &[u8]) -> io::Result<usize> {
-        let count = bytes.len().min(CHUNK);
-        match self.input.try_send(bytes[..count].to_vec()) {
-            Ok(()) => Ok(count),
-            Err(TrySendError::Full(_)) => Err(io::ErrorKind::WouldBlock.into()),
-            Err(TrySendError::Disconnected(_)) => {
-                Err(io::Error::from_raw_os_error(ERROR_BROKEN_PIPE as i32))
-            }
-        }
+        self.input.write(bytes)
     }
 
     /// Output already read from the pseudoconsole; `WouldBlock` when there is
@@ -476,6 +467,12 @@ impl Hosted {
     /// As [`Self::wait_readable`], which only says that it waited.
     pub(super) fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
         self.output.wait(others, timeout);
+    }
+
+    /// As [`Self::wait`]: the input thread raises the same waker once there
+    /// is room again.
+    pub(super) fn wait_for_room<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+        self.wait(others, timeout);
     }
 
     pub(super) fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
@@ -598,23 +595,6 @@ fn exit_code(process: &OwnedHandle) -> io::Result<u32> {
     // The handle is open with PROCESS_QUERY_LIMITED_INFORMATION.
     check(unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) })?;
     Ok(code)
-}
-
-/// The answer to the negotiation's device attributes request, the first thing
-/// the input thread writes. The pseudoconsole takes the first answer it reads
-/// as its host's; without this one it would take the answer to the command's
-/// own first request, which the command would then never get. It is the
-/// answer the session's terminal model gives a command.
-const DEVICE_ATTRIBUTES: &[u8] = b"\x1b[?6c";
-
-/// The input thread: writes each queued chunk until the queue closes or the
-/// pseudoconsole stops reading.
-fn pump_input(sink: &mut PipeWriter, queued: &Receiver<Vec<u8>>) {
-    for bytes in std::iter::once(DEVICE_ATTRIBUTES.to_vec()).chain(queued) {
-        if sink.write_all(&bytes).is_err() {
-            return;
-        }
-    }
 }
 
 fn size(rows: u16, cols: u16) -> COORD {

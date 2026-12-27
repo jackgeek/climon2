@@ -99,9 +99,9 @@ test("WUI-07: an empty list hides all seven, but no way to the sessions with the
 
   await resizeWindow(page, 390, 844);
   expect(await texts(page, STRIP)).toEqual([]);
-  // The strip stays, with its button at the right as before.
+  // The strip stays, with its button at the left as before.
   const button = page.getByRole("button", { name: "Sessions and commands" });
-  expect(await button.evaluate((button) => innerWidth - button.getBoundingClientRect().right)).toBe(4);
+  expect(await button.evaluate((button) => button.getBoundingClientRect().left)).toBe(4);
   await button.click();
   await expect(page.getByRole("tab", { name: "Sessions" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Commands" })).toBeVisible();
@@ -116,7 +116,7 @@ test("WUI-07: a list shows its items in its order, each at the width it sets @al
     { item: "links", width: 50 },
     { item: "label", width: 120 },
   ];
-  await fed(page, web, [setup(list, list), PREFERENCES, session({ title: LONG }), selection()]);
+  await fed(page, web, [{ ...setup(list, list), show_key_hints: false }, PREFERENCES, session({ title: LONG }), selection()]);
   for (const [width, host, gap] of [
     [1200, HEADER, 12],
     [690, STRIP, 8],
@@ -126,7 +126,7 @@ test("WUI-07: a list shows its items in its order, each at the width it sets @al
     const room = await page.locator(host).evaluate((host) => Math.floor(host.getBoundingClientRect().width));
     expect(rest).toEqual([]);
     expect(status).toMatchObject({ text: "Needs attention", left: 0, width: 200, cut: false });
-    // One that is blank keeps its room.
+    // One that is blank keeps its room, but for the hint: no key is named here.
     expect(error).toMatchObject({ text: "", left: 200 + gap, width: Math.floor(room / 10) });
     expect(mode).toMatchObject({ text: "Direct", left: error.left + error.width + gap, cut: false });
     expect(label).toMatchObject({ text: `api • ${LONG}`, width: 120, cut: true });

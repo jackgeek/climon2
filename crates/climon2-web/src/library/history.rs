@@ -22,7 +22,10 @@ use super::{
     library::{Canvas, Control, GONE, Recovery, Session, SessionState},
     viewers::{Course, Period, Screen, Standing, Viewer},
 };
-use crate::showing::{Exchange, Viewing};
+use crate::{
+    board::undirected,
+    showing::{Exchange, Viewing},
+};
 
 /// What follows the picture of a history: every mouse report off, and the
 /// cursor keys that a wheel may type on the alternate screen, and no
@@ -63,9 +66,15 @@ pub(super) fn stands(state: SessionState, status: &str, recovery: Option<&Recove
     match recovery {
         Some(Recovery::Gone) => GONE.to_owned(),
         Some(Recovery::Retrying(_)) => format!("{status} · Reconnecting..."),
-        Some(Recovery::Rejected(why)) => format!("{status} · Not reconnecting: {why}"),
+        Some(Recovery::Rejected(why)) => rejected(status, why),
         None => status.to_owned(),
     }
+}
+
+/// That a session whose status reads `status` is not reconnected, and
+/// `why`: another party's words inside a line of the web monitor's own.
+fn rejected(status: &str, why: &str) -> String {
+    format!("{status} · Not reconnecting: {}", undirected(why))
 }
 
 /// The status that is named. While a retry is under way the state is
@@ -270,7 +279,7 @@ mod tests {
     #[test]
     fn wsel_08_the_banner_says_the_status_and_what_happens_next() {
         use super::super::library::{
-            Canvas, Control, Placeholder, Recovery, Session, SessionAt, SessionState,
+            Canvas, Control, Recovery, Session, SessionAt, SessionState, TakeControlScreen,
             annotations::Annotations,
         };
         let model = climon2_test_term::model::blank();
@@ -358,7 +367,7 @@ mod tests {
         for canvas in [Canvas::View(model.view()), Canvas::Nothing] {
             assert_eq!(banner(running, "Running", live, canvas), None);
         }
-        let elsewhere = Canvas::Placeholder(Placeholder::TakenOver);
+        let elsewhere = Canvas::TakeControlScreen(TakeControlScreen::TakenOver);
         assert_eq!(banner(running, "Running", not, elsewhere), None);
         let nothing = Canvas::NoContent("Disconnected", Some(&retrying));
         assert_eq!(banner(lost, "Disconnected", not, nothing), None);
@@ -368,6 +377,27 @@ mod tests {
     /// `show` of it at the size the history has, whatever their own size,
     /// and are told the banner. What was left out of it is said of each.
     /// Nothing more is asked of the library, whatever size they report.
+    /// WTERM-03: why a session is not reconnected is another party's
+    /// words inside a line of the web monitor's own, so it is written
+    /// there without the characters that change the direction of writing.
+    #[test]
+    fn wterm_03_a_reason_inside_the_line_cannot_change_its_direction() {
+        use super::super::library::{Recovery, SessionState};
+        let lost = SessionState::Disconnected;
+        for (recovery, says) in [
+            (
+                Recovery::Rejected("build\u{202e}box: <b>\u{2067}gone\u{200f}".to_owned()),
+                "Disconnected · Not reconnecting: buildbox: <b>gone",
+            ),
+            (
+                Recovery::Retrying("re\u{202e}fused".to_owned()),
+                "Disconnected · Reconnecting...",
+            ),
+        ] {
+            assert_eq!(super::stands(lost, "Disconnected", Some(&recovery)), says);
+        }
+    }
+
     #[test]
     fn wsel_08_each_web_view_is_shown_history_at_the_size_it_has() {
         let mut shown = Shown::new();

@@ -235,10 +235,10 @@ test("WSEL-11: no on-screen keyboard comes up for a confirmation on a touch devi
   await resizeWindow(page, PHONE.width, PHONE.height);
   const touch = await Touch.on(page);
   await touch.primary(true);
-  await touch.taps(await middle(page, "#key-sessions"));
+  await touch.taps(await middle(page, "#strip-sessions"));
   await expect(page.locator("#list")).toBeVisible();
-  // A phone with a keyboard of its own: the way without one is #1406's.
-  await page.getByRole("option", { name: "beta" }).focus();
+  // A phone with a keyboard of its own: without one the palette is the way.
+  await page.getByRole("gridcell", { name: "beta" }).first().focus();
   await page.keyboard.press("Delete");
   await expect(confirmation(page)).toBeVisible();
   expect(await takesText(page)).toBe(false);

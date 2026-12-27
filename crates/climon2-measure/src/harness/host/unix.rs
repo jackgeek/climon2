@@ -243,5 +243,13 @@ pub(crate) fn escape(terminal: &mut Terminal) -> io::Result<()> {
     terminal.send("[I")
 }
 
+/// The machine's load average over the last minute.
+pub(crate) fn load() -> f64 {
+    let mut averages = [0.0];
+    // SAFETY: `averages` is writable for the one average asked for.
+    unsafe { libc::getloadavg(averages.as_mut_ptr(), 1) };
+    averages[0]
+}
+
 /// Nothing to prepare on Unix.
 pub(crate) fn prepare() {}

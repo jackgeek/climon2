@@ -120,7 +120,9 @@ mod hooked {
     /// its first connection the daemon reads the file every [`PAUSE`], for
     /// tests that set the clock without waking it. The turns started so far
     /// and the sleeps the loop took with nothing under way are written to a
-    /// `.turns` sibling just before `.ack`.
+    /// `.turns` sibling just before `.ack`, and how far away the next
+    /// deadline was at the last of those sleeps, in milliseconds, to a
+    /// `.rest` sibling.
     pub struct HookedClock {
         path: PathBuf,
         millis: u64,
@@ -129,6 +131,8 @@ mod hooked {
         turns: u64,
         /// The sleeps the loop took with nothing under way.
         sleeps: u64,
+        /// How far away the next deadline was at the last of them.
+        rest: Duration,
         /// The test woke the daemon at least once.
         woken: bool,
         wake: Option<SocketListener>,
@@ -160,6 +164,7 @@ mod hooked {
                 wake: listening(&sibling(&path, ".wake")),
                 turns: u64::default(),
                 sleeps: u64::default(),
+                rest: Duration::default(),
                 woken: false,
                 path,
                 millis: u64::default(),
@@ -193,8 +198,9 @@ mod hooked {
 
         /// Time moves only when the test moves it, and one that woke the
         /// daemon wakes it then: no deadline here comes by itself.
-        fn rest(&mut self, _left: Duration) -> Duration {
+        fn rest(&mut self, left: Duration) -> Duration {
             self.sleeps += 1;
+            self.rest = left;
             if self.woken { Duration::MAX } else { PAUSE }
         }
 
@@ -210,6 +216,8 @@ mod hooked {
             if self.acknowledged != Some(self.millis) {
                 let counts = format!("{} {}", self.turns, self.sleeps);
                 fs::write(sibling(&self.path, ".turns"), counts)?;
+                let rest = self.rest.as_millis().to_string();
+                fs::write(sibling(&self.path, ".rest"), rest)?;
                 fs::write(sibling(&self.path, ".ack"), self.millis.to_string())?;
                 self.acknowledged = Some(self.millis);
             }
@@ -249,6 +257,8 @@ mod hooked {
             SocketStream::connect(sibling(&path, ".wake")).unwrap();
             assert_eq!(ready(&clock), 1);
             assert_eq!(turn(&mut clock, "2000"), "2 1");
+            let rest = fs::read_to_string(sibling(&path, ".rest")).unwrap();
+            assert_eq!(rest, "9000");
             assert_eq!(ready(&clock), 0);
             assert_eq!(clock.rest(Duration::from_secs(9)), Duration::MAX);
         }

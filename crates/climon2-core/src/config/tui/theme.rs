@@ -1,6 +1,6 @@
-//! `tui.theme`: a colour and the true-or-false styles `bold`, `inverted`
-//! and `italic` for each session status and each element, a border colour
-//! for each toast kind, and the drawers' background with chrome off. A
+//! `tui.theme`: a colour and the true-or-false styles `bold`, `inverted`,
+//! `italic`, `fill` and `brighten` for each session status and each element, a border
+//! colour for each toast kind, and the drawers' background with chrome off. A
 //! missing field takes its default, field by field.
 use super::{Section, built};
 use serde_json::{Map, json};
@@ -109,6 +109,14 @@ pub struct Style {
     pub bold: bool,
     pub inverted: bool,
     pub italic: bool,
+    /// The text on its colour mixed into the terminal's background: a
+    /// quiet fill. `inverted` wins over it (docs/tui/colours.md, "Fill and
+    /// brighten").
+    pub fill: bool,
+    /// The cells on the terminal's background brightened toward its text
+    /// colour, every character keeping its own. `inverted` is ignored while
+    /// it is drawn, and drawn where it cannot be.
+    pub brighten: bool,
 }
 
 impl Style {
@@ -118,6 +126,8 @@ impl Style {
             bold: false,
             inverted: false,
             italic: false,
+            fill: false,
+            brighten: false,
         }
     }
 
@@ -128,14 +138,44 @@ impl Style {
         }
     }
 
+    /// The highlight: brightened, or inverted where that cannot be drawn.
+    const fn brightened(color: Color) -> Self {
+        Self {
+            brighten: true,
+            ..Self::inverted(color)
+        }
+    }
+
+    /// Whether the quiet fill is drawn where the host allows it: `fill`
+    /// is on and `inverted`, which wins over it, is off.
+    pub const fn fills(self) -> bool {
+        self.fill && !self.inverted
+    }
+
+    const fn filled(color: Color) -> Self {
+        Self {
+            fill: true,
+            ..Self::plain(color)
+        }
+    }
+
     fn report(self) -> serde_json::Value {
         let Self {
             color,
             bold,
             inverted,
             italic,
+            fill,
+            brighten,
         } = self;
-        json!({ "color": color.name(), "bold": bold, "inverted": inverted, "italic": italic })
+        json!({
+            "color": color.name(),
+            "bold": bold,
+            "inverted": inverted,
+            "italic": italic,
+            "fill": fill,
+            "brighten": brighten,
+        })
     }
 
     /// The style at `name` in `section`, each missing field from `default`.
@@ -150,6 +190,8 @@ impl Style {
                     &|s| flag("bold", &mut s.bold),
                     &|s| flag("inverted", &mut s.inverted),
                     &|s| flag("italic", &mut s.italic),
+                    &|s| flag("fill", &mut s.fill),
+                    &|s| flag("brighten", &mut s.brighten),
                 ],
             )
         })
@@ -201,33 +243,33 @@ macro_rules! styles {
 const YELLOW: Color = Color::Ansi(3);
 const RED: Color = Color::Ansi(1);
 const GREEN: Color = Color::Ansi(2);
-const BLUE: Color = Color::Ansi(4);
 const MAGENTA: Color = Color::Ansi(5);
 const CYAN: Color = Color::Ansi(6);
+const WHITE: Color = Color::Ansi(7);
 const BRIGHT_BLACK: Color = Color::Ansi(8);
 
 styles!(
     /// `theme.status`: each session status's style.
     StatusStyles {
         needs_attention: Style { bold: true, ..Style::inverted(YELLOW) },
-        acknowledged: Style::inverted(CYAN),
-        running: Style::inverted(BLUE),
-        idle: Style::inverted(Color::Default),
+        acknowledged: Style::plain(CYAN),
+        running: Style::filled(GREEN),
+        idle: Style::plain(WHITE),
         failed: Style::plain(RED),
         succeeded: Style::plain(GREEN),
         starting: Style::plain(BRIGHT_BLACK),
         awaiting_resources: Style::plain(BRIGHT_BLACK),
         unavailable: Style::plain(RED),
-        disconnected: Style::plain(BRIGHT_BLACK),
+        disconnected: Style::plain(WHITE),
         link_lost: Style::plain(RED),
         on_hold: Style::plain(BRIGHT_BLACK),
         upgrade: Style::plain(MAGENTA),
-        link_disconnected: Style::plain(BRIGHT_BLACK),
-        dialling: Style::plain(CYAN),
+        link_disconnected: Style::plain(WHITE),
+        dialling: Style::plain(WHITE),
         terminating: Style::plain(RED),
         removing: Style::plain(BRIGHT_BLACK),
         relay_full: Style::plain(BRIGHT_BLACK),
-        pair_again: Style::plain(BRIGHT_BLACK),
+        pair_again: Style::plain(WHITE),
     }
 );
 
@@ -235,8 +277,8 @@ styles!(
     /// `theme.drawer`'s styles: the sessions list's highlighted row, the
     /// selected session, titles and separators.
     DrawerStyles {
-        highlight: Style::inverted(Color::Default),
-        selected: Style { bold: true, ..Style::plain(MAGENTA) },
+        highlight: Style::brightened(Color::Default),
+        selected: Style { bold: true, ..Style::plain(BRIGHT_BLACK) },
         title: Style { bold: true, ..Style::plain(Color::Default) },
         separator: Style::plain(BRIGHT_BLACK),
     }
@@ -246,7 +288,7 @@ styles!(
     /// `theme.palette`: the command palette.
     PaletteTheme {
         r#match: Style { bold: true, ..Style::plain(YELLOW) },
-        highlight: Style::inverted(Color::Default),
+        highlight: Style::brightened(Color::Default),
         keys: Style::plain(Color::Default),
         unavailable: Style { italic: true, ..Style::plain(Color::Default) },
     }
@@ -350,13 +392,29 @@ pub struct DrawerTheme {
 }
 
 /// `tui.theme`.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Theme {
     pub status: StatusStyles,
     pub toast: ToastColors,
     pub drawer: DrawerTheme,
     pub palette: PaletteTheme,
+    /// `theme.machine`: the chip that names a remote session's machine
+    /// (#1474).
+    pub machine: Style,
     pub bar: BarTheme,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            status: StatusStyles::default(),
+            toast: ToastColors::default(),
+            drawer: DrawerTheme::default(),
+            palette: PaletteTheme::default(),
+            machine: Style::inverted(Color::Default),
+            bar: BarTheme::default(),
+        }
+    }
 }
 
 impl Theme {
@@ -366,6 +424,7 @@ impl Theme {
             toast,
             drawer: DrawerTheme { styles, background },
             palette,
+            machine,
             bar,
         } = *self;
         let mut drawer = styles.report();
@@ -375,6 +434,7 @@ impl Theme {
             "toast": toast.report(),
             "drawer": drawer,
             "palette": palette.report(),
+            "machine": machine.report(),
             "bar": bar.report(),
         })
     }
@@ -407,6 +467,7 @@ impl Theme {
                         .within("palette", PaletteTheme::read)
                         .map(|v| s.palette = v)
                 },
+                &|s| Style::read(theme, "machine", s.machine).map(|v| s.machine = v),
                 &|s| theme.within("bar", BarTheme::read).map(|v| s.bar = v),
             ],
         )

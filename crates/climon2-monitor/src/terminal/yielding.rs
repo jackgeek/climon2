@@ -189,7 +189,7 @@ impl Terminal {
     pub(super) fn yield_answered(&mut self, request: &Request, refused: Option<&Declined>) {
         if *request == Request::Yield && self.yielding.answered(refused) {
             self.acquiring = Acquiring::No;
-            self.error = refused.map(|declined| declined.why.clone());
+            self.error = refused.map(|declined| declined.why.clone().into());
         }
     }
 
@@ -211,7 +211,7 @@ impl Terminal {
     /// held is over from this moment, before the Yield is answered, since
     /// no revocation follows a Yield: nothing more is asked under it and
     /// no view of it is kept. Nothing is known from here on of who
-    /// controls the session, so its placeholder no longer says it is
+    /// controls the session, so its take control screen no longer says it is
     /// viewed elsewhere (#400). Control wanted that still waits for a
     /// Yield's answer is wanted no more.
     pub(crate) fn leave(&mut self) -> Option<Request> {
@@ -303,6 +303,7 @@ mod tests {
     const LIMITS: Limits = Limits {
         bytes: 64 << 20,
         history_rows: 1000,
+        history_bytes: usize::MAX,
     };
 
     fn authority(period: u64) -> Authority {
@@ -398,9 +399,9 @@ mod tests {
         says(&mut terminal, Presentation::Ended);
         assert_eq!(terminal.back(), None, "the family is not selected");
         says(&mut terminal, Presentation::Yielding);
-        terminal.error = Some("refused".to_owned());
+        terminal.error = Some("refused".to_owned().into());
         assert_eq!(terminal.back(), Some(Request::Retake(9)));
-        assert_eq!(terminal.error, None);
+        assert_eq!(terminal.error(), None);
 
         let mut terminal = yielding();
         terminal.acquire();

@@ -111,7 +111,7 @@ mod tests {
     use climon2_test_term::give_up;
 
     /// A monitor whose one session is listed.
-    fn listing() -> (tempfile::TempDir, Stepped, Viewers<HolderId>) {
+    fn listing() -> (climon2_test_home::TempHome, Stepped, Viewers<HolderId>) {
         let (folder, monitor) = monitor(uncertain);
         let mut sessions = Stepped::new(monitor);
         let views = Viewers::new(4096);

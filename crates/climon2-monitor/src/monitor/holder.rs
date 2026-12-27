@@ -208,6 +208,14 @@ impl Holders {
     pub(crate) fn cut(&mut self, id: HolderId, current: Option<&Target>) -> Option<Target> {
         self.get_mut(id)?.cut(current)
     }
+
+    /// Whether a paste into `id` is under way in any holder's view.
+    pub(crate) fn pasting(&self, id: &SessionAt) -> bool {
+        self.records.values().any(|holder| {
+            let pasting = holder.pasting.as_ref();
+            pasting.is_some_and(|pasting| pasting.target.0 == *id)
+        })
+    }
 }
 
 /// The ends and returns of links and clients, which every holder hears.
@@ -888,6 +896,7 @@ mod tests {
         holders.paste(HolderId::SOLE, Some((target.clone(), true)));
         assert_eq!(holders.pasted(OTHER, part(true, b"a", false)), None);
         assert_eq!(holders.cut(OTHER, None), None);
+        assert!(holders.pasting(&at(1)) && !holders.pasting(&at(2)));
         holders.paste(OTHER, Some(((at(2), authority(7)), false)));
         let other = holders.pasted(OTHER, part(true, b"z", true)).unwrap();
         assert_eq!(other.0, (at(2), authority(7)));
@@ -939,6 +948,7 @@ mod tests {
         let mut terminal = Terminal::new(Limits {
             bytes: 1 << 20,
             history_rows: 100,
+            history_bytes: usize::MAX,
         });
         let geometry = Geometry::for_host(80, 24).unwrap();
         let granted = Presentation::Granted(authority(period), geometry);

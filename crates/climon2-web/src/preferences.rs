@@ -227,10 +227,10 @@ pub(crate) mod tests {
             "font_size_wide": 13,
             "font_size_phone": 12,
             "key_row": [
-                "sessions.large", "Esc", "Tab", "Ctrl", "Alt", "Shift", "Left", "Down", "Up",
+                "Esc", "Tab", "Ctrl", "Alt", "Shift", "Left", "Down", "Up",
                 "Right", "PageUp", "PageDown", "Home", "End", "Delete", "prefix",
                 "web.compose", "web.copy", "web.font_smaller", "web.font_larger",
-                "web.settings",
+                "web.full_screen", "web.settings",
             ],
             "bell": false,
             "first_run_hint_shown": false,
@@ -287,12 +287,12 @@ pub(crate) mod tests {
             ("sidebar_width", json!(65535), "65535"),
             ("annotations_height", json!(1), "1"),
             ("drawers_hidden", json!(true), "true"),
-            ("font_size_wide", json!(8), "8"),
+            ("font_size_wide", json!(6), "6"),
             ("font_size_phone", json!(40), "40"),
             (
                 "key_row",
-                json!(["|", "sessions.large", "F12", "web.settings", "Esc"]),
-                "[\"|\",\"sessions.large\",\"F12\",\"web.settings\",\"Esc\"]",
+                json!(["|", "F12", "web.settings", "Esc"]),
+                "[\"|\",\"F12\",\"web.settings\",\"Esc\"]",
             ),
             ("bell", json!(true), "true"),
             ("first_run_hint_shown", json!(true), "true"),
@@ -377,21 +377,15 @@ pub(crate) mod tests {
             ("sidebar_width", json!(0)),
             ("sidebar_width", json!(65536)),
             ("annotations_height", json!(-1)),
-            ("font_size_wide", json!(7)),
+            ("font_size_wide", json!(5)),
             ("font_size_phone", json!(41)),
             ("font_size_phone", json!("12")),
             ("bell", json!(1)),
             ("key_row", json!([])),
-            ("key_row", json!(["Esc", "web.settings"])),
-            ("key_row", json!(["sessions.large", "Esc"])),
-            (
-                "key_row",
-                json!(["sessions.large", "later", "web.settings"]),
-            ),
-            (
-                "key_row",
-                json!(["sessions.large", "Esc", "Esc", "web.settings"]),
-            ),
+            ("key_row", json!(["Esc"])),
+            ("key_row", json!(["sessions.large", "web.settings"])),
+            ("key_row", json!(["later", "web.settings"])),
+            ("key_row", json!(["Esc", "Esc", "web.settings"])),
             ("key_row", json!("Esc")),
         ] {
             assert_eq!(Choice::of(name, value.clone()), None, "{name}: {value}");
@@ -439,8 +433,8 @@ pub(crate) mod tests {
             ("sidebar_width", "a whole number from 1 to 65535"),
             ("annotations_height", "a whole number from 1 to 65535"),
             ("drawers_hidden", "true or false"),
-            ("font_size_wide", "a whole number from 8 to 40"),
-            ("font_size_phone", "a whole number from 8 to 40"),
+            ("font_size_wide", "a whole number from 6 to 40"),
+            ("font_size_phone", "a whole number from 6 to 40"),
             ("key_row", "a list of key names"),
             ("bell", "true or false"),
             ("first_run_hint_shown", "true or false"),
@@ -482,9 +476,11 @@ pub(crate) mod tests {
     /// release does not know is skipped and the fixed buttons are put back.
     #[test]
     fn a_key_row_of_the_file_is_mended() {
-        let home = Home::holding("version = 1\nkey_row = [\"Esc\", \"later\", \"F1\", \"Esc\"]\n");
+        let home = Home::holding(
+            "version = 1\nkey_row = [\"sessions.large\", \"Esc\", \"later\", \"F1\", \"Esc\"]\n",
+        );
         let preferences = home.preferences();
-        let row = json!(["sessions.large", "Esc", "F1", "web.settings"]);
+        let row = json!(["Esc", "F1", "web.settings"]);
         assert_eq!(message(&preferences), with(json!({ "key_row": row })));
         assert_eq!(preferences.problem(), None);
     }

@@ -25,14 +25,19 @@ unicode-width = "0.2.3"
 [dev-dependencies]
 # An address that refuses every dial (#1180).
 climon2-test-net = { path = "../climon2-test-net" }
+# Temporary climon2 homes whose runtime directories go with them (#2246).
+climon2-test-home = { path = "../climon2-test-home" }
 libc = "0.2.191"
 serde_json.workspace = true
 tempfile = "3.27.0"
 
-# The key store's test hooks, so that a scanner that holds a key file for
-# more than a second fails no test (#1258). Only Windows retries.
-[target.'cfg(windows)'.dev-dependencies]
+# The platform's test hooks, so that a scanner that holds a key file for
+# more than a second fails no test (#1258), which only Windows retries, and so
+# that a killed test's runtime directory is in the test run's own directory,
+# which goes when the run ends, when this package is tested alone too (#2246).
 climon2-platform = { path = "../climon2-platform", features = ["test-hooks"] }
+
+[target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [lints]

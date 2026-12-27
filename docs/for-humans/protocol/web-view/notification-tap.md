@@ -33,6 +33,9 @@ Nothing.
 - When the number stands for no session, or the session is no longer
   listed, nothing changes and nothing is sent. The web view is not told
   which of the two it was.
+- The number 0 stands for no session, ever: it is the number of the
+  notification that says that more occurred. A page that is open shows its
+  sessions list when its user taps that one, and still sends this message.
 - A number stands for a session only while the web monitor that drew it
   runs. It is no session reference, and no other message takes it.
 - **What it proves.** Nothing. The message is taken only from a web view

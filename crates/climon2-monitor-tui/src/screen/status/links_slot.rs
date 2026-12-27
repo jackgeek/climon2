@@ -205,28 +205,17 @@ pub(in crate::screen) mod tests {
         }
     }
 
-    /// The status drawer's inside row, `width` wide between its borders,
-    /// and the status bar as wide, without its label.
-    fn rows(status: &Status<'_>, width: u16) -> [String; 2] {
-        let theme = Theme::new(None);
-        let read = |buffer: &Buffer, y: u16, from: u16| -> String {
-            (from..from + width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect()
-        };
-        let area = Rect::new(0, 0, width + 4, 3);
-        let mut drawer = Buffer::empty(area);
-        status.drawer(&mut drawer, area, theme);
+    /// The status bar, `width` wide after its label.
+    fn row(status: &Status<'_>, width: u16) -> String {
         // The bar's label and its gap take the cells before the status.
         let area = Rect::new(0, 0, width + 6, 1);
         let mut bar = Buffer::empty(area);
-        status.bar(&mut bar, area, (theme, None));
-        [read(&drawer, 1, 2), read(&bar, 0, 6)]
+        status.bar(&mut bar, area, (Theme::new(None), None));
+        (6..6 + width).map(|x| bar[(x, 0)].symbol()).collect()
     }
 
     /// LNK-07 and CHR-13 (pure supplement; chrome.md, "Too narrow"), with
-    /// the store notice and without it, in the status drawer and in the
-    /// status bar: the slot shows whole against the right edge while it
+    /// the store notice and without it: the slot shows whole against the right edge while it
     /// fits; one cell short, what follows the marks goes, name and notice
     /// together; and where the marks alone do not fit, they go too.
     #[test]
@@ -242,14 +231,13 @@ pub(in crate::screen) mod tests {
         ] {
             let status = status(LinksSlot::new(&linked(), Some(&on(2)), notice));
             let fits = cells(&before) + 3 + cells(whole);
-            let both = |row: String| [row.clone(), row];
-            assert_eq!(rows(&status, fits), both(format!("{before}   {whole}")));
+            assert_eq!(row(&status, fits), format!("{before}   {whole}"));
             let short = usize::from(fits - 1 - cells(&before));
             let marks = format!("{before}{:>short$}", "○○●○");
-            assert_eq!(rows(&status, fits - 1), both(marks));
+            assert_eq!(row(&status, fits - 1), marks);
             let least = cells(&before) + 3 + 4;
-            assert_eq!(rows(&status, least), both(format!("{before}   ○○●○")));
-            assert_eq!(rows(&status, least - 1), both(format!("{before}      ")));
+            assert_eq!(row(&status, least), format!("{before}   ○○●○"));
+            assert_eq!(row(&status, least - 1), format!("{before}      "));
         }
     }
 
@@ -320,20 +308,18 @@ pub(in crate::screen) mod tests {
     }
 
     /// The foreground and modifiers of the marks of the slot of `relays`,
-    /// the session `selected`, and of any cell after them, in the status
-    /// drawer, the tinted bar and the reversed bar.
+    /// the session `selected`, and of any cell after them, in the
+    /// tinted bar and the reversed bar.
     fn looks(
         relays: &[RelayView],
         selected: Option<&SessionAt>,
         theme: Theme,
-    ) -> [Vec<(Color, Modifier)>; 3] {
+    ) -> [Vec<(Color, Modifier)>; 2] {
         let status = status(LinksSlot::new(relays, selected, false));
         let count = u16::try_from(relays.len() + 2).unwrap();
-        let area = Rect::new(0, 0, 100, 3);
-        let row = Rect { height: 1, ..area };
-        let [mut drawer, mut tinted, mut reversed] = [(); 3].map(|()| Buffer::empty(area));
+        let row = Rect::new(0, 0, 100, 1);
+        let [mut tinted, mut reversed] = [(); 2].map(|()| Buffer::empty(row));
         let drawn = [
-            status.drawer(&mut drawer, area, theme),
             status.bar(&mut tinted, row, (theme, Some(Color::Blue))),
             status.bar(&mut reversed, row, (theme, None)),
         ];
@@ -343,11 +329,7 @@ pub(in crate::screen) mod tests {
                 .map(|x| (buffer[(x, at.y)].fg, buffer[(x, at.y)].modifier))
                 .collect()
         };
-        [
-            look(&drawer, &drawn[0]),
-            look(&tinted, &drawn[1]),
-            look(&reversed, &drawn[2]),
-        ]
+        [look(&tinted, &drawn[0]), look(&reversed, &drawn[1])]
     }
 
     /// LNK-07 (pure supplement): a relay whose link is down has its mark
@@ -380,21 +362,20 @@ pub(in crate::screen) mod tests {
         ];
         let plain = Modifier::empty();
         for selected in [None, Some(on(2)), Some(on(8))] {
-            let [drawer, tinted, reversed] = looks(&relays, selected.as_ref(), Theme::new(None));
+            let [tinted, reversed] = looks(&relays, selected.as_ref(), Theme::new(None));
             let wanted = |rest: Modifier| -> Vec<_> {
                 down.map(|down| [(Color::Reset, rest), (Color::Red, plain)][usize::from(down)])
                     .to_vec()
             };
             // The cell after the marks, with a name to follow them.
             let cells = 9 + usize::from(selected.is_some());
-            assert_eq!(drawer, wanted(plain)[..cells]);
             assert_eq!(tinted, wanted(plain)[..cells]);
             assert_eq!(reversed, wanted(Modifier::REVERSED)[..cells]);
         }
     }
 
     /// LNK-07 (pure supplement; chrome.md, "Monochrome"): without colour a
-    /// down relay's mark looks like every other, in the drawer and on the
+    /// down relay's mark looks like every other, on the tinted and on the
     /// reversed bar.
     #[test]
     fn lnk_07_without_colour_a_down_relays_mark_looks_like_any_other() {
@@ -403,8 +384,8 @@ pub(in crate::screen) mod tests {
             relay(2, "laptop", None),
         ];
         let theme = Theme::new(Some(std::ffi::OsStr::new("1")));
-        let [drawer, _, reversed] = looks(&relays, Some(&on(1)), theme);
-        assert_eq!(drawer, [(Color::Reset, Modifier::empty()); 4]);
+        let [tinted, reversed] = looks(&relays, Some(&on(1)), theme);
+        assert_eq!(tinted, [(Color::Reset, Modifier::empty()); 4]);
         assert_eq!(reversed, [(Color::Reset, Modifier::REVERSED); 4]);
     }
 }

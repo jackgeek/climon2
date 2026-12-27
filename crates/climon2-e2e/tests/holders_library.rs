@@ -3,9 +3,10 @@
 //! for a consumer with three views, each a holder with a session, a size and
 //! the user's focus of its own. What a session daemon was told is read from its
 //! session: the size it shows, the keys it received and whether anyone
-//! controls it. The library's clocks stand still unless a test moves them, so
-//! no limit of it passes however slowly the machine runs the test: each step
-//! waits for its effect.
+//! controls it. The library's clocks stand still unless a test moves them, and
+//! so does the clock of the client library it loads into this process, for
+//! which each test runs [`alone`] (#2461). So no limit of either passes however
+//! slowly the machine runs the test: each step waits for its effect.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -19,8 +20,8 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId, Inputs, Look,
-    Monitor, Placeholder, Presence, Returning, Session, SessionAt, SessionState, System, Verdict,
-    load,
+    Monitor, Presence, Returning, Session, SessionAt, SessionState, System, TakeControlScreen,
+    Verdict,
     toast::{Timings, Toast},
 };
 use climon2_test_term::{Terminal, give_up::wait_for};
@@ -41,6 +42,7 @@ use std::{
 };
 use support::{
     Package, detach,
+    library::{self, alone},
     remote::{finish, kept, received_by, sessions_until, watched},
 };
 
@@ -183,7 +185,7 @@ impl Watching {
         let recorded = Recorded::default();
         let mut monitor = Monitor::start(Inputs {
             home: HomeLayout::at(&package.isolation.climon2_home()).unwrap(),
-            load: load::loader(executables),
+            load: library::loader(executables),
             config: MonitorConfig::parse(b"").unwrap(),
             own: None,
             filter: "info".to_owned(),
@@ -336,6 +338,9 @@ fn controlled() -> Value {
 /// session is its own as before, in the control period it had.
 #[test]
 fn two_holders_show_two_sessions_and_a_return_takes_neither() {
+    if !alone("two_holders_show_two_sessions_and_a_return_takes_neither") {
+        return;
+    }
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
@@ -358,7 +363,10 @@ fn two_holders_show_two_sessions_and_a_return_takes_neither() {
     assert_eq!(watching.monitor.authority_for(second), None);
     // Nobody took it from this view, so it says only that it is not
     // controlled here.
-    assert_eq!(placeholder(&watching, 1), Some(Placeholder::NotControlled));
+    assert_eq!(
+        placeholder(&watching, 1),
+        Some(TakeControlScreen::NotControlled)
+    );
     wait_for("Beta to be given up", || {
         watching.round();
         (state(&package, &ids[1]) == free()).then_some(())
@@ -377,9 +385,9 @@ fn two_holders_show_two_sessions_and_a_return_takes_neither() {
 
 /// What the placeholder says that `view` shows for its session, when it
 /// shows one.
-fn placeholder(watching: &Watching, view: usize) -> Option<Placeholder> {
+fn placeholder(watching: &Watching, view: usize) -> Option<TakeControlScreen> {
     let says = watching.session(view, |session| match session.canvas {
-        Canvas::Placeholder(says) => Some(says),
+        Canvas::TakeControlScreen(says) => Some(says),
         _ => None,
     });
     says.flatten()
@@ -394,6 +402,9 @@ fn placeholder(watching: &Watching, view: usize) -> Option<Placeholder> {
 /// given up.
 #[test]
 fn a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_period() {
+    if !alone("a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_period") {
+        return;
+    }
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
@@ -455,6 +466,9 @@ fn a_session_goes_back_to_the_view_that_held_it_before_in_the_same_control_perio
 /// before is given up. Taking it back with Take control is the same, once.
 #[test]
 fn a_choice_takes_a_session_from_another_holder_in_the_same_control_period() {
+    if !alone("a_choice_takes_a_session_from_another_holder_in_the_same_control_period") {
+        return;
+    }
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
@@ -476,11 +490,11 @@ fn a_choice_takes_a_session_from_another_holder_in_the_same_control_period() {
     assert_eq!(watching.monitor.authority_for(first), None);
     let lost = |watching: &Watching, view: usize| {
         watching.session(view, |session| match session.canvas {
-            Canvas::Placeholder(says) => Some(says),
+            Canvas::TakeControlScreen(says) => Some(says),
             _ => None,
         })
     };
-    assert_eq!(lost(&watching, 0), Some(Some(Placeholder::TakenOver)));
+    assert_eq!(lost(&watching, 0), Some(Some(TakeControlScreen::TakenOver)));
     assert_eq!(lost(&watching, 1), Some(None));
     watching.types(0, b"LOST");
     watching.types(1, b"b");
@@ -502,7 +516,7 @@ fn a_choice_takes_a_session_from_another_holder_in_the_same_control_period() {
         (back.generation, back.period),
         (before.generation, before.period)
     );
-    assert_eq!(lost(&watching, 1), Some(Some(Placeholder::TakenOver)));
+    assert_eq!(lost(&watching, 1), Some(Some(TakeControlScreen::TakenOver)));
     watching.types(1, b"LOST");
     watching.types(0, b"c");
     received_by(&package, "Alpha", b"abc");
@@ -511,10 +525,13 @@ fn a_choice_takes_a_session_from_another_holder_in_the_same_control_period() {
 
 /// ADR 0019, #1137: a view shows a session again. Nobody controlled it
 /// since, so an automatic return takes it back. Another client controlled
-/// it since and left, so an automatic return shows the placeholder and
+/// it since and left, so an automatic return shows the take control screen and
 /// leaves it free, and only an explicit choice takes control of it.
 #[test]
 fn an_automatic_return_takes_back_only_what_nobody_controlled_since() {
+    if !alone("an_automatic_return_takes_back_only_what_nobody_controlled_since") {
+        return;
+    }
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
@@ -561,7 +578,7 @@ fn an_automatic_return_takes_back_only_what_nobody_controlled_since() {
     let rows = watching.monitor.rows();
     let holder = watching.views.holders[0];
     let session = watching.monitor.session_for(holder, &rows).unwrap();
-    assert!(matches!(session.canvas, Canvas::Placeholder(_)));
+    assert!(matches!(session.canvas, Canvas::TakeControlScreen(_)));
     assert_eq!(session.error, None);
     assert_eq!(state(&package, &ids[0]), free());
 
@@ -585,6 +602,9 @@ fn daemon_of(package: &Package, id: &str) -> Pid {
 /// a key typed then reaches it, after those that had room.
 #[test]
 fn an_automatic_return_with_no_room_for_the_yield_takes_the_session_back() {
+    if !alone("an_automatic_return_with_no_room_for_the_yield_takes_the_session_back") {
+        return;
+    }
     let package = Package::new();
     let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
     let mut watching = Watching::on(&package);
@@ -705,6 +725,9 @@ fn read_apart(watching: &mut Watching) {
 /// has it back once it is connected again.
 #[test]
 fn three_views_read_a_lost_and_then_finished_session_and_ask_nothing_of_it() {
+    if !alone("three_views_read_a_lost_and_then_finished_session_and_ask_nothing_of_it") {
+        return;
+    }
     let package = Package::new();
     let id = printing(&package);
     let mut watching = Watching::on(&package);

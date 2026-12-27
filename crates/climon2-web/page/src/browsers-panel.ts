@@ -1,10 +1,14 @@
 // Draws the paired browsers in Settings (resolution #1139, item 8): a card
 // for each in the tab Paired browsers, which opens to its facts and to
-// Rename and Revoke, and in the tab This browser the name of this one with
+// Rename, Turn notifications off and Revoke, and in the tab This browser the name of this one with
 // Rename, Add a passkey and Forget this browser. Add a passkey leads to the
 // tab Passkeys, where one is named and added (passkeys-panel.ts). What a card says, and how a name is
 // cleaned, is paired.ts's. A name is text from another browser: it is only
 // ever set as text.
+//
+// A card turns its browser's notifications off and never on (resolution
+// #927, item 23): only the browser itself turns them on, in its own tab
+// Notifications. The button is there only while they are on.
 //
 // The list is the web monitor's, told whole at every change. A card that is
 // open, or whose name is being typed, stays so when the list is told again:
@@ -12,6 +16,7 @@
 // listed.
 import type { Browser, Setup } from "./messages";
 import { type Card, NAME_MOST, cards, named, summary } from "./paired";
+import { filled, plain, undirected } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -65,7 +70,7 @@ class Renaming {
       }
     };
     this.open = button("Rename", () => {
-      field.value = current();
+      filled(field, "browser-field", current());
       this.draw();
       shows(true);
       field.select();
@@ -74,6 +79,8 @@ class Renaming {
     field.type = "text";
     field.maxLength = NAME_MOST;
     field.autocomplete = "off";
+    field.setAttribute("autocorrect", "off");
+    field.setAttribute("autocapitalize", "off");
     field.spellcheck = false;
     field.setAttribute("aria-label", "New name");
     field.addEventListener("input", () => this.draw());
@@ -125,6 +132,7 @@ class CardPart {
   private readonly values: HTMLElement[] = [];
   private readonly renaming: Renaming;
   private readonly cut: HTMLButtonElement;
+  private readonly mute: HTMLButtonElement;
   private card: Card;
 
   constructor(card: Card, asks: Asks) {
@@ -142,21 +150,29 @@ class CardPart {
     });
     head.append(this.name, this.own, this.connected);
     const facts = made("dl", "", "facts");
-    for (const fact of ["Browser ID", "Connection", "Paired", "Last used", "Address"]) {
+    for (const fact of ["Browser ID", "Connection", "Paired", "Last used", "Notifications", "Address"]) {
       const value = made("dd");
       this.values.push(value);
       facts.append(made("dt", fact), value);
     }
     this.renaming = new Renaming(
       () => this.card.name,
-      (name) => asks.ask("browser_rename", { browser: this.card.id, name }, `The browser is now named ${name}.`),
+      (name) => asks.ask("browser_rename", { browser: this.card.id, name }, `The browser is now named ${undirected(name)}.`),
     );
     // This browser is cut off by forgetting it, which deletes its key too.
     this.cut = card.own
       ? button("Forget this browser", () => asks.forget(), "danger")
       : button("Revoke", () => asks.ask("browser_revoke", { browser: this.card.id }), "danger");
+    this.mute = button("Turn notifications off", () => {
+      if (body.contains(document.activeElement)) {
+        // The button goes once they are off: the keyboard stays on the card.
+        head.focus();
+      }
+      asks.ask("browser_mute", { browser: this.card.id }, `Notifications are off in ${undirected(this.card.name)}.`);
+    });
     const acts = made("div", "", "acts");
-    acts.append(...this.renaming.parts, ...(card.own ? [button("Add a passkey", () => asks.passkey())] : []), this.cut);
+    const passkey = card.own ? [button("Add a passkey", () => asks.passkey())] : [];
+    acts.append(...this.renaming.parts, this.mute, ...passkey, this.cut);
     body.append(facts, acts);
     this.item.append(head, body);
   }
@@ -164,15 +180,17 @@ class CardPart {
   /** Says what `card` says now. Once the connection is `lost`, nothing is asked of the web monitor. */
   draw(card: Card, lost: boolean): void {
     this.card = card;
-    this.name.textContent = card.name;
+    plain(this.name, "browser-card", card.name);
     this.own.hidden = !card.own;
     this.connected.textContent = card.connected ? "Connected" : "Not connected";
     this.connected.classList.toggle("on", card.connected);
-    const said = [card.id, card.connection, card.paired, card.used, card.address];
+    const said = [card.id, card.connection, card.paired, card.used, card.notifications, card.address];
     this.values.forEach((value, at) => {
-      value.textContent = said[at];
+      plain(value, "browser-card", said[at]);
     });
     this.renaming.loses(lost);
+    this.mute.hidden = !card.notified;
+    this.mute.disabled = lost;
     // Forgetting deletes the key in this browser, which needs no connection.
     this.cut.disabled = lost && !card.own;
   }
@@ -195,7 +213,7 @@ export class BrowsersPanel {
     const { signal } = this.heard;
     this.renaming = new Renaming(
       () => this.name,
-      (name) => asks.ask("browser_rename", { browser: setup().browser, name }, `The browser is now named ${name}.`),
+      (name) => asks.ask("browser_rename", { browser: setup().browser, name }, `The browser is now named ${undirected(name)}.`),
     );
     const forget = button("Forget this browser", () => asks.forget(), "danger");
     // By these names the two are found in the tab This browser.
@@ -256,7 +274,7 @@ export class BrowsersPanel {
       }
     });
     this.name = listed.find((card) => card.own)?.name ?? "";
-    element("browser-name").textContent = this.name;
+    plain(element("browser-name"), "browser-own", this.name);
     this.renaming.loses(this.lost);
     (element("pair-browser") as HTMLButtonElement).disabled = this.lost;
     const says = summary(listed);

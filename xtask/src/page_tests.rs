@@ -44,9 +44,8 @@ const MODEL: &str = "climon2-page-model";
 
 /// Runs the page tests, passing `args` on to `playwright test`.
 pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
-    supported(env::consts::OS, env::consts::ARCH)?;
+    let tools = provided(root)?;
     let target = target(root, env::var_os("CARGO_TARGET_DIR"));
-    let tools = tools::provide(PINS, &target.join("page-tools"), tools::download)?;
     succeed(Command::new(env!("CARGO")).args(BUILD).current_dir(root))?;
     let installed = tempfile::Builder::new()
         .prefix("page-tests-")
@@ -60,6 +59,13 @@ pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
     fs::create_dir_all(&results)?;
     let built = target.join("debug");
     succeed(&mut playwright(root, &tools, &home, &built, &results, args))
+}
+
+/// The folder of the pinned tools, which it fetches the first time.
+pub(crate) fn provided(root: &Path) -> io::Result<PathBuf> {
+    supported(env::consts::OS, env::consts::ARCH)?;
+    let target = target(root, env::var_os("CARGO_TARGET_DIR"));
+    tools::provide(PINS, &target.join("page-tools"), tools::download)
 }
 
 /// Refuses a machine the tools are not pinned for.
@@ -107,6 +113,8 @@ fn playwright(
         .env("CLIMON2_PAGE_IMPOSTOR", built.join(IMPOSTOR))
         .env("CLIMON2_PAGE_TRANSPORT", built.join(TRANSPORT))
         .env("CLIMON2_PAGE_MODEL", built.join(MODEL))
+        // The second-release fixture, which a scenario installs as an upgrade.
+        .env("CLIMON2_PAGE_BUILT", built)
         .env("CLIMON2_PAGE_RESULTS", results);
     command
 }
@@ -183,6 +191,7 @@ mod tests {
                 "/w/target/debug/climon2-page-transport",
             ),
             ("CLIMON2_PAGE_MODEL", "/w/target/debug/climon2-page-model"),
+            ("CLIMON2_PAGE_BUILT", "/w/target/debug"),
             ("CLIMON2_PAGE_RESULTS", "/results"),
         ] {
             assert!(named.contains(&expected), "{named:?}");

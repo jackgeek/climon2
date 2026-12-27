@@ -5,7 +5,7 @@
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { FRAME, choose, shows } from "../drawn";
-import { PREFERENCES, fed, feed, row, sessions } from "../fed";
+import { PREFERENCES, fed, feed, relay, row, sessions } from "../fed";
 import { Frames } from "../frames";
 import { expect, test } from "../harness";
 import { Program } from "../program";
@@ -178,8 +178,8 @@ test("WUI-02: the large list covers the session, and hiding all drawers leaves a
   await once(() => page.keyboard.press("Control+o"));
   await expect(page.locator("#sidebar")).toBeHidden();
   await expect(page.locator("#header")).toBeHidden();
-  expect(await box(page, "#terminal")).toEqual({ x: 14, y: 0, width: 1266, height: 720 });
-  expect(await back.boundingBox()).toEqual({ x: 0, y: 0, width: 14, height: 720 });
+  expect(await box(page, "#terminal")).toEqual({ x: 24, y: 0, width: 1256, height: 720 });
+  expect(await back.boundingBox()).toEqual({ x: 0, y: 0, width: 24, height: 720 });
   await once(() => back.click());
   await expect(page.locator("#sidebar")).toHaveClass(/collapsed/);
   await expect(page.locator("#header")).toBeVisible();
@@ -195,6 +195,21 @@ test("WUI-02: the large list covers the session, and hiding all drawers leaves a
   await once(() => page.keyboard.press("Control+s"));
   expect(await holdsKeyboard(page, "#sidebar")).toBe(true);
   await expect(page.locator("#sidebar")).not.toHaveClass(/collapsed/);
+  // Hidden with the keyboard in the sidebar, the session gets it, and the
+  // sessions list brings nothing back, as in the terminal monitor.
+  await once(() => page.keyboard.press("Control+o"));
+  await page.keyboard.type("f");
+  await program.gets("abdef");
+  await same(() => page.keyboard.press("Control+g"));
+  await expect(list).toBeVisible();
+  expect(await list.boundingBox()).toEqual({ x: 0, y: 0, width: 900, height: 720 });
+  expect(await box(page, "#terminal")).toEqual({ x: 24, y: 0, width: 1256, height: 720 });
+  await expect(page.locator("#header")).toBeHidden();
+  await same(() => page.keyboard.press("Escape"));
+  await expect(page.locator("#sidebar")).toBeHidden();
+  await expect(page.locator("#header")).toBeHidden();
+  await page.keyboard.type("g");
+  await program.gets("abdefg");
   await other.gets("c");
 });
 
@@ -229,7 +244,7 @@ test("WUI-02: a circle has its session's colour and its status's letter @all", a
   );
   await fed(page, web, [{ ...PREFERENCES, sidebar: "collapsed" }, sessions(rows)]);
   for (const [at, [status, letter, , fill, ink]] of CIRCLES.entries()) {
-    const circle = page.getByRole("button", { name: `s${at} • vim ${status}`, exact: true });
+    const circle = page.getByRole("button", { name: `s${at} ${status} vim`, exact: true });
     await expect(circle).toHaveAttribute("title", `s${at} • vim\n${status}`);
     await expect(circle).toHaveAttribute("data-letter", letter as string);
     await expect(circle).toHaveCSS("background-color", fill as string);
@@ -259,7 +274,7 @@ test("WUI-03: the links slot and the buttons fold together, once, and the headin
   const chosen = { ...selection, message: null, older_omitted: false };
   const listed = (rest: object) => sessions([row("1", { title: "vim", ...rest })]);
   // The slot holds a mark for this machine and one for a relay, and names where the session comes from.
-  const relays = { type: "relays", rows: [{ relay: "aa".repeat(32), name: "yak", down: false }], notice: false };
+  const relays = { type: "relays", rows: [relay("aa".repeat(32), "yak")], notice: false };
   await fed(page, web, [PREFERENCES, relays, listed({}), chosen]);
   await expect(page.locator("#links")).toBeVisible();
 

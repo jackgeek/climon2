@@ -5,7 +5,8 @@
 //!
 //! A run says which of its parts were taken, so that no more than
 //! [`UNACKNOWLEDGED_MOST`] are on their way. Only a paste comes so
-//! (`views::pasting`). A snapshot goes the other way (`views::copying`),
+//! (`views::pasting`). A snapshot and a clipboard copy go the other way
+//! (`views::copying`, `views::pulling`), each counted by a [`Going`] and
 //! held to the same number of parts.
 use crate::hello::Part;
 
@@ -68,6 +69,43 @@ impl Run {
     /// it is from now on, with every part before it.
     pub(crate) fn acknowledges(&mut self) -> Option<u32> {
         std::mem::take(&mut self.owed).pop()
+    }
+}
+
+/// The parts of one run that goes to a web view: how many that are not
+/// the last were sent, and how many of them the web view has taken. The
+/// last part is not counted: what completes the run follows it.
+#[derive(Debug, Default)]
+pub(crate) struct Going {
+    sent: u32,
+    taken: u32,
+}
+
+impl Going {
+    /// The web view took the part `number`, and every one before it. False
+    /// for a violation: a part that was not sent, that was acknowledged
+    /// before, or the last.
+    pub(crate) fn takes(&mut self, number: u32) -> bool {
+        let owed = (self.taken..self.sent).contains(&number);
+        if owed {
+            self.taken = number + 1;
+        }
+        owed
+    }
+
+    /// Whether another part may go before the web view takes one.
+    pub(crate) fn has_room(&self) -> bool {
+        ((self.sent - self.taken) as usize) < UNACKNOWLEDGED_MOST
+    }
+
+    /// The number of the part that goes next.
+    pub(crate) fn next(&self) -> u32 {
+        self.sent
+    }
+
+    /// The next part went, and was not the last.
+    pub(crate) fn went(&mut self) {
+        self.sent += 1;
     }
 }
 
@@ -152,5 +190,31 @@ mod tests {
         }
         assert_eq!(run.takes(&part(16, "a", true)), None);
         assert_eq!(run.acknowledges(), Some(15));
+    }
+
+    /// A run that goes: eight parts may be on their way and no ninth, an
+    /// acknowledgement is of every part before it too, and one of a part
+    /// that was not sent, or was acknowledged before, is not taken.
+    #[test]
+    fn wmsg_05_a_run_that_goes_has_eight_parts_on_their_way_at_most() {
+        let mut going = Going::default();
+        assert!(!going.takes(0), "nothing was sent");
+        for number in 0..8 {
+            assert!(going.has_room(), "{number}");
+            assert_eq!(going.next(), number);
+            going.went();
+        }
+        assert!(!going.has_room());
+        assert!(!going.takes(8), "it was not sent");
+        assert!(going.takes(0));
+        assert!(going.has_room());
+        assert!(!going.takes(0), "it was acknowledged before");
+        going.went();
+        assert!(!going.has_room());
+        assert!(going.takes(7), "and every part before it");
+        assert!(!going.takes(6));
+        assert!(going.takes(8));
+        assert!(!going.takes(9));
+        assert_eq!(going.next(), 9);
     }
 }

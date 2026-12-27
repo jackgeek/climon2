@@ -26,8 +26,9 @@
   z-index: 1;
 }
 
-/* It has the keyboard itself after a click on a text in it. */
-#view > [role="dialog"]:focus {
+/* It has the keyboard itself after a click on a text in it. Who uses the
+   keyboard sees that it is there. */
+#view > [role="dialog"]:focus:not(:focus-visible) {
   outline: none;
 }
 
@@ -49,6 +50,12 @@
   justify-self: start;
   width: min(900px, 85%);
   border-right: 1px solid #5b6270;
+}
+
+/* With the drawers hidden the view has no band. A heading in its first row
+   would make one, and take that height from the session. */
+#view:not(.phone):has(> #header[hidden]) > .docked:not([hidden]) {
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
 }
 
 #view:not(.phone) > .docked.right {
@@ -127,7 +134,7 @@
 #view .acts button {
   min-height: 36px;
   padding: 6px 16px;
-  border: 1px solid #5b6270;
+  border: 1px solid #737b8a;
 }
 
 #view .acts .danger {
@@ -146,7 +153,7 @@
   min-width: 0;
   height: 36px;
   padding: 0 8px;
-  border: 1px solid #5b6270;
+  border: 1px solid #737b8a;
   border-radius: 0.25rem;
   background: #14161b;
   color: inherit;
@@ -330,7 +337,7 @@
   min-height: 0;
   margin: 12px 12px 4px;
   padding: 7px 10px;
-  border: 1px solid #5b6270;
+  border: 1px solid #737b8a;
   border-radius: 0.25rem;
   background: #14161b;
   color: inherit;
@@ -390,7 +397,7 @@
   min-height: 0;
   margin: 12px 12px 4px;
   padding: 7px 10px;
-  border: 1px solid #5b6270;
+  border: 1px solid #737b8a;
   border-radius: 0.25rem;
   background: #14161b;
   color: inherit;
@@ -479,6 +486,11 @@
   white-space: nowrap;
 }
 
+#copy-panel input:focus-visible {
+  outline: 2px solid #7aa2f7;
+  outline-offset: 2px;
+}
+
 /* What is marked is said beside the boxes, and the buttons are at the right. */
 #copy-marked {
   flex: 1;
@@ -527,7 +539,7 @@
 
 #view .buttons button {
   padding: 8px 16px;
-  border: 1px solid #5b6270;
+  border: 1px solid #737b8a;
 }
 
 /* Each fact by its name. */
@@ -552,16 +564,21 @@
   font-family: "JetBrains Mono", monospace;
 }
 
-/* The notification switches: each is its name with a track beside it, over
+/* The switches of Settings: each is its name with a track beside it, over
    the full width, with a line under it that says what it does. One that
    cannot be changed now is dimmed and keeps the keyboard. */
 #pane-notifications {
   padding: 16px;
 }
 
-#pane-notifications p {
+#pane-notifications p,
+.switch p {
   margin: 0;
   color: #a9aebb;
+}
+
+#pane-this-browser .switch {
+  padding: 16px;
 }
 
 .switch {
@@ -585,7 +602,7 @@
   width: 40px;
   height: 22px;
   border-radius: 11px;
-  background: radial-gradient(circle at 11px 11px, #d8dbe2 8px, transparent 9px) #5b6270;
+  background: radial-gradient(circle at 11px 11px, #d8dbe2 8px, transparent 9px) #737b8a;
   content: "";
 }
 
@@ -593,8 +610,8 @@
   background: radial-gradient(circle at 29px 11px, #14161b 8px, transparent 9px) #7aa2f7;
 }
 
-.switch button[aria-disabled="true"] {
-  opacity: 0.55;
+#view .switch button[aria-disabled="true"] {
+  color: #949ba9;
 }
 
 #notification-preview {

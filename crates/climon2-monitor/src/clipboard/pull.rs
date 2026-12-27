@@ -22,18 +22,51 @@ pub(crate) const OVERRAN: &str = "Copy too large: more arrived than its size";
 pub(crate) const FETCHING: &str = "Fetching the copy…";
 const FETCHING_AFTER: Duration = Duration::from_secs(1);
 
+/// Why a run of the copy command handed no copy over: what its notice
+/// says, as a consumer that says it another way tells the cases apart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Uncopied {
+    /// The session holds no copy.
+    NoCopy,
+    /// The session has ended, and its copy with it.
+    Went,
+    /// The session, or its link, cannot be asked.
+    Unreachable,
+    /// The connection was lost, or the copy did not come whole.
+    Lost,
+    /// The copy is larger than this monitor accepts, or more came than
+    /// its size.
+    TooLarge,
+}
+
+impl Uncopied {
+    /// The notice of a run that ended so, when nothing more is to say.
+    pub(crate) fn text(self) -> &'static str {
+        let known = SAID.iter().find(|(known, _)| *known == self);
+        known.map_or(LOST, |(_, text)| text)
+    }
+}
+
+/// The notice of each ending that is not [`Uncopied::Lost`].
+const SAID: [(Uncopied, &str); 4] = [
+    (Uncopied::NoCopy, NO_COPY),
+    (Uncopied::Went, WENT),
+    (Uncopied::Unreachable, UNREACHABLE),
+    (Uncopied::TooLarge, OVERRAN),
+];
+
 /// How one run of the copy command ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Ended {
     /// The whole copy, exactly, for the user's clipboard.
     Copy(Box<[u8]>),
-    /// Nothing was handed over, and why.
-    Said(Cow<'static, str>),
+    /// Nothing was handed over: why, and the notice that says so.
+    Said(Uncopied, Cow<'static, str>),
 }
 
 impl Ended {
-    fn said(text: &'static str) -> Self {
-        Self::Said(Cow::Borrowed(text))
+    fn said(why: Uncopied) -> Self {
+        Self::Said(why, Cow::Borrowed(why.text()))
     }
 }
 
@@ -50,12 +83,12 @@ pub(crate) enum Reach {
 
 impl Reach {
     /// Why a session that cannot be asked gives no copy.
-    fn refusal(self, known: bool) -> &'static str {
+    fn refusal(self, known: bool) -> Uncopied {
         match (self, known) {
-            (Self::Finished, true) => WENT,
-            (Self::Finished, false) => NO_COPY,
-            (Self::Connected, _) => LOST,
-            (Self::Unreachable, _) => UNREACHABLE,
+            (Self::Finished, true) => Uncopied::Went,
+            (Self::Finished, false) => Uncopied::NoCopy,
+            (Self::Connected, _) => Uncopied::Lost,
+            (Self::Unreachable, _) => Uncopied::Unreachable,
         }
     }
 }
@@ -99,7 +132,7 @@ impl Clipboard {
     fn refusal(&self, reach: Reach, known: Option<Named>) -> Option<Ended> {
         match (reach, known) {
             (Reach::Connected, Some(known)) => too_large(known.size, self.limit),
-            (Reach::Connected, None) => Some(Ended::said(NO_COPY)),
+            (Reach::Connected, None) => Some(Ended::said(Uncopied::NoCopy)),
             (away, known) => Some(Ended::said(away.refusal(known.is_some()))),
         }
     }
@@ -155,7 +188,7 @@ impl Clipboard {
     pub(crate) fn lost(&mut self, id: &SessionAt) {
         self.flights.remove(id);
         if self.pull.take_if(|pull| pull.id == *id).is_some() {
-            self.ended = Some(Ended::said(LOST));
+            self.ended = Some(Ended::said(Uncopied::Lost));
         }
     }
 
@@ -195,7 +228,7 @@ impl Stage {
             (Self::Waiting, _) => Ok(Self::Waiting),
             (Self::Asked, Pulled::Answer(copy)) => answered(copy, limit),
             (Self::Arriving { size, bytes }, heard) => received(size, bytes, heard),
-            (Self::Asked, _) => Err(Ended::said(LOST)),
+            (Self::Asked, _) => Err(Ended::said(Uncopied::Lost)),
         }
     }
 }
@@ -203,7 +236,10 @@ impl Stage {
 /// How a run ends for a copy of `bytes` larger than this monitor's
 /// `limit`, if it is.
 fn too_large(bytes: u64, limit: u64) -> Option<Ended> {
-    (bytes > limit).then(|| Ended::Said(too_large_here("Copy", bytes, limit).into()))
+    (bytes > limit).then(|| {
+        let said = too_large_here("Copy", bytes, limit);
+        Ended::Said(Uncopied::TooLarge, said.into())
+    })
 }
 
 /// `heard` follows `bytes` of a copy of `size` bytes: more bytes, their
@@ -212,14 +248,14 @@ fn received(size: u64, bytes: Vec<u8>, heard: Pulled) -> Result<Stage, Ended> {
     match heard {
         Pulled::Chunk(chunk) => arrived(size, bytes, &chunk),
         Pulled::End => Err(finished(size, bytes)),
-        Pulled::Answer(_) => Err(Ended::said(LOST)),
+        Pulled::Answer(_) => Err(Ended::said(Uncopied::Lost)),
     }
 }
 
 /// A pull's answer named `copy`, or none: its bytes are awaited, unless
 /// there is none or it is larger than this monitor's `limit`.
 fn answered(copy: Option<Named>, limit: u64) -> Result<Stage, Ended> {
-    let copy = copy.ok_or(Ended::said(NO_COPY))?;
+    let copy = copy.ok_or(Ended::said(Uncopied::NoCopy))?;
     match too_large(copy.size, limit) {
         Some(ended) => Err(ended),
         None => Ok(Stage::Arriving {
@@ -233,7 +269,7 @@ fn answered(copy: Option<Named>, limit: u64) -> Result<Stage, Ended> {
 /// drops them all.
 fn arrived(size: u64, mut bytes: Vec<u8>, chunk: &[u8]) -> Result<Stage, Ended> {
     if (bytes.len() + chunk.len()) as u64 > size {
-        return Err(Ended::said(OVERRAN));
+        return Err(Ended::said(Uncopied::TooLarge));
     }
     bytes.extend_from_slice(chunk);
     Ok(Stage::Arriving { size, bytes })
@@ -245,7 +281,7 @@ fn finished(size: u64, bytes: Vec<u8>) -> Ended {
     if bytes.len() as u64 == size {
         Ended::Copy(bytes.into())
     } else {
-        Ended::said(LOST)
+        Ended::said(Uncopied::Lost)
     }
 }
 
@@ -278,6 +314,66 @@ mod tests {
         assert_eq!(clipboard.ended(), None);
 
         assert_eq!(run(&mut clipboard, 1, now), Some(id(1)), "every run asks");
+    }
+
+    /// ADR 0023 (pure), for a consumer that says an ending its own way
+    /// (#1411): why a run handed no copy over is told once, with its
+    /// notice, after the run's ending was taken. A copy too large here, and
+    /// one of which more came than its size, are both too large. A run that
+    /// hands its copy over leaves nothing to tell.
+    #[test]
+    fn why_a_run_handed_no_copy_over_is_told_once_with_its_notice() {
+        let large = "Copy too large for this monitor (2.1 KiB, limit 2 KiB)";
+        let cases = [
+            (1, Reach::Unreachable, Uncopied::Unreachable, UNREACHABLE),
+            (1, Reach::Finished, Uncopied::Went, WENT),
+            (3, Reach::Connected, Uncopied::NoCopy, NO_COPY),
+            (3, Reach::Finished, Uncopied::NoCopy, NO_COPY),
+            (2, Reach::Connected, Uncopied::TooLarge, large),
+        ];
+        for (session, reach, why, said) in cases {
+            let mut clipboard = knowing();
+            clipboard.noticed(&id(2), &made(2, 2049), "b");
+            clipboard.run(&id(session), reach, epoch());
+            assert_eq!(clipboard.uncopied(), None, "{said}: not before its ending");
+            assert!(clipboard.ended().is_some(), "{said}");
+            assert_eq!(clipboard.uncopied(), Some((why, said.to_owned())));
+            assert_eq!(clipboard.uncopied(), None, "{said}: once");
+        }
+
+        let mut clipboard = arriving();
+        clipboard.lost(&id(1));
+        clipboard.ended();
+        let lost = Some((Uncopied::Lost, LOST.to_owned()));
+        assert_eq!(clipboard.uncopied(), lost);
+
+        let mut clipboard = arriving();
+        clipboard.pulling(&id(1), chunk(b"abcdef"));
+        clipboard.ended();
+        let overran = Some((Uncopied::TooLarge, OVERRAN.to_owned()));
+        assert_eq!(clipboard.uncopied(), overran);
+
+        let mut clipboard = arriving();
+        clipboard.pulling(&id(1), chunk(b"abcde"));
+        clipboard.pulling(&id(1), Pulled::End);
+        assert!(matches!(clipboard.ended(), Some(Ended::Copy(_))));
+        assert_eq!(clipboard.uncopied(), None, "a copy says nothing");
+    }
+
+    /// ADR 0023 (pure): the monitor knows the number and the size of the
+    /// newest copy a session gave notice of, and of no other session's.
+    #[test]
+    fn the_newest_copy_of_a_session_is_known_by_number_and_size() {
+        let mut clipboard = knowing();
+        assert_eq!(clipboard.known(&id(1)), Some((1, 5)));
+        assert_eq!(clipboard.known(&id(2)), Some((1, 3)));
+        assert_eq!(clipboard.known(&id(3)), None);
+        clipboard.noticed(&id(1), &made(4, 9), "a");
+        assert_eq!(clipboard.known(&id(1)), Some((4, 9)));
+        clipboard.opened(&id(3));
+        assert_eq!(clipboard.known(&id(3)), None, "connected, with no copy");
+        clipboard.forget(&id(1));
+        assert_eq!(clipboard.known(&id(1)), None);
     }
 
     /// ADR 0023 (pure): a session that cannot be asked, has no copy known, or
@@ -481,7 +577,7 @@ mod tests {
             assert_eq!(
                 clipboard
                     .ended()
-                    .filter(|ended| *ended != Ended::Said(LOST.into())),
+                    .filter(|ended| Some(ended) != said(LOST).as_ref()),
                 None
             );
             assert_eq!(clipboard.due(), Some(id(1)), "{case}");

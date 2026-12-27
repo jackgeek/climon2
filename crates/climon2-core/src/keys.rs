@@ -17,11 +17,22 @@ impl ControlKey {
         (byte < 0x20).then_some(Self(byte))
     }
 
-    /// Accepts only the exact spellings; `Ctrl+@` is not an alias of Space.
+    /// Accepts only the exact spellings; `Ctrl+@` is not an alias of Space,
+    /// but `Ctrl+5`, `Ctrl+6` and `Ctrl+7` are `Ctrl+]`, `Ctrl+^` and
+    /// `Ctrl+_`, as the monitor shows them (KEY-12).
     pub fn from_name(name: &str) -> Option<Self> {
         match name.strip_prefix("Ctrl+")?.as_bytes() {
             b"Space" => Some(Self(0x00)),
-            [caret @ b'A'..=b'_'] => Some(Self(caret - 0x40)),
+            [key] => Self::from_key(*key),
+            _ => None,
+        }
+    }
+
+    /// The control key that Ctrl and the key `key` send.
+    fn from_key(key: u8) -> Option<Self> {
+        match key {
+            b'A'..=b'_' => Some(Self(key - 0x40)),
+            b'5'..=b'7' => Some(Self(key - b'5' + 0x1D)),
             _ => None,
         }
     }
@@ -44,7 +55,7 @@ impl fmt::Display for ControlKey {
 /// The take-control key (`client.take_control_key`; #851): any key one
 /// byte sends, a control key or a printable ASCII character other than a
 /// space, so every client still carries it as one byte. It acts only while
-/// a session shows the placeholder, where typed keys reach no session, so a
+/// a session shows the take control screen, where typed keys reach no session, so a
 /// plain `t` never steals a key from one.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct TakeControlKey(u8);

@@ -5,6 +5,7 @@
 import { Deletion, aimed } from "./delete";
 import { painted } from "./list";
 import type { Result, Row } from "./messages";
+import { plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -51,15 +52,15 @@ export class DeletePanel {
       this.deletion.forgets();
     }
     const asked = this.deletion.asks(rows);
-    element("delete-label").textContent = asked?.label ?? "";
-    element("delete-machine").textContent = asked?.machine ?? "";
+    plain(element("delete-label"), "delete", asked?.label);
+    plain(element("delete-machine"), "delete", asked?.machine);
     element("delete-machine").hidden = !asked?.machine;
-    element("delete-status").textContent = asked?.status ?? "";
+    plain(element("delete-status"), "delete", asked?.status);
     if (asked) {
       painted(element("delete-status"), asked.state);
     }
     const confirm = element("delete-confirm") as HTMLButtonElement;
-    confirm.textContent = asked?.does ?? "";
+    plain(confirm, "delete", asked?.does);
     if (lost && document.activeElement === confirm) {
       // A button that is disabled does not keep the keyboard.
       element("delete-cancel").focus();

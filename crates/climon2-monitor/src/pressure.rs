@@ -134,6 +134,7 @@ mod tests {
         let mut terminal = Terminal::new(Limits {
             bytes: 64 << 20,
             history_rows: 3000,
+            history_bytes: usize::MAX,
         });
         let held = Authority {
             generation: 1,

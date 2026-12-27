@@ -21,7 +21,7 @@ const MILLISECOND: Duration = Duration::from_millis(1);
 
 /// A monitor that remembers one relay, on a clock the test moves.
 struct Dialling {
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     root: std::path::PathBuf,
     monitor: Monitor,
     clock: Manual,

@@ -3,7 +3,7 @@
 // attributes, their own style, a click and the keyboard focus. Setting markup, or anything
 // else, throws.
 import { expect, test } from "bun:test";
-import { type Choice, draw, enter } from "../src/list";
+import { type Choice, draw, enter, roves } from "../src/list";
 import type { Row } from "../src/messages";
 import { type Cell, lines } from "../src/rows";
 import { row } from "./row";
@@ -31,6 +31,7 @@ class Fake {
       activeElement: Fake | null;
       /** How often an element that had the focus was taken out. */
       lost: number;
+      addEventListener(event: string, heard: () => void): void;
     },
   ) {
     Object.seal(this);
@@ -91,7 +92,8 @@ class Fake {
   }
 
   addEventListener(event: string, heard: () => void) {
-    expect(event).toBe("click");
+    // A press is heard of on the list, and a click on what is in it.
+    expect(event).toBe(this.name === "ul" ? "pointerdown" : "click");
     this.clicked.push(heard);
   }
 
@@ -123,6 +125,10 @@ function list() {
     activeElement: null as Fake | null,
     lost: 0,
     createElement: (name: string): Fake => new Fake(name, page),
+    heard: {} as Record<string, () => void>,
+    addEventListener(event: string, heard: () => void) {
+      page.heard[event] = heard;
+    },
   };
   const host = new Fake("ul", page);
   const chosen: string[] = [];
@@ -198,6 +204,31 @@ test("news about a row changes it in place, so a click and the focus outlive it"
   expect(page.activeElement).toBeNull();
 });
 
+test("#2452: while a row is pressed the rows keep their places, and are changed where they are", () => {
+  const { page, host, shows } = list();
+  shows([row("1"), row("2")]);
+  const [first, second] = host.buttons();
+  const [press] = host.clicked;
+  press();
+  shows([row("2"), row("3"), row("1", { status: "Idle" })]);
+  expect(host.buttons()).toEqual([first, second]);
+  expect(JSON.stringify(first.outline())).toContain("Idle");
+  page.heard.click();
+  expect(host.buttons()).toHaveLength(3);
+  expect(host.buttons()[0]).toBe(second);
+  expect(host.buttons()[2]).toBe(first);
+  // The list hears of a press once, however often it is drawn.
+  expect(host.clicked).toEqual([press]);
+
+  // Nothing of a session stays in a list with none, nor comes back into it.
+  press();
+  shows([row("1")]);
+  shows([]);
+  expect(host.children).toEqual([]);
+  page.heard.click();
+  expect(host.children).toEqual([]);
+});
+
 test("#2211: the keyboard goes from the row of a session that the user deleted to the row at its place", () => {
   const { page, host, shows, refuge } = list();
   const deleted = new Set(["2", "3"]);
@@ -226,12 +257,20 @@ test("#2211: a row says what is wrong with its session, for as long as something
   const cell = () => (host.buttons()[0].children[2] as Fake).children[0] as Fake;
   shows([named], null, wrong(null));
   expect([cell().attributes.class, cell().textContent]).toEqual(["title", "vim"]);
+  expect(cell().attributes["data-plain"]).toBe("sessions-row");
   shows([named], null, wrong("Connection lost"));
   expect([cell().attributes.class, cell().textContent]).toEqual(["error", "Connection lost"]);
-  expect(host.buttons()[0].attributes["aria-label"]).toBe("api • vim\nIdle\nlaptop\nConnection lost");
+  expect(host.buttons()[0].attributes["aria-label"]).toBe("api\nIdle\nConnection lost\nlaptop\nvim");
+  expect(host.buttons()[0].attributes.title).toBe("api • vim\nIdle\nlaptop\nConnection lost");
   shows([named], null, wrong(null));
   expect([cell().attributes.class, cell().textContent]).toEqual(["title", "vim"]);
   expect(host.buttons()[0].attributes.title).toBe("api • vim\nIdle\nlaptop");
+  expect(host.buttons()[0].attributes["aria-label"]).toBe("api\nIdle\nvim\nlaptop");
+  // Each text is said, also where two are the same.
+  shows([row("1", { title: "Idle" })], null, wrong(null));
+  expect(host.buttons()[0].attributes["aria-label"]).toBe("Idle\nIdle");
+  shows([row("1", { title: "Idle" })], null, wrong("Connection lost"));
+  expect(host.buttons()[0].attributes["aria-label"]).toBe("Idle\nIdle\nConnection lost");
 });
 
 test("a row is a circle too: its colour, its letter, and what it stands for in full", () => {
@@ -243,8 +282,11 @@ test("a row is a circle too: its colour, its letter, and what it stands for in f
     type: "button",
     "data-session": "b/1",
     "data-letter": "N",
+    // What it says is the text of a session and of its machine, in a place of the page's list (WTERM-03).
+    "data-plain-said": "sessions-row-said",
     title: "api • vim\nNeeds attention",
-    "aria-label": "api • vim\nNeeds attention",
+    // What this row shows, in its order: who speaks to the computer says what they see.
+    "aria-label": "vim\nNeeds attention",
     "aria-current": "false",
   });
   expect(button.styled).toEqual({ "--circle": "#5c6370", "--letter": "white", "--edge": "#969dab" });
@@ -256,10 +298,7 @@ test("a row is a circle too: its colour, its letter, and what it stands for in f
   shows([row("b/1", { machine: "laptop" })]);
   expect(button.styled).toMatchObject({ "--circle": "#5c6370", "--edge": "" });
   // The machine is a line of its own, which no text of a session can make.
-  expect(button.attributes).toMatchObject({
-    title: "bash\nIdle\nlaptop",
-    "aria-label": "bash\nIdle\nlaptop",
-  });
+  expect(button.attributes).toMatchObject({ title: "bash\nIdle\nlaptop" });
 });
 
 test("a row can be of several lines, and each text says what it is", () => {
@@ -336,13 +375,47 @@ test("the row with the keyboard never loses it for a moment, wherever it moves",
   expect(page.lost).toBe(0);
 });
 
-test("a row can have a button for more beside it, which does nothing yet and chooses nothing", () => {
+test("WANN-08: a row can have a button for more beside it, which names its session and chooses nothing", () => {
+  const asked: string[] = [];
   const { host, shows, chosen } = list();
-  shows([row("1", { title: "vim" })], null, { more: true });
+  const choice = { more: (session: string) => asked.push(session), highlighted: null };
+  shows([row("1", { name: "api", title: "vim" })], null, choice);
   const [item] = host.children as Fake[];
-  expect(item.outline()).toEqual(["li", ["button", ["span", ["bdi", "vim"], " ", ["bdi", "Idle"]]], ["button", "⋯"]]);
-  const more = item.children[1] as Fake;
-  expect(more.attributes).toEqual({ type: "button", class: "more", disabled: "", "aria-hidden": "true" });
-  expect(more.clicked).toEqual([]);
-  expect(chosen).toEqual([]);
+  const [button, cell] = item.children as Fake[];
+  const more = cell.children[0] as Fake;
+  expect(cell.outline()).toEqual(["span", ["button", "⋯"]]);
+  // A listbox may hold no button: in a grid each is a cell of its row.
+  expect([item, button, cell].map(({ attributes }) => attributes.role)).toEqual(["row", "gridcell", "gridcell"]);
+  expect(more.attributes).toEqual({
+    type: "button",
+    class: "more",
+    title: "Edit annotations",
+    "aria-label": "Edit annotations\napi • vim",
+    "data-plain-said": "sessions-row-said",
+  });
+  more.clicked.forEach((heard) => heard());
+  expect([asked, chosen]).toEqual([["1"], []]);
+  // The row's session has another name, and the button says so.
+  shows([row("1", { name: "db", title: "vim" })], null, choice);
+  expect((host.children[0] as Fake).children[1]).toBe(cell);
+  expect(more.attributes["aria-label"]).toBe("Edit annotations\ndb • vim");
+});
+
+test("WACC-02: the rows are one stop of Tab: the one with the keyboard, else the selected one, else the first", () => {
+  const { page, host, shows } = list();
+  const element = host as unknown as HTMLElement;
+  const stops = () => host.buttons().map(({ attributes }) => attributes.tabindex);
+  roves(element, "1");
+  expect(host.buttons()).toEqual([]);
+  shows([row("1"), row("2"), row("3")]);
+  roves(element, "2");
+  expect(stops()).toEqual(["-1", "0", "-1"]);
+  host.buttons()[2].focus();
+  roves(element, "2");
+  expect(stops()).toEqual(["-1", "-1", "0"]);
+  page.activeElement = null;
+  for (const session of ["4", null]) {
+    roves(element, session);
+    expect(stops()).toEqual(["0", "-1", "-1"]);
+  }
 });

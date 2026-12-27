@@ -16,8 +16,12 @@
 //!   names it is for, and no other. Without the variable none is.
 //! - **No limit of time.** A send to the stand-in is not given up: a test
 //!   never fails for being slow.
-use super::https::{Https, Route};
-use std::{env, ffi::OsString, fs, net::SocketAddr};
+use super::{
+    https::{Https, Route},
+    outbox::Carriers,
+    post::Carrier,
+};
+use std::{env, ffi::OsString, fs, net::SocketAddr, sync::Arc};
 use ureq::tls::{Certificate, RootCerts};
 
 /// The variable that names the stand-in's address, as `127.0.0.1:4567`.
@@ -38,34 +42,38 @@ fn at(text: &str) -> Option<SocketAddr> {
     address.ip().is_loopback().then_some(address)
 }
 
-/// The certificates that are taken when `file` is what [`CERTIFICATE`]
+/// The certificate that is taken when `file` is what [`CERTIFICATE`]
 /// names: the one the file holds, or none.
-fn taken(file: Option<OsString>) -> RootCerts {
+fn taken(file: Option<OsString>) -> Option<Certificate<'static>> {
     let der = file.and_then(|file| fs::read(file).ok());
-    let certificate = der.map(|der| Certificate::from_der(&der).to_owned());
-    RootCerts::new_with_certs(certificate.as_slice())
+    der.map(|der| Certificate::from_der(&der).to_owned())
 }
 
-/// The carrier to the stand-in at the address `address` names, which
-/// takes the certificate in `certificate`, and what the log calls it.
-fn carrier_to(address: Option<&str>, certificate: Option<OsString>) -> (Https, &'static str) {
+/// What gives a carrier for each request to the stand-in at the address
+/// `address` names, which takes the certificate in `certificate`, and what
+/// the log calls it.
+fn carriers_to(address: Option<&str>, certificate: Option<OsString>) -> (Carriers, &'static str) {
     let address = address.and_then(at);
     let through = if address.is_some() { NAMED } else { NOWHERE };
-    let https = Https::through(taken(certificate), Route::Fixed(address), None);
-    (https, through)
+    let taken = taken(certificate);
+    let https = move || {
+        let roots = RootCerts::new_with_certs(taken.as_slice());
+        Arc::new(Https::through(roots, Route::Fixed(address), None)) as Arc<dyn Carrier>
+    };
+    (Box::new(https), through)
 }
 
-/// The carrier of a test build, as the variables say, and what the log
-/// calls it.
-pub(super) fn carrier() -> (Https, &'static str) {
+/// What gives the carriers of a test build, as the variables say, and what
+/// the log calls it.
+pub(super) fn carriers() -> (Carriers, &'static str) {
     let address = env::var(ADDRESS).ok();
-    carrier_to(address.as_deref(), env::var_os(CERTIFICATE))
+    carriers_to(address.as_deref(), env::var_os(CERTIFICATE))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::push::post::{Carrier as _, tests::post};
+    use crate::push::post::tests::post;
     use climon2_test_term::push_service::{self, PushService};
 
     /// Only a loopback address is a stand-in's: a test build sends to no
@@ -107,16 +115,16 @@ mod tests {
         let service = PushService::start();
         let address = service.address().to_string();
         let file = || Some(service.certificate_file().as_os_str().to_owned());
-        let (mut told, through) = carrier_to(Some(&address), file());
+        let (told, through) = carriers_to(Some(&address), file());
         assert_eq!(through, "the push service stand-in");
-        assert_eq!(told.carry(&post()).unwrap(), 201);
+        assert_eq!(told().carry(&post()).unwrap(), 201);
         assert_eq!(service.received().len(), 1);
 
         let nowhere = "nothing: no push service stand-in is named";
         for address in [None, Some("192.0.2.7:443"), Some("push.example.net:443")] {
-            let (mut untold, through) = carrier_to(address, file());
+            let (untold, through) = carriers_to(address, file());
             assert_eq!(through, nowhere, "{address:?}");
-            let error = untold.carry(&post()).unwrap_err();
+            let error = untold().carry(&post()).unwrap_err();
             assert_eq!(error.to_string(), "host not found", "{address:?}");
         }
         let folder = tempfile::tempdir().unwrap();
@@ -124,18 +132,18 @@ mod tests {
         let other = PushService::start();
         let others = other.certificate_file().as_os_str().to_owned();
         for certificate in [None, Some(missing), Some(others)] {
-            let (mut distrusting, through) = carrier_to(Some(&address), certificate);
+            let (distrusting, through) = carriers_to(Some(&address), certificate);
             assert_eq!(through, "the push service stand-in");
-            assert!(distrusting.carry(&post()).is_err());
+            assert!(distrusting().carry(&post()).is_err());
         }
         assert_eq!(service.received().len(), 1, "nothing more came");
     }
 
-    /// The carrier of this build is a test build's: with no variable it
-    /// goes nowhere.
+    /// The carriers of this build are a test build's: with no variable they
+    /// go nowhere.
     #[test]
-    fn the_carrier_of_a_test_build_is_as_the_variables_say() {
-        let (_, through) = carrier();
+    fn the_carriers_of_a_test_build_are_as_the_variables_say() {
+        let (_, through) = carriers();
         if env::var_os(ADDRESS).is_none() {
             assert_eq!(through, "nothing: no push service stand-in is named");
         }

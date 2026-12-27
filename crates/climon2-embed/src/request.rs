@@ -45,6 +45,9 @@ pub enum Request {
     /// Acknowledges pending attention, after an explicit action, once the
     /// session is viewed (`status-v1`; #114).
     Acknowledge(Authority),
+    /// Gives the command's console Ctrl+Break (`break-v1`; #326), for the
+    /// ready controller: a key with no byte, so never input.
+    Break(Authority),
     /// Sets the fields `Change` names of the session's annotations
     /// (`annotations-v1`; #861): any monitor may, controlling or not.
     Annotate(Change),

@@ -15,12 +15,15 @@ use crate::support::{
     hub::{Hub, dialog_shown, escape},
     pair::{RELAYED, outside, says},
 };
-use climon2_test_term::Terminal;
+use climon2_test_term::{
+    Terminal,
+    dialog::{LINKED_BUTTONS, WAITING_BUTTONS},
+};
 
 /// What the links dialog offers for a relay whose link is down.
-const DOWN: &str = "P Pair  D Disconnect  R Reconnect";
+const DOWN: &str = WAITING_BUTTONS;
 /// What it offers for a linked relay.
-const UP: &str = "P Pair  D Disconnect";
+const UP: &str = LINKED_BUTTONS;
 
 /// The reconnects counter of the one relay `hub` remembers.
 fn reconnects(hub: &Hub) -> u64 {

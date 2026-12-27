@@ -17,7 +17,7 @@ use std::{
 
 /// A monitor in a home of its own, on a clock the test moves.
 struct Started {
-    _directory: tempfile::TempDir,
+    _directory: climon2_test_home::TempHome,
     root: PathBuf,
     monitor: Monitor,
     clock: Manual,

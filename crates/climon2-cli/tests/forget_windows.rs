@@ -81,7 +81,7 @@ fn not_dialled(monitor: &mut Terminal, name: &str, state: Option<&str>) {
         escape(monitor);
         drawer::wait_closed(monitor);
     }
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x0c").unwrap();
     // The dialog's name column is 20 cells wide.
     let named: String = name.chars().take(19).collect();
     let shown = |screen: &str| {

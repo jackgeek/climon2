@@ -48,7 +48,9 @@ pub(super) fn environment(candidate: &Candidate, window: Duration) -> Environmen
                  unselected session, selected sustained output 262144 B/s, otherwise silent; \
                  all report OSC 7501 working except the heuristic h001 (STA-02); LIM-13 puts \
                  remote sessions behind a relay in place of half the local ones, each writing \
-                 262144 B/s, with the link carrying the relay's bytes at 65536 B/s"
+                 262144 B/s, with the link carrying the relay's bytes at 65536 B/s; \
+                 WMEAS-01's 16 sessions and WMEAS-02's second write 262144 B/s, and those of \
+                 WMEAS-01 and WMEAS-03 first write 12000 lines of history"
                     .to_owned(),
             ),
             ("duration", window),
@@ -66,7 +68,9 @@ pub(super) fn environment(candidate: &Candidate, window: Duration) -> Environmen
                 "latency",
                 "from the probe's keys or trigger to the first host bytes or screen state that \
                  show its result, on an emulated host terminal (climon2-test-term); input is the \
-                 echo round trip, an upper bound on dispatch"
+                 echo round trip, an upper bound on dispatch; WMEAS-02 and WMEAS-03 are timed in the \
+                 browser, from the key event or the start of the navigation to the changed \
+                 cells in the page, in the frame that draws them"
                     .to_owned(),
             ),
         ],

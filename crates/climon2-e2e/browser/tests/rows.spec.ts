@@ -203,6 +203,45 @@ test("WUI-05: the selected and the highlighted row are told apart, and a row tha
   await expect(page.getByRole("dialog", { name: "Sessions" })).toBeHidden();
 });
 
+test("WUI-05: a click on a row chooses its session, though the rows move while the button is down @all", async ({ page, web, clocks }) => {
+  await fed(page, web, [PREFERENCES, sessions(titled("a", "b", "c")), selection("a")]);
+  // The load screen lies over the page until it has faded.
+  await expect(page.locator("#load-screen")).toBeHidden();
+  const chosen: object[] = [];
+  const presses = async (list: string, title: string, meanwhile: string[], up: () => Promise<void> = () => page.mouse.up()) => {
+    const before = await titles(page, list);
+    await page.locator(list).getByTitle(new RegExp(`^${title}\n`)).hover();
+    await page.mouse.down();
+    await tell(page, [{ ...sessions(titled(...meanwhile)), gone: before.filter((title) => !meanwhile.includes(title)) }]);
+    // Nothing moves under the pointer.
+    expect(await titles(page, list)).toEqual(before);
+    await up();
+  };
+  for (const [title, meanwhile] of [["b", ["b", "a", "c"]], ["c", ["d", "c", "b", "a"]], ["a", ["b", "a"]]] as const) {
+    await presses("#sessions", title, [...meanwhile]);
+    chosen.push({ session: title });
+    expect(await asked(page, "session_select")).toMatchObject(chosen);
+    expect(await titles(page, "#sessions")).toEqual(meanwhile);
+  }
+
+  // Let go elsewhere, it chooses nothing, and the rows move a moment later.
+  await presses("#sessions", "a", ["a", "b"], async () => {
+    await page.mouse.move(700, 400);
+    await page.mouse.up();
+  });
+  await clocks.advance(1_000);
+  expect(await titles(page, "#sessions")).toEqual(["a", "b"]);
+  expect(await asked(page, "session_select")).toMatchObject(chosen);
+
+  // The large list closes on a choice, so its rows are seen as it opens again.
+  await page.keyboard.press("Control+g");
+  await presses("#list-rows", "b", ["b", "a"]);
+  chosen.push({ session: "b" });
+  expect(await asked(page, "session_select")).toMatchObject(chosen);
+  await page.keyboard.press("Control+g");
+  expect(await titles(page, "#list-rows")).toEqual(["b", "a"]);
+});
+
 /** The case file that the monitor library generates, which its own search and the TUI's are tested against. */
 const CASES: {
   rows: { status: string; machine: string | null; name: string | null; label: string }[];

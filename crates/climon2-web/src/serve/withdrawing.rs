@@ -2,8 +2,9 @@
 //! runs (#1387; WLOSS-13). It is served no more from that turn on: a
 //! request that names it is refused as any other address that is not
 //! served, no pairing is started for it, and its web views are closed with
-//! 4004. An address that the settings list stays, whatever a transport
-//! says of it: the user named that one.
+//! 4004, and that it was withdrawn is one record (resolution #1132, item
+//! 2). An address that the settings list stays, whatever a transport says
+//! of it: the user named that one.
 //!
 //! What a command is told of the addresses is as the web monitor started:
 //! a transport's later reports there are the transport plugin
@@ -16,6 +17,7 @@ impl Hall<'_> {
     pub(super) fn withdraws(&mut self) {
         for address in self.carrier.withdrawn() {
             if !self.listed.contains(&address) {
+                crate::records::address_withdrawn(&address);
                 self.visitors.withdraws(&address);
                 self.site.withdraws(&address);
             }
@@ -35,6 +37,7 @@ mod tests {
     };
     use crate::{
         browsers,
+        log::tests::{Held, logged},
         signin::tests::{answer, paired_at},
         socket::tests::{closing, framed},
         transport::tests::carrying,
@@ -101,7 +104,21 @@ mod tests {
             stream.write_all(&framed(vec![signed])).unwrap();
         }
         let closed = closing(4004);
-        assert_eq!(sent_to(&mut hall, &goes.0, closed.len()), closed);
+        let held = Held::with_room(usize::MAX);
+        let sent = logged(&held, |_| sent_to(&mut hall, &goes.0, closed.len()));
+        assert_eq!(sent, closed);
+        // WLOG-01 (D2): the address that goes is one record, and the one
+        // that stays is none.
+        let log = held.text();
+        let withdrawn: Vec<&str> = log
+            .lines()
+            .filter(|one| one.contains("withdrawn"))
+            .collect();
+        assert_eq!(withdrawn.len(), 1, "{log}");
+        assert!(
+            withdrawn[0].ends_with(&format!("address withdrawn address={REPORTED}")),
+            "{log}"
+        );
         give_up::wait_for("the other to sign in", || {
             turn_of(&mut hall);
             (hall.views.len() == 2).then_some(())

@@ -271,6 +271,15 @@ mod tests {
         assert_eq!(second.discarded(), None, "it shows the take control screen");
         assert_eq!(shown.line.discarded(), Some(()));
         assert_eq!(shown.line.discarded(), None);
+
+        shown.played.asked();
+        for session in [OTHER, SESSION] {
+            let doubt = Heard::Unconfirmed(session.to_owned());
+            shown.played.heard.push(doubt);
+        }
+        shown.turn();
+        let first = format!("doubts 1 {SESSION}");
+        assert_eq!(shown.played.asked(), [first], "the one that typed says it");
     }
 
     /// WSEL-09: `session_take_control` asks the library to take control

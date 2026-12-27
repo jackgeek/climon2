@@ -77,6 +77,8 @@ test("WSEL-10: the sessions list says what it lacks, for it may cover the sessio
   const starting = { total: 2, ready: 1 };
   expect(unlisted(known({ rows: [row("1")], starting }))).toBe("Connecting to 2 sessions (1 ready)");
   expect(unlisted(known({ rows: [row("1")], incomplete: WHY }))).toBe(`Discovery incomplete: ${WHY}`);
+  // The reason is another party's: in this sentence it loses what changes the direction of writing.
+  expect(unlisted(known({ rows: [row("1")], incomplete: "no\u202e \u2067list\u200f" }))).toBe("Discovery incomplete: no list");
   expect(unlisted(known({ incomplete: WHY }))).toBe(
     `No sessions to show. Discovery incomplete: ${WHY}`,
   );

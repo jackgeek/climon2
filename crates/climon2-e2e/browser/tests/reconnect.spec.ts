@@ -497,6 +497,13 @@ test("the bar's buttons lie over nothing that opens or closes a panel, however w
     await expect(page.locator(wide ? "#header" : "#strip")).toBeVisible();
     const openers = wide ? ["#open-list", "#collapse", "#settings", "#smaller-font", "#larger-font"] : ["#strip-sessions"];
     expect(await covers(openers), `${width}`).toEqual({ shown: openers.length, over: [] });
+    // Nor does the bar lie over a button of the header, which could then not be seen.
+    const under = await page.evaluate(() => {
+      const bar = (document.getElementById("lost") as HTMLElement).getBoundingClientRect();
+      const buttons = [...document.querySelectorAll<HTMLElement>("#toolbar button")].filter((button) => button.offsetParent);
+      return buttons.filter((button) => button.getBoundingClientRect().left < bar.right && button.getBoundingClientRect().bottom > bar.top).map(({ id }) => id);
+    });
+    expect(wide ? under : [], `${width}`).toEqual([]);
     await page.screenshot({ path: info.outputPath(`${width}.png`) });
     for (const [opens, closes] of wide ? [["#open-list", "#close-list"], ["#settings", "#close-settings"]] : [["#strip-sessions", "#close-list"]]) {
       await page.locator(opens).click();

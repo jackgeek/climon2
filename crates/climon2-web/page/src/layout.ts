@@ -18,7 +18,7 @@ export const SESSION_LEAST = 320;
 export const STEP = 16;
 
 /** The least and the largest size of the session's text (resolution #1142, item 28). */
-const FONT_LEAST = 8;
+const FONT_LEAST = 6;
 const FONT_MOST = 40;
 
 export type Sidebar = Preferences["sidebar"];
@@ -32,9 +32,14 @@ export type Place = "session" | "sidebar" | "panel" | "rest";
 /** The parts of the page around the session. */
 export type Part = "sidebar" | "header" | "wayBack" | "strip" | "keyRow";
 
+/** The greatest width of the expanded sidebar on a page `room` wide. */
+export function widest(room: number): number {
+  return Math.max(SIDEBAR_LEAST, room - SESSION_LEAST);
+}
+
 /** The width of a sidebar that is to be `width` wide, on a page `room` wide. */
 function fitted(width: number, room: number): number {
-  return Math.max(SIDEBAR_LEAST, Math.min(Math.round(width), room - SESSION_LEAST));
+  return Math.max(SIDEBAR_LEAST, Math.min(Math.round(width), widest(room)));
 }
 
 export class Layout {
@@ -215,6 +220,15 @@ export class Layout {
       return from;
     }
     return this.panel ? "panel" : this.home;
+  }
+
+  /** Closes `panel`, over which another may lie: that one stays, and keeps the keyboard. Else returns where the keyboard goes. */
+  shuts(panel: Panel): Place | Spot | undefined {
+    if (this.panel === panel) {
+      return this.close();
+    }
+    this.panels.drops(panel);
+    return undefined;
   }
 
   /**

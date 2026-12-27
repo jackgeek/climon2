@@ -32,7 +32,7 @@ export function matches(query: string, text: string): boolean {
 }
 
 /** A pasted text as one line: each line break and tab is a space, and no other control character stays. */
-function line(pasted: string): string {
+export function line(pasted: string): string {
   return pasted.replace(/\r\n|[\r\n\t]/g, " ").replace(/\p{Cc}/gu, "");
 }
 

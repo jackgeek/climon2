@@ -196,7 +196,7 @@ fn ctl_09_choosing_a_session_another_client_controls_takes_control_of_it() {
 /// Terminate and remove is confirmed. Returns once its row is gone, which
 /// leaves only the search for it, and closes the drawer.
 fn deletes(monitor: &mut Terminal, title: &str) {
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     monitor.send(title).unwrap();
     lists(monitor, &[&["Running", title]]);
     monitor.send("\x1b[B\x1b[3~").unwrap();
@@ -272,15 +272,18 @@ fn ctl_09_two_monitors_showing_one_session_settle() {
     let both = json!({"lifecycle": "attached", "attachments": 2, "controlled": true});
     let mut first = local_monitor(&package);
     controls(&package, &mut first, "Alpha", "one");
+    // Initial selection took Alpha first, so the Enter may still be on its
+    // way; the key arrives only after it (`support::remote::settled`).
+    types(&package, &mut first, "f", ("Alpha", b"f"));
     let mut second = local_monitor(&package);
     controls(&package, &mut second, "Alpha", "two");
     shows(&mut first, VIEWED_ELSEWHERE);
     state_is(&package, &alpha, &both);
 
     first.send("x").unwrap();
-    types(&package, &mut second, "a", ("Alpha", b"a"));
+    types(&package, &mut second, "a", ("Alpha", b"fa"));
     past_restoration(&package, &mut second, "Alpha", "three");
-    types(&package, &mut second, "b", ("Alpha", b"ab"));
+    types(&package, &mut second, "b", ("Alpha", b"fab"));
     assert!(controlling(&second, "Alpha"), "{}", second.screen());
     let lost = first.screen();
     assert!(lost.contains(VIEWED_ELSEWHERE), "{lost}");
@@ -290,9 +293,9 @@ fn ctl_09_two_monitors_showing_one_session_settle() {
     ready(&package, &mut first, "Alpha", "four");
     shows(&mut second, VIEWED_ELSEWHERE);
     second.send("y").unwrap();
-    types(&package, &mut first, "c", ("Alpha", b"abc"));
+    types(&package, &mut first, "c", ("Alpha", b"fabc"));
     past_restoration(&package, &mut first, "Alpha", "five");
-    types(&package, &mut first, "d", ("Alpha", b"abcd"));
+    types(&package, &mut first, "d", ("Alpha", b"fabcd"));
     assert!(controlling(&first, "Alpha"), "{}", first.screen());
     let lost = second.screen();
     assert!(lost.contains(VIEWED_ELSEWHERE), "{lost}");
@@ -454,10 +457,8 @@ fn ctl_08_a_session_left_with_no_attachment_runs_on_and_outlives_the_monitor() {
     state_is(&package, &plain, &free());
 
     support::remote::report_state(&package, "Plain", "blocked:kind=question");
-    monitor.send("\x1dg").unwrap();
-    monitor.send("Plain").unwrap();
-    lists(&mut monitor, &[&["Needs attention", "Plain"]]);
-    monitor.send("\x1b[B").unwrap();
+    monitor.send("\x07").unwrap();
+    support::remote::highlights(&mut monitor, "Needs attention", "Plain");
     monitor.send("\r").unwrap();
     ready(&package, &mut monitor, "Plain", "three");
     state_is(&package, &plain, &controlled());
@@ -473,11 +474,12 @@ fn ctl_08_a_session_left_with_no_attachment_runs_on_and_outlives_the_monitor() {
     finished(&package);
 }
 
-/// A kept session that shows `RUNS`, and once `$HOME/<name>` exists shows
+/// A kept session that shows `RUNS` on its second row, as the read-only
+/// history tab covers the first, and once `$HOME/<name>` exists shows
 /// `LATER` on its next row and ends.
 fn ending(package: &Package, title: &str, name: &str) -> String {
     let script = format!(
-        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007RUNS'; \
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007\\r\\nRUNS'; \
          until [ -e \"$HOME/{name}\" ]; do sleep 0.05; done; printf '\\r\\nLATER'"
     );
     kept(package, &script)
@@ -485,11 +487,11 @@ fn ending(package: &Package, title: &str, name: &str) -> String {
 
 /// Finds the ended session `title` in the session finder and chooses it.
 fn chooses_ended(monitor: &mut Terminal, title: &str) {
-    monitor.send("\x1dg").unwrap();
-    monitor.send(title).unwrap();
-    lists(monitor, &[&["Succeeded", title]]);
-    monitor.send("\x1b[B").unwrap();
+    monitor.send("\x07").unwrap();
+    support::remote::highlights(monitor, "Succeeded", title);
     monitor.send("\r").unwrap();
+    // The centred drawer leaves some of the session's text in sight.
+    support::drawer::wait_closed(monitor);
 }
 
 /// The session that initial selection took, of those titled `titles`: it

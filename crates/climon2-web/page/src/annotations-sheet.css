@@ -1,0 +1,98 @@
+/* The annotations drawer as the sheet that it is in the phone layout
+   (resolutions #1138, items 13, 30 and 31, and #1139, item 32): the name, the
+   colour and the note under each other. It is as high as they are, and grows
+   with the note (note-height.ts) until what is above it is only enough for a
+   tap outside. Then the note scrolls, and where there is too little room for
+   three lines of it, all that is under the heading. */
+#view.phone > #annotations-drawer:not([hidden]) {
+  height: auto;
+  max-height: calc(100% - 48px);
+  border-top: 2px solid var(--edge, #5b6270);
+}
+
+/* It comes before the scrim in the document. Under another panel it is as any
+   other (panels.css). */
+#view.phone > #annotations-drawer:not([inert]) {
+  z-index: 3;
+}
+
+.phone #annotations-edge {
+  display: none;
+}
+
+.phone #annotations-drawer .title {
+  height: 48px;
+  padding: 0 4px 0 12px;
+}
+
+#view.phone #close-annotations {
+  width: 48px;
+  height: 48px;
+}
+
+.phone #annotations-fields {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.phone #annotations-fields .column {
+  flex: none;
+}
+
+/* The caption and three lines. */
+.phone #annotations-fields .column:last-child {
+  flex: 0 1 auto;
+  min-height: 106px;
+}
+
+.phone #annotations-fields .caption {
+  height: 24px;
+  align-items: center;
+}
+
+/* A thumb needs more than the line that it is written on. */
+#view.phone #annotations-fields .revert {
+  height: 44px;
+  margin-block: -10px;
+  padding: 0 12px;
+}
+
+/* A phone zooms in on a field whose text is smaller than this. */
+.phone #annotations-fields :is(input, textarea) {
+  font-size: 16px;
+}
+
+.phone #annotations-fields input {
+  height: 44px;
+}
+
+/* Three lines at the least. */
+.phone #annotations-fields textarea {
+  flex: 0 1 auto;
+  min-height: 80px;
+  overscroll-behavior: contain;
+}
+
+/* As many in a row as there is room for, each large enough for a finger. */
+.phone #annotations-colour {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: start;
+}
+
+.phone #annotations-colour [role="option"] {
+  width: 44px;
+  height: 44px;
+  padding: 6px;
+  font-size: 18px;
+  line-height: 28px;
+}
+
+.phone #annotations-colour [style] {
+  outline-offset: -9px;
+}

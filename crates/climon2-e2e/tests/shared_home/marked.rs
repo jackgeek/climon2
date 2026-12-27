@@ -69,11 +69,16 @@ fn home_09_a_linked_monitor_keeps_its_link_through_the_mark_until_the_relays_clo
     rename(&hub, &["yak"]);
     let still = Still::new();
     let mut monitor = framed_monitor_in(&hub, json!({}), &still.hook());
-    dialog_says(&mut monitor, "yak", "Linked", "P Pair  D Disconnect");
+    dialog_says(&mut monitor, "yak", "Linked", LINKED_BUTTONS);
     says(&hub, "monitor", "relay linked", 1);
 
     mark(&hub);
-    dialog_says(&mut monitor, "yak", "Pair again", "P Pair again  E Edit");
+    dialog_says(
+        &mut monitor,
+        "yak",
+        "Pair again",
+        "[ P Pair again ] [ E Edit ]",
+    );
     says(&hub, "monitor", KEPT, 1);
     assert_eq!(
         times(&hub, "monitor", "relay link ended"),
@@ -89,7 +94,12 @@ fn home_09_a_linked_monitor_keeps_its_link_through_the_mark_until_the_relays_clo
         why("the relay no longer remembers this monitor")
     );
     says(&hub, "monitor", &ended, 1);
-    dialog_says(&mut monitor, "yak", "Pair again", "P Pair again  E Edit");
+    dialog_says(
+        &mut monitor,
+        "yak",
+        "Pair again",
+        "[ P Pair again ] [ E Edit ]",
+    );
     assert_eq!(times(&hub, "monitor", KEPT), 1, "one warning");
     assert_eq!(relay.dials(), dials, "dialled again");
     assert_eq!(record(&hub)["forgotten_by_relay"], true);

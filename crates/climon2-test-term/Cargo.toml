@@ -43,6 +43,8 @@ httparse = "1.10"
 # the library and the versions the transport stand-in uses (#1351).
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs"] }
+# Temporary climon2 homes whose runtime directories go with them (#2246).
+climon2-test-home = { path = "../climon2-test-home" }
 
 # The product crates with their test hooks, for the Unix PTY host and its
 # suites. The Windows host (src/windows.rs) needs only the CLI's, below.

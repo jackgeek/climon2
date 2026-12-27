@@ -13,7 +13,8 @@
 //! - Where there is room is the web view's to say. One that cannot be seen,
 //!   or that said it has no clear spot, has no room until it reports
 //!   itself again, and keeps the toast from no other. Without any that has
-//!   room a toast waits, however long that is.
+//!   room a toast waits, however long that is. An announcement is sent also
+//!   to one that had no spot for another toast ([`Blocked`]).
 //! - A toast waits [`ANSWER_MOST`] in all for a web view that is to show
 //!   it and says nothing of it. Then that web view has passed it up, as
 //!   if it had dismissed it, and has no room until it says what it did
@@ -24,6 +25,11 @@
 //!   session is not viewed meanwhile.
 //! - A web view that is away is no view of the queue's (`grace`): it is
 //!   shown nothing that was raised before it was back.
+//! - The bell of a toast is the library's to ring, in each web view once.
+//!   One whose Snapshot mode is on holds its toasts back, and each that
+//!   waits for it rings there at once. The page alone knows whether it has
+//!   the user's focus and whether they turned the bell on, so every bell is
+//!   sent and most make no sound (`bell`).
 //! - An announcement is the web monitor's own toast, of a change to who
 //!   can get in ([`crate::access`]). It is for every web view that there
 //!   is when it is raised. The library shows it ahead of every other
@@ -31,27 +37,28 @@
 //!   views has shown it, whoever dismisses it meanwhile. Its words are
 //!   the web monitor's; a name in them is in quotes that it cannot end.
 //!
-//! The machine a toast names is that of its session's row, as this web
-//! monitor remembers the relay. It is never taken from a toast's text. A
-//! copy's text says in the library's own words where it was made, so its
-//! machine is said there alone. A link toast is about a relay and no
-//! session: its machine is the relay that the library names with it, and
-//! it says the state of the link by its word ([`beside`], [`linked`]).
+//! The machine a toast names is the relay that the library names with it,
+//! as in one of a link and in one of a copy that a relay's session made,
+//! or else that of its session's row, as this web monitor remembers the
+//! relay. It is never taken from a toast's text ([`beside`]). A link toast
+//! is about a relay and no session, and says the state of the link by its
+//! word ([`linked`]).
 use super::{
     View,
     library::{
         Action, HolderId, Look, Machine, SessionState, Toasting as Does,
-        toast::{Kind, Timings, Toast},
+        toast::{Kind, Timings, Toast, unconfirmed},
     },
     links::NAME_MOST,
     reference,
     stepped::Stepped,
-    viewers::{Sessions, Viewer, Viewers},
+    viewers::{Heard, Sessions, Viewer, Viewers},
 };
 use crate::{
-    board::{fitted, within},
+    board::{fitted, undirected, within},
     showing::{Ask, Exchange, How, NO_TOAST, Toasted, Viewing},
 };
+use climon2_core::wire::Name;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -69,6 +76,44 @@ pub(super) const TIMINGS: Timings = Timings {
 /// than one that shows the toast does.
 pub(super) const ANSWER_MOST: Duration = Duration::from_secs(3);
 
+/// What a web view said it has no clear spot for, and reported nothing of
+/// itself since. An announcement goes where another toast does not: a web
+/// view whose Snapshot mode is on holds back every toast but that (#1986).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Blocked {
+    #[default]
+    Nothing,
+    /// For a toast that is no announcement.
+    Toasts,
+    /// The same, as its Snapshot mode holds back every such toast.
+    Held,
+    /// For an announcement, and so for no toast.
+    Everything,
+}
+
+impl Blocked {
+    /// What a web view has no spot for once it did `how` with a toast that
+    /// is an `announcement` or is not.
+    fn by(how: How, announcement: bool) -> Self {
+        match (how, announcement) {
+            (How::Blocked | How::Held, true) => Self::Everything,
+            (How::Blocked, false) => Self::Toasts,
+            (How::Held, false) => Self::Held,
+            (How::Shown | How::Dismissed, _) => Self::Nothing,
+        }
+    }
+
+    /// Whether there may be a spot for a toast that is an `announcement`,
+    /// or for one that is not.
+    fn leaves_room(self, announcement: bool) -> bool {
+        match self {
+            Self::Nothing => true,
+            Self::Toasts | Self::Held => announcement,
+            Self::Everything => false,
+        }
+    }
+}
+
 /// The toast as one web view has it.
 #[derive(Debug, Default)]
 pub(super) struct Toasting {
@@ -77,9 +122,7 @@ pub(super) struct Toasting {
     told: Option<u64>,
     /// It shows that one in full.
     pub(super) shown: bool,
-    /// It has no clear spot, and reported nothing of itself since it said
-    /// so.
-    blocked: bool,
+    blocked: Blocked,
     /// Since when, on the web monitor's clock, it is to show a toast and
     /// has not said that it does.
     owes: Option<Duration>,
@@ -95,15 +138,15 @@ impl Toasting {
     /// Its web view reported itself, so it may have a clear spot again. A
     /// report is no answer to a toast, and gives it no time back.
     pub(super) fn reported(&mut self) {
-        self.blocked = false;
+        self.blocked = Blocked::Nothing;
     }
 
-    /// Its web view did `how` at `now` with the toast it is to show. Only
-    /// a toast that is over for it gives it its time again: one that it
+    /// Its web view did `how` at `now` with the toast it is to show, which
+    /// is an `announcement` or is not. Only a toast that is over for it gives it its time again: one that it
     /// dismissed here, and one that it shows once that is told another.
-    fn does(&mut self, how: How, now: Duration) {
+    fn does(&mut self, how: How, announcement: bool, now: Duration) {
         self.shown = how == How::Shown;
-        self.blocked = how == How::Blocked;
+        self.blocked = Blocked::by(how, announcement);
         self.owing(false, now);
         if how == How::Dismissed {
             self.waited = Duration::ZERO;
@@ -130,11 +173,11 @@ impl Toasting {
         new
     }
 
-    /// Whether its web view is, at `now`, `offered` a toast of which it
-    /// has said neither that it shows it nor that it has no spot for it:
-    /// the time it is counts.
+    /// Whether its web view is, at `now`, `offered` a toast that it did not
+    /// say it has no spot for. While it has not said either that it shows
+    /// it, that time counts.
     fn owing(&mut self, offered: bool, now: Duration) {
-        if offered && !(self.shown || self.blocked || self.silent) {
+        if offered && !(self.shown || self.silent) {
             self.owes.get_or_insert(now);
         } else {
             self.waited = self.unanswered(now);
@@ -160,15 +203,20 @@ impl Toasting {
     }
 }
 
+/// Whether `toast` is an announcement.
+pub(super) fn is_announcement(toast: &Toast) -> bool {
+    toast.kind == Kind::Announcement
+}
+
 impl<H> Viewer<H> {
     /// Whether its page can be seen, whatever covers its session.
     pub(super) fn visible(&self) -> bool {
         self.report.visible && !self.away
     }
 
-    /// Whether it may show the next toast.
-    pub(super) fn has_room(&self) -> bool {
-        self.visible() && !self.toast.blocked && !self.toast.silent
+    /// Whether it may show the next toast, an `announcement` or another.
+    pub(super) fn has_room(&self, announcement: bool) -> bool {
+        self.visible() && self.toast.blocked.leaves_room(announcement) && !self.toast.silent
     }
 }
 
@@ -205,10 +253,22 @@ impl<H: Copy + Eq> Viewers<H> {
         };
         viewer.toast.answers(toast);
         if sessions.toast(holder) == Some(toast) {
-            viewer.toast.does(how, sessions.now());
-            self.answers(view, how, sessions.toast_said(holder));
+            let said = sessions.toast_said(holder);
+            let announcement = said.as_ref().is_some_and(is_announcement);
+            viewer.toast.does(how, announcement, sessions.now());
+            self.answers(view, how, said);
             sessions.toasted(holder, how, self);
         }
+    }
+
+    /// When the library said that input for a session may not have arrived,
+    /// the web view that shows that session says so in a toast (#2114).
+    pub(super) fn doubted<S: Sessions<Holder = H>>(&self, heard: &Heard, sessions: &mut S) {
+        let Heard::Unconfirmed(session) = heard else {
+            return;
+        };
+        let typed = self.views.values().filter(|view| view.pictures(session));
+        typed.for_each(|view| sessions.doubts(view.holder, session, self));
     }
 
     /// Has each announcement that the loop left on `exchange` said, in the
@@ -245,7 +305,8 @@ impl<H: Copy + Eq> Viewers<H> {
 
     /// Leaves for each web view the toast that it is to show now, when it
     /// is another than it was told last: none for one that cannot be seen.
-    /// One that is silent is left with the toast it has yet to answer.
+    /// One that is silent is left with the toast it has yet to answer. The
+    /// bell that is to ring there is left after its toast.
     pub(super) fn tells_toasts<S: Sessions<Holder = H>>(
         &mut self,
         sessions: &mut S,
@@ -258,7 +319,25 @@ impl<H: Copy + Eq> Viewers<H> {
                 let message = toast.map(|_| sessions.toast_message(viewer.holder));
                 exchange.toast(*view, message.unwrap_or_else(|| NO_TOAST.to_owned()));
             }
-            viewer.toast.owing(toast.is_some(), now);
+            let said = sessions.toast_said(viewer.holder);
+            let announcement = said.as_ref().is_some_and(is_announcement);
+            let offered = toast.is_some() && viewer.toast.blocked.leaves_room(announcement);
+            viewer.toast.owing(offered, now);
+            viewer.rings(sessions, |toast| exchange.bell(*view, toast));
+        }
+    }
+}
+
+impl<H: Copy> Viewer<H> {
+    /// Has `bell` ring for the toast its web view was told of, if a bell is
+    /// to ring there now. One that holds its toasts back has it ring for
+    /// each that waits.
+    fn rings<S: Sessions<Holder = H>>(&self, sessions: &mut S, bell: impl FnOnce(Option<u64>)) {
+        if self.toast.blocked == Blocked::Held {
+            sessions.holds(self.holder);
+        }
+        if sessions.bell(self.holder) {
+            bell(self.toast.told);
         }
     }
 }
@@ -309,8 +388,8 @@ impl Stepped {
     }
 
     /// `holder`'s web view did `how` with the toast that shows. The first
-    /// that shows it in full starts its time, and hears its bell, which
-    /// #1401 brings to the web views.
+    /// that shows it in full starts its time, and its bell rings
+    /// ([`Sessions::bell`]).
     pub(super) fn does(&mut self, holder: HolderId, how: How, views: &Viewers<HolderId>) {
         let events = match how {
             How::Shown => {
@@ -319,7 +398,7 @@ impl Stepped {
                 let titled = began.map(|began| self.monitor.titled_for(holder, began, now));
                 titled.unwrap_or_default()
             }
-            How::Blocked => self.acts(holder, toasting(Does::Requeue), views),
+            How::Blocked | How::Held => self.acts(holder, toasting(Does::Requeue), views),
             How::Dismissed => self.acts(holder, toasting(Does::Dismiss), views),
         };
         self.hears(events);
@@ -329,6 +408,16 @@ impl Stepped {
     pub(super) fn notes(&mut self, holder: HolderId, text: String, views: &Viewers<HolderId>) {
         let events = self.acts(holder, toasting(Does::Notice(Kind::Notice, text)), views);
         self.hears(events);
+    }
+
+    /// `holder`'s web view, and no other, is to say that input for `session`
+    /// may not have arrived. A session that is listed no longer has nothing
+    /// said of it.
+    pub(super) fn doubted(&mut self, holder: HolderId, session: &str, views: &Viewers<HolderId>) {
+        if let Some(id) = self.listed(session) {
+            let events = self.acts(holder, toasting(Does::Unconfirmed(id)), views);
+            self.hears(events);
+        }
     }
 
     /// The web views of `holders` are each to say `text` in an
@@ -355,7 +444,7 @@ fn toasting(does: Does) -> Action {
 
 /// The protocol's word for each kind of toast but a link toast's, which
 /// is `link`. A kind that is not here is a `notice`.
-const WORDS: [(Kind, &str); 7] = [
+const WORDS: [(Kind, &str); 8] = [
     (Kind::Announcement, "announcement"),
     (Kind::Attention, "attention"),
     (Kind::Failed, "failed"),
@@ -363,6 +452,7 @@ const WORDS: [(Kind, &str); 7] = [
     (Kind::Copy, "copy"),
     (Kind::Overflow, "overflow"),
     (Kind::Hint, "hint"),
+    (Kind::Unconfirmed, "unconfirmed"),
 ];
 
 fn word(kind: Kind) -> &'static str {
@@ -382,10 +472,25 @@ fn linked(kind: Kind) -> Option<SessionState> {
     }
 }
 
-/// Whether a toast of `kind` says what became of its session, so that its
+/// Whether a toast of `kind` says something of its session, so that its
 /// text names the session and its machine is said beside it.
 fn news(kind: Kind) -> bool {
-    [Kind::Attention, Kind::Failed, Kind::Succeeded].contains(&kind)
+    let told = [Kind::Attention, Kind::Failed, Kind::Succeeded];
+    told.contains(&kind) || kind == Kind::Unconfirmed
+}
+
+/// What `toast` says, whose session is called `name` if it is news of one
+/// that has a name: the name before the session's title, or that input for
+/// the session may not have arrived. Inside that sentence no page can keep
+/// the name's direction to itself, so it is written undirected.
+fn words(toast: &Toast, name: Option<&str>) -> String {
+    if toast.kind == Kind::Unconfirmed {
+        return unconfirmed(&undirected(name.unwrap_or(&toast.label)));
+    }
+    name.map_or_else(
+        || toast.label.clone(),
+        |name| format!("{name} \u{2022} {}", toast.label),
+    )
 }
 
 /// The machine to say beside a toast about the session of `row`: the name
@@ -398,13 +503,13 @@ fn machine(row: &View) -> Option<&str> {
 }
 
 /// The machine to say beside `toast`, whose session's row is `row` if it
-/// is news of a listed session: the relay that a link toast is about, cut
-/// as in `relays`, or else that row's.
+/// is news of a listed session: the relay that the toast names itself, as
+/// one of a link and one of a copy do, or else that row's. It is cut as in
+/// `relays`.
 fn beside(toast: &Toast, row: Option<&View>) -> Option<String> {
-    match linked(toast.kind) {
-        Some(_) => toast.machine.as_deref().map(|name| within(name, NAME_MOST)),
-        None => row.and_then(machine).map(str::to_owned),
-    }
+    let named = toast.machine.as_deref();
+    let name = named.or_else(|| row.and_then(machine))?;
+    Some(within(name, NAME_MOST))
 }
 
 /// The `toast` message of `toast` with the number `number`, which has
@@ -414,10 +519,7 @@ fn message(number: u64, toast: &Toast, rows: &[View], remaining: Duration) -> St
     let session = toast.session.as_ref().filter(|_| news(toast.kind));
     let row = rows.iter().find(|row| session == Some(&row.id));
     let name = row.and_then(|row| row.annotations.name.as_ref());
-    let text = name.map_or_else(
-        || toast.label.clone(),
-        |name| format!("{} \u{2022} {}", name.as_str(), toast.label),
-    );
+    let text = words(toast, name.map(Name::as_str));
     let message = json!({
         "type": "toast",
         "toast": {
@@ -449,7 +551,6 @@ mod tests {
     };
     use super::*;
     use crate::showing::{Line, Presence, Report, Request, coming_tests::page, tests::VIEWED};
-    use climon2_core::wire::Name;
     use climon2_monitor::{PublicKey, SessionAt, annotations::Annotations};
     use serde_json::Value;
     use std::time::UNIX_EPOCH;
@@ -502,7 +603,7 @@ mod tests {
         let mut shown = Shown::new();
         let stands = |shown: &Shown| {
             let viewer = shown.views.views.values().next().unwrap();
-            (viewer.has_room(), viewer.toast.shown)
+            (viewer.has_room(false), viewer.toast.shown)
         };
         assert_eq!(shown.asks([did(7, How::Shown)]), [""; 0]);
         shown.played.toasts.insert(1, 7);
@@ -530,6 +631,103 @@ mod tests {
         assert_eq!(stands(&shown), (true, false), "the next is not shown yet");
     }
 
+    /// WTOAST-04: a web view is told of the bell that is to ring there with
+    /// the number of the toast that it is told of, once, and no other web
+    /// view is.
+    #[test]
+    fn wtoast_04_a_web_view_is_told_of_its_bell_with_its_toast() {
+        let mut shown = Shown::new();
+        let other = shown.exchange.line(VIEWED);
+        shown.turn();
+        shown.played.toasts.insert(1, 7);
+        shown.played.bells.push(1);
+        shown.turn();
+        assert_eq!(shown.line.toast(), "toast 7");
+        let bell = |line: &Line| line.bell().map(|bell| serde_json::from_str(&bell).unwrap());
+        assert_eq!(
+            bell(&shown.line),
+            Some(json!({ "type": "bell", "toast": 7 }))
+        );
+        assert_eq!(bell(&other), None);
+        shown.turn();
+        assert_eq!(bell(&shown.line), None);
+    }
+
+    /// TST-07, WTERM-10: while a web view holds its toasts back the library
+    /// hears in every turn that the bell of each that waits is to ring
+    /// there. That lasts until it reports itself, or shows a toast. A web
+    /// view that has no spot for another reason holds none, and neither does
+    /// one with no spot for an announcement.
+    #[test]
+    fn tst_07_a_web_view_that_holds_its_toasts_back_has_each_bell_ring() {
+        let mut shown = Shown::new();
+        shown.played.toasts.insert(1, 7);
+        shown.turn();
+        assert_eq!(shown.asks([did(7, How::Blocked)]), ["Blocked 1"]);
+        assert_eq!(shown.asks([did(7, How::Held)]), ["Held 1", "holds 1"]);
+        let room = |shown: &Shown| {
+            let viewer = shown.views.views.values().next().unwrap();
+            [false, true].map(|announcement| viewer.has_room(announcement))
+        };
+        assert_eq!(room(&shown), [false, true]);
+        // The library took the toast back, and another waits by now.
+        shown.played.toasts.clear();
+        shown.played.bells.push(1);
+        shown.turn();
+        assert_eq!(shown.played.asked(), ["holds 1"]);
+        let bell: Value = serde_json::from_str(&shown.line.bell().unwrap()).unwrap();
+        assert_eq!(bell, json!({ "type": "bell", "toast": null }));
+        assert_eq!(shown.asks([Ask::Report(VIEWED)]), [""; 0]);
+
+        shown.played.toasts.insert(1, 8);
+        shown.turn();
+        shown.asks([did(8, How::Held)]);
+        assert_eq!(shown.asks([did(8, How::Shown)]), ["Shown 1"]);
+        shown.played.said = Some(Toast {
+            kind: Kind::Announcement,
+            session: None,
+            machine: None,
+            label: "Paired".to_owned(),
+            detail: None,
+        });
+        assert_eq!(shown.asks([did(8, How::Held)]), ["Held 1"]);
+        assert_eq!(room(&shown), [false, false]);
+    }
+
+    /// TST-07, WTERM-10, with the monitor library itself: a toast that a
+    /// web view holds back rings there once, as it comes to wait, and not
+    /// again as it shows. One that shows at once rings as it does.
+    #[test]
+    fn tst_07_the_library_rings_once_for_a_toast_that_a_web_view_holds_back() {
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        stood.turn();
+        let holder = stood.stepped.monitor.holders()[1];
+        let mut rings = |how: Option<How>, raised: Option<&str>| {
+            if let Some(text) = raised {
+                let toast = toasting(Does::Notice(Kind::Attention, text.to_owned()));
+                stood.stepped.acts(holder, toast, &stood.views);
+                stood.turn();
+            }
+            let toast: Value = serde_json::from_str(&line.toast()).unwrap();
+            if let Some(how) = how {
+                let toast = toast["toast"]["id"].as_u64().unwrap();
+                line.ask(Ask::Toast(Toasted { toast, how }));
+            }
+            stood.turn();
+            line.bell().is_some()
+        };
+        assert!(!rings(None, Some("one")), "nobody has shown it yet");
+        assert!(rings(Some(How::Shown), None));
+        assert!(!rings(Some(How::Dismissed), None));
+        assert!(rings(Some(How::Held), Some("two")));
+        assert!(!rings(None, None), "once");
+        assert!(rings(None, Some("three")), "another waits behind it");
+        line.ask(Ask::Report(VIEWED));
+        assert!(!rings(None, None));
+        assert!(!rings(Some(How::Shown), None), "it rang before");
+    }
+
     /// WTOAST-02: a web view that is away has no room, and its page is
     /// there again for toasts once it is back.
     #[test]
@@ -539,7 +737,7 @@ mod tests {
         shown.line.lingers();
         shown.turn();
         let viewer = shown.views.views.values().next().unwrap();
-        assert!(!viewer.has_room());
+        assert!(!viewer.has_room(false));
         shown.played.asked();
         let back = shown.exchange.line(VIEWED);
         back.ask(Ask::Page(page("a")));
@@ -867,7 +1065,7 @@ mod tests {
     #[test]
     fn wtoast_03_a_toast_waits_three_seconds_in_all_for_a_web_view() {
         let mut shown = Shown::new();
-        let room = |shown: &Shown| shown.views.views.values().next().unwrap().has_room();
+        let room = |shown: &Shown| shown.views.views.values().next().unwrap().has_room(false);
         let at = |shown: &mut Shown, millis: u64| {
             shown.played.now = Duration::from_millis(millis);
             shown.turn();
@@ -1005,13 +1203,75 @@ mod tests {
         assert_eq!(stood.stepped.says_toast(holder), NO_TOAST);
     }
 
+    /// WTERM-10, WTOAST-03, with the monitor library itself: a web view that
+    /// has no spot for a toast, as while its Snapshot mode is on, is sent an
+    /// announcement all the same, without a report first. It is asked for
+    /// that one's answer as any web view is. When it has no spot for the
+    /// announcement either, it is sent nothing more until it reports itself.
+    #[test]
+    fn wterm_10_an_announcement_is_sent_to_a_web_view_with_no_spot_for_a_toast() {
+        let mut stood = Stood::new();
+        let line = stood.exchange.line(VIEWED);
+        line.ask(says("waits"));
+        stood.at(0);
+        stood.does(&line, How::Blocked);
+        stood.at(10_000);
+        assert_eq!(line.toast(), NO_TOAST);
+        assert!(stood.exchange.announces("Paired".to_owned()));
+        stood.at(10_500);
+        assert_eq!(toast(&line)["text"], "Paired");
+        stood.does(&line, How::Blocked);
+        assert_eq!(line.toast(), NO_TOAST);
+        assert!(stood.exchange.announces("Revoked".to_owned()));
+        stood.at(20_000);
+        assert_eq!(line.toast(), NO_TOAST, "it has no spot for one either");
+        line.ask(Ask::Report(VIEWED));
+        stood.turn();
+        assert_eq!(toast(&line)["text"], "Paired");
+        stood.does(&line, How::Shown);
+        stood.at(23_000);
+        assert_eq!(toast(&line)["text"], "Revoked");
+        stood.does(&line, How::Dismissed);
+        assert_eq!(toast(&line)["text"], "waits", "and then what waited");
+    }
+
+    /// WTOAST-03, evidence for THR-05: that it had no spot for a toast is no
+    /// answer to the announcement after it. That waits three seconds for the
+    /// web view, and no more.
+    #[test]
+    fn wtoast_03_no_spot_for_a_toast_is_no_answer_to_an_announcement() {
+        let announcement = |told: &str| Toast {
+            kind: Kind::Announcement,
+            session: None,
+            machine: None,
+            label: told.to_owned(),
+            detail: None,
+        };
+        let mut shown = Shown::new();
+        shown.played.toasts.insert(1, 7);
+        shown.turn();
+        shown.asks([did(7, How::Blocked)]);
+        shown.played.now = Duration::from_secs(60);
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0], "it answered for that one");
+        shown.played.toasts.insert(1, 8);
+        shown.played.said = Some(announcement("Paired"));
+        shown.turn();
+        shown.played.now = Duration::from_millis(62_999);
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0]);
+        shown.played.now = Duration::from_secs(63);
+        shown.turn();
+        assert_eq!(shown.played.asked(), ["Dismissed 1"]);
+    }
+
     /// WTOAST-02: a web view that said nothing of itself yet has no room.
     #[test]
     fn wtoast_02_a_web_view_has_room_once_it_says_that_it_is_seen() {
         let mut viewer = Viewer::new(1);
-        assert!(!viewer.has_room());
+        assert!(!viewer.has_room(false));
         viewer.report.visible = true;
-        assert!(viewer.has_room());
+        assert!(viewer.has_room(false));
     }
 
     /// A toast is told from another by when it began and by what it says.
@@ -1122,10 +1382,67 @@ mod tests {
         }
     }
 
+    /// #2114: the toast about input that may not have arrived
+    /// names the session, by its title where it has no name, and the machine
+    /// that is remembered.
+    #[test]
+    fn input_that_may_not_have_arrived_is_said_with_the_sessions_name() {
+        let local = SessionAt::local(ID.parse().unwrap());
+        let relayed = SessionAt {
+            machine: Machine::Relay(PublicKey::from_bytes([7; 32])),
+            ..local.clone()
+        };
+        let says = |name: &str| {
+            format!("Some keys may not have reached {name}. Check before typing them again.")
+        };
+        let named = row(relayed.clone(), "desk", Some("api"));
+        let told = |id, shown: Option<&View>| told(Kind::Unconfirmed, id, shown);
+        assert_eq!(told(&relayed, Some(&named)), (json!("desk"), says("api")));
+        let bare = row(local.clone(), climon2_monitor::LOCAL, None);
+        let title = says("laptop: build");
+        assert_eq!(told(&local, Some(&bare)), (Value::Null, title.clone()));
+        assert_eq!(told(&local, None), (Value::Null, title));
+    }
+
+    /// WTERM-03: a name stands inside that sentence, which is the web
+    /// monitor's own, so it is written there without the characters that
+    /// change the direction of writing. Before a title it stands alone,
+    /// and is told as it is.
+    #[test]
+    fn wterm_03_a_name_inside_a_sentence_cannot_change_its_direction() {
+        let local = SessionAt::local(ID.parse().unwrap());
+        let named = row(local.clone(), "desk", Some("a\u{202e}p\u{2067}i\u{200f}"));
+        let (_, said) = told(Kind::Unconfirmed, &local, Some(&named));
+        assert_eq!(
+            said,
+            "Some keys may not have reached api. Check before typing them again."
+        );
+        let (_, news) = told(Kind::Attention, &local, Some(&named));
+        assert_eq!(news, "a\u{202e}p\u{2067}i\u{200f} \u{2022} laptop: build");
+    }
+
+    /// #2114: the web view that is asked says it of a session in
+    /// the list, and nothing is said of one that is not.
+    #[test]
+    fn the_library_is_asked_for_a_session_that_is_listed() {
+        let mut stood = Stood::new();
+        let _line = stood.exchange.line(VIEWED);
+        stood.turn();
+        let holder = stood.stepped.monitor.holders()[1];
+        let said = |stood: &Stood| stood.stepped.toast_said(holder).map(|toast| toast.kind);
+        stood.stepped.doubted(holder, OTHER, &stood.views);
+        stood.turn();
+        assert_eq!(said(&stood), None);
+        stood.stepped.doubted(holder, ID, &stood.views);
+        stood.turn();
+        assert_eq!(said(&stood), Some(Kind::Unconfirmed));
+    }
+
     /// WLINK-02: a link toast names its relay as the library gives it, apart
     /// from its text, which is the label of the state alone, and says that
     /// state by its word, in which the page draws it. No other toast has a
-    /// state. Its relay is cut as in `relays`.
+    /// state. Its relay is cut as in `relays`. Any other toast that names a
+    /// relay, as a copy of a session behind one does, says it there too.
     #[test]
     fn wlink_02_a_link_toast_says_its_relay_and_the_state_of_its_link() {
         let link = |state: SessionState, machine: &str| Toast {
@@ -1155,11 +1472,7 @@ mod tests {
             ..link(SessionState::LinkLost, "desk")
         };
         assert_eq!(said(&plain)["state"], Value::Null);
-        assert_eq!(
-            said(&plain)["machine"],
-            Value::Null,
-            "only a link toast names a relay itself"
-        );
+        assert_eq!(said(&plain)["machine"], "desk", "it is not lost");
     }
 
     /// Each kind has the protocol's word for it.
@@ -1176,6 +1489,7 @@ mod tests {
             Kind::Hint,
             Kind::Link(SessionState::LinkLost),
             Kind::Link(SessionState::PairAgain),
+            Kind::Unconfirmed,
         ];
         let words = [
             "announcement",
@@ -1188,6 +1502,7 @@ mod tests {
             "hint",
             "link",
             "link",
+            "unconfirmed",
         ];
         assert_eq!(kinds.map(word), words);
     }

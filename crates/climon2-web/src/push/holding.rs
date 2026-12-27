@@ -37,6 +37,8 @@ use std::time::Duration;
 pub(crate) struct Looking {
     /// A web view can be seen and has the focus.
     pub(crate) in_front: bool,
+    /// The paired browser of each such web view.
+    pub(crate) front: Vec<Whose>,
     /// The paired browser of each web view that can be seen.
     pub(crate) visible: Vec<Whose>,
     pub(crate) viewed: Vec<Viewed>,
@@ -82,12 +84,16 @@ struct Held {
     shown: Vec<Whose>,
 }
 
-impl Held {
-    /// Whether it is still to be told while the monitor lists `sightings`.
-    fn holds(&self, sightings: &[Sighting]) -> bool {
+impl Event {
+    /// Its session as `sightings` list it, if they do.
+    pub(super) fn listed<'a>(&self, sightings: &'a [Sighting]) -> Option<&'a Sighting> {
         let mut listed = sightings.iter();
-        let now = listed.find(|sighting| sighting.session == self.event.session);
-        now.is_some_and(|now| match self.event.kind {
+        listed.find(|sighting| sighting.session == self.session)
+    }
+
+    /// Whether it is still to be told while the monitor lists `sightings`.
+    pub(super) fn holds(&self, sightings: &[Sighting]) -> bool {
+        self.listed(sightings).is_some_and(|now| match self.kind {
             Kind::Attention => {
                 [Standing::NeedsAttention, Standing::Unreached].contains(&now.standing)
             }
@@ -98,31 +104,42 @@ impl Held {
     /// Whether `answered` is about its toast, and says `how`.
     fn was(&self, answered: &Answered, how: How) -> bool {
         let its = (&answered.session, answered.kind, answered.how);
-        its == (&self.event.session, self.event.kind, how)
+        its == (&self.session, self.kind, how)
     }
 
-    /// Why nobody is to be told of it, with `looking` as it is now, if so.
-    fn dealt_with(&self, looking: &Looking) -> Option<&'static str> {
+    /// Whether its toast was dismissed in a web view.
+    pub(super) fn is_dismissed(&self, looking: &Looking) -> bool {
         let mut answered = looking.answered.iter();
-        if answered.any(|answered| self.was(answered, How::Dismissed)) {
-            return Some("toast dismissed");
-        }
-        let viewed = looking.viewed.iter().any(|viewed| self.shows_in(viewed));
-        viewed.then_some("session viewed")
+        answered.any(|answered| self.was(answered, How::Dismissed))
+    }
+
+    /// Whether its session is viewed in a web view that shows what happened.
+    pub(super) fn is_viewed(&self, looking: &Looking) -> bool {
+        looking.viewed.iter().any(|viewed| self.shows_in(viewed))
     }
 
     /// Whether who views `viewed` sees what happened. How a session stands
     /// tells an outcome; it does not tell that one out of reach needs
     /// attention.
     fn shows_in(&self, viewed: &Viewed) -> bool {
-        let told = viewed.drawn || self.event.kind != Kind::Attention;
-        told && viewed.session == self.event.session
+        let told = viewed.drawn || self.kind != Kind::Attention;
+        told && viewed.session == self.session
+    }
+}
+
+impl Held {
+    /// Why nobody is to be told of it, with `looking` as it is now, if so.
+    fn dealt_with(&self, looking: &Looking) -> Option<&'static str> {
+        if self.event.is_dismissed(looking) {
+            return Some("toast dismissed");
+        }
+        self.event.is_viewed(looking).then_some("session viewed")
     }
 
     /// Keeps which browsers' web views showed its toast.
     fn hears(&mut self, looking: &Looking) {
         let answered = looking.answered.iter();
-        let shown = answered.filter(|answered| self.was(answered, How::Shown));
+        let shown = answered.filter(|answered| self.event.was(answered, How::Shown));
         let browsers: Vec<_> = shown.filter_map(|shown| shown.browser.clone()).collect();
         self.shown.extend(browsers);
     }
@@ -164,15 +181,11 @@ impl Holding {
         }
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.held.is_empty()
-    }
-
     /// The monitor lists `sightings` now: what is out of date by that is
     /// told to nobody.
     pub(super) fn lists(&mut self, sightings: &[Sighting]) {
         self.held.retain(|held| {
-            let holds = held.holds(sightings);
+            let holds = held.event.holds(sightings);
             if !holds {
                 held.dropped("out of date");
             }
@@ -289,7 +302,7 @@ mod tests {
     #[test]
     fn wpush_04_with_nobody_in_front_all_is_told_at_once_but_where_it_is_seen() {
         let mut holding = holding(Kind::Failed, &["b", "a"]);
-        assert!(!holding.is_empty());
+        assert!(!holding.held.is_empty());
         let looking = Looking {
             visible: vec![browser("desk")],
             ..Looking::default()
@@ -299,7 +312,7 @@ mod tests {
             but: vec![browser("desk")],
         };
         assert_eq!(holding.turn(T0, &looking), [release("b"), release("a")]);
-        assert!(holding.is_empty());
+        assert!(holding.held.is_empty());
         assert_eq!(holding.turn(at(15_000), &looking), []);
     }
 
@@ -339,7 +352,7 @@ mod tests {
                     ..dealt_with.clone()
                 };
                 assert_eq!(told(&mut holding, now, &looking), ["b"], "{looking:?}");
-                assert!(holding.is_empty());
+                assert!(holding.held.is_empty());
             }
         }
         for other in [
@@ -404,12 +417,12 @@ mod tests {
         ] {
             let mut holding = holding(Kind::Attention, &["b"]);
             holding.lists(&listed(standing));
-            assert_eq!(!holding.is_empty(), kept, "{standing:?}");
+            assert_eq!(!holding.held.is_empty(), kept, "{standing:?}");
         }
         let mut again = holding(Kind::Attention, &["a"]);
         again.takes(event("a", Kind::Attention), at(9_000));
         assert_eq!(told(&mut again, at(15_000), &in_front()), ["a"]);
-        assert!(again.is_empty(), "one event for a session");
+        assert!(again.held.is_empty(), "one event for a session");
 
         let mut ended = holding(Kind::Failed, &["b", "gone"]);
         ended.lists(&listed(Standing::Failed));

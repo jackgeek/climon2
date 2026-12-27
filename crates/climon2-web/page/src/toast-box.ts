@@ -10,11 +10,12 @@
 // no text looks like, and comes from the web monitor alone.
 //
 // It has no Tab stop. The keyboard's ways to a session that needs attention
-// are the sessions list and, once there is one, the attention jump. A screen
-// reader is told each toast by a line of its own that nobody sees.
+// are the attention jump and the sessions list. A screen reader is told each
+// toast by a line that nobody sees.
 import type { Row, Toast } from "./messages";
 import { type Box, GAP, spot } from "./placing";
-import { type Draws, texts, tint, urgent } from "./toasts";
+import { type Draws, detailed, texts, tint, urgent } from "./toasts";
+import { plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -43,6 +44,12 @@ function seen(one: Element): Box {
     }
   }
   return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+
+/** The room in `one`, inside its frame. */
+function inner(one: Element): Box {
+  const { left, top } = one.getBoundingClientRect();
+  return { left: left + one.clientLeft, top: top + one.clientTop, width: one.clientWidth, height: one.clientHeight };
 }
 
 export class ToastBox implements Draws {
@@ -95,7 +102,7 @@ export class ToastBox implements Draws {
     const box = element("toast");
     this.fills(toast);
     const phone = element("view").classList.contains("phone");
-    const room = element(phone ? "view" : "terminal").getBoundingClientRect();
+    const room = inner(element(phone ? "view" : "terminal"));
     const widest = room.width - 2 * GAP;
     box.style.width = phone ? `${widest}px` : "max-content";
     box.style.maxWidth = `${phone ? widest : Math.min(WIDEST, widest)}px`;
@@ -122,9 +129,14 @@ export class ToastBox implements Draws {
     }
   }
 
-  says({ kind, machine, text, detail }: Toast): void {
-    const said = [machine, text, detail].filter(Boolean).join(" ");
-    element(urgent(kind) ? "toast-alert" : "toast-status").textContent = said;
+  says(toast: Toast): void {
+    const { kind, machine, text } = toast;
+    const said = [machine, text, detailed(toast)].filter(Boolean).join(" ");
+    if (urgent(kind)) {
+      plain(element("toast-alert"), "toast-heard", said);
+    } else {
+      plain(element("toast-status"), "toast-heard", said);
+    }
   }
 
   quiet(): void {
@@ -138,6 +150,7 @@ export class ToastBox implements Draws {
     this.sizes.disconnect();
     clearTimeout(this.later);
     this.presses(undefined);
+    this.quiet();
   }
 
   private fills(toast: Toast): void {
@@ -145,12 +158,12 @@ export class ToastBox implements Draws {
     element("toast").dataset.kind = toast.kind;
     // A link toast has the colour of the label that its relay's rows show.
     element("toast").style.setProperty("--kind", tint(toast));
-    element("toast-machine").textContent = toast.machine;
-    element("toast-name").textContent = name;
+    plain(element("toast-machine"), "toast", toast.machine);
+    plain(element("toast-name"), "toast", name);
     element("toast-name").style.color = colour;
     element("toast-dot").textContent = name && "•";
-    element("toast-rest").textContent = rest;
-    element("toast-detail").textContent = toast.detail;
+    plain(element("toast-rest"), "toast", rest);
+    plain(element("toast-detail"), "toast", detailed(toast));
   }
 
   /** The page is pressed at `at`, or no more. What began beside the toast, such as a drag over the session, goes on under it. */

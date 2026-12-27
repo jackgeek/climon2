@@ -23,6 +23,8 @@ function browser(rest: Partial<Browser> = {}): Browser {
     views: 1,
     since: 1,
     notifications: false,
+    notifications_working: false,
+    notifications_ended: false,
     hide_names: false,
     ...rest,
   };
@@ -227,7 +229,8 @@ test("wpush_10: notifications are turned on by the permission, the key, the subs
 
   mine.browser.subscribed.resolve(SUBSCRIPTION);
   await settled();
-  expect(mine.done()).toEqual([["notifications_on", SUBSCRIPTION, 2]]);
+  // The user turned them on: this is no renewal.
+  expect(mine.done()).toEqual([["notifications_on", { ...SUBSCRIPTION, renewal: false }, 2]]);
   expect(mine.switches.drawn).toMatchObject({ on: false, free: false });
 
   mine.switches.answered(ok(2));
@@ -339,6 +342,132 @@ test("wpush_10: a subscription that the web monitor refuses is ended, and the wo
     expect(mine.did).toEqual(["withdraw", ["say", says], "changed"]);
     expect(mine.switches.drawn).toMatchObject({ on: false, free: true });
   }
+});
+
+/** A browser whose subscription the push service ended, as the web monitor tells it. */
+const ENDED = browser({ notifications_ended: true });
+
+/** Switches of a browser that allows notifications, told on a connection that is there that its subscription ended. */
+function ended(rest: Partial<Around> = {}) {
+  const mine = made(rest);
+  mine.browser.permission = "granted";
+  mine.switches.offers({ notifications: true });
+  mine.switches.loses(false);
+  mine.switches.lists([ENDED], OWN);
+  return mine;
+}
+
+test("wpush_06: a browser whose subscription the push service ended subscribes again when it opens, and its user is asked and told nothing", async () => {
+  const mine = ended();
+  // The permission is there, so nobody is asked for it. What the browser kept is not withdrawn beside it.
+  expect(mine.done()).toEqual([["notifications_key", {}, 1]]);
+  expect(mine.switches.drawn).toMatchObject({ on: false, free: false });
+  mine.switches.lists([ENDED], OWN);
+  mine.switches.answered({ ...ok(1), key: KEY } as Result);
+  mine.browser.subscribed.resolve(SUBSCRIPTION);
+  await settled();
+  expect(mine.done()).toEqual([
+    ["subscribe", KEY],
+    // A renewal, which the web monitor answers with no test notification.
+    ["notifications_on", { ...SUBSCRIPTION, renewal: true }, 2],
+  ]);
+  mine.switches.answered(ok(2));
+  expect(mine.done()).toEqual([]);
+  expect(mine.switches.drawn).toMatchObject({ on: true, free: true });
+
+  // Ended again on the same connection: once is enough, and the browser keeps nothing.
+  mine.switches.lists([browser({ notifications: true })], OWN);
+  mine.switches.lists([ENDED], OWN);
+  expect(mine.done()).toEqual(["withdraw"]);
+  // The next connection tries again.
+  mine.switches.loses(true);
+  expect(mine.done()).toEqual([]);
+  mine.switches.loses(false);
+  expect(mine.done()).toEqual([["notifications_key", {}, 3]]);
+});
+
+test("wpush_06: a browser that is told before its connection is there subscribes again once it is", () => {
+  const mine = made();
+  mine.browser.permission = "granted";
+  mine.switches.offers({ notifications: true });
+  mine.switches.lists([ENDED], OWN);
+  // What it kept is not withdrawn: another subscription is to come.
+  expect(mine.done()).toEqual([]);
+  mine.switches.loses(false);
+  expect(mine.done()).toEqual([["notifications_key", {}, 1]]);
+});
+
+test("wpush_06: a page that is open when its subscription ends subscribes again too", () => {
+  const mine = told(true);
+  mine.browser.permission = "granted";
+  mine.switches.lists([ENDED], OWN);
+  expect(mine.done()).toEqual([["notifications_key", {}, 1]]);
+});
+
+test("wpush_06: a subscription is made again only where the user allows it and the web monitor offers it", () => {
+  for (const permission of ["default", "denied"] as const) {
+    const mine = made();
+    mine.browser.permission = permission;
+    mine.switches.offers({ notifications: true });
+    mine.switches.loses(false);
+    mine.switches.lists([ENDED], OWN);
+    // The user is not asked, for they pressed nothing.
+    expect(mine.done()).toEqual(["withdraw"]);
+    expect(mine.switches.drawn).toMatchObject({ on: false, free: true });
+  }
+  expect(ended({ able: false }).done()).toEqual(["withdraw"]);
+  const none = made();
+  none.browser.permission = "granted";
+  none.switches.offers({ notifications: false });
+  none.switches.loses(false);
+  none.switches.lists([ENDED], OWN);
+  expect(none.done()).toEqual(["withdraw"]);
+  // One that is off because its user turned it off stays off.
+  const off = made();
+  off.browser.permission = "granted";
+  off.switches.offers({ notifications: true });
+  off.switches.loses(false);
+  off.switches.lists([browser()], OWN);
+  expect(off.done()).toEqual(["withdraw"]);
+});
+
+test("wpush_06: a subscription that cannot be made again leaves notifications off, and nothing is said", async () => {
+  const refuses = ended();
+  refuses.done();
+  refuses.switches.answered(refused(1, "unavailable", "It cannot."));
+  expect(refuses.done()).toEqual(["withdraw"]);
+  expect(refuses.switches.drawn).toMatchObject({ on: false, free: true });
+  refuses.switches.lists([ENDED], OWN);
+  expect(refuses.done()).toEqual([]);
+
+  const unmade = ended();
+  unmade.switches.answered({ ...ok(1), key: KEY } as Result);
+  unmade.done();
+  unmade.browser.subscribed.reject(new Error("no"));
+  await settled();
+  expect(unmade.done()).toEqual(["withdraw"]);
+
+  const host = ended();
+  host.switches.answered({ ...ok(1), key: KEY } as Result);
+  host.browser.subscribed.resolve(SUBSCRIPTION);
+  await settled();
+  host.done();
+  host.switches.answered(refused(2, "push_host", null));
+  expect(host.done()).toEqual(["withdraw"]);
+  // Its user turns them on as ever, and is told what comes of it.
+  host.switches.turns(true);
+  expect(host.done()).toEqual(["ask"]);
+});
+
+test("wpush_06: a user who turns them on where the subscription ended is renewing nothing", async () => {
+  const mine = made();
+  // Nothing is made again by itself where the user was not asked yet.
+  mine.browser.permission = "default";
+  mine.switches.offers({ notifications: true });
+  mine.switches.loses(false);
+  mine.switches.lists([ENDED], OWN);
+  await handed(mine);
+  expect(mine.done()).toContainEqual(["notifications_on", { ...SUBSCRIPTION, renewal: false }, 2]);
 });
 
 test("wpush_10: turning them off asks the web monitor, and then the browser keeps no worker and no subscription", () => {

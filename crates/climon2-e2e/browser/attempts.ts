@@ -111,3 +111,17 @@ export async function settled(page: Page): Promise<void> {
   await seen(page);
   await expect.poll(async () => (await heard(page)).pongs).toBeGreaterThan(pongs);
 }
+
+/** The `hello` of each connection of `page`, which has not connected yet: why it connected, as which page, and to which session. */
+export function hellos(page: Page): { opened: string; page: string; session: string | null }[] {
+  const said: { opened: string; page: string; session: string | null }[] = [];
+  page.on("websocket", (socket) => {
+    socket.on("framesent", ({ payload }) => {
+      const message = typeof payload === "string" ? JSON.parse(payload) : {};
+      if (message.type === "hello") {
+        said.push({ opened: message.opened, page: message.page, session: message.session });
+      }
+    });
+  });
+  return said;
+}

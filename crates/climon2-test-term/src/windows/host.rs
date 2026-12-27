@@ -37,13 +37,19 @@ use windows_sys::Win32::{
 /// its shell (docs/for-humans/windows/qualification.md, "Host models").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HostModel {
-    /// Windows Terminal: creation flags `0x08` (grapheme width), keys in
-    /// win32-input-mode once ConPTY asks for it, and close by closing the
+    /// Windows Terminal 1.25 and later: creation flags `0x08` (grapheme
+    /// width), keys in win32-input-mode once ConPTY asks for it, or as the
+    /// kitty keyboard protocol's once a program pushes it, which it then
+    /// sends instead (measured for #2109,
+    /// docs/research/windows-terminal-keys.md), and close by closing the
     /// pseudoconsole. Like Windows Terminal it releases the pseudoconsole
     /// once the shell has started, so the console ends when its last
     /// process leaves.
     #[default]
     WindowsTerminal,
+    /// Windows Terminal before 1.25: the same, but it does not answer the
+    /// kitty keyboard protocol.
+    OlderWindowsTerminal,
     /// The VS Code integrated terminal: creation flags `0`, keys as plain VT
     /// sequences, or as the kitty keyboard protocol's once a program pushes
     /// it, which VS Code speaks by default
@@ -60,27 +66,46 @@ impl HostModel {
     fn flags(self) -> u32 {
         match self {
             // PSEUDOCONSOLE_GLYPH_WIDTH_GRAPHEMES, Windows Terminal's default.
-            Self::WindowsTerminal => 0x08,
+            Self::WindowsTerminal | Self::OlderWindowsTerminal => 0x08,
             Self::VsCode => 0,
         }
     }
 
     /// Whether the host answers `CSI ? u` and keeps the kitty flags pushed.
     fn kitty(self) -> bool {
-        self == Self::VsCode
+        self != Self::OlderWindowsTerminal
+    }
+
+    /// Sets what the real host says of itself in its shell's environment
+    /// (measured for #1471): Windows Terminal sets `WT_SESSION` and no
+    /// `COLORTERM`, and VS Code sets `COLORTERM=truecolor` and no
+    /// `WT_SESSION`. Neither is taken from the test's own environment, nor
+    /// is `NO_COLOR`, which neither host sets.
+    fn describe(self, command: &mut CommandBuilder) {
+        command.env_remove("NO_COLOR");
+        match self {
+            Self::WindowsTerminal | Self::OlderWindowsTerminal => {
+                command.env("WT_SESSION", "0d5c0000-0000-4000-8000-00000000c0de");
+                command.env_remove("COLORTERM");
+            }
+            Self::VsCode => {
+                command.env("COLORTERM", "truecolor");
+                command.env_remove("WT_SESSION");
+            }
+        }
     }
 
     /// The bytes the host sends for a key, given whether ConPTY asked for
     /// win32-input-mode and the modes its screen has on.
     fn encode(self, key: Key, modifiers: Modifiers, win32: bool, mode: TermMode) -> Vec<u8> {
+        let disambiguated = mode.contains(TermMode::DISAMBIGUATE_ESC_CODES);
         match self {
-            Self::WindowsTerminal if win32 => keys::win32(key, modifiers),
-            Self::VsCode if mode.contains(TermMode::DISAMBIGUATE_ESC_CODES) => {
-                keys::kitty(key, modifiers)
+            Self::WindowsTerminal if disambiguated => keys::windows_terminal(key, modifiers),
+            Self::VsCode if disambiguated => keys::kitty(key, modifiers),
+            Self::WindowsTerminal | Self::OlderWindowsTerminal if win32 => {
+                keys::win32(key, modifiers)
             }
-            Self::WindowsTerminal | Self::VsCode => {
-                keys::vt(key, modifiers, mode.contains(TermMode::APP_CURSOR))
-            }
+            _ => keys::vt(key, modifiers, mode.contains(TermMode::APP_CURSOR)),
         }
     }
 }
@@ -168,6 +193,7 @@ impl Terminal {
             ..options
         };
         check_size(rows, cols)?;
+        settings.model.describe(&mut command);
         crate::inside::host(&mut command, 0)?;
         let conpty = ConPty::pinned()?;
         let (console_input, input) = pipe()?;
@@ -292,7 +318,7 @@ impl Terminal {
     pub fn close(&mut self) {
         if let Some(console) = self.console.take() {
             match self.settings.model {
-                HostModel::WindowsTerminal => drop(console),
+                HostModel::WindowsTerminal | HostModel::OlderWindowsTerminal => drop(console),
                 HostModel::VsCode => {
                     super::host_timing::vs_code_close_wait();
                     drop(console);

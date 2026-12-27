@@ -290,7 +290,9 @@ Raw mode clears `ENABLE_PROCESSED_INPUT`, `ENABLE_LINE_INPUT` and
 `ENABLE_ECHO_INPUT`, and sets `ENABLE_VIRTUAL_TERMINAL_INPUT`,
 `ENABLE_WINDOW_INPUT` and `ENABLE_EXTENDED_FLAGS` without quick edit. The
 client reads key-down records only: key-up records are ignored. Resize
-arrives as `WINDOW_BUFFER_SIZE_EVENT`. Close, logoff and shutdown end the
+arrives as `WINDOW_BUFFER_SIZE_EVENT`. One read takes at most 128 records; one
+that ends with an Escape goes on while the console holds more, so the Escape
+of a key or a mouse report is not taken for a pressed one. Close, logoff and shutdown end the
 client with 129. The monitor uses the same console rules.
 
 The client holds an Escape, and the bytes after it while they could still
@@ -376,6 +378,17 @@ helper looks again every 10 ms until the leader has joined
 ([#1788](https://github.com/jackgeek/climon2/issues/1788)). It gives up, with
 exit status 125, when the leader ends first or has no console, as a program
 with only windows of its own has none.
+
+The [monitor](../behaviour/monitor/README.md) passes Ctrl+Break on to the
+session taking input in the same way
+([#2295](https://github.com/jackgeek/climon2/issues/2295)). It turns on the
+kitty keyboard protocol, and Windows Terminal 1.25 then sends the key as
+`CSI 3 ; 5 u` with no console event, so it reads both forms. Where the key is
+a console event, Windows empties the console's unread input as it is pressed,
+so a key typed in the same instant can be lost, as in any console program. The
+event also reaches every other process on that console: a PowerShell that
+started climon2 enters its own debugger once climon2 exits, and `c` there goes
+on.
 
 Windows Terminal also sends a key-up record carrying `0x03` with Ctrl+Break;
 ignoring key-up records keeps it from arriving as Ctrl+C.

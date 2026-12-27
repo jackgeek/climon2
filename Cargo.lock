@@ -365,6 +365,7 @@ dependencies = [
 name = "climon2-client"
 version = "0.1.0-rc.1"
 dependencies = [
+ "climon2-client",
  "climon2-core",
  "climon2-fixtures",
  "climon2-platform",
@@ -546,6 +547,7 @@ dependencies = [
  "climon2-test-term",
  "libc",
  "portable-pty",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -563,6 +565,7 @@ dependencies = [
  "climon2-embed",
  "climon2-link",
  "climon2-platform",
+ "climon2-test-home",
  "climon2-test-net",
  "climon2-vt",
  "fuzzy-matcher",
@@ -629,6 +632,7 @@ dependencies = [
  "climon2-link",
  "climon2-platform",
  "climon2-relay",
+ "climon2-test-home",
  "climon2-test-term",
  "libc",
  "nix 0.31.3",
@@ -655,6 +659,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "climon2-test-home"
+version = "0.1.0-rc.1"
+dependencies = [
+ "climon2-core",
+ "climon2-platform",
+ "nix 0.31.3",
+ "tempfile",
+]
+
+[[package]]
 name = "climon2-test-net"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -676,6 +690,7 @@ dependencies = [
  "climon2-monitor-tui",
  "climon2-platform",
  "climon2-relay",
+ "climon2-test-home",
  "climon2-test-net",
  "climon2-vt",
  "climon2-web",
@@ -725,6 +740,7 @@ dependencies = [
  "climon2-core",
  "climon2-monitor",
  "climon2-platform",
+ "climon2-test-home",
  "climon2-test-term",
  "climon2-web",
  "coset",

@@ -15,6 +15,7 @@ import type { Passkey, Result } from "./messages";
 import { NAME_MOST, named } from "./paired";
 import { able } from "./passkey";
 import { type Line, Passkeys, lines, summary } from "./passkeys";
+import { labelled, plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -57,10 +58,10 @@ class LinePart {
   /** Says what `line` says now. Once the connection is `lost`, nothing is asked of the web monitor. */
   draw(line: Line, lost: boolean): void {
     this.line = line;
-    this.name.textContent = line.name;
-    this.id.textContent = line.id;
+    plain(this.name, "passkey", line.name);
+    plain(this.id, "passkey", line.id);
     this.added.textContent = `Added ${line.added}`;
-    this.remove.setAttribute("aria-label", `Remove the passkey ${line.name}`);
+    labelled(this.remove, "passkey-said", `Remove the passkey ${line.name}`, "aria-label");
     this.remove.disabled = lost;
   }
 }

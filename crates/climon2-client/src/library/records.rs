@@ -689,6 +689,13 @@ impl Event {
     /// Clipboard, Geometry or an annotations change (#607). Every other
     /// record but an outcome is protected progress.
     fn ordinary(&self) -> bool {
+        if let Self::Metadata(Metadata::Report(Report::Content(Content::Annotations {
+            initial,
+            ..
+        }))) = self
+        {
+            return !initial;
+        }
         matches!(
             self,
             Self::Metadata(
@@ -696,9 +703,7 @@ impl Event {
                     | Metadata::Report(
                         Report::Notification(_)
                             | Report::Progress(_)
-                            | Report::Content(
-                                Content::Clipboard(_) | Content::Annotations { initial: false, .. }
-                            )
+                            | Report::Content(Content::Clipboard(_))
                     )
             ) | Self::Presentation(Presentation::Screen(
                 Screen::Display(..) | Screen::Geometry(..)

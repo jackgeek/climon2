@@ -2,7 +2,7 @@
 //! mode and hint, or why nothing is shown.
 use super::*;
 
-/// The top row's error slot: prefix+j's `notice` while it shows (owner
+/// The top row's error slot: the attention jump's `notice` while it shows (owner
 /// decision on #114), otherwise the session's own error, otherwise, while
 /// the initial collection's late sessions still start, that discovery is
 /// incomplete (owner decision, 2026-11-16).
@@ -14,10 +14,16 @@ pub(crate) fn error<'a>(
     notice.or(own).or(late.then_some(LATE_INCOMPLETE))
 }
 
-/// The host's top row reversed: `text` from the left, clipped by display
-/// cell.
-pub(super) fn top_row(buffer: &mut Buffer, text: &str) {
-    let style = Style::new().reversed();
+/// Whether [`error`] says the session's `own` error: the `notice` wins over
+/// it.
+pub(super) fn failed(notice: Option<&str>, own: Option<&str>) -> bool {
+    notice.is_none() && own.is_some()
+}
+
+/// The host's top row reversed, or plain during a dropped key's `flash`
+/// (#1503): `text` from the left, clipped by display cell.
+pub(super) fn top_row(buffer: &mut Buffer, text: &str, flash: bool) {
+    let style = [Style::new().reversed(), Style::new()][usize::from(flash)];
     let blank = " ".repeat(buffer.area.width.into());
     for text in [&blank, text] {
         buffer.set_string(0, 0, text, style);
@@ -32,12 +38,6 @@ pub(super) fn mode_name(mode: KeyMode) -> &'static str {
     }
 }
 
-/// The label the status drawer shows: a remote session's starts with its
-/// `machine` and `: ` (chrome.md, "The top border").
-pub(crate) fn labelled(machine: Option<&str>, label: &str) -> String {
-    machine.map_or_else(|| label.to_owned(), |machine| format!("{machine}: {label}"))
-}
-
 /// A session's label with its name (#861; chrome.md, "The top border"):
 /// `name • title`, or the title alone for an unnamed session.
 pub(crate) fn named(
@@ -50,17 +50,14 @@ pub(crate) fn named(
     )
 }
 
-/// The control slot (chrome.md, "In each monitor state"): `History` while
-/// scrolled back, blank for a session not connected or ended, otherwise
-/// the control held.
+/// The control slot (chrome.md, "In each monitor state"): `Read-only` over
+/// retained history, `History` while a live session is scrolled back, blank
+/// for a session with no content, otherwise the control held.
 pub(super) fn control_slot<'a>(session: &Session<'a>) -> &'a str {
-    let shown = control(session);
-    let inactive = matches!(session.canvas, Canvas::NoContent(..) | Canvas::Retained(..))
-        || session.control == climon2_monitor::Control::Ended.label();
-    if inactive && shown != HISTORY {
-        ""
-    } else {
-        shown
+    match session.canvas {
+        _ if history::read_only(session) => READ_ONLY,
+        Canvas::NoContent(..) => "",
+        _ => control(session),
     }
 }
 
@@ -109,7 +106,7 @@ mod tests {
         for (cols, said) in [(20, "Terminal too small  "), (4, "Term")] {
             let host = Rect::new(0, 0, cols, 2);
             let mut shown = Buffer::empty(host);
-            top_row(&mut shown, TOO_SMALL);
+            top_row(&mut shown, TOO_SMALL, false);
             let mut expected = Buffer::empty(host);
             expected.set_string(0, 0, said, reversed);
             assert_eq!(shown, expected);
@@ -118,11 +115,11 @@ mod tests {
 
     /// CHR-01 (pure supplement; chrome.md, "In each monitor state"): the
     /// control slot shows the control held while acquiring, restoring,
-    /// controlling or on the placeholder, `History` once scrolled back, and
-    /// is blank for a session not connected, its retained history or a
-    /// final one.
+    /// controlling or on the take control screen, `History` once scrolled
+    /// back, `Read-only` over a lost or final session's retained history,
+    /// scrolled back or not, and is blank for a session with no content.
     #[test]
-    fn chr_01_the_control_slot_is_blank_unless_the_session_is_connected() {
+    fn chr_01_the_control_slot_says_who_controls_or_which_history_shows() {
         fn shown(control: &str, canvas: Canvas<'_>) -> String {
             control_slot(&session(&id(), control, canvas)).to_owned()
         }
@@ -130,47 +127,40 @@ mod tests {
         for control in [Control::Acquiring, Control::Restoring, Control::Controlling] {
             assert_eq!(shown(control.label(), Canvas::Nothing), control.label());
         }
-        let placeholder = Canvas::Placeholder(Placeholder::NotControlled);
-        assert_eq!(shown("Not controlling", placeholder), "Not controlling");
+        let screen = Canvas::TakeControlScreen(TakeControlScreen::NotControlled);
+        assert_eq!(shown("Not controlling", screen), "Not controlling");
         assert_eq!(
             shown("Not controlling", Canvas::NoContent("Starting", None)),
             ""
         );
         assert_eq!(
             shown("Not controlling", Canvas::Retained(model.view(), None)),
-            ""
+            READ_ONLY
         );
         assert_eq!(
             shown(Control::Ended.label(), Canvas::View(model.view())),
-            ""
+            READ_ONLY
         );
+        let nothing = Canvas::NoContent("Succeeded", None);
+        assert_eq!(shown(Control::Ended.label(), nothing), "");
         model.scroll(1);
+        let live = Canvas::View(model.view());
+        assert_eq!(shown("Controlling", live), "History");
         assert_eq!(
             shown("Not controlling", Canvas::Retained(model.view(), None)),
-            HISTORY
+            READ_ONLY
         );
         assert_eq!(
             shown(Control::Ended.label(), Canvas::View(model.view())),
-            HISTORY
+            READ_ONLY
         );
-    }
-
-    /// CHR-01 and LNK-09 (pure supplement): a remote session's label starts
-    /// with its machine; a local one's has none.
-    #[test]
-    fn a_remote_sessions_label_starts_with_its_machine() {
-        assert_eq!(
-            labelled(Some("laptop"), "web • npm run dev"),
-            "laptop: web • npm run dev"
-        );
-        assert_eq!(labelled(None, "vim"), "vim");
     }
 
     /// The owner's decision of 2026-11-16 on #266 (pure supplement): while
     /// the initial collection's late sessions still start, the top row's
     /// error slot says discovery is incomplete with a row selected too,
     /// unless the session has its own error, which it never hides.
-    /// Prefix+j's notice shows there first while it shows (NOT-03, owner
+    /// The attention jump's notice shows there first while it shows (NOT-03, owner
     /// decision on #114).
     #[test]
     fn a_late_collection_shows_in_the_error_slot_unless_the_session_has_its_own() {
@@ -208,5 +198,16 @@ mod tests {
         assert_eq!(slot(&model), "Controlling");
         model.scroll(1);
         assert_eq!(slot(&model), "History");
+    }
+
+    /// CHR-02 (pure supplement, #2054): only the session's own error, with
+    /// no notice over it, is an error; that discovery is incomplete is not.
+    #[test]
+    fn chr_02_only_the_sessions_own_error_is_one() {
+        let (notice, own) = (Some("copied"), Some("timed out"));
+        assert!(failed(None, own));
+        for (notice, own) in [(None, None), (notice, None), (notice, own)] {
+            assert!(!failed(notice, own), "{notice:?} {own:?}");
+        }
     }
 }

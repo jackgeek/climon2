@@ -11,6 +11,7 @@ import type { Row } from "./messages";
 import { columns, lines } from "./rows";
 import { LIMIT, Query } from "./search";
 import { isTaken } from "./typing";
+import { plain } from "./supplied";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -20,6 +21,8 @@ export type Around = {
   choose(session: string): void;
   /** The user asks to delete `session`. */
   remove(session: string): void;
+  /** The user asks what else can be done with `session`. */
+  more(session: string): void;
   /** What is wrong with the session of `row`, if something is. */
   wrong(row: Row): string | null;
 };
@@ -68,15 +71,21 @@ export class LargeList {
       { signal },
     );
     element("pane-sessions").addEventListener("keydown", (event) => this.key(event), { signal });
-    // A row that is reached with Tab is highlighted.
+    // A row that is reached with Tab is highlighted, by either of its buttons.
     this.host.addEventListener(
       "focusin",
       ({ target }) => {
-        this.browsing.point(String((target as HTMLElement).dataset.session));
+        const row = (target as Element).closest("li")?.querySelector<HTMLElement>("[data-session]");
+        this.browsing.point(String(row?.dataset.session));
         this.shows();
       },
       { signal },
     );
+  }
+
+  /** The session of the highlighted row, if one is. */
+  get highlighted(): string | null {
+    return this.browsing.highlighted;
   }
 
   /** The list opens with `rows`, and with no search. */
@@ -103,6 +112,10 @@ export class LargeList {
     if (compact !== this.compact) {
       this.compact = compact;
       this.host.classList.toggle("compact", compact);
+      // Its rows have a second button then, which a listbox may not hold.
+      const role = compact ? "grid" : "listbox";
+      this.host.setAttribute("role", role);
+      this.field.setAttribute("aria-haspopup", role);
       // A row of the other kind has other parts, so each is made anew.
       this.draws([]);
       this.shows(true);
@@ -132,9 +145,9 @@ export class LargeList {
         : this.lacks;
     const row = listed.find(({ session }) => session === highlighted);
     element("annotations").hidden = !row;
-    element("annotated-name").textContent = row ? (row.name ?? "Unnamed") : "";
+    plain(element("annotated-name"), "annotated", row ? (row.name ?? "Unnamed") : "");
     element("annotated-colour").textContent = row ? (row.colour ?? "none") : "";
-    element("annotated-note").textContent = row ? (row.note ?? "No note") : "";
+    plain(element("annotated-note"), "annotated", row ? (row.note ?? "No note") : "");
     if (moved) {
       host.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     }
@@ -149,7 +162,7 @@ export class LargeList {
       // In the wide layout the header says what is wrong.
       lines: compact ? (row) => lines(row, this.around.wrong(row)) : columns,
       refuge: field,
-      more: compact,
+      more: compact ? (session) => this.around.more(session) : undefined,
     });
   }
 

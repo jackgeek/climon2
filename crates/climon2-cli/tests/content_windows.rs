@@ -180,7 +180,7 @@ impl Shown {
     /// after all of that, so whatever it was to write to its terminal for
     /// what came before is written by the time the dialog has gone.
     fn settle(&mut self) {
-        self.terminal.send("\x1dl").unwrap();
+        self.terminal.send("\x0c").unwrap();
         self.dialog(true);
         escape(&mut self.terminal);
         self.dialog(false);
@@ -324,7 +324,7 @@ fn wlnk_06_a_recorded_clipboard_copy_never_writes_the_hub_monitors_clipboard() {
 
 /// Ending: the session's last output stays shown, and it is listed as failed
 /// with its status, 3 on macOS and Linux and `0xC000013A` (3221225786) on
-/// Windows; its control slot is blank (#855).
+/// Windows; its control slot reads `Read-only` (#1483).
 #[test]
 fn wlnk_06_a_recorded_sessions_end_shows_its_status() {
     outside(|| {

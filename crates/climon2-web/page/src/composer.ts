@@ -102,6 +102,17 @@ export class Composer {
     earlier.back = 0;
   }
 
+  /**
+   * What the user wrote and has not inserted: the draft, and each earlier
+   * insert that they changed since, of any session. Line ends alone are
+   * nothing to insert.
+   */
+  get held(): string[] {
+    const recalled = [...this.sessions.values()].flatMap((earlier) => earlier.recalled);
+    const changed = recalled.filter(({ inserted, text }) => text !== inserted);
+    return [this.draft, ...changed.map(({ text }) => text)].filter((text) => unended(text) !== "");
+  }
+
   /** Forgets everything, for good: the browser is signed out, or its user leaves the page. */
   forgets(): void {
     this.draft = "";

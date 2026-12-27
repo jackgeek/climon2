@@ -112,8 +112,10 @@ running `pwsh` scripts, the monitor lists them, the selector switches
 between them, typed keys (Ctrl+C as `0x03`) reach only the selected one,
 a resize redraws the monitor and resizes the selected session, a session
 needing attention is toasted with one bell, the host hears only the
-monitor's own attention reports, prefix+j jumps to it, and prefix+x exits 0
-leaving every session running. Each of these runs under both the Windows
+monitor's own attention reports, Ctrl+F jumps to it, and prefix+x exits 0
+leaving every session running. Ctrl+Break gives the selected session's
+console Ctrl+Break and no `0x03`, under both Windows Terminal models
+(INP-07, #2295). Each of the others runs under both the Windows
 Terminal and the VS Code host models. Closing the console ends the monitor
 and leaves sessions running, and a library load held by an oplock leaves
 the monitor responsive until it completes. A host that stops reading the
@@ -157,8 +159,14 @@ Test job runs it; the Windows gate leaves it out of each mutant's run.
 on clocks that stand still: one for each step of the clock, while its command
 prints nothing and after its command left the console. On the same clocks, a
 client that writes after the session's end still reads the command's result
-(#2224). It needs the daemon's
+(#2224), also one with megabytes still to read (#2136), and one with requests
+in flight still reads why its connection ended, and holds it for five seconds
+at most (#2229). It needs the daemon's
 test hooks, so the Windows test hooks job runs it.
+`tests/detaching_windows.rs` (#2213) detaches from `c2 attach` while a
+synchronized update keeps the restoration from starting: the client leaves with
+status 0, and no key typed with the detach reaches the command. The same job
+runs it.
 `tests/fullscreen_windows.rs` (#328) runs the pinned vim and Microsoft Edit
 (`climon2-test-term`'s `App`) under both host models: from a session's `pwsh`
 each opens a document, adds a line, detaches, reattaches restored, follows a
@@ -424,7 +432,21 @@ log keeps every probe diagnostic after the extraction).
 
 An already absent stale socket is successful cleanup, not a warning. A
 trickled then stalled hello reply still observes the single two-second
-discovery deadline.
+discovery deadline. With `test-hooks` only, the probes of `list`, `attach` and
+`kill` set and check that deadline on the CLI's hook clock
+(`CLIMON2_CLI_CLOCK`, `src/deadlines.rs`), so on a clock standing still a
+daemon that a loaded machine lets answer late is still found (#2248).
+`tests/exec.rs`
+`list_waits_two_seconds_for_a_daemon_and_says_when_one_has_not_answered`
+holds a real `c2 list` to the two seconds on that clock, and
+`tests/probe_clock.rs` a real `c2 attach` and `c2 kill` (#2324).
+
+`c2 list` shows a session whose probe reached that deadline as `unanswered`, and
+as `"answered": false` in JSON (#2292). Every other uncertain session stays out of
+the list, as before: one that closed the connection, as one that is ending does,
+one that sent something else than its hello, and one whose socket cannot be
+connected to. `attach` and `kill` choose only from the sessions that answered, and
+when none matches they name a match that did not answer, whatever the reason.
 
 The list, attach and kill tests above run unchanged after discovery moved into
 `climon2-discovery`. Those that run a discovery pass are the CLI part of DSC-06:
@@ -441,7 +463,7 @@ Leak checks await asynchronous daemon cleanup and inspect unique process markers
 metadata and sockets; fixture cleanup also terminates owned processes on panic.
 
 Typed input follows [`climon2-e2e`'s rule](../climon2-e2e/README.md): a client
-discards keys typed while it restores, so before input that must reach the session
+discards keys typed while it restores (the detach keys excepted), so before input that must reach the session
 `type_until` retypes a harmless line until its echo appears, and the input is then
 sent once. Where typing would only end the command, the command waits instead for
 an acknowledgement file the test creates (the fixture's `FIXTURE_REPORT_RELEASE`);
@@ -461,11 +483,13 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | #470: a client that starts later than the old ten-second deadline still confirms the kill; one that never starts is stopped and reaped at the thirty-second backstop with 125 | `src/kill.rs`, on a clock the test moves: `a_helper_that_starts_late_still_has_all_of_its_own_ten_seconds`, `a_helper_still_running_at_thirty_seconds_is_stopped_and_reaped`; `tests/exec.rs`: `a_client_that_never_starts_is_stopped_at_the_backstop` |
 | #600 (exec): the session has its name, colour and note from the start, detached or nested, and they are in no metadata, log or command environment; a bad value is refused before anything starts; a daemon that cannot take them fails the start | `tests/exec/annotations.rs`; `packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size` (`tests/exec.rs`); on Windows `a_session_starts_with_the_annotations_exec_is_given` (`tests/exec_windows.rs`) |
 | #600 (list): NAME, and `name`, `color` and `note` in JSON, come from the one hello reply; no control sequence reaches the terminal, and a session that does not answer takes no other's name away | `tests/list.rs`: `list_names_each_session_and_prints_no_control_sequence`, `list_json_adds_the_name_color_and_note_or_null`, `list_names_sessions_from_the_hello_reply_alone` |
+| #2292: `list` says, in the table and in JSON, that a session did not answer in two seconds, and says it of no session that has ended | `tests/list_unanswered.rs`, on Linux, macOS and Windows: `a_session_that_does_not_answer_in_two_seconds_is_listed_as_unanswered`, `a_session_that_has_ended_is_not_listed_as_unanswered`; with a real daemon, `tests/exec.rs`: `list_waits_two_seconds_for_a_daemon_and_says_when_one_has_not_answered` |
+| #2324: `attach` and `kill` find a session that answers just short of two seconds, and name one that has not answered at two seconds, on the CLI's hook clock | `tests/probe_clock.rs`, on Linux, macOS and Windows: `attach_waits_two_seconds_for_its_session_to_answer`, `kill_waits_two_seconds_for_its_session_to_answer` |
 | DSC-06 (CLI part): the general log keeps each probe diagnostic, once per session, with its level, target and errno | `tests/list.rs`: `every_probe_diagnostic_is_logged_once_with_its_errno` |
 | WIN-01 Contract (docs/for-humans/windows/qualification.md): closing the host ends an attached ordinary session's client with 129 and the session with it, leaves a kept session running, and a detached session survives and reattaches, under both host models | `tests/packaged_windows.rs`: `closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it`, `closing_the_host_of_a_kept_sessions_client_leaves_the_session_running`, `a_detached_session_survives_its_host_closing_and_reattaches`; `tests/host_models_windows.rs`: `closing_a_vs_code_host_hangs_up_its_ordinary_session`, `a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored` |
 | WIN-02 Contract: `c2 kill` ends every attached client of a `pwsh`, `powershell` or `cmd.exe` session with the shell's measured close status, and the client of a vim or Microsoft Edit session with the status Windows keeps for the app (vim `0x1`; Edit `0` or `0xC000013A`, whichever way it ended) | `tests/packaged_windows.rs`: `kill_ends_every_attached_client_with_the_shells_close_status`; `tests/fullscreen_windows.rs`: `kill_ends_an_apps_attached_client_with_the_apps_close_status` |
 | WIN-03 Contract: a job that allows breakaway leaves the session alive after the host; a job that refuses it, or `pwsh`'s `Start-Process -Wait`, exits 125; under Windows PowerShell 5.1's `Start-Process -Wait` no daemon stays in the job | `tests/packaged_windows.rs`: `from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host`, `from_a_job_that_refuses_breakaway_exec_exits_125`, `through_start_process_wait_from_pwsh_exec_exits_125`, `through_start_process_wait_from_windows_powershell_no_daemon_stays_in_the_job` |
-| WIN-04 Contract: the key table reaches the session as the expected bytes under each host model | `tests/host_models_windows.rs`: `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_windows_terminal`, `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_vs_code` |
+| WIN-04 Contract: the key table reaches the session as the expected bytes under each host model | `tests/host_models_windows.rs`: `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_windows_terminal`, `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_an_older_windows_terminal`, `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_vs_code` |
 | WIN-05 Contract: `exec` and `attach` refuse a redirected stdin or stdout | `tests/host_models_windows.rs`: `exec_and_attach_refuse_a_redirected_stdin_or_stdout` |
 | WIN-06 Contract: with a bundled ConPTY file missing, `exec` exits 125 | `tests/exec_windows.rs`: `exec_exits_125_when_a_bundled_conpty_file_is_missing` |
 | WIN-07 Contract: commands resolve in `PATH` and `PATHEXT` order, and a batch argument `cmd.exe` cannot represent exits 2 | `tests/exec_windows.rs`: `a_command_resolves_through_path_and_pathext_in_order`, `a_batch_argument_cmd_cannot_represent_exits_2_before_anything_starts` |
@@ -476,6 +500,36 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | WIN-12 Contract: vim and Edit in a session edit, detach, reattach restored, follow a resize, save and quit | `tests/scenarios_windows.rs`: `win_12_vim_in_a_session_edits_detaches_reattaches_resizes_and_quits`, `win_12_edit_in_a_session_edits_detaches_reattaches_resizes_and_quits` |
 | WIN-13 Contract: the whole-run privacy sweep finds no secret in a log and every file and folder private | `tests/scenarios_windows.rs`: `win_13_no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_private` |
 | WIN-14 Contract: a hub monitor shows and drives a real relayed session through its pseudoconsole, walking STR-01's chain | `tests/scenarios_windows_relays.rs`: `win_14_a_hub_monitor_shows_and_drives_a_real_session_through_its_pseudoconsole` |
+
+## The look's scenarios on Windows (#1509)
+
+The Windows forms of the monitor's look
+(docs/for-humans/windows/qualification.md, "The look's Windows forms"): the
+scenarios whose outcome ConPTY, console input or the Windows home could
+change. `tests/look_windows.rs` drives `c2 m` from `pwsh` with `pwsh` programs in its
+sessions, each scenario under both host models, and reads what was saved
+from the home and from `c2 list --json`. A session's program that must show
+what reached it puts its console input in VT input mode and writes each
+byte it reads to a file. The scenarios are
+`docs/for-humans/behaviour/monitor/acceptance.md`'s.
+
+| Scenario | Named test |
+|---|---|
+| CHR-09 Monitor: the host's answers to OSC 4, 10 and 11 cross ConPTY both ways, and the contrast check follows them | `tests/look_windows.rs`: `chr_09_the_hosts_colour_answers_cross_conpty_both_ways_under_windows_terminal`, `chr_09_the_hosts_colour_answers_cross_conpty_both_ways_under_vs_code` |
+| CHR-11 and STA-09 Monitor: at each host model's own environment Running has its fill, the screen behind the sessions list is darkened and the highlight is brightened | `tests/look_windows.rs`: `chr_11_each_hosts_own_defaults_draw_the_24_bit_look_under_windows_terminal`, `chr_11_each_hosts_own_defaults_draw_the_24_bit_look_under_vs_code` |
+| CHR-03 Monitor: the frame crosses ConPTY in the session's colour, Toggle chrome is kept in the Windows home across a restart, and size records under 8 and under 4 rows give the bar and `Terminal too small` | `tests/look_windows.rs`: `chr_03_the_frame_crosses_conpty_and_the_choice_is_kept_under_windows_terminal`, `chr_03_the_frame_crosses_conpty_and_the_choice_is_kept_under_vs_code` |
+| DRW-05 Monitor: a program in a session's pseudoconsole that turned focus reports on is told when the keys leave it and return | `tests/look_windows.rs`: `drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole_under_windows_terminal`, `drw_05_focus_reports_reach_a_program_in_a_sessions_pseudoconsole_under_vs_code` |
+| CLP-04 Monitor: a drag and a right-click copy as one OSC 52 through ConPTY; the paste a host puts within a right-click that copied is dropped; a press reaches a program that takes mouse reports | `tests/look_windows.rs`: `clp_04_a_drag_copies_through_conpty_and_the_hosts_paste_is_dropped_under_windows_terminal`, `clp_04_a_drag_copies_through_conpty_and_the_hosts_paste_is_dropped_under_vs_code`, `clp_04_a_press_reaches_a_program_that_takes_the_mouse_under_windows_terminal`, `clp_04_a_press_reaches_a_program_that_takes_the_mouse_under_vs_code` |
+| CLP-05 Monitor: a Snapshot copy of the whole screen keeps the mode on and drops the host's paste; a key ends the mode and reaches the session | `tests/look_windows.rs`: `clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste_under_windows_terminal`, `clp_05_a_snapshot_copy_keeps_the_mode_and_drops_the_hosts_paste_under_vs_code` |
+| DRW-04 Monitor: clicks and wheel notches reach the small drawer, the session beside it and the sessions list as console input | `tests/look_windows.rs`: `drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input_under_windows_terminal`, `drw_04_clicks_and_the_wheel_reach_the_drawers_as_console_input_under_vs_code` |
+| DRW-03 Monitor: every key of the drawer's table arrives as itself in the small drawer and the sessions list, each Escape alone where the host speaks the kitty keyboard protocol, and no session reads any | `tests/look_windows.rs`: `drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_windows_terminal`, `drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_an_older_windows_terminal`, `drw_03_every_key_of_the_drawers_table_arrives_as_itself_under_vs_code` |
+| KEY-14 Monitor: prefix `Tab` and prefix `Shift+Tab` move the keys between the session and the small drawer, saved as small; plain, they reach the program only from the session | `tests/look_windows.rs`: `key_14_tab_and_shift_tab_move_the_keys_between_the_areas_under_windows_terminal`, `key_14_tab_and_shift_tab_move_the_keys_between_the_areas_under_vs_code` |
+| INP-02 Monitor (#2316): a cursor key read a byte at a time (test build only), and 100 typed in one write, arrive whole with no Escape of their own, and an Escape alone then arrives | `tests/monitor_windows.rs`: `inp_02_a_read_cut_after_a_keys_escape_sends_none_under_an_older_windows_terminal`, `inp_02_a_burst_of_cursor_keys_sends_no_escape_under_an_older_windows_terminal` |
+| INP-06 Monitor: on a host too short, a key record and a paste each flash `Terminal too small` for one beat of the interface's clock and reach no program (test build only) | `tests/look_windows.rs`: `inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat_under_windows_terminal`, `inp_06_a_dropped_key_record_flashes_the_reason_for_one_beat_under_vs_code` |
+| TST-10 Monitor, Fault: a tip's count is kept in the Windows home across restarts; a broken file is replaced with a backup; a folder at the file's name shows the notice, no tip, and stays | `tests/look_windows.rs`: `tst_10_a_tips_count_is_kept_in_the_windows_home_under_windows_terminal`, `tst_10_a_tips_count_is_kept_in_the_windows_home_under_vs_code` |
+| ANN-04 Monitor: every key of the editor's table in the name and the note, Revert by `Ctrl+R` and by a click on its cue, clicks that move the keys and save, and the wheel over the note | `tests/look_windows.rs`: `ann_04_every_key_of_the_editors_table_arrives_as_itself_under_windows_terminal`, `ann_04_every_key_of_the_editors_table_arrives_as_itself_under_vs_code` |
+| ANN-05 Monitor: a paste past the name's and the note's limits is cleaned and cut on whole characters, one outside the basic plane among them, with no message, and a cleared name is unset | `tests/look_windows.rs`: `ann_05_a_paste_past_a_limit_is_cut_on_whole_characters_under_windows_terminal`, `ann_05_a_paste_past_a_limit_is_cut_on_whole_characters_under_vs_code` |
+| ANN-03 Monitor: the arrow keys and clicks on the swatches choose in the picker, the colour being picked shows on the frame, the band and the heading, and each choice is saved | `tests/look_windows.rs`: `ann_03_the_picker_takes_arrow_records_and_clicks_under_windows_terminal`, `ann_03_the_picker_takes_arrow_records_and_clicks_under_vs_code` |
 
 ## Monitor link scenarios on Windows (#550, #551, #552)
 

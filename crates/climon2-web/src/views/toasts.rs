@@ -17,13 +17,19 @@ impl Open {
     pub(super) fn toasts(&mut self, message: Message) -> Result<Message, bool> {
         let (toast, how) = match message {
             Message::ToastShown { toast } => (toast, How::Shown),
-            Message::ToastBlocked { toast } => (toast, How::Blocked),
+            Message::ToastBlocked { toast, held } => (toast, blocked(held)),
             Message::ToastDismissed { toast } => (toast, How::Dismissed),
             other => return Ok(other),
         };
         self.shows.line().ask(Ask::Toast(Toasted { toast, how }));
         Err(true)
     }
+}
+
+/// What a web view did that has no clear spot for a toast, or that `held`
+/// it back.
+fn blocked(held: bool) -> How {
+    if held { How::Held } else { How::Blocked }
 }
 
 /// The web view of `line` says in a toast why the choice of a preference
@@ -63,10 +69,15 @@ mod tests {
         let mut hall = Hall::new();
         let mut browser = hall.opened();
         asks(&hall);
-        let kinds = ["toast_blocked", "toast_shown", "toast_dismissed"];
-        let frames = kinds.map(|kind| Frame::text(json!({ "type": kind, "toast": 4 }).to_string()));
+        let said = [
+            json!({ "type": "toast_blocked", "toast": 4, "held": false }),
+            json!({ "type": "toast_blocked", "toast": 4, "held": true }),
+            json!({ "type": "toast_shown", "toast": 4 }),
+            json!({ "type": "toast_dismissed", "toast": 4 }),
+        ];
+        let frames = said.map(|said| Frame::text(said.to_string()));
         hall.sent(browser.get_ref(), frames.into(), AT);
-        let did = [How::Blocked, How::Shown, How::Dismissed];
+        let did = [How::Blocked, How::Held, How::Shown, How::Dismissed];
         assert_eq!(
             asks(&hall),
             did.map(|how| Ask::Toast(Toasted { toast: 4, how }))
@@ -79,6 +90,17 @@ mod tests {
             let said: Value = serde_json::from_str(toast).unwrap();
             assert_eq!(told(&mut browser), said, "and no answer before it");
         }
+
+        // The bell of a toast comes after the toast, and once.
+        hall.lines.bell(view, Some(6));
+        hall.lines
+            .toast(view, "{\"type\":\"toast\",\"toast\":{\"id\":6}}".to_owned());
+        hall.turn(&[false], AT);
+        assert_eq!(told(&mut browser)["toast"]["id"], 6);
+        assert_eq!(told(&mut browser), json!({ "type": "bell", "toast": 6 }));
+        hall.lines.toast(view, NO_TOAST.to_owned());
+        hall.turn(&[false], AT);
+        assert_eq!(told(&mut browser)["type"], "toast", "and no bell before it");
 
         let nameless = Frame::text("{\"type\":\"toast_shown\"}".to_owned());
         hall.sent(browser.get_ref(), vec![nameless], AT);

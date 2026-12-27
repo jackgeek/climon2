@@ -4,7 +4,7 @@
 // on-screen keyboard leaves. No real phone and no real keyboard has a part
 // in it: a test with it holds what the page makes of what a browser says of
 // them.
-import { type CDPSession, type Page, expect } from "@playwright/test";
+import { type CDPSession, type Locator, type Page, expect } from "@playwright/test";
 import { noticed } from "./room";
 
 /** The window of a phone, in CSS pixels. */
@@ -24,6 +24,13 @@ export async function middle(page: Page, selector: string): Promise<Point> {
   if (!box) {
     throw new Error(`${selector} is not to be seen`);
   }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** The middle of `button` of the key row, which goes sideways until all of it is in sight. */
+export async function inRow(button: Locator): Promise<Point> {
+  await button.evaluate((one) => one.scrollIntoView({ inline: "nearest" }));
+  const box = (await button.boundingBox()) as { x: number; y: number; width: number; height: number };
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
@@ -78,17 +85,50 @@ export class Touch {
 
   /** Draws a finger from `from` to `to`, a few steps on the way, and lifts it there. */
   async draws(from: Point, to: Point): Promise<void> {
-    await this.at("touchStart", from);
-    for (let step = 1; step <= 5; step += 1) {
-      const part = (one: number, other: number) => one + ((other - one) * step) / 5;
-      await this.at("touchMove", { x: part(from.x, to.x), y: part(from.y, to.y) });
-    }
-    await this.session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await this.down(from);
+    await this.goes(from, to);
+    await this.lifts();
   }
 
   /** Taps at `point`. */
   async taps(point: Point): Promise<void> {
+    await this.down(point);
+    await this.lifts();
+  }
+
+  /** Puts the finger down at `point`, where it stays. */
+  async down(point: Point): Promise<void> {
     await this.at("touchStart", point);
+  }
+
+  /** Moves the finger, which is down, from `from` to `to`, a few steps on the way. */
+  async goes(from: Point, to: Point): Promise<void> {
+    for (let step = 1; step <= 5; step += 1) {
+      const part = (one: number, other: number) => one + ((other - one) * step) / 5;
+      await this.at("touchMove", { x: part(from.x, to.x), y: part(from.y, to.y) });
+    }
+  }
+
+  /** Spreads two fingers from `point`, as a user does to zoom in, and lifts them. */
+  async spreads({ x, y }: Point): Promise<void> {
+    const two = (type: "touchStart" | "touchMove", apart: number) =>
+      this.session.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: [
+          { x: x - apart, y, id: 1 },
+          { x: x + apart, y, id: 2 },
+        ],
+      });
+    await two("touchStart", 20);
+    for (let apart = 30; apart <= 100; apart += 10) {
+      await two("touchMove", apart);
+    }
+    await this.lifts();
+    await noticed(this.page);
+  }
+
+  /** Lifts the finger. */
+  async lifts(): Promise<void> {
     await this.session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
 
@@ -120,6 +160,19 @@ export async function onScreenKeyboard(page: Page, taken: number, moved = 0): Pr
     [taken, moved],
   );
   await noticed(page);
+}
+
+/**
+ * Has `page`, which has loaded nothing yet, take its device for a touch
+ * device, which is a Mac or not: a stand-in for the browsers that can
+ * simulate none. It has a mouse.
+ */
+export async function device(page: Page, mac = false): Promise<void> {
+  await page.addInitScript((mac) => {
+    const asks = matchMedia.bind(globalThis);
+    globalThis.matchMedia = (query) => asks(query === "(pointer: coarse) and (hover: none)" ? "all" : query);
+    Object.defineProperty(navigator, "platform", { get: () => (mac ? "MacIntel" : "Linux x86_64") });
+  }, mac);
 }
 
 /** Whether what has the keyboard focus in `page` takes text, and so brings up an on-screen keyboard. */

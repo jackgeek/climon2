@@ -32,7 +32,8 @@ const characters = (text: string): string[] => text.match(CHARACTER) ?? [];
 export class Typing {
   /** What the field held when all of it had been sent. */
   private held = "";
-  private composing = false;
+  /** Whether a text is being composed, and not sent yet. */
+  composing = false;
   /** A dead key was pressed, and no character since. */
   private dead = false;
   /** Whether the terminal sent the key that was pressed last: then it is not for the field. */
@@ -42,6 +43,8 @@ export class Typing {
     private readonly field: Field,
     private readonly send: (text: string) => void,
     private readonly mac: boolean,
+    /** Whether the next character is a key, as after a tap on Ctrl in the key row. */
+    private readonly awaits: () => boolean,
   ) {}
 
   /**
@@ -103,25 +106,38 @@ export class Typing {
     this.changed();
   }
 
-  /** The field has changed: what is new is sent, unless it is being composed. */
+  /**
+   * The field has changed: what is new is sent, unless it is being composed.
+   * An on-screen keyboard may compose every word. A character that is awaited
+   * as a key is not kept until the word is done, and the rest of the word is
+   * sent as it comes.
+   */
   changed(): void {
-    const { value } = this.field;
-    if (this.composing) {
+    if (this.composing && !this.awaits()) {
       return;
     }
+    const { value } = this.field;
+    const text = this.difference(value);
+    this.held = value;
+    if (text) {
+      this.composing = false;
+      this.send(text);
+      // What takes a key may empty the field.
+      this.held = this.field.value;
+    }
+    if (value.endsWith("\n")) {
+      this.empties();
+    }
+  }
+
+  /** What makes what was sent before into `value`: a DEL for each character that is gone, and the new text. */
+  private difference(value: string): string {
     const before = characters(this.held);
     const now = characters(value);
     const differs = before.findIndex((character, at) => character !== now[at]);
     const same = differs < 0 ? before.length : differs;
     const added = now.slice(same).join("").replace(/\r?\n/g, "\r");
-    const text = DEL.repeat(before.length - same) + added;
-    this.held = value;
-    if (text) {
-      this.send(text);
-    }
-    if (value.endsWith("\n")) {
-      this.empties();
-    }
+    return DEL.repeat(before.length - same) + added;
   }
 
   private empties(): void {
@@ -136,7 +152,7 @@ export function isTaken({ isComposing, keyCode }: Pick<Key, "isComposing" | "key
 }
 
 /** Whether `key` is Ctrl+V, by which every browser pastes that is not on a Mac. */
-function pastes({ keyCode, ctrlKey, altKey, metaKey, shiftKey }: Key): boolean {
+export function pastes({ keyCode, ctrlKey, altKey, metaKey, shiftKey }: Key): boolean {
   return keyCode === V && ctrlKey && !(altKey || metaKey || shiftKey);
 }
 

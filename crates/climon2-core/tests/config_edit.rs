@@ -305,8 +305,7 @@ fn a_list_of_items_is_set_as_one_inline_array_and_unset() {
     assert_eq!(
         said(unset("", items)),
         [format!(
-            "{FILE} does not set {items}. The status drawer and the status bar show their \
-             default items."
+            "{FILE} does not set {items}. The band and the status bar show their default items."
         )]
     );
     let twice = r#"[{ item = "status" }, { item = "status" }]"#;

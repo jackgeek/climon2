@@ -50,7 +50,9 @@ Yield needs `yield-v1` and nothing else: no authority IDs, no control and no
 does depends on what the connection is when the daemon reads it:
 
 - **The [controller](../../../../GLOSSARY.md#attachment-and-control).** Its
-  input is no longer admitted, and it receives the
+  input is no longer admitted, though what was accepted before
+  [still reaches the command](request-input.md#when-the-controller-stops-controlling),
+  and it receives the
   [release](../../../../GLOSSARY.md#restoration-and-presentation) of its
   [presentation](../../../../GLOSSARY.md#restoration-and-presentation) as
   [Display](event-display.md). Control is
@@ -94,8 +96,9 @@ connection held.
 
 Success proves that the daemon no longer counts the connection as an
 attachment. It does not prove that another client now controls the session,
-or that the command saw anything: a yield sends the command nothing and
-never resizes the session.
+or that the command has read the input accepted before. A yield never
+resizes the session, and sends the command nothing of its own but the end
+marker of an application paste it cuts short.
 
 The [leave policy](../../../../GLOSSARY.md#attachment-and-control) treats a
 yield as a deliberate departure, so a yield never ends a session. A passive

@@ -17,21 +17,20 @@ export class Swipe {
     this.from = first ? { id, x, y } : undefined;
   }
 
-  /** Finger `id` left the page at a place of its own. */
-  lifts(id: number, x: number, y: number): void {
+  /** Finger `id` left the page at a place of its own. Whether that was a swipe. */
+  lifts(id: number, x: number, y: number): boolean {
     const { from } = this;
     if (from?.id !== id) {
-      return;
+      return false;
     }
     this.from = undefined;
     const across = x - from.x;
     const least = Math.max(LEAST, 2 * Math.abs(y - from.y));
-    if (-across >= least) {
-      this.goes(1);
+    if (Math.abs(across) < least) {
+      return false;
     }
-    if (across >= least) {
-      this.goes(-1);
-    }
+    this.goes(-Math.sign(across) as 1 | -1);
+    return true;
   }
 
   /** The browser took the touch for something of its own. */

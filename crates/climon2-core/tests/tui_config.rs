@@ -41,6 +41,22 @@ const fn style(color: Color, bold: bool, inverted: bool, italic: bool) -> Style 
         bold,
         inverted,
         italic,
+        fill: false,
+        brighten: false,
+    }
+}
+
+/// The highlight's default: brightened, inverted where that cannot be drawn.
+const HIGHLIGHT: Style = Style {
+    brighten: true,
+    ..style(Color::Default, false, true, false)
+};
+
+/// `color` on its quiet fill, with no other style.
+const fn filled(color: Color) -> Style {
+    Style {
+        fill: true,
+        ..style(color, false, false, false)
     }
 }
 
@@ -60,12 +76,13 @@ fn set02_every_default_is_the_documented_one() {
     ] {
         assert_eq!(tui(text), defaults, "{text}");
     }
-    assert!(defaults.show_key_hints && defaults.animations);
+    assert!(defaults.show_key_hints && defaults.show_tips && defaults.animations);
     assert_eq!(defaults.color, ColorSetting::Auto);
     assert_eq!(
         (defaults.session_drawer.small, defaults.session_drawer.large),
-        (Width::Percent(20), Width::Percent(80))
+        (Width::Percent(15), Width::Percent(80))
     );
+    assert_eq!(defaults.session_drawer.small_min, 30);
     let ms = defaults.animation_ms;
     assert_eq!(
         [
@@ -74,9 +91,10 @@ fn set02_every_default_is_the_documented_one() {
             ms.drawer_text_fade_in,
             ms.toast_border,
             ms.toast_hold,
-            ms.toast_fade
+            ms.toast_fade,
+            ms.key_dropped
         ],
-        [150, 100, 100, 400, 2000, 300]
+        [150, 100, 0, 400, 2000, 300, 350]
     );
     assert_eq!(
         defaults.toast.position,
@@ -88,11 +106,11 @@ fn set02_every_default_is_the_documented_one() {
     );
     assert_eq!(defaults.status_bar, None);
     assert_eq!(defaults.keys.mode, KeyMode::Direct);
-    let (yellow, red, green, blue, magenta, cyan, grey) = (
+    let (yellow, red, green, white, magenta, cyan, grey) = (
         ansi(3),
         ansi(1),
         ansi(2),
-        ansi(4),
+        ansi(7),
         ansi(5),
         ansi(6),
         ansi(8),
@@ -123,24 +141,24 @@ fn set02_every_default_is_the_documented_one() {
         ],
         [
             style(yellow, true, true, false),
-            style(cyan, false, true, false),
-            style(blue, false, true, false),
-            style(Color::Default, false, true, false),
+            plain(cyan),
+            filled(green),
+            plain(white),
             plain(red),
             plain(green),
             plain(grey),
             plain(grey),
             plain(red),
-            plain(grey),
+            plain(white),
             plain(red),
             plain(grey),
             plain(magenta),
-            plain(grey),
-            plain(cyan),
+            plain(white),
+            plain(white),
             plain(red),
             plain(grey),
             plain(grey),
-            plain(grey),
+            plain(white),
         ]
     );
     let toast = defaults.theme.toast;
@@ -157,8 +175,8 @@ fn set02_every_default_is_the_documented_one() {
             drawer.styles.separator
         ],
         [
-            style(Color::Default, false, true, false),
-            style(magenta, true, false, false),
+            HIGHLIGHT,
+            style(grey, true, false, false),
             style(Color::Default, true, false, false),
             plain(grey),
         ]
@@ -174,7 +192,7 @@ fn set02_every_default_is_the_documented_one() {
         ],
         [
             style(yellow, true, false, false),
-            style(Color::Default, false, true, false),
+            HIGHLIGHT,
             plain(Color::Default),
             style(Color::Default, false, false, true),
         ]
@@ -192,10 +210,11 @@ fn set01_every_setting_accepts_its_limits() {
     let text = r##"
         [tui]
         show_key_hints = false
+        show_tips = false
         animations = false
         color = "never"
         [tui.chrome_dimensions.session_drawer]
-        small = { width = 8 }
+        small = { width = 8, min_width = 8 }
         large = { width = 65535 }
         [tui.animation_ms]
         drawer_slide = 0
@@ -204,12 +223,18 @@ fn set01_every_setting_accepts_its_limits() {
         toast_border = 5000
         toast_hold = 0
         toast_fade = 5000
+        key_dropped = 0
         [tui.toast]
         position = "top-left"
         margin = { rows = 0, columns = 10 }
         [tui.theme.status]
         running = { color = "color(0)", bold = true, inverted = false, italic = true }
-        failed = { color = "#FfA0b1" }
+        failed = { color = "#FfA0b1", fill = true }
+        [tui.theme.drawer.highlight]
+        fill = false
+        brighten = false
+        [tui.theme.bar]
+        mode = { brighten = true }
         [tui.theme.toast]
         copy = { color = "color(255)" }
         [tui.theme.drawer]
@@ -218,12 +243,13 @@ fn set01_every_setting_accepts_its_limits() {
         mode = "prefixed"
     "##;
     let settings = tui(text);
-    assert!(!settings.show_key_hints && !settings.animations);
+    assert!(!settings.show_key_hints && !settings.show_tips && !settings.animations);
     assert_eq!(settings.color, ColorSetting::Never);
     assert_eq!(
         (settings.session_drawer.small, settings.session_drawer.large),
         (Width::Cells(8), Width::Cells(65535))
     );
+    assert_eq!(settings.session_drawer.small_min, 8);
     let ms = settings.animation_ms;
     assert_eq!(
         [
@@ -232,9 +258,10 @@ fn set01_every_setting_accepts_its_limits() {
             ms.drawer_text_fade_in,
             ms.toast_border,
             ms.toast_hold,
-            ms.toast_fade
+            ms.toast_fade,
+            ms.key_dropped
         ],
-        [0, 5000, 0, 5000, 0, 5000]
+        [0, 5000, 0, 5000, 0, 5000, 0]
     );
     assert_eq!(settings.toast.position, (Vertical::Top, Horizontal::Left));
     assert_eq!(
@@ -243,12 +270,18 @@ fn set01_every_setting_accepts_its_limits() {
     );
     assert_eq!(
         settings.theme.status.running,
-        style(Color::Indexed(0), true, false, true)
+        Style {
+            fill: true,
+            ..style(Color::Indexed(0), true, false, true)
+        }
     );
     assert_eq!(
         settings.theme.status.failed,
-        style(Color::Rgb(0xff, 0xa0, 0xb1), false, false, false)
+        filled(Color::Rgb(0xff, 0xa0, 0xb1))
     );
+    let highlight = settings.theme.drawer.styles.highlight;
+    assert!(!highlight.fill && !highlight.brighten);
+    assert!(settings.theme.bar.mode.brighten);
     assert_eq!(settings.theme.toast.copy, Color::Indexed(255));
     assert_eq!(
         settings.theme.drawer.background,
@@ -256,12 +289,13 @@ fn set01_every_setting_accepts_its_limits() {
     );
     assert_eq!(settings.keys.mode, KeyMode::Prefixed);
     let widths = tui(
-        "[tui.chrome_dimensions.session_drawer]\nsmall = { width = \"1%\" }\nlarge = { width = \"100%\" }",
+        "[tui.chrome_dimensions.session_drawer]\nsmall = { width = \"1%\", min_width = 65535 }\nlarge = { width = \"100%\" }",
     );
     assert_eq!(
         (widths.session_drawer.small, widths.session_drawer.large),
         (Width::Percent(1), Width::Percent(100))
     );
+    assert_eq!(widths.session_drawer.small_min, 65535);
     for (name, expected) in [
         ("top-left", (Vertical::Top, Horizontal::Left)),
         ("top-middle", (Vertical::Top, Horizontal::Middle)),
@@ -297,6 +331,10 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
         (
             "tui.show_key_hints = \"true\"".to_owned(),
             "tui.show_key_hints must be true or false".to_owned(),
+        ),
+        (
+            "tui.show_tips = \"no\"".to_owned(),
+            "tui.show_tips must be true or false".to_owned(),
         ),
         (
             "tui.animations = 1".to_owned(),
@@ -352,6 +390,26 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
             "tui.theme.palette.match.italic must be true or false".to_owned(),
         ),
         (
+            "tui.theme.machine.inverted = 1".to_owned(),
+            "tui.theme.machine.inverted must be true or false".to_owned(),
+        ),
+        (
+            "tui.theme.machine = true".to_owned(),
+            "tui.theme.machine must be a table".to_owned(),
+        ),
+        (
+            "tui.theme.status.running.fill = \"yes\"".to_owned(),
+            "tui.theme.status.running.fill must be true or false".to_owned(),
+        ),
+        (
+            "tui.theme.bar.mode.fill = 1".to_owned(),
+            "tui.theme.bar.mode.fill must be true or false".to_owned(),
+        ),
+        (
+            "tui.theme.palette.highlight.brighten = \"yes\"".to_owned(),
+            "tui.theme.palette.highlight.brighten must be true or false".to_owned(),
+        ),
+        (
             "tui.theme.bar.error.inverted = []".to_owned(),
             "tui.theme.bar.error.inverted must be true or false".to_owned(),
         ),
@@ -375,6 +433,7 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
         "toast_border",
         "toast_hold",
         "toast_fade",
+        "key_dropped",
     ] {
         let expected = format!("tui.animation_ms.{name} must be an integer from 0 to 5000");
         for wrong in ["5001", "-1", "\"100\"", "1.5"] {
@@ -383,6 +442,11 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
                 expected.clone(),
             ));
         }
+    }
+    let floor = "tui.chrome_dimensions.session_drawer.small.min_width";
+    for wrong in ["7", "65536", "0", "-1", "\"15%\"", "30.5", "true"] {
+        let expected = format!("{floor} must be an integer from 8 to 65535");
+        cases.push((format!("{floor} = {wrong}"), expected));
     }
     for size in ["small", "large"] {
         let expected = format!("tui.chrome_dimensions.session_drawer.{size}.width {drawer}");
@@ -401,11 +465,105 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
     }
 }
 
+/// SET-01 and DRW-09 (#1480): a file from before `small.min_width` keeps
+/// its width and takes the default floor; no pair of widths is refused; and
+/// the large drawer has no floor to set.
+#[test]
+fn set01_the_small_drawers_floor_may_be_left_out_and_fits_any_width() {
+    let widths = |text: &str| {
+        let text = format!("[tui.chrome_dimensions.session_drawer]\n{text}");
+        let widths = tui(&text).session_drawer;
+        (widths.small, widths.small_min, widths.large)
+    };
+    let large = Width::Percent(80);
+    assert_eq!(widths("small.width = 20"), (Width::Cells(20), 30, large));
+    assert_eq!(
+        widths("small.min_width = 90"),
+        (Width::Percent(15), 90, large)
+    );
+    assert_eq!(
+        widths("small = { width = 9, min_width = 65535 }\nlarge = { width = 8, min_width = 1 }"),
+        (Width::Cells(9), 65535, Width::Cells(8))
+    );
+}
+
 /// SET-01: only the first error is reported.
 #[test]
 fn set01_only_the_first_error_is_reported() {
     let text = "[tui]\nshow_key_hints = 1\nanimations = 1\ncolor = 1";
     assert_eq!(refusal(text), "tui.show_key_hints must be true or false");
+}
+
+/// SET-01 (#1474): the machine chip is inverted in the default colours
+/// unless `tui.theme.machine` says otherwise, each key keeping its default
+/// when the file leaves it out.
+#[test]
+fn set01_the_machine_chip_is_inverted_unless_set() {
+    let inverted = style(Color::Default, false, true, false);
+    assert_eq!(TuiSettings::default().theme.machine, inverted);
+    assert_eq!(
+        tui("[tui.theme.status]\nidle = { bold = true }")
+            .theme
+            .machine,
+        inverted
+    );
+    let coloured = tui("[tui.theme.machine]\ncolor = \"cyan\"").theme.machine;
+    assert_eq!(coloured, style(ansi(6), false, true, false));
+    let quiet = tui("[tui.theme]\nmachine = { inverted = false, bold = true }");
+    assert_eq!(
+        quiet.theme.machine,
+        style(Color::Default, true, false, false)
+    );
+}
+
+/// SET-01 (`fill`, #1473): a file without the key keeps each style's own
+/// `fill`, on for `running` alone; set, it is read on any style; and
+/// `inverted` wins over it, so a style both inverted and filled draws no
+/// fill.
+#[test]
+fn set01_fill_keeps_its_default_when_missing_and_inverted_wins_over_it() {
+    let without = tui("[tui.theme.status]\nrunning = { color = \"blue\" }\nidle = { bold = true }");
+    let status = without.theme.status;
+    assert_eq!(status.running, filled(ansi(4)));
+    assert!(status.running.fills());
+    assert!(!status.idle.fill && !status.needs_attention.fill);
+    let both = tui("[tui.theme.status]\nrunning = { inverted = true }\n\
+         [tui.theme.palette]\nkeys = { fill = true }");
+    let running = both.theme.status.running;
+    assert!(running.fill && running.inverted);
+    assert!(!running.fills(), "inverted wins over fill");
+    assert!(both.theme.palette.keys.fills());
+    let off = tui("[tui.theme.status]\nrunning = { fill = false }");
+    assert!(!off.theme.status.running.fills());
+    assert!(!style(ansi(2), false, false, false).fills());
+}
+
+/// SET-01 (`brighten`, #1477): a file without the key keeps each style's
+/// own `brighten`, on for the two highlights alone, whose `inverted` stays on
+/// for a host that cannot draw it; set, it is read on any style, with `fill`
+/// and `inverted`.
+#[test]
+fn set01_brighten_keeps_its_default_when_missing_and_is_read_on_any_style() {
+    let old = tui(
+        "[tui.theme.drawer]\nhighlight = { color = \"blue\", inverted = true }\n\
+         [tui.theme.palette]\nhighlight = { bold = true }",
+    );
+    let blue = Style {
+        color: ansi(4),
+        ..HIGHLIGHT
+    };
+    assert_eq!(old.theme.drawer.styles.highlight, blue);
+    let bold = Style {
+        bold: true,
+        ..HIGHLIGHT
+    };
+    assert_eq!(old.theme.palette.highlight, bold);
+    let off = tui("[tui.theme.drawer]\nhighlight = { brighten = false }");
+    let reversed = style(Color::Default, false, true, false);
+    assert_eq!(off.theme.drawer.styles.highlight, reversed);
+    let all = tui("[tui.theme.status]\nidle = { fill = true, brighten = true, inverted = true }");
+    let idle = all.theme.status.idle;
+    assert!(idle.fill && idle.brighten && idle.inverted);
 }
 
 /// SET-02: unknown fields and statuses are ignored, whatever their value,
@@ -546,5 +704,5 @@ fn set02_the_guide_documents_every_tui_default() {
     let documented = support::documented_settings();
     assert_eq!(tui(&documented), TuiSettings::default(), "{documented}");
     assert!(documented.contains("[tui.theme.status]"));
-    assert!(documented.contains("\nrunning = { color = \"blue\", inverted = true }\n"));
+    assert!(documented.contains("\nrunning = { color = \"green\", fill = true }\n"));
 }

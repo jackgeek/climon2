@@ -6,8 +6,12 @@ it, to remember what the session is for. Decided with the owner on
 2026-11-29; where the editor sits was amended by the
 [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574) on 2026-12-11,
 the colours by the owner's decision of 2026-12-17 ([#1210](https://github.com/jackgeek/climon2/issues/1210)),
-and where a colour shows in the sessions drawer and the status bar by another
-of the same day ([#1250](https://github.com/jackgeek/climon2/issues/1250)).
+where a colour shows in the sessions drawer and the status bar by another
+of the same day ([#1250](https://github.com/jackgeek/climon2/issues/1250)),
+and the editor, where a name and colour show and the default keys by
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455)
+on 2026-12-18 (map [#1284](https://github.com/jackgeek/climon2/issues/1284),
+editor [#1287](https://github.com/jackgeek/climon2/issues/1287)).
 
 ## Where they live
 
@@ -29,9 +33,10 @@ a name, colour or note."
 
 Any monitor connected to the session may change them, controlling or not: they
 describe the session and are not input to it. The last save wins. If a field
-being edited changes on another monitor, the draft is kept with the notice
-"Changed on another monitor", and saving overwrites the other change. The
-colour has no draft, so it only updates in place.
+being edited changes on another monitor, the new value replaces the draft at
+once, with no message, and becomes what Revert field restores; the user never
+fights their own edits from another monitor (#1287). The colour has no
+draft: the picker moves to the new colour and drops any choice still waiting.
 
 A hub monitor reads and edits a relay's sessions' fields the same way. The
 link carries `annotations-v1` in link revision 1 as Set annotations `0x4c`
@@ -52,43 +57,62 @@ the editor says why: "The session has ended" or "Not connected".
 
 Published in full in the
 [annotations editor specification](../for-humans/behaviour/monitor/annotations.md).
-It is not a drawer of its own: the status drawer, or the status bar, grows
-downward to hold it ([drawers](drawers.md#the-annotations-editor)). There is
-no bottom drawer.
+It is not a dialog and not a drawer of its own: a panel under the session's
+frame, beside the small or collapsed sessions drawer
+([drawers](drawers.md#the-annotations-editor)). There is no bottom drawer.
+Until #1287 it was the status drawer grown downward over the session; it
+moved so that the user can still see the session's output, as in the web
+view.
 
-- **Modal** and **covers** the session, like the large sessions drawer, without
-  resizing it; the session is not viewed while it is open.
-- Spans the full host width at the top. The status row stays at the top, with
-  the fields beneath it. An open sessions drawer starts below it.
-- As tall as the status row, the name line, the two colour lines, the
-  separator and the note need, plus its border; it grows with the note up to half the host's
-  height, then the note scrolls inside it. The cap limits only the note: the
-  status row, name and both colour lines always show. On a host under 8 rows
-  the note is one line that scrolls. Where rows run short the separator goes
-  first, then a message takes the note line's place until the next keypress;
-  the editor may then cover the whole host
+- **Resizes** the session, never covers it: opening and closing it, and
+  showing and clearing its message row, each resize the session once.
+- **Holds the keys only while focused.** It is an area, with Name, Colour and
+  Note as its stops, and is modal only while it holds the keys. A click in the
+  session or on a drawer row saves the focused field and gives the keys back;
+  the editor stays open with no cursor and follows the selected session,
+  which is viewed and acknowledged as usual meanwhile. A click on the editor,
+  prefix `Tab` to it, or its command again gives it the keys back. A field
+  that cannot be saved keeps the keys and shows its message. Escape closes
+  the editor only while it holds the keys; otherwise Escape is the session's.
+- **Layout.** A heading row, `Annotations` in bold then the label bold in the
+  session's colour, with the Revert cue at the right
+  (`Ctrl+R: Revert field`, or `Revert field` with key hints off), shown only
+  once the focused field has changed, never while read-only, and clickable.
+  Captions sit above the fields, the focused one bold; the old 7-cell label
+  column is gone. A 24-cell left column holds the name field, the `Colour`
+  caption with the colour's name (or `none`) at its right, so that `Colour`
+  and `bright magenta` keep a gap, and the two-row picker. The note sits two
+  cells to the right: a fixed 4-line field that wraps and scrolls, with a
+  [scroll bar](../for-humans/behaviour/monitor/chrome.md#scroll-bars), and
+  never grows, so typing never resizes the session. The message row shows
+  only while there is a message: 6 rows, plus that row.
+- **Compact** under 16 rows, or with under 60 cells beside the drawer: one
+  row per field, inline labels in a 7-cell column, a one-line note, no
+  heading and no Revert cue (`Ctrl+R` still works); 4 rows, plus the message
+  row. With under 40 cells beside the drawer it takes the host's whole width
+  under the drawer.
+- **Chrome off, or under 8 rows,** it sits on the tint with no frame; without
+  the tint, a bright black `─` edge runs along its top. The floor rules are
+  unchanged: under 5 rows Edit annotations, Rename, Colour and Note are
+  unavailable with the reason `Host too small`; where rows run short a
+  message takes the note line's place until the next keypress; a host that
+  shrinks under 5 rows closes the editor as Escape does, with a
+  `Host too small` notice toast, unless a draft whose save failed is pending,
+  which keeps it open and holds the toast back
   ([what shows at each height](../for-humans/behaviour/monitor/annotations.md#where-rows-run-short)).
-  Under 5 rows it does not open: Edit annotations, Rename, Colour and Note are unavailable with the
-  reason `Host too small`. A host that shrinks under 5 rows while it is open
-  closes it as Escape does, saving the focused name or note, and a
-  `Host too small` notice toast says why. A draft whose save failed is never
-  lost this way: the editor stays open with it, the toast is held back while it is pending,
-  a 4-row host shows the status bar, the field being edited and the message
-  line, the too-small screen covers it under 4 rows, and it shows again with the
-  draft when the host grows.
-- With chrome on, inside the status drawer's border, with only the title
-  ` annotations: <label> `: the command-palette hint leaves the border while
-  the editor is open and returns when it closes. With chrome off, on the tint
-  below the status bar, which hides its command-palette hint the same way.
-- Slides down and fades the cells it covers, as
-  [drawers](drawers.md#animation) describes; closing collapses it back to the
-  status drawer or bar.
+- **Messages.** Only the read-only reasons, a failed save's error,
+  `Not saved. Esc again discards it` and `Not connected: changes not saved`
+  remain. The limit messages are gone: a key past a limit is ignored, and a
+  paste is cut to the longest start that fits, on whole UTF-8 characters.
+- **The wheel** over the note scrolls it a line a notch, without moving the
+  cursor or taking the keys; elsewhere over the editor it does nothing.
 
-Tab and Shift+Tab move between the three fields, and clicking a field focuses
+Tab and Shift+Tab move between the three fields, and Tab from Note or
+Shift+Tab from Name goes on to the sessions drawer. Clicking a field focuses
 it. The name and note are saved when focus leaves them and when the editor
 closes; the colour is saved the moment it is chosen. Escape saves and closes.
-There is no undo key, because `Ctrl+Z` cannot be bound; the palette's "Revert
-field" restores the field's value from when it was focused.
+There is no undo key, because `Ctrl+Z` cannot be bound; "Revert field"
+(`Ctrl+R` in the editor) restores the field's value from when it was focused.
 
 ### Name
 
@@ -99,13 +123,15 @@ for a remote session.
 
 Where a name shows:
 
-- **Small sessions drawer:** an extra line after the status line holds the name, in the
-  session's colour and cut with `…`, so a named session takes four lines.
-- **Large sessions drawer:** the label column shows `name • title`, with
-  U+2022 between them, the name in the session's colour. When it is too long
-  for the list it is cut at its end with `…`, so the title is cut first.
-- **Status drawer border and the chrome-off status bar:** `name • title`; when
-  space runs short the title is cut first, so the name survives.
+- **Small sessions drawer:** the first line of the session's three-line row,
+  bold in the session's colour, with the title on the third line; an unnamed
+  session shows its title on the first line instead
+  ([drawers](drawers.md#small-layout)).
+- **Sessions list (the large drawer):** the name column, bold in the
+  session's colour, up to 24 cells; on a narrow list name and title share one
+  `name • title` column, with U+2022 between them.
+- **The band and the chrome-off status bar:** `name • title`; when space runs
+  short the title is cut first, so the name survives.
 
 An unnamed session looks as it does today.
 
@@ -120,32 +146,34 @@ the TUI and the web view offer the same colours. The colour field is a **colour
 picker** of seventeen choices in two rows: none and the eight colours, then the
 bright form of each under it. Left and Right move along a row and wrap within
 it; Up and Down move between a colour and its bright form, and do nothing on
-none. It saves each choice at once; the editor's
-border shows the stored colour, with no preview, and Enter or Tab only moves
-on (owner decision, 2026-12-16,
+none. It saves each choice at once, and Enter or Tab only moves on (owner
+decision, 2026-12-16,
 [#1203](https://github.com/jackgeek/climon2/issues/1203), so that the TUI and
-the web view behave alike).
+the web view behave alike). While the picker has the keys, the colour under
+its bracket previews on the session's frame, the selected row's frame and
+name, the band's label and the editor's heading, before the daemon reports it
+(#1287); #1203 had shown only the stored colour.
 
 The colour paints:
 
-- the borders of the status drawer, the sessions drawer, the annotations
-  editor and the palette while the session is the selected one. With no
-  session colour the borders are bright black. There is no theme setting for
-  borders: they always follow the session;
+- the half-block frame round the session and the selected row's tab frame
+  joined to it, and the `▶ ◀` and `▶` marks of the selected session. With no
+  session colour they are bright black. Dialogs never take a session's
+  colour: they share one gray line (#1289);
 - the session's own name in the sessions drawer, whichever session is
-  selected: on the small drawer's name line, and in the large one's list and
-  the annotations it shows of the highlighted row. Its title there stays in
-  the default foreground, which keeps the list calm, so an unnamed session's
-  colour does not show in its text;
-- the whole label, name and title, in the status drawer and the chrome-off
-  status bar. Where the bar is in reverse video, a coloured session's label is
-  drawn in its colour without the reverse video, so that it can still be told
-  from the rest of the bar; in monochrome it stays in reverse video;
-- the selected session's `▌` marker, which is magenta when there is no session
-  colour.
+  selected: on the small drawer's first line, and in the sessions list and
+  its annotations pane. Its title there stays in the default foreground,
+  which keeps the list calm, so an unnamed session's colour does not show in
+  its text;
+- the session's block in the collapsed drawer;
+- the whole label, name and title, in the band, the chrome-off status bar
+  and the annotations editor's heading. Where the bar is in reverse video, a
+  coloured session's label is drawn in its colour without the reverse video,
+  so that it can still be told from the rest of the bar; in monochrome it
+  stays in reverse video.
 
 A black session's text is bright black, so that it can be read, while its
-borders, edges and marks are black; a bright black session uses bright black
+frames, edges and marks are black; a bright black session uses bright black
 for everything
 ([the rule](../for-humans/behaviour/monitor/annotations.md#a-black-or-bright-black-session)).
 
@@ -156,23 +184,31 @@ The colour never changes a status label, which keeps its
 
 Free-form text over several lines, up to 4096 bytes of UTF-8. Enter starts a
 new line. A paste goes in as typed text, dropping control characters other
-than newline and tab. The note shows in the annotations editor and, read-only,
-in the right half of the large sessions drawer for the highlighted row
+than newline and tab. The note shows in the annotations editor, wrapped in a fixed
+four-line field that scrolls, and, read-only, in the annotations pane under
+the sessions list for the highlighted row
 ([drawers](drawers.md#large-layout)); it is not in the small drawer or the
-status drawer, and its first line is not used as a summary.
+band, and its first line is not used as a summary.
 
 ## Commands
 
-| ID | Name | Default keys |
+| ID | Name | Default key |
 |---|---|---|
-| `session.annotations` | Edit annotations | prefix `D` |
-| `session.rename` | Rename session | prefix `R` |
-| `session.colour` | Colour session | prefix `C` |
+| `session.annotations` | Edit annotations | `Ctrl+E` |
+| `session.rename` | Rename session | `Ctrl+R` |
+| `session.colour` | Colour session | `Ctrl+U` |
 | `session.note` | Edit session note | prefix `N` |
 | `session.revert_field` | Revert field | `Ctrl+R`, in the annotations editor only |
 
+One default key a command (#1455): Direct mode presses the Ctrl key alone, and
+Prefixed mode presses the prefix, then the same key. Edit session note has no
+free Ctrl key, so it is the prefix, then `N`, in both modes. The old prefix
+`D`, `R` and `C` are gone. Inside the editor, while it holds the keys,
+`Ctrl+R` is Revert field, which wins over Rename session there.
+
 `session.annotations` opens the editor; the next three open it with their field
-focused.
+focused. With the editor open but not holding the keys, each gives it the keys
+back.
 
 ## Out of scope
 

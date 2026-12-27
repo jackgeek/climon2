@@ -271,9 +271,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   (below),
   its Stream ended asking for a passive retry in place of the no retry its
   shut-down client reports, so the hub monitor reopens it;
-  a session that floods its daemon's 16 MiB live queue first is dropped by
-  its daemon instead, as the operational limits' "The relay's limits"
-  records.
+  a session that floods its daemon's 16 MiB live queue first is restored
+  again by its daemon once the client is drained, as the operational limits'
+  "The relay's limits" records.
   Close stream, a stream violation
   and the link's end shut the client down; once its evidence is drained and
   run has returned, its handles are released and Stream ended carries its

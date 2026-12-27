@@ -12,51 +12,34 @@ impl Screen {
     /// The status drawer or bar, then the selected session's canvas or the
     /// body below it, under the sessions drawer and the modal elements while
     /// they are open, and any toast over them all. Too small a host shows
-    /// only why, in its top row.
+    /// only why, in its top row. In Snapshot mode it is the frozen frame
+    /// instead ([`Screen::frozen`]).
     pub(super) fn frame(&mut self, scene: &Scene<'_>) -> Frame {
+        if let Some(freeze) = &scene.freeze {
+            return self.frozen(scene, freeze);
+        }
         let area = Rect::new(0, 0, self.size.cols, self.size.rows);
         let mut buffer = Buffer::empty(area);
         let mut underlines = Underlines::new();
-        let below = self.overlay();
         let slid = self.slid(scene.now);
-        let session = self.slid_area(slid);
-        let cursor = self.upper(scene, (&mut buffer, &mut underlines), session);
-        let tinted = scene.tint.is_some();
-        let edited =
-            (scene.editing.as_ref()).and_then(|editing| self.editor_layout(editing, tinted));
-        let below_editor = slid.0.max(self.grow(scene.now, edited.as_ref()));
-        let search = self.sessions_drawer(scene, &mut buffer, (below_editor, slid.1));
+        let cursor = self.upper(scene, (&mut buffer, &mut underlines), slid);
+        // The drawer's rule runs beside the frame's top edge, as it slides.
+        let band = slid.0.saturating_sub(FRAME * u16::from(self.framed()));
         self.clear = Vec::new();
-        let editing = self.editor(scene, edited, (session, &mut buffer));
-        let theme = scene.theme;
-        let mut clear = std::mem::take(&mut self.clear);
-        if let Some(asking) = &scene.asking {
-            clear.push(asking.render(below, theme, &mut buffer));
-        }
-        let look = crate::links::Look {
-            relays: scene.relays,
-            theme,
-            chrome: self.chrome.on,
-            tint: scene.tint,
-            border: scene.palette_look.border,
-        };
-        let links = scene.links.render(look, below, &mut buffer);
-        clear.extend(links.confirmation);
-        clear.extend(scene.bindings.render(below, &mut buffer));
-        let query = scene
-            .palette
-            .render(&scene.palette_look, below, &mut buffer);
-        clear.extend(scene.palette.query_line(below));
-        self.clear = clear;
+        // The editor is beside the drawers, so the sessions list, over it
+        // while its text fades out, is drawn on top.
+        let editing = self.editor(scene, &mut buffer);
+        let search = self.sessions_drawer(scene, &mut buffer, (band, slid.1));
+        let over = self.over(scene, &mut buffer);
         self.toasted = self.toast(scene, &mut buffer);
         let modes = self.followed(scene);
-        self.overran &= self.covering.changing() || self.growing.changing();
+        self.overran &= self.covering.changing();
         Frame {
             buffer,
             cursor: shown_cursor(
                 scene,
                 cursor.filter(|_| self.desire().is_some()),
-                query.or(links.cursor).or(search).or(editing),
+                over.or(search).or(editing),
             ),
             keypad: modes.is_some_and(|modes| modes.application_keypad),
             tracking: modes.and_then(|modes| tracking(modes.mouse_reporting)),
@@ -64,43 +47,80 @@ impl Screen {
         }
     }
 
-    /// The status drawer or bar and what lies below it, before any modal
-    /// element: why the host is too small, or the selected session's canvas,
-    /// or the body with nothing selected. Returns the canvas's cursor, if
-    /// any.
+    /// The band and what lies below it, before any modal element: why the
+    /// host is too small, or the selected session's canvas, or the body
+    /// with nothing selected, in the session frame while it shows, as the
+    /// drawers show, `slid`. Returns the canvas's cursor, if any, and only
+    /// where the canvas shows.
     fn upper(
         &mut self,
         scene: &Scene<'_>,
         (buffer, underlines): (&mut Buffer, &mut Underlines),
-        below: Rect,
+        slid: (u16, u16),
     ) -> Option<HostCursor> {
         if self.desire().is_none() {
-            top_row(buffer, TOO_SMALL);
+            top_row(buffer, TOO_SMALL, scene.flash);
             return None;
         }
-        self.status(scene, buffer, below.y);
-        match &scene.session {
-            Some(session) => self.canvas(session.id, &session.canvas, (buffer, underlines), below),
+        let status = self.shown(scene);
+        let (line, colour) = (band::line(&status, scene.theme), status.colour);
+        let spots = self.status(scene, &status, buffer, slid);
+        self.spots = spots;
+        let below = self.canvas_area(slid);
+        let cursor = match &scene.session {
+            Some(session) => {
+                let canvas = (&session.canvas, scene.flash);
+                let cursor = self.canvas(session.id, canvas, (buffer, underlines), below);
+                selected::draw(scene, buffer, below);
+                cursor
+            }
             None => {
-                self.body(scene, buffer, below);
+                Self::body(scene, buffer, below);
                 None
             }
+        };
+        if self.top() == Top::Band {
+            let bottom = self.size.rows - self.editor_rows();
+            band::below(buffer, slid, bottom, line);
         }
+        let tab = scene.session.as_ref().and_then(history::tab);
+        let area = self.tab_area(slid, below);
+        history::draw(tab, buffer, area, (line, scene.flash));
+        self.cue(scene, (slid.1, below), colour, buffer);
+        // Last, so that the tab and the cue, on the session's own rows
+        // with no frame, leave the bar whole.
+        self.history_bar(scene, buffer, below);
+        let shows = |cursor: &HostCursor| below.contains((cursor.column, cursor.row).into());
+        cursor.filter(shows)
     }
 
-    /// The status drawer, the status bar or, while the drawers are hidden,
-    /// nothing, as chrome and the host's size decide, its bottom `shown`
-    /// rows on the host's top rows as it slides (#860); where it drew the
-    /// parts a click acts on is kept for the clicks.
-    fn status(&mut self, scene: &Scene<'_>, buffer: &mut Buffer, shown: u16) {
-        let status = self.shown(scene);
-        let (form, rows) = self.form();
+    /// The band, with the session frame's top while it shows, or the
+    /// status bar or, while the drawers are hidden, nothing, as chrome and
+    /// the host's size decide, its bottom `slid` rows on the host's top
+    /// rows as it slides (#860); where it drew the parts a click acts on
+    /// is kept for the clicks.
+    fn status(
+        &self,
+        scene: &Scene<'_>,
+        status: &Status<'_>,
+        buffer: &mut Buffer,
+        (shown, left): (u16, u16),
+    ) -> Vec<(Spot, Rect)> {
+        let framed = self.framed();
+        let rows = BAND_ROWS + FRAME * u16::from(framed);
         let area = Rect::new(0, 0, self.size.cols, rows);
         let mut drawn = Buffer::empty(area);
-        let spots = match form {
-            Top::Drawer => status.drawer(&mut drawn, area, scene.theme),
-            _ => status.bar(&mut drawn, area, (scene.theme, scene.tint)),
+        let form = band::Form {
+            framed,
+            theme: scene.theme,
+            tint: scene.tint,
+            folded: scene.drawer.is_folded(),
         };
+        let row = Rect { height: 1, ..area };
+        let spots = band::band(status, &mut drawn, (row, left), form);
+        if framed {
+            band::top(&mut drawn, left, band::line(status, scene.theme));
+        }
         let shown = shown.min(rows);
         let shows = Rect {
             y: rows - shown,
@@ -108,29 +128,30 @@ impl Screen {
             ..area
         };
         shifted(&drawn, shows, buffer, (0, 0));
-        self.spots = Some(spots)
+        Some(spots)
             .filter(|_| self.top() != Top::Hidden)
-            .unwrap_or_default();
+            .unwrap_or_default()
     }
 
-    /// What the status drawer or bar shows of `scene` (chrome.md, "In each
-    /// monitor state"): with a session selected, its label, after its
-    /// machine for a remote one, its status, control and error; otherwise
-    /// that none is selected. The key mode, the links and the hint always.
-    fn shown<'a>(&'a self, scene: &'a Scene<'a>) -> Status<'a> {
+    /// What the band or bar shows of `scene` (chrome.md, "In each monitor
+    /// state"): with a session selected, its label, its status, control
+    /// and error; otherwise
+    /// that none is selected. The key mode and the links always, and the
+    /// hint unless the annotations editor is open.
+    pub(super) fn shown<'a>(&'a self, scene: &'a Scene<'a>) -> Status<'a> {
         let status = self.selected_status(scene);
-        match &scene.editing {
-            Some(editing) => self.edited_status(editing, status),
-            None => status,
-        }
+        let hint = status.hint.filter(|_| scene.editing.is_none());
+        Status { hint, ..status }
     }
 
-    /// What the status drawer or bar shows of the selected session, its
-    /// label `name • title` in its colour (#861).
+    /// What the band shows of the selected session, its label
+    /// `name • title` in its colour (#861), with no machine: the links
+    /// slot says where it comes from (LNK-09).
     fn selected_status<'a>(&'a self, scene: &'a Scene<'a>) -> Status<'a> {
         let status = Status {
             label: NO_SELECTION.to_owned(),
             mode: mode_name(scene.mode),
+            waiting: scene.waiting,
             links: status::LinksSlot::new(
                 scene.relays,
                 scene.session.as_ref().map(|session| session.id),
@@ -148,10 +169,11 @@ impl Screen {
             .color
             .map(crate::annotations::draw_colour);
         Status {
-            label: labelled(scene.machine, &named(session.annotations, session.label)),
+            label: named(session.annotations, session.label),
             status: Some((session.status, session.state)),
             control: control_slot(session),
             error: error(scene.notice, session.error, scene.late),
+            failed: failed(scene.notice, session.error),
             colour,
             ..status
         }
@@ -173,56 +195,50 @@ impl Screen {
     /// The body with nothing selected, centred: its [`state`], then any
     /// [`incomplete`] discovery under it, so a list is never presented as
     /// complete. A problem with the saved choices is a notice toast (#859).
-    fn body(&self, scene: &Scene<'_>, buffer: &mut Buffer, below: Rect) {
-        let note = self.hint.as_deref();
+    fn body(scene: &Scene<'_>, buffer: &mut Buffer, below: Rect) {
         let incomplete = incomplete(scene.incomplete, scene.late);
         let state = state(scene.notice, scene.progress.as_deref(), scene.rows);
         let lines: Vec<_> = std::iter::once(state)
-            .chain(note)
             .chain(incomplete.iter().map(String::as_str))
+            .map(Line::from)
             .collect();
-        centred(&lines, buffer, below);
+        centred(lines, buffer, below);
     }
 
-    /// The selected session's canvas below the top row; returns the
-    /// cursor its view shows, if any.
+    /// The selected session's canvas below the top row, what it says
+    /// reversed during a dropped key's `flash`; returns the cursor its view
+    /// shows, if any.
     fn canvas(
         &mut self,
         id: &SessionAt,
-        canvas: &Canvas<'_>,
+        (canvas, flash): (&Canvas<'_>, bool),
         (buffer, underlines): (&mut Buffer, &mut Underlines),
         below: Rect,
     ) -> Option<HostCursor> {
         match canvas {
             Canvas::View(view) => return self.view(id, view, buffer, underlines, below),
-            Canvas::Retained(view, recovery) => {
+            Canvas::Retained(view, _) => {
                 painted(view, (buffer, (below.x, below.y)), underlines);
-                if let Some(recovery) = recovery {
-                    banner(&overlay(recovery), buffer, below);
-                }
             }
-            text => {
-                let lines = self.text(text);
-                let lines: Vec<_> = lines.iter().map(String::as_str).collect();
-                centred(&lines, buffer, below);
-            }
+            text => centred(Self::text(text, flash), buffer, below),
         }
         None
     }
 
-    /// The lines a canvas with no view says, centred: the placeholder with
-    /// any takeover hint, or no content, the condition and any overlay.
-    fn text(&self, canvas: &Canvas<'_>) -> Vec<String> {
+    /// The lines a canvas with no view says, centred: why the take control screen
+    /// shows, or no content, the condition and any overlay. A
+    /// dropped key's `flash` reverses the whole take control screen, and of
+    /// a session with no content only that it has none (#1503).
+    fn text<'a>(canvas: &Canvas<'a>, flash: bool) -> Vec<Line<'a>> {
+        let why = [Style::new(), Style::new().reversed()][usize::from(flash)];
         match canvas {
-            Canvas::Placeholder(placeholder) => std::iter::once(says(*placeholder))
-                .chain(self.takeover.as_deref())
-                .map(str::to_owned)
-                .collect(),
-            Canvas::NoContent(condition, recovery) => [NO_CONTENT, condition]
-                .map(str::to_owned)
-                .into_iter()
-                .chain(recovery.map(overlay))
-                .collect(),
+            Canvas::TakeControlScreen(screen) => vec![Span::styled(says(*screen), why).into()],
+            Canvas::NoContent(condition, recovery) => {
+                [Span::styled(NO_CONTENT, why).into(), Line::from(*condition)]
+                    .into_iter()
+                    .chain(recovery.map(|recovery| overlay(recovery).into()))
+                    .collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -246,7 +262,13 @@ impl Screen {
         let name = row
             .and_then(|row| row.annotations.name.as_ref())
             .map(|name| name.as_str());
-        let lines = toast::lines(showing.toast, (machine, name));
+        let colour = row
+            .and_then(|row| row.annotations.color)
+            .map(crate::annotations::draw_colour);
+        let lines = toast::Lines {
+            name_colour: colour.and_then(|colour| scene.theme.text(colour).fg),
+            ..self.says(showing.toast, (machine, name))
+        };
         let rect = self.place(&lines);
         self.unplaced = rect.is_none();
         let colour = toast::border_colour(showing.toast.kind, scene.theme, &self.toast_colours);
@@ -263,12 +285,12 @@ impl Screen {
 /// confirmation covers them.
 /// Whether a modal element that shows its own cursor is open: the large
 /// sessions drawer, the palette, the links dialog or the annotations
-/// editor.
+/// editor while it holds the keys.
 fn takes_cursor(scene: &Scene<'_>) -> bool {
     let open = [
         scene.palette.is_open(),
         scene.links.is_open(),
-        scene.editing.is_some(),
+        scene.edits(),
     ];
     scene.drawer.is_large() || open.contains(&true)
 }
@@ -324,7 +346,7 @@ impl Screen {
     }
 }
 
-/// The body's state with nothing selected: prefix+j's `notice` while it
+/// The body's state with nothing selected: the attention jump's `notice` while it
 /// shows (owner decision on #114), otherwise the startup progress while the
 /// initial collection lasts, otherwise the empty state until a row exists,
 /// then that nothing is selected.
@@ -343,29 +365,18 @@ fn incomplete(pass: Option<&str>, late: bool) -> Vec<String> {
 }
 
 /// `lines`, each centred, in the middle of `area`.
-pub(super) fn centred(lines: &[&str], buffer: &mut Buffer, area: Rect) {
+pub(super) fn centred(lines: Vec<Line<'_>>, buffer: &mut Buffer, area: Rect) {
     let height = Constraint::Length(lines.len() as u16);
-    let lines: Vec<_> = lines.iter().copied().map(Line::from).collect();
     Paragraph::new(lines)
         .centered()
         .render(area.centered_vertically(height), buffer);
-}
-
-/// `text` reversed, with a space either side, on the middle row of `area`
-/// and centred across it: an overlay that leaves the rest in view.
-fn banner(text: &str, buffer: &mut Buffer, area: Rect) {
-    let text = format!(" {text} ");
-    let width = (text.width() as u16).min(area.width);
-    let x = area.x + (area.width - width) / 2;
-    let y = area.y + area.height / 2;
-    buffer.set_stringn(x, y, text, width.into(), Style::new().reversed());
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::tests::{below, id, keymap, model};
     use super::*;
-    const EMPTY: climon2_monitor::annotations::Annotations =
+    pub(in crate::screen) const EMPTY: climon2_monitor::annotations::Annotations =
         climon2_monitor::annotations::Annotations {
             name: None,
             color: None,
@@ -377,32 +388,34 @@ pub(super) mod tests {
     use climon2_vt::{Model, Parser};
 
     /// KEY-06 and CHR-01 (pure supplement): the status drawer's hint
-    /// names the command palette's key for the mode, a plain key after the
+    /// names the command palette's key for the mode, the same key after the
     /// prefix in Prefixed mode; with key hints off there is none.
     #[test]
     fn the_palette_hint_follows_the_key_mode() {
         let size = TerminalSize { cols: 80, rows: 24 };
         let screen = Screen::new(size, &keymap("t"), true);
-        assert_eq!(screen.hint(KeyMode::Direct), Some("Ctrl+P: commands"));
+        assert_eq!(screen.hint(KeyMode::Direct), Some("Ctrl+P: Commands"));
         assert_eq!(
             screen.hint(KeyMode::Prefixed),
-            Some("Ctrl+5 then P: commands")
+            Some("Ctrl+5 then Ctrl+P: Commands")
         );
         let quiet = Screen::new(size, &keymap("t"), false);
         assert_eq!(quiet.hint(KeyMode::Direct), None);
         assert_eq!(mode_name(KeyMode::Prefixed), "Prefixed");
     }
 
-    /// The canvas a `takeover` screen 50 by 6 paints, as text below its top
-    /// row: an odd spare row or column falls before the text.
-    fn shown(takeover: &str, hints: bool, canvas: &Canvas<'_>) -> Vec<String> {
+    /// The canvas a screen 50 by 6 paints, as text below its top row: an
+    /// odd spare row or column falls before the text.
+    fn shown(canvas: &Canvas<'_>) -> Vec<String> {
         let size = TerminalSize { cols: 50, rows: 6 };
-        let screen = Screen::new(size, &keymap(takeover), hints);
-        let mut screen = screen;
+        let mut screen = Screen::new(size, &keymap("t"), true);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 50, 6));
         let below = Rect::new(0, 1, 50, 5);
         let canvas_of = (&mut buffer, &mut Underlines::new());
-        assert_eq!(screen.canvas(&id(), canvas, canvas_of, below), None);
+        assert_eq!(
+            screen.canvas(&id(), (canvas, false), canvas_of, below),
+            None
+        );
         (1..6)
             .map(|y| {
                 let row: String = (0..50).map(|x| buffer[(x, y)].symbol()).collect();
@@ -411,40 +424,30 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// CTL-02 and INP-01 (pure supplement, #110): the non-controller
-    /// placeholder says the session is viewed elsewhere once another client
-    /// took control, and otherwise only that it is not controlled here
-    /// (#400), centred, with the take-control key's hint only while one is
-    /// bound and key hints are on; a row selected without a connected
+    /// CTL-02 and INP-01 (pure supplement, #110): the take control screen
+    /// says the session is viewed elsewhere once another client took
+    /// control, and otherwise only that it is not controlled here
+    /// (#400), centred alone; a row selected without a connected
     /// client says it has no terminal content and its condition; a blank
     /// canvas shows nothing.
     #[test]
-    fn the_placeholder_and_the_no_content_state_say_why_nothing_is_painted() {
+    fn the_take_control_screen_and_the_no_content_state_say_why_nothing_is_painted() {
         let says = [
             (
-                Placeholder::TakenOver,
+                TakeControlScreen::TakenOver,
                 "      This session is being viewed elsewhere.",
             ),
             (
-                Placeholder::NotControlled,
+                TakeControlScreen::NotControlled,
                 "       This session is not controlled here.",
             ),
         ];
-        for (placeholder, line) in says {
-            let canvas = Canvas::Placeholder(placeholder);
-            assert_eq!(
-                shown("Ctrl+T", true, &canvas),
-                ["", "", line, "           Press Ctrl+T to take control", ""]
-            );
-            assert_eq!(
-                shown("t", true, &canvas),
-                ["", "", line, "              Press T to take control", ""]
-            );
-            let alone = ["", "", line, "", ""];
-            assert_eq!(shown("Ctrl+T", false, &canvas), alone);
+        for (screen, line) in says {
+            let canvas = Canvas::TakeControlScreen(screen);
+            assert_eq!(shown(&canvas), ["", "", line, "", ""]);
         }
         assert_eq!(
-            shown("Ctrl+T", true, &Canvas::NoContent("Starting", None)),
+            shown(&Canvas::NoContent("Starting", None)),
             [
                 "",
                 "",
@@ -453,44 +456,77 @@ pub(super) mod tests {
                 "",
             ]
         );
-        assert_eq!(
-            shown("Ctrl+T", true, &Canvas::Nothing),
-            ["", "", "", "", ""]
-        );
+        assert_eq!(shown(&Canvas::Nothing), ["", "", "", "", ""]);
+    }
+
+    /// CHR-01 and CFG-01 (pure supplement, #2053; keys.md, "Key hints and
+    /// the first-run toast"): in either key mode, with key hints on or off,
+    /// the empty screen says only that there are no sessions, with any
+    /// incomplete discovery under it, and the take control screen only why
+    /// the session is not shown: neither names a key.
+    #[test]
+    fn the_empty_and_take_control_screens_name_no_key() {
+        let under = |hints, mode, taken: bool, late| {
+            let size = TerminalSize { cols: 60, rows: 6 };
+            let mut screen = Screen::new(size, &keymap("t"), hints);
+            let id = id();
+            let session = Session {
+                id: &id,
+                label: "Paint",
+                annotations: &EMPTY,
+                status: "Idle",
+                state: SessionState::Idle,
+                control: "Not controlling",
+                error: None,
+                canvas: Canvas::TakeControlScreen(TakeControlScreen::TakenOver),
+            };
+            let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
+            let frame = staged(
+                &mut screen,
+                (session, &closed, &[]),
+                (instant(), false),
+                (&crate::theme::Colours::new(None), None),
+                (&Toasts::default(), None),
+                Also::default(),
+                |screen, mut scene| {
+                    scene.session = scene.session.filter(|_| taken);
+                    (scene.mode, scene.late) = (mode, late);
+                    screen.frame(&scene)
+                },
+            );
+            below(&frame.buffer)
+        };
+        let empty = "                    No sessions to show.";
+        let incomplete = "   Discovery incomplete: some sessions are still starting";
+        let taken = "           This session is being viewed elsewhere.";
+        for hints in [true, false] {
+            for mode in [KeyMode::Direct, KeyMode::Prefixed] {
+                assert_eq!(under(hints, mode, false, false), ["", "", empty, "", ""]);
+                assert_eq!(
+                    under(hints, mode, false, true),
+                    ["", "", empty, incomplete, ""]
+                );
+                assert_eq!(under(hints, mode, true, false), ["", "", taken, "", ""]);
+            }
+        }
     }
 
     /// REC-02 (pure supplement; owner decisions on #116): a lost session's
-    /// retained history is painted read-only, with no cursor, under exactly
-    /// `Reconnecting...` while a retry is scheduled or running, why
-    /// recovery stopped once rejected, or that the session no longer
-    /// exists; with no history, the no-content state carries the same
-    /// overlay under its condition. The control slot says `History` once
-    /// scrolled back.
+    /// retained history is painted read-only, with no cursor and nothing
+    /// over it; with no history, the no-content state says under its
+    /// condition exactly `Reconnecting...` while a retry is scheduled or
+    /// running, why recovery stopped once rejected, or that the session no
+    /// longer exists.
     #[test]
-    fn a_lost_session_shows_its_history_read_only_under_its_overlay() {
-        let mut model = model(50, 5, b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+    fn a_lost_session_shows_its_history_or_what_its_recovery_does() {
+        let model = model(50, 5, b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
         let retrying = Recovery::Retrying("transport io_error: reset".into());
         let rejected = Recovery::Rejected("unsupported_capability".into());
-        let history = |recovery| shown("t", true, &Canvas::Retained(model.view(), recovery));
         assert_eq!(
-            history(Some(&retrying)),
-            [
-                "two",
-                "three",
-                &format!("{:<17}Reconnecting...", "four"),
-                "five",
-                "six"
-            ]
+            shown(&Canvas::Retained(model.view(), Some(&retrying))),
+            ["two", "three", "four", "five", "six"]
         );
-        assert_eq!(history(None), ["two", "three", "four", "five", "six"]);
-        let long = Recovery::Rejected("x".repeat(60));
-        let clipped = format!(" Not reconnecting: {}", "x".repeat(31));
-        assert_eq!(history(Some(&long))[2], clipped, "clipped to the canvas");
-        assert_eq!(
-            history(Some(&Recovery::Gone))[2],
-            format!("{:<13}Session no longer exists", "four")
-        );
-        let none = |recovery| shown("t", true, &Canvas::NoContent("Disconnected", recovery));
+        let none = |recovery| shown(&Canvas::NoContent("Disconnected", recovery));
         let centred =
             |text: &str| format!("{:>width$}", text, width = (50 + text.len()).div_ceil(2));
         let content = |overlay: &str| {
@@ -514,24 +550,12 @@ pub(super) mod tests {
         assert_eq!(diagnostic(&retrying), "transport io_error: reset");
         assert_eq!(diagnostic(&rejected), "unsupported_capability");
         assert_eq!(diagnostic(&Recovery::Gone), "Session no longer exists");
-        model.scroll(1);
-        let session = Session {
-            id: &id(),
-            label: "Lost",
-            annotations: &EMPTY,
-            status: "Disconnected",
-            state: SessionState::Disconnected,
-            control: "Not controlling",
-            error: Some(diagnostic(&retrying)),
-            canvas: Canvas::Retained(model.view(), Some(&retrying)),
-        };
-        assert_eq!(control_slot(&session), HISTORY);
     }
 
     /// DSC-01 (initial-selection case, pure supplement) and the owner's
     /// wording of 2026-11-16: with nothing selected the body reads the
     /// startup progress while collecting, otherwise the empty state until a
-    /// row exists and then that nothing is selected; prefix+j's notice
+    /// row exists and then that nothing is selected; the attention jump's notice
     /// replaces either while it shows (NOT-03, owner decision on #114); an
     /// incomplete pass and
     /// a collection that ended with sessions still starting are each said
@@ -605,9 +629,8 @@ pub(super) mod tests {
             palette_look: crate::command_palette::Look {
                 theme: Theme::new(None),
                 available: &|_, _| Ok(()),
-                keys: &|_| Vec::new(),
+                keys: &|_, _| Vec::new(),
                 bell: true,
-                border: None,
             },
             bindings: &bindings,
             links: &links,
@@ -616,6 +639,7 @@ pub(super) mod tests {
             drawer: &drawer,
             selected: None,
             strip: None,
+            unsupported: false,
             asking: None,
             incomplete: None,
             progress: None,
@@ -624,6 +648,8 @@ pub(super) mod tests {
             toasts: &toasts,
             colours: &colours,
             now: instant(),
+            flash: false,
+            selection: None,
             session: Some(Session {
                 id: &id,
                 label: "Paint",
@@ -636,10 +662,11 @@ pub(super) mod tests {
             }),
             theme: Theme::new(None),
             mode: KeyMode::Direct,
-            machine: None,
+            waiting: false,
             store_notice: false,
             tint: None,
             editing: None,
+            freeze: None,
         };
         let frame = screen.frame(&scene);
         (frame.keypad, frame.cursor)
@@ -653,19 +680,19 @@ pub(super) mod tests {
 
     /// A frame of a remote session `Paint` on `laptop` showing `model`,
     /// with a relay remembered, on a host 60 by `rows` with `chrome`.
-    fn chromed(rows: u16, chrome: Chrome, model: &Model) -> (Screen, Frame) {
+    pub(in crate::screen) fn chromed(rows: u16, chrome: Chrome, model: &Model) -> (Screen, Frame) {
         let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
-        drawered(rows, chrome, model, &closed)
+        drawered((60, rows), chrome, model, &closed)
     }
 
-    /// [`chromed`], with the small sessions `drawer`.
-    fn drawered(
-        rows: u16,
+    /// [`chromed`], on a host of any size with the small sessions `drawer`.
+    pub(in crate::screen) fn drawered(
+        (cols, rows): (u16, u16),
         chrome: Chrome,
         model: &Model,
         drawer: &crate::drawer::SessionsDrawer,
     ) -> (Screen, Frame) {
-        let mut screen = Screen::new(TerminalSize { cols: 60, rows }, &keymap("t"), true);
+        let mut screen = Screen::new(TerminalSize { cols, rows }, &keymap("t"), true);
         screen.chrome(chrome);
         screen.sessions(drawer.committed());
         let frame = framed(&mut screen, model, drawer, instant());
@@ -704,23 +731,87 @@ pub(super) mod tests {
         (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
         toasts: &Toasts,
     ) -> Frame {
+        let session = Session {
+            id: &status::links_slot::tests::on(1),
+            label: "Paint",
+            annotations: &EMPTY,
+            status: "Idle",
+            state: SessionState::Idle,
+            control: "Controlling",
+            error: None,
+            canvas: Canvas::View(model.view()),
+        };
+        framed_session(
+            screen,
+            (session, drawer, rows),
+            (now, false),
+            (colours, editing),
+            (toasts, None),
+        )
+    }
+
+    /// The frame `screen` draws of `session`, as [`framed_toasting`] does,
+    /// with any text selection on it.
+    pub(in crate::screen) fn framed_session(
+        screen: &mut Screen,
+        shown: (Session<'_>, &crate::drawer::SessionsDrawer, &[View]),
+        (now, flash): (Instant, bool),
+        over: (&crate::theme::Colours, Option<Editing<'_>>),
+        marked: (&Toasts, Option<&crate::selection::TextSelection>),
+    ) -> Frame {
+        let also = Also::default();
+        staged(
+            screen,
+            shown,
+            (now, flash),
+            over,
+            marked,
+            also,
+            |screen, scene| screen.frame(&scene),
+        )
+    }
+
+    /// What a staged scene has besides: the monitor's notice, the command
+    /// palette open over it, and Snapshot mode.
+    #[derive(Clone, Copy, Default)]
+    pub(in crate::screen) struct Also<'a> {
+        pub(in crate::screen) notice: Option<&'a str>,
+        pub(in crate::screen) palette: bool,
+        /// Snapshot mode on this frozen frame, with these cells selected.
+        pub(in crate::screen) freeze: Option<(&'a Frozen, &'a [Stretch])>,
+    }
+
+    /// What `act` makes of `screen` and the scene the frames above are
+    /// drawn of, with what it has `also`.
+    pub(in crate::screen) fn staged<R>(
+        screen: &mut Screen,
+        (session, drawer, rows): (Session<'_>, &crate::drawer::SessionsDrawer, &[View]),
+        (now, flash): (Instant, bool),
+        (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
+        (toasts, selection): (&Toasts, Option<&crate::selection::TextSelection>),
+        also: Also<'_>,
+        act: impl FnOnce(&mut Screen, Scene<'_>) -> R,
+    ) -> R {
+        screen.edits(editing.as_ref().map(Editing::shown), now);
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
-        let id = status::links_slot::tests::on(1);
         let relays = [status::links_slot::tests::relay(1, "laptop", None)];
         let links = crate::links::LinksDialog::new(prefix, &keymap("t"), true);
         let bindings = crate::bindings::tests::closed(&layout);
-        let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
+        let offered = climon2_monitor::command::Command::all().collect();
+        let mut palette = crate::command_palette::CommandPalette::new(offered, 64);
+        if also.palette {
+            palette.open(climon2_monitor::command::Context::default());
+        }
         let scene = Scene {
             palette: &palette,
             bindings: &bindings,
             palette_look: crate::command_palette::Look {
                 theme: Theme::new(None),
                 available: &|_, _| Ok(()),
-                keys: &|_| Vec::new(),
+                keys: &|_, _| Vec::new(),
                 bell: true,
-                border: None,
             },
             links: &links,
             relays: &relays,
@@ -728,36 +819,192 @@ pub(super) mod tests {
             drawer,
             selected: None,
             strip: None,
+            unsupported: false,
             asking: None,
             incomplete: None,
             progress: None,
             late: false,
-            notice: None,
+            notice: also.notice,
             toasts,
             colours,
             now,
-            session: Some(Session {
-                id: &id,
-                label: "Paint",
-                annotations: &EMPTY,
-                status: "Idle",
-                state: SessionState::Idle,
-                control: "Controlling",
-                error: None,
-                canvas: Canvas::View(model.view()),
-            }),
-            theme: Theme::new(None),
+            flash,
+            session: Some(session),
+            selection,
+            theme: colours.theme(),
             mode: KeyMode::Direct,
-            machine: Some("laptop"),
+            waiting: false,
             store_notice: false,
             tint: None,
             editing,
+            freeze: also.freeze.map(|(frozen, marks)| Freeze {
+                frozen,
+                marks: marks.to_vec(),
+            }),
         };
-        screen.frame(&scene)
+        act(screen, scene)
     }
 
-    /// TST-05 (pure supplement): a session's toast names its row's machine
-    /// while that is remote, and no machine while it is this one.
+    /// REC-02 and CHR-01 (pure supplement; chrome.md, "Read-only history"):
+    /// over retained history the control slot reads `Read-only` and the tab
+    /// sits in the session frame's top edge in its colour, right of the
+    /// collapsed drawer, covering none of the history; with chrome off it takes
+    /// the history's top row. A live session has neither.
+    #[test]
+    fn rec_02_retained_history_shows_its_tab_and_reads_read_only() {
+        let model = model(44, 7, b"one\r\ntwo");
+        let retrying = Recovery::Retrying("link lost".into());
+        let on = Chrome {
+            on: true,
+            hidden: false,
+        };
+        let off = Chrome { on: false, ..on };
+        let drawn = |chrome, canvas| {
+            let mut screen = Screen::new(TerminalSize { cols: 53, rows: 10 }, &keymap("t"), true);
+            screen.chrome(chrome);
+            let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
+            screen.sessions(drawer.committed());
+            let colours = crate::theme::Colours::new(None);
+            let session = Session {
+                id: &id(),
+                label: "",
+                annotations: &EMPTY,
+                status: "Link lost",
+                state: SessionState::LinkLost,
+                control: "Not controlling",
+                error: None,
+                canvas,
+            };
+            let shown = (session, &drawer, &[][..]);
+            let look = (&colours, None);
+            framed_session(
+                &mut screen,
+                shown,
+                (instant(), false),
+                look,
+                (&Toasts::default(), None),
+            )
+            .buffer
+        };
+        let retained = || Canvas::Retained(model.view(), Some(&retrying));
+        let framed = drawn(on, retained());
+        assert!(
+            text(&framed, 0).contains(" Read-only "),
+            "{}",
+            text(&framed, 0)
+        );
+        let edge = format!(
+            "{}▄▄ Link lost · Reconnecting... · read-only hi…▄▄",
+            "─".repeat(5)
+        );
+        assert_eq!(text(&framed, 1), edge);
+        let bold = Modifier::BOLD | Modifier::REVERSED;
+        let look = |x: u16| (framed[(x, 1)].fg, framed[(x, 1)].modifier);
+        assert_eq!(look(7), (Color::DarkGray, bold));
+        assert_eq!(look(50), (Color::DarkGray, bold));
+        assert_eq!(look(6), (Color::DarkGray, Modifier::empty()));
+        assert!(text(&framed, 3).contains("█ one "), "{}", text(&framed, 3));
+        let bare = drawn(off, retained());
+        let row = text(&bare, 1);
+        assert!(
+            row.ends_with("─ Link lost · Reconnecting... · read-only histor…"),
+            "{row}"
+        );
+        assert!(text(&bare, 2).contains("two"), "{}", text(&bare, 2));
+        let live = drawn(on, Canvas::View(model.view()));
+        assert_eq!(
+            text(&live, 1),
+            format!("{}{}", "─".repeat(5), "▄".repeat(48))
+        );
+        assert!(!text(&live, 0).contains("Read-only"));
+    }
+
+    /// INP-06 and TRM-04 (pure supplement; keys.md, "Dropped keys"): a
+    /// flash turns the take control screen's text, that a session has no
+    /// content, but neither its condition nor its recovery, reversed, and
+    /// what is reversed already, the read-only history tab and the
+    /// too-small row, plain. Nothing moves, and a live session's screen
+    /// does not change.
+    #[test]
+    fn inp_06_a_flash_reverses_the_reason_and_moves_nothing() {
+        fn drawn(rows: u16, canvas: Canvas<'_>, flash: bool) -> Buffer {
+            let mut screen = Screen::new(TerminalSize { cols: 60, rows }, &keymap("t"), true);
+            screen.chrome(Chrome {
+                on: true,
+                hidden: false,
+            });
+            let drawer = crate::drawer::SessionsDrawer::new(false, Width::Cells(12));
+            let session = Session {
+                id: &id(),
+                label: "",
+                annotations: &EMPTY,
+                status: "Link lost",
+                state: SessionState::LinkLost,
+                control: "Not controlling",
+                error: None,
+                canvas,
+            };
+            let shown = (session, &drawer, &[][..]);
+            let look = (&crate::theme::Colours::new(None), None);
+            let at = (instant(), flash);
+            framed_session(&mut screen, shown, at, look, (&Toasts::default(), None)).buffer
+        }
+        let model = model(56, 5, b"one");
+        let retrying = Recovery::Retrying("link lost".into());
+        // The text whose cells change, and their modifiers before and in
+        // the flash.
+        let flashed = |rows, [before, during]: [Canvas<'_>; 2]| {
+            let (before, during) = (drawn(rows, before, false), drawn(rows, during, true));
+            let cells = before.content.iter().zip(&during.content);
+            let mut said = String::new();
+            let mut looks = Vec::new();
+            for (before, during) in cells {
+                assert_eq!(before.symbol(), during.symbol(), "nothing moves");
+                if before != during {
+                    said.push_str(before.symbol());
+                    looks.push((before.modifier, during.modifier));
+                }
+            }
+            looks.dedup();
+            (said, looks)
+        };
+        let (plain, reversed) = (Modifier::empty(), Modifier::REVERSED);
+        assert_eq!(
+            flashed(
+                12,
+                [(); 2].map(|()| Canvas::TakeControlScreen(TakeControlScreen::NotControlled))
+            ),
+            (
+                "This session is not controlled here.".to_owned(),
+                vec![(plain, reversed)]
+            )
+        );
+        assert_eq!(
+            flashed(
+                12,
+                [(); 2].map(|()| Canvas::NoContent("Starting", Some(&retrying)))
+            ),
+            (NO_CONTENT.to_owned(), vec![(plain, reversed)])
+        );
+        assert_eq!(
+            flashed(
+                12,
+                [(); 2].map(|()| Canvas::Retained(model.view(), Some(&retrying)))
+            ),
+            (
+                " Link lost · Reconnecting... · read-only history ".to_owned(),
+                vec![(Modifier::BOLD | reversed, plain)]
+            )
+        );
+        let small = flashed(3, [(); 2].map(|()| Canvas::View(model.view())));
+        assert_eq!(small, (format!("{TOO_SMALL:<60}"), vec![(reversed, plain)]));
+        let live = flashed(12, [(); 2].map(|()| Canvas::View(model.view())));
+        assert_eq!(live, (String::new(), vec![]));
+    }
+
+    /// TST-05 (pure supplement, #1474): a session's toast starts with its
+    /// row's machine as a chip while that is remote, and names no machine
+    /// while it is this one.
     #[test]
     fn tst_05_a_toast_names_a_remote_rows_machine_only() {
         let toasted = |machine: &str| {
@@ -788,10 +1035,56 @@ pub(super) mod tests {
             (0..10).map(|y| text(&frame.buffer, y)).collect::<String>()
         };
         let remote = toasted("pi");
-        assert!(remote.contains("pi: web"), "{remote}");
+        assert!(remote.contains("│  pi  web"), "{remote}");
         let local = toasted(climon2_monitor::LOCAL);
-        assert!(local.contains("web"), "{local}");
-        assert!(!local.contains(": web"), "{local}");
+        assert!(local.contains("│ web"), "{local}");
+    }
+
+    /// TST-05 (pure supplement, #1492): a session's toast draws its name in
+    /// its row's colour, a black one bright black to be read, and in no
+    /// colour in monochrome; the border stays in the toast's.
+    #[test]
+    fn tst_05_a_toasts_name_takes_its_rows_colour() {
+        use climon2_monitor::annotations::{Color as Session, Name};
+        let drawn = |colour, no_color: Option<&str>| {
+            let mut toasts = Toasts::new(climon2_monitor::toast::Timings {
+                border: std::time::Duration::ZERO,
+                hold: std::time::Duration::from_secs(5),
+                fade: std::time::Duration::ZERO,
+            });
+            let news = climon2_monitor::News::Final { succeeded: false };
+            toasts.announce(&id(), news, "vim".to_owned(), false);
+            let now = instant();
+            toasts.advance(now, |_| true);
+            let row = View {
+                id: id(),
+                status: "Failed".into(),
+                state: SessionState::FailedExit,
+                machine: None,
+                label: "vim".into(),
+                since: std::time::SystemTime::UNIX_EPOCH,
+                annotations: climon2_monitor::annotations::Annotations {
+                    name: Name::new("web".to_owned()),
+                    color: Some(colour),
+                    ..Default::default()
+                },
+            };
+            let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+            let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
+            let colours = crate::theme::Colours::new(no_color.map(std::ffi::OsStr::new));
+            let shown = (&model(60, 7, b""), &closed, std::slice::from_ref(&row));
+            let frame = framed_toasting(&mut screen, shown, now, (&colours, None), &toasts);
+            let line = text(&frame.buffer, 7);
+            let start = line.find("│ web • vim │").expect("the toast");
+            let start = line[..start].chars().count() as u16;
+            [0, 2, 4, 8].map(|at| frame.buffer[(start + at, 7)].fg)
+        };
+        let (red, green) = (ratatui::style::Color::Red, ratatui::style::Color::Green);
+        assert_eq!(drawn(Session::Green, None), [red, green, green, red]);
+        let gray = ratatui::style::Color::DarkGray;
+        assert_eq!(drawn(Session::Black, None), [red, gray, gray, red]);
+        let none = ratatui::style::Color::Reset;
+        assert_eq!(drawn(Session::Green, Some("1")), [none; 4]);
     }
 
     /// TST-04 (pure supplement): a frame too narrow for the shown toast
@@ -823,87 +1116,6 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// CHR-01, CHR-03, CHR-06, LNK-09 and TRM-03 (pure supplement): with
-    /// chrome on the status drawer takes the top three rows, the remote
-    /// session's label after its machine, and the canvas and its cursor
-    /// start below it; under 8 rows, or with chrome off, the status bar
-    /// takes one; hidden, the canvas starts at the top. A click finds the
-    /// label, the links slot and the hint where they were drawn, and any
-    /// other cell of the drawer as the drawer's.
-    #[test]
-    fn the_canvas_starts_below_the_status_drawer_or_bar() {
-        let on = Chrome {
-            on: true,
-            hidden: false,
-        };
-        let session = model(60, 7, b"top\r\nnext");
-        let (screen, frame) = chromed(10, on, &session);
-        assert_eq!(
-            text(&frame.buffer, 0),
-            "╭─ laptop: Paint ─────────────────────── Ctrl+P: commands ─╮"
-        );
-        assert!(text(&frame.buffer, 1).ends_with("○● │"));
-        assert!(text(&frame.buffer, 2).starts_with("╰──"));
-        assert_eq!(text(&frame.buffer, 3).trim_end(), "top");
-        assert_eq!(frame.cursor.map(|cursor| cursor.row), Some(4));
-        assert_eq!(screen.on_status((3, 0)), Some(Some(Spot::Label)));
-        assert_eq!(screen.on_status((45, 0)), Some(Some(Spot::Hint)));
-        assert_eq!(screen.on_status((57, 1)), Some(Some(Spot::Links)));
-        assert_eq!(screen.on_status((20, 1)), Some(None));
-        assert_eq!(screen.on_status((20, 2)), Some(None));
-        assert_eq!(screen.on_status((3, 3)), None);
-        let short = model(60, 6, b"top");
-        let (screen, frame) = chromed(7, on, &short);
-        assert!(text(&frame.buffer, 0).starts_with("laptop: Paint"));
-        assert_eq!(text(&frame.buffer, 1).trim_end(), "top");
-        assert_eq!(screen.on_status((3, 1)), None);
-        let off = Chrome { on: false, ..on };
-        let (_, frame) = chromed(10, off, &session);
-        assert_eq!(text(&frame.buffer, 1).trim_end(), "top");
-        let hidden = Chrome { hidden: true, ..on };
-        let (screen, frame) = chromed(10, hidden, &session);
-        assert_eq!(text(&frame.buffer, 0).trim_end(), "top");
-        assert_eq!(frame.cursor.map(|cursor| cursor.row), Some(1));
-        assert_eq!(screen.on_status((3, 0)), None);
-    }
-
-    /// DRW-01 and TRM-03 (pure supplement, #857): the open small sessions
-    /// drawer runs from below the status drawer to the bottom, framed with
-    /// chrome on and edged with it off, and the canvas and its cursor start
-    /// right of it, the session's area the host less its columns.
-    #[test]
-    fn the_canvas_starts_right_of_the_small_sessions_drawer() {
-        let on = Chrome {
-            on: true,
-            hidden: false,
-        };
-        let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
-        let session = model(48, 7, b"top\r\nnext");
-        let (screen, frame) = drawered(10, on, &session, &drawer);
-        assert_eq!(screen.desire().map(|size| size.cols), Some(48));
-        assert_eq!(text(&frame.buffer, 3).trim_end(), "╭─ sessions╮top");
-        assert_eq!(text(&frame.buffer, 4).trim_end(), "│          │next");
-        assert_eq!(text(&frame.buffer, 9).trim_end(), "╰──────────╯");
-        let cursor = frame.cursor.map(|cursor| (cursor.column, cursor.row));
-        assert_eq!(cursor, Some((16, 4)));
-        let off = Chrome { on: false, ..on };
-        let (_, frame) = drawered(10, off, &session, &drawer);
-        assert_eq!(text(&frame.buffer, 1).trim_end(), "           │top");
-        let hidden = Chrome { hidden: true, ..on };
-        let (screen, frame) = drawered(10, hidden, &session, &drawer);
-        assert_eq!(screen.desire().map(|size| size.cols), Some(60));
-        assert_eq!(text(&frame.buffer, 0).trim_end(), "top");
-        // DRW-04: the session's mouse tracking and cursor reach the host
-        // only while the drawer does not have the focus.
-        let clicks = model(48, 7, b"\x1b[?1000h");
-        let (_, frame) = drawered(10, on, &clicks, &drawer);
-        assert_eq!(frame.tracking, Some(1000));
-        let mut focused = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
-        focused.step(&[], None);
-        let (_, frame) = drawered(10, on, &clicks, &focused);
-        assert_eq!((frame.tracking, frame.cursor), (None, None));
-    }
-
     /// INP-02 and TRM-01 (pure supplement): the session's application
     /// keypad mode and its cursor reach the host only while its canvas
     /// shows. Either modal alone over it gives the host its own numeric
@@ -918,10 +1130,18 @@ pub(super) mod tests {
             style: 0,
         });
         assert_eq!(received(10, &session, [false; 3]), (true, cursor));
-        assert_eq!(received(10, &session, [true, false, false]), (false, None));
+        // The sessions list and the palette have cursors of their own.
+        let search = Some(HostCursor {
+            column: 3,
+            row: 2,
+            style: 0,
+        });
+        assert_eq!(
+            received(10, &session, [true, false, false]),
+            (false, search)
+        );
         assert_eq!(received(10, &session, [false, true, false]), (false, None));
         assert_eq!(received(4, &session, [false; 3]), (false, None));
-        // The palette has a cursor of its own.
         assert!(!received(10, &session, [false, false, true]).0);
     }
 

@@ -37,11 +37,43 @@ const LOCK: &str = ".lock";
 /// the run is inside another's or on Windows.
 pub(crate) struct RunDirectory(Option<(PathBuf, File)>);
 
-#[cfg(test)]
 impl RunDirectory {
     fn path(&self) -> Option<&Path> {
         self.0.as_ref().map(|(path, _)| path.as_path())
     }
+
+    /// Refuses a run whose tests left a runtime directory of the product's:
+    /// each home a test makes takes its own with it (#2246). The run removes
+    /// what is here, but tests run without an xtask leave the same in `/tmp`.
+    /// Everything here is this run's, so no other run's or home's counts.
+    pub(crate) fn no_runtime_directory_left(&self) -> io::Result<()> {
+        let left = self.path().map_or(Ok(Vec::new()), runtime_directories)?;
+        if left.is_empty() {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "the tests left {} runtime directories: {}. A test that starts the monitor, \
+             the relay or a session in a climon2 home of its own keeps that home in a \
+             `climon2_test_home::TempHome` or an `Isolation`, dropped last. To find the \
+             test, run a test program with {TEST_TMP} naming a new folder in /tmp, and \
+             look there after it",
+            left.len(),
+            left.join(", ")
+        )))
+    }
+}
+
+/// The names of the product's runtime directories in `folder`, in order.
+fn runtime_directories(folder: &Path) -> io::Result<Vec<String>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if clear::runtime_name(&name) {
+            found.push(name);
+        }
+    }
+    found.sort();
+    Ok(found)
 }
 
 impl Drop for RunDirectory {
@@ -152,6 +184,31 @@ mod tests {
         drop(directory);
         assert!(!path.exists());
         assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_run_whose_tests_left_runtime_directories_is_refused_with_their_names() {
+        let parent = tempfile::tempdir().unwrap();
+        let directory = made_in(parent.path(), None).unwrap();
+        let path = directory.path().unwrap().to_owned();
+        fs::create_dir(path.join(".tmpAbC123")).unwrap();
+        directory.no_runtime_directory_left().unwrap();
+        for name in ["climon2-1000-89abcdef", "climon2-1000-01234567"] {
+            fs::create_dir(path.join(name)).unwrap();
+        }
+        let refused = directory
+            .no_runtime_directory_left()
+            .unwrap_err()
+            .to_string();
+        let named = "left 2 runtime directories: climon2-1000-01234567, climon2-1000-89abcdef.";
+        assert!(refused.contains(named), "{refused}");
+    }
+
+    /// Its directory is the outer run's, which answers for all that is in it.
+    #[test]
+    fn a_run_inside_another_answers_for_no_runtime_directory() {
+        let directory = made_in(Path::new("/tmp"), Some("/tmp/c2-outer".into())).unwrap();
+        directory.no_runtime_directory_left().unwrap();
     }
 
     #[test]

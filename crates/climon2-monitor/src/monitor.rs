@@ -30,6 +30,7 @@ use crate::{
     supervisor::{self, Context, Supervisor},
     terminal::{Authority, Control, Presentation, Request, Terminal},
     toast::{Timings, Toasts},
+    unconfirmed,
 };
 use climon2_core::{
     SessionId,
@@ -143,6 +144,10 @@ pub enum Event {
     /// The host is to hear whether any connected session needs attention:
     /// the initial state, then each change.
     Attention(bool),
+    /// How many connected sessions, local and remote, need attention: the
+    /// initial count, then each change. It is more than none exactly while
+    /// [`Event::Attention`] says so (#1504).
+    AttentionCount(usize),
     /// The shown toast rings its one bell.
     Bell,
     /// An action selected a session: a consumer closes what it had open
@@ -177,6 +182,11 @@ pub enum Event {
     /// holds what the model holds, with nothing lost or repeated at the
     /// join.
     Presentation(SessionAt, Vec<u8>),
+    /// Keys typed into this session, or text pasted, may not have arrived
+    /// (#2114): its client ended, or failed them, before it said. The
+    /// monitor never sends them again, since they may have arrived; the
+    /// user is to be told.
+    Unconfirmed(SessionAt),
     /// This session's model changed other than by taking bytes: a new
     /// restoration from its daemon replaced it whole, or it refused output
     /// part-way. The presentation since its last restoration stops, and a
@@ -351,6 +361,7 @@ impl Monitor {
             model: Limits {
                 bytes: usize::try_from(model.bytes).unwrap_or(usize::MAX),
                 history_rows: model.history_rows as usize,
+                history_bytes: within(limits.memory().history_bytes_per_session),
             },
             parser: Parser::new(),
             notice: Notice::default(),
@@ -445,24 +456,13 @@ impl Monitor {
         }
     }
 
-    /// Takes control of the selected session, sends its application input
-    /// or a paste, or keeps its size.
+    /// Takes control of the selected session, keeps its size, or gives it
+    /// what the user typed or did over it.
     fn drive(&mut self, holder: HolderId, drive: Drive, consumer: &dyn Consumer) {
         match drive {
             Drive::TakeControl => self.take_control(holder, consumer),
-            Drive::Paste(part) => self.paste(holder, part, consumer),
-            Drive::PasteWhole(bytes) => self.paste_whole(holder, bytes, consumer),
+            Drive::Resize => self.resize(consumer),
             typed => self.give(holder, typed, consumer),
-        }
-    }
-
-    /// Gives the selected session the user's keys or mouse report, or the
-    /// size it is shown at.
-    fn give(&mut self, holder: HolderId, drive: Drive, consumer: &dyn Consumer) {
-        match drive {
-            Drive::Input(bytes) => self.submit(holder, bytes, consumer),
-            Drive::Pointer(bytes) => self.point(holder, bytes, consumer),
-            _ => self.resize(consumer),
         }
     }
 
@@ -476,24 +476,48 @@ impl Monitor {
         }
     }
 
-    /// Dismisses the shown toast, queues a notice, or hands the shown toast
-    /// back to the queue, at `now` (#859), for `holder`'s view (#1319), or
-    /// queues an announcement for the views it names.
+    /// Dismisses the shown toast, or hands it back to the queue, at `now`
+    /// (#859), for `holder`'s view (#1319), or queues another.
     fn toast(&mut self, holder: HolderId, toasting: Toasting, now: Instant) {
+        self.withdraw(holder, &toasting, now);
+        self.raise(holder, toasting);
+    }
+
+    /// Takes the shown toast from `holder`'s view when `toasting` asks for
+    /// that: dismissed, or back in the queue.
+    fn withdraw(&mut self, holder: HolderId, toasting: &Toasting, now: Instant) {
         match toasting {
-            Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
-            Toasting::Announce(views, text) => self.toasts.announcement(&views, text),
-            Toasting::Link(machine, state) => self.toasts.link(machine, state),
-            shown => self.toast_shown(holder, &shown, now),
+            Toasting::Dismiss => self.toasts.dismiss_in(holder, now),
+            Toasting::Requeue => self.toasts.requeue_in(holder, now),
+            _ => {}
         }
     }
 
-    /// Dismisses the toast that `holder`'s view shows, or hands it back to
-    /// the queue, at `now`.
-    fn toast_shown(&mut self, holder: HolderId, toasting: &Toasting, now: Instant) {
+    /// Queues the toast that says input typed into `id` may not have
+    /// arrived, for `holder`'s view, while `id` has a row to name it by.
+    fn doubt(&mut self, holder: HolderId, id: SessionAt) {
+        if let Some(label) = self.registry.label(&id) {
+            self.toasts.unconfirmed_in(holder, id, label);
+        }
+    }
+
+    /// Queues the toast `toasting` asks for, if any: a link toast for every
+    /// view, an announcement for those it names, or one for `holder`'s own.
+    fn raise(&mut self, holder: HolderId, toasting: Toasting) {
         match toasting {
-            Toasting::Dismiss => self.toasts.dismiss_in(holder, now),
-            _ => self.toasts.requeue_in(holder, now),
+            Toasting::Link(machine, state) => self.toasts.link(machine, state),
+            Toasting::Announce(views, text) => self.toasts.announcement(&views, text),
+            own => self.raise_in(holder, own),
+        }
+    }
+
+    /// Queues the toast `toasting` asks for in `holder`'s view alone, if any:
+    /// a notice, or one about input that may not have arrived.
+    fn raise_in(&mut self, holder: HolderId, toasting: Toasting) {
+        match toasting {
+            Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
+            Toasting::Unconfirmed(id) => self.doubt(holder, id),
+            _ => {}
         }
     }
 
@@ -614,7 +638,8 @@ impl Monitor {
     /// views its session, a deferred acknowledgement is submitted once its
     /// target is viewed, after that viewing was submitted (Set viewing is
     /// coalesced, so it can lag the frame: owner decision on #114), and the
-    /// host hears whether any connected session needs attention.
+    /// host hears whether any connected session needs attention, and how
+    /// many do.
     pub fn painted(&mut self, consumer: &dyn Consumer) -> Vec<Event> {
         let holders = self.holders.ids();
         for holder in &holders {
@@ -628,10 +653,8 @@ impl Monitor {
             let viewing = reported.is_some_and(Terminal::viewing_reported);
             self.acknowledge(holder, viewing, consumer);
         }
-        let pending = self.registry.attention().is_some();
-        if let Some(pending) = self.host_report.report(pending) {
-            self.events.push(Event::Attention(pending));
-        }
+        let needing = self.registry.needing_attention();
+        self.events.extend(self.host_report.report(needing));
         self.events()
     }
 
@@ -824,7 +847,7 @@ impl Monitor {
 
     /// [`Monitor::session`] of the session `holder` selected. One it only
     /// reads (#1315) is shown at its own position in its history, and as
-    /// the placeholder while it is connected.
+    /// the take control screen while it is connected.
     pub fn session_for<'a>(&'a self, holder: HolderId, rows: &'a [View]) -> Option<Session<'a>> {
         let row = self
             .selected_for(holder)
@@ -904,6 +927,12 @@ impl Monitor {
     /// clipboard ([`Event::Clipboard`]).
     pub fn notify(&mut self, now: Instant, text: &'static str) {
         self.notice.say(now, text);
+    }
+
+    /// Its consumer shares a tip, `text`, to hold for `hold`: the one toast
+    /// that gives way to every other ([`Toasts::tip`], #2082).
+    pub fn tip(&mut self, text: String, hold: Duration) {
+        self.toasts.tip(text, hold);
     }
 
     /// The toasts, for a consumer to place and draw the shown one.

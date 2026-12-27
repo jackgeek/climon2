@@ -14,10 +14,12 @@ mod support;
 
 use climon2_test_term::{Terminal, give_up};
 use std::{fs, process::Stdio};
-use support::{Package, library::archive, scripted_to};
+use support::{NO_TIPS, Package, library::archive, scripted_to};
 
 const ROWS: u16 = 30;
-const COLS: u16 = 120;
+/// Wide enough for the band to hold the session's long label and the
+/// error after its slots (#1475).
+const COLS: u16 = 160;
 
 /// Saves Don't show again and gives a loaded host patient deadlines.
 fn configure(package: &Package) {
@@ -30,7 +32,7 @@ fn configure(package: &Package) {
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
         .map(|name| format!("{name} = 60000"))
         .join("\n");
-    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 
@@ -94,15 +96,18 @@ fn a_session_that_ends_while_the_monitor_connects_shows_as_gone() {
     shows(&terminal, "the monitor done connecting", |screen| {
         screen.contains("No session selected.") && !screen.contains("Connecting")
     });
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows(&terminal, "the session listed Unavailable", |screen| {
-        screen.contains("│ Unavailable /bin/bash") && no_outcome(screen)
+        support::drawer::large(screen).is_some_and(|large| {
+            let mut rows = large.rows.iter();
+            rows.any(|row| row.status == "Unavailable" && row.label.starts_with("/bin/bash"))
+        }) && no_outcome(screen)
     });
     terminal.send("\r").unwrap();
     shows(&terminal, "the session selected, gone", |screen| {
-        let top = screen.lines().nth(1).unwrap_or_default();
-        top.starts_with("│ Unavailable ")
-            && top.contains("Session no longer exists")
+        let band = screen.lines().next().unwrap_or_default();
+        band.contains("    Unavailable  ")
+            && band.contains("Session no longer exists")
             && no_outcome(screen)
     });
     terminal.send("\x1dx").unwrap();

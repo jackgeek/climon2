@@ -1,15 +1,17 @@
 # part
 
-One part of the text of a [`paste`](paste.md), or of the rows that a
-[`snapshot_take`](snapshot-take.md) asked for. See the
+One part of the text of a [`paste`](paste.md), of the rows that a
+[`snapshot_take`](snapshot-take.md) asked for, or of the copy that a
+[`clipboard_pull`](clipboard-pull.md) asked for. See the
 [shared rules](README.md), the [glossary](../../../../GLOSSARY.md) and the
 [technical terms](../TERMS.md).
 
 **Status: implemented
 ([#1375](https://github.com/jackgeek/climon2/issues/1375),
-[#1376](https://github.com/jackgeek/climon2/issues/1376)) for a paste, and
-([#1380](https://github.com/jackgeek/climon2/issues/1380)) for a snapshot. The
-parts of a clipboard copy come with their own ticket.**
+[#1376](https://github.com/jackgeek/climon2/issues/1376)) for a paste,
+([#1380](https://github.com/jackgeek/climon2/issues/1380)) for a snapshot, and
+([#1411](https://github.com/jackgeek/climon2/issues/1411)) for a clipboard
+copy.**
 
 ## The web view sends
 
@@ -48,6 +50,17 @@ one text message that holds a JSON object with exactly these fields:
 | `text` | text | The row's characters without colour. Blanks at its end are left out, unless its text goes on in the next row. |
 | `wrapped` | true or false | Whether the text goes on in the next row: the program wrote both as one line. False for the rows that were on the session's screen when the web monitor connected to it, which it is not told. |
 
+The parts of a clipboard copy, after the `clipboard_pull` with the same `id`.
+Each is one text message that holds a JSON object with exactly these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `part` |
+| `id` | whole number | The `id` of the `clipboard_pull`. |
+| `number` | whole number from 0 | Which part it is: 0 for the first, and one more for each after it. |
+| `text` | text | The next piece of the copy, exactly as the session copied it. Never empty. |
+| `last` | true or false | Whether it is the copy's last part. |
+
 ## The web view answers
 
 A `part_ack` for a part that is not the last, or for several of them at once.
@@ -81,6 +94,18 @@ A `part_ack` for a part that is not the last, or for several of them at once.
   and the session's bytes pass while the web monitor waits for a `part_ack`.
 - Nothing of it is used before the [`result`](result.md) that follows the last
   part.
+
+## Rules of a clipboard copy
+
+- Each part has as much text as fits one message, cut between
+  [Unicode scalar values](../TERMS.md#unicode-scalar-value). Nothing is left
+  out, added or changed: a control and a line end stay as they are.
+- At most 8 parts are unacknowledged. Other messages pass between the parts.
+- Nothing of it is used before the [`result`](result.md) that follows the
+  last part, and only when that has no error.
+- The parts stop when the copy is abandoned
+  ([`clipboard_pull`](clipboard-pull.md)): its `result` then has an error,
+  and the page discards the parts it has.
 
 ## Example
 

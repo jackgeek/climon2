@@ -22,7 +22,7 @@ const OFFERS: Record<Offer, string> = { retry: "Retry now", reconnect: "Reconnec
 type Shown = Pick<HTMLElement, "hidden">;
 
 /** A part of the document that looks as its classes say. */
-type Part = Shown & { classList: Pick<DOMTokenList, "add" | "remove"> };
+type Part = Shown & { classList: Pick<DOMTokenList, "add" | "contains" | "remove"> };
 
 /** A part of the document that holds words. */
 type Words = Pick<HTMLElement, "textContent">;
@@ -76,12 +76,14 @@ export class Bar {
     more.hidden = !stuck;
   }
 
-  /** Something that the user did was thrown away: the bar flashes. */
-  flash(): void {
+  /** Something that the user did was thrown away: the bar flashes. Whether it does so anew, and not still. */
+  flash(): boolean {
     const { classList } = this.parts.bar;
+    const anew = !classList.contains("flash");
     clearTimeout(this.timer);
     classList.add("flash");
     this.timer = setTimeout(() => classList.remove("flash"), FLASH);
+    return anew;
   }
 
   /** Shows nothing any more, and the view is not stale. */

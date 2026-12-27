@@ -131,8 +131,8 @@ mod tests {
         }
     }
 
-    /// The page tests run on the Playwright of `pins/page-tests.txt`, and
-    /// the page's build on the Bun of `pins/bun.txt`: the types are theirs.
+    /// The page tests run on the Playwright and the axe-core of
+    /// `pins/page-tests.txt`, and the page's build on the Bun of `pins/bun.txt`: the types are theirs.
     #[test]
     fn the_types_are_those_of_the_pinned_versions() {
         let packages = include_str!("../../../tools/page-gate/package.json");
@@ -141,6 +141,8 @@ mod tests {
         let tests = include_str!("../../../pins/page-tests.txt");
         let archive = format!("/test-{}.tgz ", version("@playwright/test"));
         assert!(tests.contains(&archive), "{archive}");
+        let engine = format!("/axe-core-{}.tgz ", version("axe-core"));
+        assert!(tests.contains(&engine), "{engine}");
         let node = version("@types/node");
         let major = node.split('.').next().unwrap();
         assert!(tests.contains(&format!("/node-v{major}.")), "{node}");

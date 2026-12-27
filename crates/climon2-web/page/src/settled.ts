@@ -12,6 +12,7 @@ export const REST = 150;
 export class Settled<T> {
   private first = true;
   private held = false;
+  private over = false;
   private waiting: { value: T } | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -36,12 +37,13 @@ export class Settled<T> {
 
   /** The user let go. */
   release(): void {
-    this.held = false;
+    this.held = this.over;
     this.rest();
   }
 
   /** Nothing is handed on any more. */
   stop(): void {
+    this.over = true;
     this.hold();
   }
 

@@ -16,7 +16,7 @@ import { Frames } from "../frames";
 import { expect, test } from "../harness";
 import { signedIn } from "../pairing";
 import { Program } from "../program";
-import { resizeWindow } from "../room";
+import { FRAMED, inFrame, resizeWindow } from "../room";
 import { shown } from "../shown";
 import { SHOWN, listens, toastGoes, toastHeard } from "../toast";
 import type { WebMonitor } from "../web-monitor";
@@ -142,8 +142,9 @@ for (const { name, ...size } of LAYOUTS) {
     if (name === "phone") {
       expect([x, y, width]).toEqual([8, 8, PHONE.width - 16]);
     } else {
-      const session = (await page.locator("#terminal").boundingBox()) as { x: number; y: number };
-      expect(x + width).toBeCloseTo(WIDE.width - 8, 0);
+      // 8 pixels from the inner side of the frame round the session.
+      const session = await inFrame(page);
+      expect(x + width).toBeCloseTo(WIDE.width - FRAMED - 8, 0);
       expect(y).toBeCloseTo(session.y + 8, 0);
       expect(x).toBeGreaterThan(session.x);
     }
@@ -155,11 +156,11 @@ for (const { name, ...size } of LAYOUTS) {
     expect(await answers(page, "toast_shown")).toEqual([7]);
     expect((await asked(page, "report")).at(-1)).toMatchObject({ presence: "glanced" });
     // Attention interrupts a screen reader, which hears it as it is drawn.
-    await expect(page.locator("#toast-alert")).toHaveText("desk api • cargo build");
+    await expect(page.locator("#toast-alert")).toHaveText("desk api • cargo build Needs attention");
     await expect(page.locator("#toast-status")).toBeEmpty();
     await tell(page, [toast(8, { kind: "succeeded" })]);
     await expect(page.locator("#toast-alert")).toBeEmpty();
-    await expect(page.locator("#toast-status")).toHaveText("api • cargo build");
+    await expect(page.locator("#toast-status")).toHaveText("api • cargo build Succeeded");
     // The web monitor ends it, and not the page.
     await page.clock.runFor(10_000);
     await expect(box(page)).toBeVisible();
@@ -258,6 +259,21 @@ for (const { name, ...size } of LAYOUTS) {
   });
 }
 
+test("#2114: a toast about keys that may not have arrived is in the colour of an error, whole, and leads to its session @all", async ({ page, web }) => {
+  await stands(page, web, { width: PHONE.width, height: PHONE.height });
+  const text = "Some keys may not have reached api. Check before typing them again.";
+  await tell(page, [toast(1, { kind: "unconfirmed", state: null, machine: "desk", text })]);
+  await place(page);
+  await expect(box(page)).toHaveCSS("border-top-color", "rgb(224, 108, 117)");
+  await expect(page.locator("#toast-machine")).toHaveText("desk");
+  await expect(page.locator("#toast-rest")).toHaveText(text);
+  const cut = await page.locator("#toast-rest").evaluate((rest) => rest.scrollWidth > rest.clientWidth || rest.scrollHeight > rest.clientHeight);
+  expect(cut).toBe(false);
+  await expect(page.locator("#toast-status")).toHaveText(`desk ${text}`);
+  await page.locator("#toast-go").click();
+  expect((await asked(page, "session_select")).map(({ session }) => session)).toEqual(["2"]);
+});
+
 test("WTOAST-02: with a confirmation where it would go a toast waits, and shows as soon as that is closed @all", async ({ page, web }) => {
   await stands(page, web, { width: 720, height: 260 });
   await page.locator('#sessions button[data-session="3"]').focus();
@@ -346,7 +362,7 @@ for (const { name, ...size } of LAYOUTS) {
     await expect(page.locator("#lost")).toBeVisible();
     await place(page);
     expect(await covers(page)).toEqual([]);
-    await expect(box(page)).toHaveCSS("opacity", "0.6");
+    await expect(box(page)).toHaveCSS("filter", "grayscale(1)");
     await page.locator("#toast-go").click();
     await expect(page.locator("#lost")).toHaveClass("flash");
     await tell(page, [toast(2, { text: "later" })]);

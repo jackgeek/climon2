@@ -34,7 +34,9 @@ fn takes(ask: &Ask) -> bool {
         Ask::Opens(_)
             | Ask::Taps(_)
             | Ask::Returns(_)
-            | Ask::Request(Request::Select(_) | Request::OfSelected(Act::TakeControl, _))
+            | Ask::Request(
+                Request::Select(_) | Request::Jump | Request::OfSelected(Act::TakeControl, _)
+            )
     )
 }
 
@@ -198,7 +200,13 @@ mod tests {
     fn wlife_02_no_session_is_taken_once_the_web_monitor_stops() {
         let take = Ask::Request(Request::OfSelected(Act::TakeControl, SESSION.to_owned()));
         let (opens, taps) = (Ask::Opens(OTHER.to_owned()), Ask::Taps(OTHER.to_owned()));
-        for taking in [select(OTHER), take, opens, taps] {
+        for taking in [
+            select(OTHER),
+            Ask::Request(Request::Jump),
+            take,
+            opens,
+            taps,
+        ] {
             assert_eq!(
                 last([keys(1, "a"), taking, keys(1, "b")]),
                 ["Keys 1 a: Viewed true Some((80, 24))"]

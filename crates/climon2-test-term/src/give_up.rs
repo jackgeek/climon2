@@ -42,8 +42,10 @@ pub fn first_attach() -> (&'static str, String) {
 }
 
 /// [`daemon_startup`] for the CLI's own deadlines (#1260): a new daemon's
-/// readiness and how long `c2 kill` waits for its client, thirty seconds in
-/// the product. The client `c2 kill` starts runs on the same clock, so its
+/// readiness, how long `c2 kill` waits for its client, thirty seconds in
+/// the product, and how long `c2 list`, `attach` and `kill` wait for each
+/// session's daemon to answer their probe, two seconds in the product: a
+/// daemon that answers later is left out of what they find (#2248). The client `c2 kill` starts runs on the same clock, so its
 /// ten seconds for the Kill's answer stand still too.
 pub fn cli_deadlines() -> (&'static str, String) {
     standing("CLIMON2_CLI_CLOCK")

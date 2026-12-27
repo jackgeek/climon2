@@ -71,8 +71,8 @@ pub fn ordinary(relay: &RelayHome, title: &str) -> String {
         .into_iter()
         .find(|id| !before.contains(id))
         .expect("the new session is listed");
-    // Keys typed while a client restores are dropped: it detaches only
-    // once its restoration is over, which a live line shows.
+    // Detaches as the ready controller: a live line shows that the client's
+    // restoration is over.
     past_restoration(relay, &mut terminal, title, "LIVE-ordinary");
     terminal.send("\x1dd").unwrap();
     shows(
@@ -259,6 +259,9 @@ pub fn enter(monitor: &mut Terminal, text: &str) {
         monitor.screen()
     );
     monitor.send("\r").unwrap();
+    // The centred drawer leaves the session's text in sight, so only its
+    // going says the Enter was taken.
+    super::drawer::wait_closed(monitor);
 }
 
 /// Whether the open large drawer's row naming `text` is highlighted: it
@@ -326,7 +329,11 @@ pub fn local_monitor(relay: &RelayHome) -> Terminal {
     let home = relay.home.home();
     let suppressed = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
     fs::write(home.join("monitor-preferences.toml"), suppressed).unwrap();
-    fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
+    fs::write(
+        home.join("config.toml"),
+        "tui = { show_key_hints = false, show_tips = false }\n",
+    )
+    .unwrap();
     let mut terminal = run(relay, "c2 m", 28, 110);
     let opened = terminal.wait_for_screen(super::hub::owns_the_console);
     if let Err(error) = opened {

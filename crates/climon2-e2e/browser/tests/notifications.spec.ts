@@ -31,27 +31,20 @@ import { choose, shows } from "../drawn";
 import { PREFERENCES, SETUP, asked, fed, row, sessions, tell } from "../fed";
 import type { Used } from "../blanket";
 import { type Clocks, expect, test } from "../harness";
-import { settings } from "../paired";
+import { cards, facts, settings } from "../paired";
 import { ASK_EVERY, approve, checkNumber, enterCode, pair, shownCode, signedIn } from "../pairing";
 import { PHONE } from "../phone";
 import { POLICY, keepViolations, violations } from "../policy";
 import { Program } from "../program";
+import { SUBSCRIPTION, standIn } from "../push";
 import type { WebMonitor } from "../web-monitor";
 
 declare global {
-  /** What the stand-in for the browser's push service was asked, in order. */
-  var pushed: { did: string; options?: unknown; registered?: string[]; controlled?: boolean }[];
   /** What the page was sent by a worker, in order. */
   var heard: unknown[];
   /** In the worker: what it asked its browser to show and to open, in order. */
   var did: unknown[];
 }
-
-/** The subscription that the stand-in makes. Its host is reserved for examples: nothing is ever sent there. */
-const SUBSCRIPTION = {
-  endpoint: "https://push.example.net/push/stand-in",
-  keys: { p256dh: "BA1Hxzyi1RUM1b5wjxsn7nGxAszw2u61m164i3MrAIxHF6YK5h4SDYic-dRuU_RCPCfA5aq9ojSwk5Y2EmClBPs", auth: "cQ7cSmWxtJvqHvlOxpDdAg" },
-};
 
 /** The key that a fed page is given to subscribe with: the protocol's own example. */
 const KEY = "BA1Hxzyi1RUM1b5wjxsn7nGxAszw2u61m164i3MrAIxHF6YK5h4SDYic-dRuU_RCPCfA5aq9ojSwk5Y2EmClBPs";
@@ -62,66 +55,6 @@ const UNABLE =
   "This browser cannot show notifications here. On an iPhone or iPad, add climon2 to the Home Screen and open it from there.";
 const OFF = "Notifications are off on the serving machine.";
 const HOST = "Notifications cannot be turned on in this browser. Run c2 web status on the serving machine to see why.";
-
-/**
- * Stands in for the push service of the browser of `page`, from its next
- * load on: every worker's push manager is the test's, which asks nobody
- * and gives `SUBSCRIPTION`. With `permission`, the browser's permission
- * for notifications is stood in for too: it is `default` until the page
- * asks, and what is given here from then on. Without it the permission is
- * the browser's own. A `declared` browser gives the page that push manager
- * itself, as one that shows a declared notification with no worker; any
- * other gives the page none.
- */
-async function standIn(page: Page, permission?: "granted" | "denied", declared = false): Promise<void> {
-  await page.addInitScript(
-    ({ subscription, permission, declared }) => {
-      globalThis.pushed = [];
-      let held: object | null = null;
-      const made = {
-        endpoint: subscription.endpoint,
-        toJSON: () => subscription,
-        unsubscribe() {
-          pushed.push({ did: "unsubscribe" });
-          held = null;
-          return Promise.resolve(true);
-        },
-      };
-      const manager = {
-        getSubscription: () => Promise.resolve(held),
-        async subscribe(options: unknown) {
-          // What the browser has registered at the moment it is asked to subscribe.
-          const registrations = await navigator.serviceWorker.getRegistrations();
-          const registered = registrations.map(({ scope, active }) => `${scope} ${active?.scriptURL} ${active?.state}`);
-          pushed.push({ did: "subscribe", options, registered, controlled: navigator.serviceWorker.controller !== null });
-          held = made;
-          return made;
-        },
-      };
-      Object.defineProperty(ServiceWorkerRegistration.prototype, "pushManager", { get: () => manager });
-      // The browser's own push manager for pages is never asked either.
-      if (declared || "pushManager" in globalThis) {
-        Object.defineProperty(globalThis, "pushManager", { value: declared ? manager : undefined, configurable: true });
-      }
-      const all = globalThis as Record<string, unknown>;
-      all.PushManager ??= class {};
-      if (permission) {
-        let stands = "default";
-        const stood = {
-          get permission() {
-            return stands;
-          },
-          requestPermission() {
-            stands = permission;
-            return Promise.resolve(stands);
-          },
-        };
-        Object.defineProperty(globalThis, "Notification", { value: stood, configurable: true });
-      }
-    },
-    { subscription: SUBSCRIPTION, permission, declared },
-  );
-}
 
 /** The tab Notifications of Settings, and what it holds. */
 function tab(page: Page) {
@@ -143,10 +76,10 @@ function registered(page: Page): Promise<string[]> {
   });
 }
 
-/** The row of this browser, as a fed page is told it. */
-function browsers(notifications: boolean, hide = false): object {
+/** The row of this browser, as a fed page is told it: with `ended`, its push service ended its subscription. */
+function browsers(notifications: boolean, hide = false, ended = false): object {
   const own = { id: SETUP.browser, name: "Phone", address: SETUP.address, paired: 1_890_000_000, last_used: 1_890_000_000, views: 1, since: 1_890_000_000 };
-  return { type: "browsers", browsers: [{ ...own, notifications, hide_names: hide }], passkeys: [] };
+  return { type: "browsers", browsers: [{ ...own, notifications, notifications_working: notifications, notifications_ended: ended, hide_names: hide }], passkeys: [] };
 }
 
 /** A web view that shows the session `alpha`, of a browser whose notifications are `on`. */
@@ -449,7 +382,7 @@ test("WPUSH-10: the worker is there only while notifications are on, controls no
     { did: "subscribe", options: { userVisibleOnly: true, applicationServerKey: KEY }, registered: [`${own} activated`], controlled: false },
   ]);
   expect(await asked(page, "notifications_on")).toEqual([
-    { type: "notifications_on", id: expect.any(Number), endpoint: SUBSCRIPTION.endpoint, key: SUBSCRIPTION.keys.p256dh, secret: SUBSCRIPTION.keys.auth },
+    { type: "notifications_on", id: expect.any(Number), endpoint: SUBSCRIPTION.endpoint, key: SUBSCRIPTION.keys.p256dh, secret: SUBSCRIPTION.keys.auth, renewal: false },
   ]);
   expect(await registered(page)).toEqual([own]);
   expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
@@ -526,6 +459,108 @@ test("WPUSH-10: a browser whose notifications another browser or the serving mac
   await expect.poll(() => registered(page)).toEqual([]);
 });
 
+test("WCMD-04: a card says how its browser's notifications stand, and turns them off and never on @all", async ({ page, web }) => {
+  const [own] = (browsers(true) as { browsers: object[] }).browsers;
+  const other = (id: string, name: string, on: boolean, working: boolean) => ({
+    ...own,
+    id,
+    name,
+    views: 0,
+    since: null,
+    notifications: on,
+    notifications_working: working,
+  });
+  const listed = (tablet: boolean) => ({
+    type: "browsers",
+    browsers: [own, other("77aa01bc", "Kitchen tablet", tablet, tablet), other("0c77e1d4", "Laptop", true, false), other("11bb22cc", "Desk", false, false)],
+    passkeys: [],
+  });
+  await fed(page, web, [...live(true).slice(0, -1), listed(true)]);
+  await settings(page, "Paired browsers");
+  const off = "Turn notifications off";
+  for (const [name, stands, offered] of [
+    ["Phone", "On", true],
+    ["Kitchen tablet", "On", true],
+    ["Laptop", "Not working", true],
+    ["Desk", "Off", false],
+  ] as const) {
+    const card = cards(page, name);
+    await card.locator("button.card").click();
+    expect((await facts(card)).Notifications, name).toBe(stands);
+    await expect(card.getByRole("button", { name: off }), name).toHaveCount(offered ? 1 : 0);
+  }
+  // Nothing in the list turns them on.
+  await expect(page.locator("#browsers button").filter({ hasText: /notifications on/i })).toHaveCount(0);
+
+  // With the keyboard alone: the request names the browser and nothing else.
+  const tablet = cards(page, "Kitchen tablet");
+  await tablet.getByRole("button", { name: off }).focus();
+  await page.keyboard.press("Enter");
+  const id = await request(page, "browser_mute");
+  expect((await asked(page, "browser_mute"))[0]).toEqual({ type: "browser_mute", id, browser: "77aa01bc" });
+  await tell(page, [{ type: "result", id, error: null }, listed(false)]);
+  expect((await facts(tablet)).Notifications).toBe("Off");
+  await expect(tablet.getByRole("button", { name: off })).toHaveCount(0);
+  // The keyboard stays on the card whose button went.
+  await expect(tablet.locator("button.card")).toBeFocused();
+  await expect(page.locator("#said")).toHaveText("Notifications are off in Kitchen tablet.");
+  // The others are as they were.
+  expect((await facts(cards(page, "Laptop"))).Notifications).toBe("Not working");
+  expect(await asked(page, "browser_mute")).toHaveLength(1);
+});
+
+for (const declared of [false, true]) {
+  test(`WPUSH-06: a browser whose subscription is gone subscribes again when it next opens, with no press: ${declared ? "without" : "with"} a worker @all`, async ({
+    page,
+    web,
+  }) => {
+    await standIn(page, "granted", declared);
+    // The user allowed notifications the last time that the browser was open.
+    await page.addInitScript(() => void Notification.requestPermission());
+    await fed(page, web, [...live(false).slice(0, -1), browsers(false, false, true)]);
+    const key = await request(page, "notifications_key");
+    await tell(page, [{ type: "result", id: key, error: null, key: KEY }]);
+    const taken = await request(page, "notifications_on");
+    // It says that nobody pressed anything, so that the web monitor sends no test notification.
+    expect(await asked(page, "notifications_on")).toEqual([expect.objectContaining({ renewal: true })]);
+    await tell(page, [{ type: "result", id: taken, error: null }, browsers(true)]);
+    expect((await page.evaluate(() => pushed)).map(({ did }) => did)).toEqual(["subscribe"]);
+    expect(await registered(page)).toEqual(declared ? [] : [`${origin(web)}/notify/ ${origin(web)}/notify/worker.js`]);
+    await expect(page.locator("#said")).toBeHidden();
+    await settings(page, "Notifications");
+    await expect(tab(page).on).toHaveAttribute("aria-checked", "true");
+  });
+}
+
+test("WPUSH-06: a browser whose subscription is gone is not asked for a permission that it does not give @all", async ({ page, web }) => {
+  await standIn(page, "granted");
+  await fed(page, web, [...live(false).slice(0, -1), browsers(false, false, true)]);
+  await settings(page, "Notifications");
+  await expect(tab(page).on).toHaveAttribute("aria-disabled", "false");
+  await expect(tab(page).on).toHaveAttribute("aria-checked", "false");
+  expect(await page.evaluate(() => Notification.permission)).toBe("default");
+  expect(await asked(page, "notifications_key")).toEqual([]);
+  expect(await registered(page)).toEqual([]);
+});
+
+for (const layout of [{ name: "wide", width: 1280, height: 720 }, { name: "phone", ...PHONE }]) {
+  test(`WPUSH-05: a tap on the notification that says more occurred opens the sessions list of an open page: ${layout.name} @all`, async ({ page, web }) => {
+    await page.setViewportSize(layout);
+    await fed(page, web, live(false));
+    const search = page.getByRole("combobox", { name: "Search sessions" });
+    await page.evaluate(() => {
+      location.hash = "#notification=77";
+    });
+    await expect.poll(() => asked(page, "notification_tap")).toHaveLength(1);
+    await expect(search).toBeHidden();
+    await page.evaluate(() => {
+      location.hash = "#notification=0";
+    });
+    await expect(search).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("");
+  });
+}
+
 test("WPUSH-10: a browser that shows a declared notification by itself gets no worker @all", async ({ page, web }) => {
   await standIn(page, "granted", true);
   await fed(page, web, live(false));
@@ -536,7 +571,7 @@ test("WPUSH-10: a browser that shows a declared notification by itself gets no w
     { did: "subscribe", options: { userVisibleOnly: true, applicationServerKey: KEY }, registered: [], controlled: false },
   ]);
   expect(await asked(page, "notifications_on")).toEqual([
-    { type: "notifications_on", id: expect.any(Number), endpoint: SUBSCRIPTION.endpoint, key: SUBSCRIPTION.keys.p256dh, secret: SUBSCRIPTION.keys.auth },
+    { type: "notifications_on", id: expect.any(Number), endpoint: SUBSCRIPTION.endpoint, key: SUBSCRIPTION.keys.p256dh, secret: SUBSCRIPTION.keys.auth, renewal: false },
   ]);
   expect(await registered(page)).toEqual([]);
   // Turned off: the subscription is ended, and there is still no worker.

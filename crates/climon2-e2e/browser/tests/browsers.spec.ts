@@ -94,6 +94,7 @@ test("WREV-05 the list in a web view is live, marks this browser, and says nothi
     Connection: `1 web view, since ${when(list.browsers[0].since as number)}`,
     Paired: when(mine.paired as number),
     "Last used": "Now",
+    Notifications: "Off",
     Address: address,
   });
   // Since the moments after it was paired.
@@ -106,6 +107,7 @@ test("WREV-05 the list in a web view is live, marks this browser, and says nothi
     Connection: `1 web view, since ${when(list.browsers[1].since as number)}`,
     Paired: when(theirs.paired as number),
     "Last used": "Now",
+    Notifications: "Off",
     Address: address,
   });
   // The pairings were made a minute apart, and the list says so.
@@ -287,7 +289,7 @@ test("WREV-05 while the connection is lost the list is the last that was told, a
   // Enter in the name asks for nothing either.
   await theirs.getByRole("textbox", { name: "New name" }).fill("Other");
   await theirs.getByRole("textbox", { name: "New name" }).press("Enter");
-  await expect(page.locator("#browsers")).toHaveCSS("opacity", "0.6");
+  await expect(page.locator("#browsers")).toHaveCSS("filter", "grayscale(1)");
   // The other browser leaves meanwhile. The list here is the last that was told.
   await other.goto("about:blank");
   await passes(clocks, 8_000);
@@ -299,7 +301,7 @@ test("WREV-05 while the connection is lost the list is the last that was told, a
   await context.setOffline(false);
   await expect(page.locator("#lost")).toBeHidden();
   await expect(page.locator("#browsers-summary")).toHaveText("2 paired browsers, 1 connected");
-  await expect(page.locator("#browsers")).toHaveCSS("opacity", "1");
+  await expect(page.locator("#browsers")).toHaveCSS("filter", "none");
   await expect(pairs).toBeEnabled();
   await expect(theirs.getByRole("button", { name: "Revoke" })).toBeEnabled();
   // The name that was being typed is still there, and is saved now.

@@ -4,11 +4,13 @@
 // the policy does refuse what it is there to refuse, and what the browser
 // refuses is reported to the web monitor on the page's own connection.
 //
-// WREQ-11 is run again by the last ticket of the interface, with every
-// panel open and notifications on. To extend it, add a part to `PARTS`:
-// what a user does in a web view that is signed in and shows a session. The
-// scenario runs every part at `localhost` and through the transport
-// stand-in, in all three browsers.
+// WREQ-11 has every panel open, and notifications on from the first part.
+// `PARTS` is what a user does in a web view that is signed in and shows a
+// session. A ticket that adds a panel adds a part: the scenario fails when a
+// dialog or a tab of the document was never open. It runs every part at
+// `localhost` and through the transport stand-in, in all three browsers.
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { Used } from "../blanket";
 import { choose, shows } from "../drawn";
@@ -19,12 +21,70 @@ import { pair } from "../pairing";
 import { SETTINGS } from "../panels";
 import { Asked, POLICY, keepViolations, recorded, violations } from "../policy";
 import { Program } from "../program";
+import { standIn } from "../push";
 import { CLEAR } from "../shown";
 import { carried } from "../transport";
 import type { WebMonitor } from "../web-monitor";
 
+declare global {
+  /** The IDs of the dialogs, and of the tabs' panels, that were open. */
+  var opened: Set<string>;
+}
+
+/** The host of the browser's push service. No name server knows a name in `.invalid` (RFC 6761). */
+const PUSH = "push.invalid";
+test.use({ settings: [`web.notifications.extra_push_hosts = ["${PUSH}"]`] });
+
+/** The dialogs of the document, the panels of its tabs, and the annotations. */
+const PANELS = '#view > [role="dialog"], [id^="pane-"], #annotations-drawer';
+
+/** Has `page` note which of the panels are shown at any time from now on. */
+async function notes(page: Page): Promise<void> {
+  await page.evaluate((panels) => {
+    globalThis.opened = new Set();
+    const looks = () => {
+      for (const one of document.querySelectorAll(panels)) {
+        if (one.checkVisibility()) {
+          opened.add(one.id);
+        }
+      }
+    };
+    new MutationObserver(looks).observe(document, { subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  }, PANELS);
+}
+
+/** Has `web` remember a relay whose link its user ended, so that it is dialled by nobody. */
+async function remembers(web: WebMonitor, name: string): Promise<void> {
+  const record = {
+    name,
+    address: "127.0.0.1:9",
+    relay_public_key: "01".repeat(32),
+    public_key: "02".repeat(32),
+    private_key: "03".repeat(32),
+    paired_at: 1_890_000_000,
+    last_linked_at: null,
+    disconnected: true,
+    forgotten_by_relay: false,
+  };
+  const links = join(web.home, "links");
+  await mkdir(links, { mode: 0o700, recursive: true });
+  await writeFile(join(links, "relays.json"), JSON.stringify({ version: 1, relays: [record] }), { mode: 0o600 });
+}
+
 /** What a user does in a web view, a part at a time. */
 const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, used: Used) => Promise<void> }[] = [
+  {
+    // They stay on for all of the parts below. The browser's push service is the test's.
+    name: "notifications are turned on",
+    async use(page) {
+      await settings(page, "Notifications");
+      const on = page.locator("#notifications-on");
+      await on.click();
+      await expect(on).toHaveAttribute("aria-checked", "true");
+      await page.locator("#close-settings").click();
+      await expect(page.locator("#settings-panel")).toBeHidden();
+    },
+  },
   {
     name: "the session takes what is typed",
     async use(page) {
@@ -51,6 +111,24 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, 
       await page.locator("#search").fill("");
       await page.locator("#close-list").click();
       await expect(page.locator("#list")).toBeHidden();
+    },
+  },
+  {
+    name: "the annotations drawer is opened, dragged, filled and closed",
+    async use(page) {
+      // Its height, its texts and the colour of its edge are the script's.
+      await page.keyboard.press("Control+e");
+      await expect(page.locator("#annotations-name")).toBeFocused();
+      const { x, y } = (await page.locator("#annotations-edge").boundingBox()) as { x: number; y: number };
+      await page.mouse.move(x + 100, y + 4);
+      await page.mouse.down();
+      await page.mouse.move(x + 100, y - 20);
+      await page.mouse.up();
+      await page.keyboard.type("api");
+      await expect(page.locator("#revert-name")).toBeVisible();
+      await page.locator("#revert-name").click();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#annotations-drawer")).toBeHidden();
     },
   },
   {
@@ -192,6 +270,66 @@ const PARTS: { name: string; use: (page: Page, clocks: Clocks, web: WebMonitor, 
     },
   },
   {
+    name: "a command is run from the palette, and a change of the keys is asked for and cancelled",
+    async use(page) {
+      await page.keyboard.press("Control+p");
+      await page.locator("#palette-search").fill("Key bindings");
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#pane-keys")).toBeVisible();
+      await page.locator("#keys-change").click();
+      await page.keyboard.press("Escape");
+      await page.locator("#keys-reset-all").click();
+      await expect(page.locator("#rebind-panel")).toBeVisible();
+      await page.locator("#rebind-cancel").click();
+      await expect(page.locator("#rebind-panel")).toBeHidden();
+      await page.locator("#close-list").click();
+      await expect(page.locator("#list")).toBeHidden();
+    },
+  },
+  {
+    // Its height is the script's.
+    name: "a text is composed and sent",
+    async use(page) {
+      await page.locator("#compose").click();
+      await page.locator("#compose-text").fill("one\ntwo");
+      await page.locator("#compose-insert").click();
+      await expect(page.locator("#compose-panel")).toBeHidden();
+    },
+  },
+  {
+    // The rows, and the rectangle that is marked, have their places from the script.
+    name: "a rectangle of the session's text is marked in the copy panel",
+    async use(page) {
+      await page.locator("#copy").click();
+      await expect(page.locator("#copy-text")).toHaveValue(/ready/);
+      await page.locator("#copy-boxes").check();
+      await page.locator("#copy-grid").focus();
+      await page.keyboard.press("Shift+ArrowRight");
+      await expect(page.locator("#copy-mark")).toBeVisible();
+      await page.locator("#close-copy").click();
+      await expect(page.locator("#copy-panel")).toBeHidden();
+    },
+  },
+  {
+    name: "the monitor links are opened, with a pairing's form and the confirmation of a Forget",
+    async use(page, _clocks, web) {
+      await remembers(web, "yak");
+      await page.keyboard.press("Control+p");
+      await page.locator("#palette-search").fill("Monitor links");
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#links-rows .relay")).toHaveCount(1);
+      await page.locator("#links-pair").click();
+      await expect(page.locator("#links-pin")).toBeVisible();
+      await page.locator("#links-cancel").click();
+      await page.locator("#links-forget").click();
+      await expect(page.locator("#forget-panel")).toBeVisible();
+      await page.locator("#forget-cancel").click();
+      await expect(page.locator("#forget-panel")).toBeHidden();
+      await page.locator("#close-links").click();
+      await expect(page.locator("#links-panel")).toBeHidden();
+    },
+  },
+  {
     // The script gives a toast its place, its width and the colour of a name.
     name: "a toast shows over the session and is dismissed",
     async use(page, _clocks, web, used) {
@@ -259,6 +397,11 @@ async function used(
   const origin = new URL(address).origin;
   const asked = new Asked(page);
   await keepViolations(page);
+  // Chromium fetches no worker from the transport stand-in, for whose
+  // certificate nothing vouches. There the page subscribes by itself, as in a
+  // browser that needs no worker. At `localhost` the worker runs.
+  const unvouched = address !== web.address && page.context().browser()?.browserType().name() === "chromium";
+  await standIn(page, "granted", unvouched, `https://${PUSH}/push/stand-in`);
   const program = await Program.start(web, "Fixture", used);
   await program.writes("ready");
 
@@ -267,9 +410,17 @@ async function used(
   await pair(page, web, clocks, used, address);
   await choose(page, "Fixture");
   await shows(page, clocks, "ready");
+  await notes(page);
   for (const part of PARTS) {
     await test.step(part.name, () => part.use(page, clocks, web, used));
   }
+  // Every panel was open, and notifications are still on.
+  const all = await page.locator(PANELS).evaluateAll((all) => all.map(({ id }) => id));
+  expect(all.length).toBeGreaterThan(10);
+  const opened = await page.evaluate(() => [...globalThis.opened]);
+  expect(all.filter((id) => !opened.includes(id))).toEqual([]);
+  await settings(page, "Notifications");
+  await expect(page.locator("#notifications-on")).toHaveAttribute("aria-checked", "true");
 
   // The control: the browser refuses to turn text into markup, and tells
   // the page so. Violations are told in order, so once this one has

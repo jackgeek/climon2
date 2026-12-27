@@ -1,0 +1,14 @@
+{"by_hand":false,"probe":"start","raw":true,"steps":["title"],"t_ms":1798034560351.6199}
+{"ready":"title-1","t_ms":1798034560354.0857,"with_stack":"c2probe title A","wrote":"\\e[22;0t\\e]2;c2probe title A\\a"}
+{"input":[],"step":"title-1","t_ms":1798034562880.5774}
+{"ready":"title-2","t_ms":1798034562882.9377,"with_stack":"🔗 climon2 (2)","wrote":"\\e[?1049h\\e[22;0t\\e]2;🔗 climon2 (2)\\a"}
+{"input":[],"step":"title-2","t_ms":1798034563543.2876}
+{"ready":"title-3","t_ms":1798034563546.9714,"with_stack":"🔗 climon2","wrote":"\\e]2;🔗 climon2\\a"}
+{"input":[],"step":"title-3","t_ms":1798034564259.0872}
+{"ready":"title-4","t_ms":1798034564260.5388,"with_stack":"c2probe title A","wrote":"\\e[23;0t"}
+{"input":[],"step":"title-4","t_ms":1798034564948.0393}
+{"ready":"title-5","t_ms":1798034564949.9922,"with_stack":"c2probe title A","wrote":"\\e[?1049l"}
+{"input":[],"step":"title-5","t_ms":1798034565732.109}
+{"ready":"title-6","t_ms":1798034565732.9856,"with_stack":"(the title before the probe)","wrote":"\\e[23;0t"}
+{"input":[],"step":"title-6","t_ms":1798034566410.2183}
+{"probe":"end","t_ms":1798034566410.5125}

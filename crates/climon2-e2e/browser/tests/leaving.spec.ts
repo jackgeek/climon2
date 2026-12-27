@@ -13,7 +13,7 @@
 // be read. What a page holds is read from its document and, in Chromium,
 // from the memory of its script (memory.ts).
 import type { Page } from "@playwright/test";
-import { made, watched } from "../attempts";
+import { hellos, made, watched } from "../attempts";
 import { composes, field, press } from "../composing";
 import { shows } from "../drawn";
 import { expect, test } from "../harness";
@@ -36,20 +36,6 @@ declare global {
 /** Rows `from` to `to`, each with its number, after a line end. */
 function numbered(from: number, to: number): string {
   return Array.from({ length: to - from + 1 }, (_, at) => `\r\nleft row ${from + at}.`).join("");
-}
-
-/** The `hello` of each connection of `page`, which has not connected yet: why it connected, as which page, and to which session. */
-function hellos(page: Page): { opened: string; page: string; session: string | null }[] {
-  const said: { opened: string; page: string; session: string | null }[] = [];
-  page.on("websocket", (socket) => {
-    socket.on("framesent", ({ payload }) => {
-      const message = typeof payload === "string" ? JSON.parse(payload) : {};
-      if (message.type === "hello") {
-        said.push({ opened: message.opened, page: message.page, session: message.session });
-      }
-    });
-  });
-  return said;
 }
 
 /** Whether `page` shows the document that the test marked. */

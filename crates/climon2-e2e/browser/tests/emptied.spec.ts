@@ -10,11 +10,12 @@
 // others feed a page what a web monitor would tell it, so that each part of
 // the page holds something at a moment the test knows. A sleeping page is
 // one whose clock jumps, and a page that is seen again is told so by the
-// test: no headless browser hides a page. There are no unsaved annotations
-// yet (#1407). A toast is no part of the list below: once the connection is
-// lost it goes when its three seconds are over, and has a test of its own.
+// test: no headless browser hides a page. Unsaved annotations have their
+// test in annotations-drafts.spec.ts. A toast is no part of the list below:
+// once the connection is lost it goes when its three seconds are over, and
+// has a test of its own.
 import type { BrowserContext, Page } from "@playwright/test";
-import { STEADY, connected, cut, lastHeard, made, waits, watched } from "../attempts";
+import { STEADY, connected, cut, hellos, lastHeard, made, waits, watched } from "../attempts";
 import type { Used } from "../blanket";
 import { composer, composes, field, press } from "../composing";
 import { box, opensCopy, snaps } from "../copying";
@@ -28,6 +29,7 @@ import { SUGGESTED } from "../pairing";
 import { Program } from "../program";
 import { seen } from "../scrolling";
 import { shown } from "../shown";
+import { freezes, marks, picture } from "../snapshot-mode";
 import type { WebMonitor } from "../web-monitor";
 
 /** For how long a page keeps what it shows after it was last told something, in ms. */
@@ -60,23 +62,9 @@ async function emptied(page: Page, says: string): Promise<void> {
   // The terminal is gone, with all its rows, and so is each list.
   await expect(page.locator("#terminal .xterm")).toHaveCount(0);
   await expect(page.locator("#sessions li, #list-rows li, #browsers li")).toHaveCount(0);
-  expect(await page.title()).toBe("climon2");
+  expect(await page.title()).toBe("🔗 climon2");
   // The keyboard is on the one thing that is left to press.
   await expect(retry(page)).toBeFocused();
-}
-
-/** The `hello` of each connection of `page`, which has not connected yet: why it connected, as which page, and to which session. */
-function hellos(page: Page): { opened: string; page: string; session: string | null }[] {
-  const said: { opened: string; page: string; session: string | null }[] = [];
-  page.on("websocket", (socket) => {
-    socket.on("framesent", ({ payload }) => {
-      const message = typeof payload === "string" ? JSON.parse(payload) : {};
-      if (message.type === "hello") {
-        said.push({ opened: message.opened, page: message.page, session: message.session });
-      }
-    });
-  });
-  return said;
 }
 
 /** The connection of `page` is lost, and none can be made. Returns when something last came on it, in ms of the page's clock. */
@@ -215,7 +203,7 @@ test("WLOSS-05, WLOSS-04: the user's draft and earlier inserts outlive the ten m
 });
 
 /** A browser that the web monitor lists as paired. */
-const TABLET = { id: "77aa01bc", name: "Kitchen tablet", address: "http://localhost:7280", paired: 1_893_456_000, last_used: 1_893_456_000, views: 0, since: null, notifications: false, hide_names: false };
+const TABLET = { id: "77aa01bc", name: "Kitchen tablet", address: "http://localhost:7280", paired: 1_893_456_000, last_used: 1_893_456_000, views: 0, since: null, notifications: false, notifications_working: false, notifications_ended: false, hide_names: false };
 
 /** What a part of the page holds, and how the test brings it there. */
 const PARTS: { name: string; texts: string[]; plant: (page: Page) => Promise<void> }[] = [
@@ -227,7 +215,9 @@ const PARTS: { name: string; texts: string[]; plant: (page: Page) => Promise<voi
       await tell(page, [
         sessions([row("1", garnet), row("2", { title: "Other" })]),
         { type: "selection", session: "1", view: "history", control: "history", message: "banner of Garnet", older_omitted: false },
+        { type: "monitor", starting: null, discovery_error: null, attention: 2 },
       ]);
+      await expect(page).toHaveTitle("🔗 climon2 (2)");
       await page.locator("#open-list").click();
       await page.locator("#search").fill("searched garnet");
     },
@@ -240,6 +230,18 @@ const PARTS: { name: string; texts: string[]; plant: (page: Page) => Promise<voi
       await snaps(page, ["snapshot of Opal", "and more"]);
       await box(page, "Rectangle selection").check();
       await expect(page.locator("#copy-rows")).toContainText("snapshot of Opal");
+    },
+  },
+  {
+    name: "the picture of Snapshot mode, with text of it selected",
+    texts: ["Onyx title"],
+    async plant(page) {
+      await tell(page, [sessions([row("1", { title: "Onyx title" })])]);
+      await page.getByRole("textbox", { name: "Terminal input" }).focus();
+      await freezes(page);
+      await marks(page, "Onyx title");
+      await tell(page, [sessions([row("1", { title: "Another" })])]);
+      await expect(picture(page)).toContainText("Onyx title");
     },
   },
   {

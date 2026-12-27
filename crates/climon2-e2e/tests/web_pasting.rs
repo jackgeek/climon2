@@ -242,3 +242,45 @@ fn wterm_06_nothing_is_typed_into_the_middle_of_a_paste() {
     finish(&package);
     package.assert_clean();
 }
+
+/// #2114: a session is lost with a key unanswered, which may have arrived.
+/// The web view that typed it says so in a toast that names the session,
+/// and only that one: a page that shows another session is told of none. A
+/// session lost with every key answered has no such toast.
+#[test]
+fn a_key_that_may_not_have_arrived_is_said_by_the_page_that_typed_it() {
+    let package = Package::new();
+    let [alpha, beta] = ["Alpha", "Beta"].map(|title| watched(&package, title));
+    let web = unhurried(&package, PATIENT);
+    let browser = pair(&package, &web, "Phone");
+    let mut pages = [&alpha, &beta].map(|session| {
+        let mut page = Page::open(&browser, 120, 40);
+        assert_eq!(page.selects(1, session), Value::Null);
+        page.shown(1, session, (120, 40), "SIZE 40 120");
+        page.acks();
+        page.types(1, "a");
+        page
+    });
+    gets(&package, "Alpha", "a");
+    gets(&package, "Beta", "a");
+
+    let [first, second] = &mut pages;
+    let stopped = Frozen::daemon(&package, &alpha);
+    first.types(1, "b");
+    first.caught_up();
+    stopped.ends();
+    first.until("the toast", |page| page.toast["kind"] == "unconfirmed");
+    let said = "Some keys may not have reached Alpha. Check before typing them again.";
+    assert_eq!(first.toast["text"], said);
+    assert_eq!(first.toast["session"], json!(alpha));
+    second.caught_up();
+    assert_eq!(second.toast, Value::Null);
+    assert_eq!(got(&package, "Alpha"), "a", "it is not sent again");
+
+    Frozen::daemon(&package, &beta).ends();
+    second.lists(&beta, "state", &json!("disconnected"));
+    second.caught_up();
+    assert_eq!(second.toast, Value::Null, "every key was answered");
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    finish(&package);
+}

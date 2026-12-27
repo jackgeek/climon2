@@ -19,8 +19,8 @@ mod support;
 
 use climon2_platform::process;
 use climon2_test_term::{
-    HostModel, HostSettings, HostSignal, JobShape, Options, Terminal, controlled_pwsh,
-    rerun_outside,
+    HostModel, HostSettings, HostSignal, JobShape, Key, Modifiers, Options, Terminal,
+    controlled_pwsh, rerun_outside,
 };
 use std::{
     fs, io,
@@ -89,10 +89,48 @@ while (-not (Test-Path "$Dir\finish")) {
 }
 "#;
 
+/// What [`WATCHED`] runs first to keep each Ctrl+C or Ctrl+Break event its
+/// console gets in `$Dir\$Name.breaks`, surviving it.
+const COUNTS_BREAKS: &str = r#"Add-Type -TypeDefinition @'
+using System; using System.IO;
+public static class Breaks {
+    public static void Keep(string path) {
+        Console.CancelKeyPress += (sender, pressed) => {
+            pressed.Cancel = true;
+            File.AppendAllText(path, pressed.SpecialKey + " ");
+        };
+    }
+}
+'@
+[Breaks]::Keep("$Dir\$Name.breaks")
+"#;
+
 /// The monitor's root OSC 7501 reports (docs/for-humans/protocol/monitor-host).
 const WORKING: &[u8] = b"\x1b]7501;state=working:app=climon2-monitor\x1b\\";
 const BLOCKED: &[u8] = b"\x1b]7501;state=blocked:kind=question:app=climon2-monitor\x1b\\";
 const CLEAR: &[u8] = b"\x1b]7501;state=clear\x1b\\";
+
+/// Whether `bytes` set exactly the monitor's own title (#1504), `🔗 climon2`
+/// or `🔗 climon2 (n)` with n at least 1, ended by BEL or ST.
+fn own_title(bytes: &[u8]) -> bool {
+    let text = str::from_utf8(bytes).unwrap_or_default();
+    let Some(title) = text.strip_prefix("\x1b]2;").and_then(|text| {
+        text.strip_suffix('\x07')
+            .or_else(|| text.strip_suffix("\x1b\\"))
+    }) else {
+        return false;
+    };
+    let count = title
+        .strip_prefix("\u{1f517} climon2 (")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .and_then(|count| count.parse::<usize>().ok())
+        .filter(|count| *count > 0);
+    let expected = match count {
+        Some(count) => format!("\u{1f517} climon2 ({count})"),
+        None => "\u{1f517} climon2".to_owned(),
+    };
+    title == expected
+}
 
 /// The host model's settings, with no job around the shell.
 fn hosted(model: HostModel) -> HostSettings {
@@ -109,6 +147,7 @@ fn setup() -> Option<(Package, Home, PathBuf)> {
     let (package, home) = (Package::new(), Home::new());
     fs::create_dir_all(home.home()).unwrap();
     fs::write(home.home().join("monitor-preferences.toml"), SUPPRESSED).unwrap();
+    fs::write(home.home().join("config.toml"), "tui.show_tips = false\n").unwrap();
     fs::create_dir_all(work(&home)).unwrap();
     let script = support::handed::reading(WATCHED);
     fs::write(work(&home).join("watched.ps1"), script).unwrap();
@@ -215,7 +254,7 @@ fn top_row_starts(terminal: &mut Terminal, home: &Home, start: &str) {
 /// starting row's label is its whole command line, which the search may
 /// match whatever `name` is (#390).
 fn select(terminal: &mut Terminal, home: &Home, name: &str) {
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let listed = terminal.wait_for_screen(|screen| choosable(screen, name));
     if let Err(error) = listed {
         panic!("{error}\nLOGS:\n{}", home.logs());
@@ -240,21 +279,8 @@ fn choosable(screen: &str, name: &str) -> bool {
     let Some(large) = support::drawer::large(screen) else {
         return false;
     };
-    let rows: Vec<String> = large.texts().iter().map(|row| squeezed(row)).collect();
-    let running = rows.iter().all(|row| row.starts_with("Running "));
-    running && rows.contains(&format!("Running {name}"))
-}
-
-/// `text` with each run of spaces one space: a drawer row pads its status
-/// column.
-fn squeezed(text: &str) -> String {
-    let mut squeezed = String::new();
-    for character in text.trim().chars() {
-        if character != ' ' || !squeezed.ends_with(' ') {
-            squeezed.push(character);
-        }
-    }
-    squeezed
+    let running = large.rows.iter().all(|row| row.status == "Running");
+    running && large.rows.iter().any(|row| row.label == name)
 }
 
 /// Exits the monitor with prefix+x and waits until the outer shell says its
@@ -382,9 +408,118 @@ fn opens_lists_switches_and_types_only_into_the_selected_session_under_windows_t
 }
 
 #[test]
+fn opens_lists_switches_and_types_only_into_the_selected_session_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        opens_lists_switches_and_types_only_into_the_selected_session(
+            HostModel::OlderWindowsTerminal,
+        );
+    }
+}
+
+#[test]
 fn opens_lists_switches_and_types_only_into_the_selected_session_under_vs_code() {
     if !rerun_outside() {
         opens_lists_switches_and_types_only_into_the_selected_session(HostModel::VsCode);
+    }
+}
+
+/// INP-07 (#2295): Ctrl+Break pressed between two keys in the monitor gives
+/// the console of the session taking input Ctrl+Break, once, and the session
+/// no `0x03`: Ctrl+C is input to its program, so it would have read one. The
+/// first key has arrived before the press: Windows itself throws away what a
+/// console has not read when Ctrl+Break is pressed.
+fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break(model: HostModel) {
+    let Some((package, home, pwsh)) = setup() else {
+        return;
+    };
+    let counting = WATCHED.replacen("$e = ", &format!("{COUNTS_BREAKS}$e = "), 1);
+    let script = support::handed::reading(&counting);
+    fs::write(work(&home).join("watched.ps1"), script).unwrap();
+    kept(&package, &home, &pwsh, "Alpha");
+    let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
+    select(&mut terminal, &home, "Alpha");
+    takes_keys(&mut terminal, &home);
+    terminal.send("a").unwrap();
+    got_exactly(&terminal, &home, "Alpha", "97 ");
+    terminal.press(Key::Break, Modifiers::CTRL).unwrap();
+    let breaks = work(&home).join("Alpha.breaks");
+    let kept = || fs::read_to_string(&breaks).unwrap_or_default();
+    climon2_test_term::give_up::poll_for(|| (!kept().is_empty()).then_some(()));
+    terminal.send("b").unwrap();
+    got_exactly(&terminal, &home, "Alpha", "97 98 ");
+    assert_eq!(kept(), "ControlBreak ", "{}", home.logs());
+
+    // As a console event the key reaches every process on the console, so
+    // the outer `pwsh` stops in its debugger once the monitor has exited,
+    // instead of saying its status: it is asked at the prompt.
+    terminal.send("\x1dx").unwrap();
+    let back = terminal.wait_for_screen(|screen| {
+        screen.contains("BEFORE-MONITOR") && screen.trim_end().ends_with("OUTER>")
+    });
+    if let Err(error) = back {
+        panic!("{error}\nLOGS:\n{}", home.logs());
+    }
+    enter(&mut terminal, "\"EXITED-$LASTEXITCODE\"");
+    wait(&mut terminal, &home, "EXITED-0");
+    finish(&home);
+}
+
+#[test]
+fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break_under_windows_terminal() {
+    if !rerun_outside() {
+        inp_07_ctrl_break_reaches_the_session_as_ctrl_break(HostModel::WindowsTerminal);
+    }
+}
+
+#[test]
+fn inp_07_ctrl_break_reaches_the_session_as_ctrl_break_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        inp_07_ctrl_break_reaches_the_session_as_ctrl_break(HostModel::OlderWindowsTerminal);
+    }
+}
+
+/// INP-02 (#2316), on Windows: `count` cursor keys typed in one write to the
+/// monitor started by `command` each arrive once, whole, with no Escape
+/// (27) of their own, and an Escape with nothing behind it then arrives
+/// with no key after it. A cursor key has no character: its code is 0.
+///
+/// Windows Terminal before 1.25 is the one host model without the kitty
+/// keyboard protocol, whose Escape key is a sequence of its own.
+fn inp_02_no_escape_of_a_cursor_key_arrives_alone(command: &str, count: usize) {
+    let Some((package, home, pwsh)) = setup() else {
+        return;
+    };
+    kept(&package, &home, &pwsh, "Alpha");
+    let model = HostModel::OlderWindowsTerminal;
+    let mut terminal = outer(&package, &home, &pwsh, model, command);
+    select(&mut terminal, &home, "Alpha");
+    takes_keys(&mut terminal, &home);
+    terminal.send("\x1b[A".repeat(count)).unwrap();
+    let keys = "0 ".repeat(count);
+    got_exactly(&terminal, &home, "Alpha", &keys);
+    terminal.send("\x1b").unwrap();
+    got_exactly(&terminal, &home, "Alpha", &format!("{keys}27 "));
+    exit_monitor(&mut terminal, &home);
+    finish(&home);
+}
+
+/// Every read of host input ends after one byte: a test build's hook, which
+/// the release zip's monitor does not read.
+const READS_OF_ONE: &str = "$env:CLIMON2_MONITOR_HOST_READ = 1; c2 m";
+
+#[test]
+fn inp_02_a_read_cut_after_a_keys_escape_sends_none_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        inp_02_no_escape_of_a_cursor_key_arrives_alone(READS_OF_ONE, 1);
+    }
+}
+
+/// More keys than the console gives in one read: some read of its records
+/// ends inside a key's.
+#[test]
+fn inp_02_a_burst_of_cursor_keys_sends_no_escape_under_an_older_windows_terminal() {
+    if !rerun_outside() {
+        inp_02_no_escape_of_a_cursor_key_arrives_alone("c2 m", 100);
     }
 }
 
@@ -455,7 +590,7 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostMode
     terminal
         .wait_for_screen(|screen| {
             screen.lines().next().is_some_and(|row| {
-                row.starts_with("Alpha") && row.trim_end().ends_with("Ctrl+P: commands")
+                row.starts_with("Alpha") && row.trim_end().ends_with("Ctrl+P: Commands")
             })
         })
         .unwrap();
@@ -485,9 +620,9 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session_under_vs_code()
 
 /// WINM-15 and NOT-04 (Monitor, terminal-facing): a background session that
 /// needs attention is toasted, with one bell, and the host hears the
-/// monitor's own attention report, never the session's; prefix+j jumps to
+/// monitor's own attention report, never the session's; Ctrl+F jumps to
 /// it and acknowledges it. On exit the host hears the root clear last.
-fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostModel) {
+fn attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
@@ -511,7 +646,7 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
                 && signals.contains(&HostSignal::Osc7501(BLOCKED.to_vec()))
         })
         .unwrap();
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     top_row_starts(&mut terminal, &home, "Beta");
     terminal
         .wait_for_screen(|screen| {
@@ -523,7 +658,15 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
         .unwrap();
     exit_monitor(&mut terminal, &home);
     let mut signals = terminal.host_signals();
-    signals.retain(|signal| *signal != HostSignal::Bell);
+    // The monitor's own titles, and its push and pop, may reach the host
+    // through the console (#1504); no other title does.
+    signals.retain(|signal| match signal {
+        HostSignal::Bell => false,
+        HostSignal::TitlePush(bytes) => bytes != b"\x1b[22;0t",
+        HostSignal::TitlePop(bytes) => bytes != b"\x1b[23;0t",
+        HostSignal::Title(bytes) => !own_title(bytes),
+        HostSignal::Osc7501(_) => true,
+    });
     assert_eq!(signals.last(), Some(&HostSignal::Osc7501(CLEAR.to_vec())));
     let reports = [WORKING, BLOCKED, CLEAR].map(|report| HostSignal::Osc7501(report.to_vec()));
     assert!(
@@ -540,16 +683,16 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
 }
 
 #[test]
-fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_windows_terminal() {
+fn attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps_under_windows_terminal() {
     if !rerun_outside() {
-        attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(HostModel::WindowsTerminal);
+        attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
-fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_vs_code() {
+fn attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps_under_vs_code() {
     if !rerun_outside() {
-        attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(HostModel::VsCode);
+        attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps(HostModel::VsCode);
     }
 }
 
@@ -702,7 +845,7 @@ impl Drop for Oplock {
 /// turns a focus report into a focus record, which the console reader
 /// drops.
 fn glance(terminal: &mut Terminal, home: &Home, label: &str) {
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let listed = terminal.wait_for_screen(|screen| {
         support::drawer::large(screen)
             .is_some_and(|large| large.texts().iter().any(|row| row.contains(label)))
@@ -745,7 +888,7 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let limits = "monitor.limits.deadlines.load_ms = 1000\n";
+    let limits = "tui.show_tips = false\nmonitor.limits.deadlines.load_ms = 1000\n";
     fs::write(home.home().join("config.toml"), limits).unwrap();
     let oplock = Oplock::on(&package.version().join("climon2_client.dll"));
     let mut terminal = outer(
@@ -758,10 +901,10 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     // Created once the monitor runs, so its row is listed before the load
     // it waits for turns slow.
     kept(&package, &home, &pwsh, "Alpha");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let listed = terminal.wait_for_screen(|screen| {
         support::drawer::large(screen)
-            .is_some_and(|large| large.texts().iter().any(|row| row.starts_with("Starting")))
+            .is_some_and(|large| large.rows.iter().any(|row| row.status == "Starting"))
     });
     if let Err(error) = listed {
         panic!("{error}\nLOGS:\n{}", home.logs());

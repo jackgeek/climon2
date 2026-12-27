@@ -37,6 +37,12 @@ impl Frozen {
         });
         frozen
     }
+
+    /// Kills the daemon where it stands, with what it had not answered.
+    #[allow(dead_code)]
+    pub fn ends(self) {
+        kill(self.0, Signal::SIGKILL).unwrap();
+    }
 }
 
 impl Drop for Frozen {

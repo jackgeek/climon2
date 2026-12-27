@@ -6,7 +6,7 @@
 use super::candidate::Session;
 use super::{
     Bench, Fleet, Measured, PREFIX, PROBE, Probes, SETUP, STORM, Tokens, admitted, ask, connected,
-    disconnected,
+    departure, disconnected,
     drawer::{select, sessions_list, switch},
     host, input, ready_for_input, remote,
     sampler::{Baseline, Sampler, Watched},
@@ -19,7 +19,10 @@ use crate::{
     relay::Relayed,
     sample,
 };
-use climon2_test_term::Terminal;
+use climon2_test_term::{
+    Terminal,
+    look::{toast_begun, toast_says},
+};
 use std::{
     io,
     time::{Duration, Instant},
@@ -29,17 +32,6 @@ use std::{
 const ALTERNATE_OFF: &[u8] = b"\x1b[?1049l";
 /// A STA-02 sampler probe's bound: ten quiet seconds and the sampling.
 const SAMPLER: Duration = Duration::from_secs(30);
-
-/// A toast's top-left corner, where its clockwise border draw starts: no
-/// drawer, hidden in these cases, nor any workload output has one.
-const TOAST_CORNER: char = '┌';
-
-/// Whether `screen` shows the toast of session `title`: toasts hold only
-/// the session's label (NOT-02, spec #845), after their border and a
-/// space; no other line starts a label so with the drawers hidden.
-fn toasted(screen: &str, title: &str) -> bool {
-    screen.contains(&format!("│ {title} "))
-}
 
 impl Bench {
     /// The monitor started, ready, s001 selected and taking input.
@@ -113,6 +105,7 @@ impl Bench {
         Ok(Measured {
             admitted: Some(fleet.admitted.len() as u32),
             fades: None,
+            web: None,
             relay: relay.map(|relayed| Relayed {
                 usage: sample::usage(&sampled.relays),
                 ..relayed
@@ -136,7 +129,13 @@ impl Bench {
         second: u32,
     ) -> io::Result<()> {
         match case.scenario {
-            Scenario::PassiveIdle | Scenario::Loading | Scenario::DrawerFades => {}
+            Scenario::PassiveIdle
+            | Scenario::Loading
+            | Scenario::DrawerFades
+            | Scenario::WebViews
+            | Scenario::WebRoom
+            | Scenario::WebTyping
+            | Scenario::WebLoad => {}
             Scenario::BackgroundOutput => {
                 probes.record(Probe::Input, input(terminal, &tokens.next(), PROBE));
                 if second % 5 == 1 {
@@ -227,10 +226,12 @@ impl Bench {
             components = sample::components(host::client(&terminal)).or(components);
             probes.record(Probe::ExitStart, exit(&mut terminal));
             display_bytes += terminal.received_total();
-            disconnected(&fleet.baseline, &live)?;
+            let stayed = departure::stayed(&mut terminal, "the monitor", Duration::ZERO);
+            disconnected(&fleet.baseline, &live, stayed.as_slice())?;
         }
         Ok(Measured {
             admitted: Some(admitted),
+            web: None,
             relay: None,
             fades: None,
             sampled: sampler.finish(),
@@ -261,27 +262,28 @@ pub(super) fn exit(terminal: &mut Terminal) -> Option<Duration> {
 /// An unselected session reports attention: until its toast starts to
 /// show, its border's top-left corner drawn (attention presentation), then
 /// from there until the toast's text shows and until it is gone (NOT-02);
-/// then it works again. The redesigned toast rings the host bell only once
+/// then it works again. No drawer shows in these cases, whose lines could
+/// look like the toast's. The redesigned toast rings the host bell only once
 /// its whole title is written, after its 400 ms border draw (NOT-02, spec
 /// #845), so the bell no longer marks presentation.
 fn attention(terminal: &mut Terminal, session: &Session, probes: &mut Probes) -> io::Result<()> {
     let start = Instant::now();
     ask(session, "attention")?;
     let presented = terminal
-        .wait_for_screen_within(PROBE, |screen| screen.contains(TOAST_CORNER))
+        .wait_for_screen_within(PROBE, toast_begun)
         .ok()
         .map(|()| start.elapsed());
     probes.record(Probe::Attention, presented);
     if presented.is_some() {
         let first = Instant::now();
         let shown = terminal
-            .wait_for_screen_within(PROBE, |screen| toasted(screen, &session.title))
+            .wait_for_screen_within(PROBE, |screen| toast_says(screen, &session.title))
             .ok()
             .map(|()| first.elapsed());
         probes.record(Probe::ToastText, shown);
         let gone = terminal
             .wait_for_screen_within(Duration::from_secs(10), |screen| {
-                !toasted(screen, &session.title)
+                !toast_says(screen, &session.title)
             })
             .ok()
             .map(|()| first.elapsed());
@@ -307,7 +309,7 @@ fn status_sampler(
         .notes
         .push("a heuristic session, h001, arrives at the window's start for STA-02".into());
     Ok(terminal
-        .wait_for_screen_within(SAMPLER, |screen| toasted(screen, "h001"))
+        .wait_for_screen_within(SAMPLER, |screen| toast_says(screen, "h001"))
         .ok()
         .map(|()| start.elapsed()))
 }

@@ -3,7 +3,7 @@
 //! keeps the rules that belong to no device. The set has no wildcard
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
-use crate::{annotations::Change as Annotation, machine::SessionAt, toast::Kind};
+use crate::{SessionState, annotations::Change as Annotation, machine::SessionAt, toast::Kind};
 use climon2_link::{Pin, PublicKey};
 
 /// One action, by what it acts on: which row is chosen, what drives the
@@ -33,6 +33,17 @@ pub enum Toasting {
     /// the first-run toast or `Bell on`. One the same as a toast queued or
     /// shown is dropped. It is for the view that asks alone.
     Notice(Kind, String),
+    /// A notice about the relay named first, saying the label of the state
+    /// its link is now in: a link toast (#1474). Its consumer shows the
+    /// relay apart from the label, and the border in the label's colour
+    /// (#1492).
+    Link(String, SessionState),
+    /// Keys typed into this session, or text pasted, may not have arrived
+    /// (#2114): what a consumer asks for when it hears
+    /// [`Event::Unconfirmed`](crate::Event::Unconfirmed). One the same as a
+    /// toast queued or shown is dropped, and so is one about a session
+    /// without a row. It is for the view that asks alone.
+    Unconfirmed(SessionAt),
     /// A layout change left the shown toast no room or no clear spot: it
     /// is erased, and shows again in full later without a second bell. With
     /// several views it goes once none of them has room.
@@ -42,11 +53,6 @@ pub enum Toasting {
     /// again in full later without a second bell, and it is over only once
     /// each of the views still there has shown it.
     Announce(Vec<crate::HolderId>, String),
-    /// A notice about the relay named first, saying the label of the state
-    /// its link is now in: a link toast (#1474), for every view. Its
-    /// consumer shows the relay apart from the label, and the toast in the
-    /// label's colour (#1492).
-    Link(String, crate::SessionState),
 }
 
 /// Which row is chosen, or removed.
@@ -58,7 +64,7 @@ pub enum Choice {
     /// The session is shown again without its user choosing it, as after a
     /// view's connection came back (ADR 0019): it is selected, and taken
     /// back only if this view was the last of this monitor's to hold it and
-    /// nobody has controlled it since. Otherwise it shows the placeholder. The
+    /// nobody has controlled it since. Otherwise it shows the take control screen. The
     /// terminal interface never asks for this: it takes control of every
     /// session it comes to show.
     Return(SessionAt),
@@ -74,7 +80,7 @@ pub enum Choice {
     /// A confirmed Delete (#117): kills the session first while its row
     /// offers that, then removes it.
     Delete(SessionAt),
-    /// Prefix+c (#476): the active session's held clipboard copy goes to
+    /// Ctrl+Y (#476): the active session's held clipboard copy goes to
     /// the user's clipboard, as an [`Event::Clipboard`](crate::Event::Clipboard).
     /// The active session is the row its consumer's session list highlights
     /// while the list is open, else the selected one. With none held,
@@ -87,7 +93,7 @@ pub enum Choice {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Drive {
     /// Takes control of the selected session while it shows the
-    /// non-controller placeholder.
+    /// take control screen.
     TakeControl,
     /// Application input for the current target, as opaque bytes. It is
     /// refused without control.
@@ -98,6 +104,10 @@ pub enum Drive {
     /// A mouse report for the target taking input now. It is dropped if
     /// the target takes none, and never sent again.
     Pointer(Vec<u8>),
+    /// Ctrl+Break for the target taking input now, which has no byte
+    /// (#2295). It is dropped if the target takes none, does nothing where
+    /// the session's console has no Ctrl+Break, and is never sent again.
+    Break,
     /// One part of a paste, for the target that took input when it began.
     Paste(Paste),
     /// A whole paste, however large, for the target taking input now. It

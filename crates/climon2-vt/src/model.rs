@@ -18,6 +18,10 @@ pub struct Limits {
     pub bytes: usize,
     /// Normal-screen history rows to keep at most.
     pub history_rows: usize,
+    /// Bytes that a model's history and its cells' extra data may take
+    /// together: history grows no further, and its oldest rows go instead.
+    /// The first chunk of history is kept whatever this is.
+    pub history_bytes: usize,
 }
 
 /// Growth refused before it happened.
@@ -66,7 +70,7 @@ impl Model {
     pub fn new(geometry: Geometry, limits: Limits) -> Result<Self, Rejected> {
         Ok(Self {
             limits,
-            current: Room::alone(limits.bytes).blank(geometry, limits.history_rows)?,
+            current: Room::alone(limits).blank(geometry)?,
             staged: None,
             rejected: None,
         })
@@ -87,8 +91,7 @@ impl Model {
     pub fn stage(&mut self, geometry: Geometry) -> Result<(), Rejected> {
         self.staged = None;
         self.current.measure();
-        let staged = Room::beside(&mut self.current, self.limits.bytes)
-            .blank(geometry, self.limits.history_rows);
+        let staged = Room::beside(&mut self.current, self.limits).blank(geometry);
         match staged {
             Ok(staged) => {
                 self.staged = Some(staged);
@@ -125,7 +128,8 @@ impl Model {
     /// Apply terminal bytes from the session. History yields to them, oldest
     /// chunk first: the current model's while a restoration is staged, then
     /// that of the model they update, never the first chunk, which holds the
-    /// protected newest page. Output that would still exceed the limit is
+    /// protected newest page. Neither grows past `Limits::history_bytes`,
+    /// and the current model's yields to keep both within it. Output that would still exceed the limit is
     /// rejected before it reaches the engine; the model keeps the page its
     /// accepted output produced and refuses everything after.
     pub fn feed(&mut self, parser: &mut Parser, bytes: &[u8]) -> Result<(), Rejected> {
@@ -134,7 +138,7 @@ impl Model {
                 let fed = staged.feed(
                     parser,
                     bytes,
-                    &mut Room::beside(&mut self.current, self.limits.bytes),
+                    &mut Room::beside(&mut self.current, self.limits),
                 );
                 self.restored(fed)
             }
@@ -157,7 +161,7 @@ impl Model {
         }
         let fed = self
             .current
-            .feed(parser, bytes, &mut Room::alone(self.limits.bytes));
+            .feed(parser, bytes, &mut Room::alone(self.limits));
         self.rejected = fed.err();
         fed
     }

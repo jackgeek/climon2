@@ -122,11 +122,8 @@ done <<< "$doubtful"
 # latest that selected one counts. One still running, or whose jobs cannot be
 # read, may have. When none did, a pushed run may have selected none only
 # because the pull request was a draft, or not open yet. A manual run does not
-# look at that, so what it selected, if nothing, is the answer. A ticket branch
-# of the TUI look feature selects no gate on a push by design: one manual run
-# gates its whole stack (tools/quality-scope.sh). A run whose selection failed
-# counts, as the failure it is.
-by_design=""; [[ "${head#*:}" == tui-look/* && "$base" != main ]] && by_design=1
+# look at that, so what it selected, if nothing, is the answer. A run whose
+# selection failed counts, as the failure it is.
 while read -r run status event; do
   [ -n "$run" ] || continue
   jobs=""
@@ -137,7 +134,7 @@ while read -r run status event; do
     break
   fi
   [ -z "${latest[Quality]:-}" ] || continue
-  if [ -n "$by_design" ] || [ "$event" = workflow_dispatch ] \
+  if [ "$event" = workflow_dispatch ] \
     || awk -F'\t' '$3!="skipped" && $3!="success"{f=1} END{exit !f}' <<< "$jobs"; then
     latest[Quality]="$run $status"
   else
@@ -145,8 +142,8 @@ while read -r run status event; do
   fi
 done < <(sort -rn <<< "$quality")
 
-# The workflows this pull request's files start (check.yml's and
-# dependencies.yml's pull_request path filters; docs.yml has none). GitHub can
+# The workflows this pull request's files start (check.yml's,
+# dependencies.yml's and pages.yml's pull_request path filters; docs.yml has none). GitHub can
 # list some of a head's runs before it lists them all, so a run that is not
 # listed yet must not read as green.
 need() { [ -n "${latest[$1]:-}" ] || [[ "$missing " == *" $1 "* ]] || missing+=" $1"; }
@@ -156,6 +153,8 @@ checks=$(python3 "$here/../quality_paths.py" --checks <<< "$files") || exit 3
 [ "$checks" = true ] && need Checks
 deps=$(python3 "$here/../quality_paths.py" --dependencies <<< "$files") || exit 3
 [ "$deps" = true ] && need Dependencies
+pages=$(python3 "$here/../quality_paths.py" --pages <<< "$files") || exit 3
+[ "$pages" = true ] && need Pages
 need Docs
 need Quality
 

@@ -115,8 +115,8 @@ Arguments go to `playwright test`: `--project` chooses `chromium`, `firefox`
 or `webkit`, and `-g` the tests whose title matches. The command needs x86-64
 GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
 
-1. The first time, it downloads Node, Playwright and Playwright's builds of
-   the three browsers, about 400 MB, into `target/page-tools`. It checks each
+1. The first time, it downloads Node, Playwright, axe-core and Playwright's
+   builds of the three browsers, about 400 MB, into `target/page-tools`. It checks each
    archive against the SHA-256 hash in `pins/page-tests.txt`, and unpacks
    none that differs. Nothing goes to your home folder or your system, and no
    other command needs these tools. A changed pin file fetches them all
@@ -128,8 +128,9 @@ GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
    `target/page-tests/browser`. Open it at
    [trace.playwright.dev](https://trace.playwright.dev), which reads the file
    in your browser and uploads nothing. Beside it, `web-monitor.txt` has
-   what the test's web monitor had printed and
-   [the connections at its port](#a-request-that-gets-no-answer).
+   what the test's web monitor had printed,
+   [the connections at its port](#a-request-that-gets-no-answer) and
+   [how each page stood](#a-page-that-is-not-drawn).
 
 A test also fails when its browser crashes, though neither the page nor the
 test need be at fault. The failure then has a second error that says so, below
@@ -177,6 +178,32 @@ goes through the [blanket check](behaviour/web-monitor/acceptance.md#blanket-che
 first, and is left out when that finds anything. The connections are
 addresses, states, byte counts and program names.
 
+### A page that is not drawn
+
+When a page test ends at its limit because a click never found its button
+stable, or because a session never showed its text, `web-monitor.txt` shows
+what each page was waiting for:
+
+```text
+page 1
+  before it was asked for a frame: the document is visible, has the focus, and is complete; its clock stands at 2030-01-01T12:00:02.040Z, and waits for Timeout in 0 ms; the terminal is 1016 by 663 pixels, 1 of its 39 rows show something, and its renderer does not wait for a frame of the clock
+  a frame of the browser: came
+  in sight: the browser says that the terminal is in sight
+  a frame of its clock: came
+  after those: the document is visible, has the focus, and is complete; its clock stands at 2030-01-01T12:00:02.060Z, and waits for nothing; the terminal is 1016 by 663 pixels, 2 of its 39 rows show something, and its renderer does not wait for a frame of the clock
+  connection 1: open, asked for a session 1 times, selection live, whose show came, last show 1 with 222 bytes, drawn up to 209 bytes of show 1
+```
+
+| What the lines show | What it means |
+|---|---|
+| `a frame of the browser: no answer` | The browser gives the page no animation frames. A click waits for two of them. |
+| More rows show something after the frames than before | What came was not drawn until the record asked for a frame. |
+| `selection live, whose show did not come`, or fewer bytes than the session has | The web monitor had not sent the session. |
+| `drawn up to` fewer bytes than the last show has | The page had not come to all that was sent. |
+| Every byte is drawn, and few rows show something | The page took the text off the screen, or xterm.js did not put it there. |
+
+The record holds no text of a session, only how many rows show something.
+
 ### System libraries for WebKit
 
 WebKit needs system libraries that your machine may lack, and Playwright then
@@ -204,7 +231,16 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
   Its scenario WREQ-11 uses the page a part at a time from the list `PARTS`.
   A change that adds a panel or a control to the page adds a part there, so
   that the scenario holds for it at `localhost` and through the transport
-  stand-in, in all three browsers.
+  stand-in, in all three browsers. It fails when a panel was never open.
+- A change that adds a panel, a state or a dialog to the page adds it to
+  `crates/climon2-e2e/browser/places.ts` too: a state to one of the walks in
+  `WALKS`, and a dialog to `DIALOGS`. `tests/accessibility.spec.ts` checks
+  each place with [axe-core](https://github.com/dequelabs/axe-core), a rules
+  engine for accessibility, and names every part of the document and every
+  state of the stylesheet that no walk brought into sight.
+  `tests/modal.spec.ts` checks the focus of each dialog. A rule that a part
+  may break is one line in the list `PASSED`, with its reason. The engine is
+  in the tests alone and never in the page.
 - `web.pause()` stops the web monitor as a user stops it, and `web.resume()`
   starts it again in the same home and on the same port. In between,
   `Impostor.start([web.port])` from `crates/climon2-e2e/browser/impostor.ts`
@@ -248,7 +284,8 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
 
 To upgrade, replace the addresses and hashes in `pins/page-tests.txt`. The
 browsers' build numbers are those that the new Playwright's `browsers.json`
-names. [The quality gate](#the-quality-gate) has the same Playwright, for its types.
+names. [The quality gate](#the-quality-gate) has the same Playwright and
+axe-core, for their types.
 
 ## What CI runs
 

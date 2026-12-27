@@ -13,7 +13,7 @@ import { type Clocks, expect, test } from "../harness";
 import { pastes } from "../input-method";
 import { PHONE, onScreenKeyboard } from "../phone";
 import type { Program } from "../program";
-import { resizeWindow, settles } from "../room";
+import { inFrame, resizeWindow, settles } from "../room";
 import { shown } from "../shown";
 import type { WebMonitor } from "../web-monitor";
 
@@ -24,12 +24,10 @@ const WIDE = { width: 1280, height: 720 };
 
 const says = (page: Page) => page.locator("#vacant-says");
 
-/** The height of a row of the session, and of the room that the page has for it, in CSS pixels. */
+/** The height of a row of the session, and of the room that the page has for it inside its frame, in CSS pixels. */
 async function heights(page: Page): Promise<{ row: number; room: number }> {
-  return page.evaluate(() => {
-    const height = (selector: string) => (document.querySelector(selector) as Element).getBoundingClientRect().height;
-    return { row: height("#terminal .xterm-rows > div"), room: height("#terminal") };
-  });
+  const row = await page.locator("#terminal .xterm-rows > div").first().evaluate((one) => one.getBoundingClientRect().height);
+  return { row, room: (await inFrame(page)).height };
 }
 
 /** What of `page` is at the middle of its room for the session, by its ID: what the user sees and presses there. */

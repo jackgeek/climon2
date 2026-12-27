@@ -127,13 +127,14 @@ impl User {
             user.climon2_home().join("monitor-preferences.toml"),
             "version = 1\nfirst_run_hint_shown = true\n",
         )?;
+        let mut config = json!({ "tui": { "show_tips": false } });
         if let Some(limits) = limits {
-            fs::write(
-                user.climon2_home().join("config.toml"),
-                toml::to_string(&json!({ "monitor": { "limits": limits } }))
-                    .map_err(io::Error::other)?,
-            )?;
+            config["monitor"] = json!({ "limits": limits });
         }
+        fs::write(
+            user.climon2_home().join("config.toml"),
+            toml::to_string(&config).map_err(io::Error::other)?,
+        )?;
         Ok(user)
     }
 
@@ -244,13 +245,28 @@ impl User {
         attention: bool,
         heuristic: bool,
     ) -> io::Result<Session> {
+        self.start_with_history(measure, title, rate, 0, attention, heuristic)
+    }
+
+    /// As [`Self::start`], for a session that writes `history` lines at once
+    /// when it starts.
+    pub fn start_with_history(
+        &self,
+        measure: &Path,
+        title: &str,
+        rate: u32,
+        history: u32,
+        attention: bool,
+        heuristic: bool,
+    ) -> io::Result<Session> {
         let attention = attention
             .then(|| Attention::create(self.home(), title))
             .transpose()?;
-        let rate = rate.to_string();
+        let (rate, history) = (rate.to_string(), history.to_string());
         let mut args: Vec<&OsStr> = ["exec", "--detached"].map(OsStr::new).to_vec();
         args.push(measure.as_os_str());
         args.extend(["workload", "--title", title, "--rate", &rate].map(OsStr::new));
+        args.extend(["--history", &history].map(OsStr::new));
         if let Some(attention) = &attention {
             args.extend([OsStr::new("--attention"), attention.argument()]);
         }

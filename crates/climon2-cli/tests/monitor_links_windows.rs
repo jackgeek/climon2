@@ -24,7 +24,11 @@ use climon2_link_peers::{
     proxy::Proxy,
     stand_in::{Defect, Script, StandInRelay, archive},
 };
-use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, rerun_outside};
+use climon2_test_term::{
+    HostModel, HostSettings, JobShape, Options, Terminal,
+    dialog::{LINKED_BUTTONS, WAITING_BUTTONS},
+    rerun_outside,
+};
 use portable_pty::CommandBuilder;
 use std::{
     collections::BTreeMap,
@@ -35,7 +39,10 @@ use std::{
 };
 use support::{
     Home, Package, drawer,
-    hub::{Hub, LINKS, boxed, dialog_room, dialog_shown, escape, in_box, lists, shows, strip_says},
+    hub::{
+        Hub, LINKS, boxed, dialog_room, dialog_shown, escape, in_box, lists, rows, shows,
+        strip_says, table_row,
+    },
     requests::{Baseline, untouched},
     still::StillLinks,
     wait,
@@ -210,7 +217,7 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
 
 /// SEL-04 at the Monitor layer: local sessions and the sessions of two
 /// relays share one list, with a machine column between status and title:
-/// `local`, or the relay's name. Search covers a relay's name; a local
+/// blank, or the relay's name as a chip (#1474). Search covers a relay's name; a local
 /// row's search string names no machine, so `local` finds nothing (DRW-06)
 /// and the local session is found by its title.
 fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
@@ -228,7 +235,7 @@ fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
     lists(
         &mut monitor,
         &[
-            &["Running", "local", "Alpha"],
+            &["Running", "Alpha"],
             &["north", "north-cmd"],
             &["south", "south-cmd"],
         ],
@@ -237,7 +244,7 @@ fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
     lists(&mut monitor, &[&["north", "north-cmd"]]);
     monitor.send("\x7f".repeat(5)).unwrap();
     monitor.send("Alpha").unwrap();
-    lists(&mut monitor, &[&["local", "Alpha"]]);
+    lists(&mut monitor, &[&["Alpha"]]);
 
     hub.leave(monitor);
     north.finish();
@@ -380,7 +387,11 @@ fn sel_08_a_relay_keeps_its_suggested_name_until_renamed(model: HostModel) {
     hub.leave(monitor);
     hub.ran(&["monitor", "edit", "stand-in", "--name", chosen]);
     let mut monitor = hub.monitor_with(model, &still.monitor());
-    lists(&mut monitor, &[&[chosen, "named-cmd"]]);
+    // The chosen name is over a chip's 14 cells, so the chip cuts it.
+    lists(
+        &mut monitor,
+        &[&[&support::pair::chip(chosen), "named-cmd"]],
+    );
     hub.leave(monitor);
 
     let carried = proxy.carried();
@@ -427,11 +438,13 @@ fn unmodal_then(monitor: &mut Terminal, keys: &str) {
 /// links dialog with its prefixed key (#853).
 fn lists_monitor_links(monitor: &mut Terminal) {
     shows(monitor, " key bindings ");
+    // The search brings the line into view.
+    monitor.send("monitor links").unwrap();
     // The screen replaces the large drawer: its title can show before its
     // lines do, so wait for the line.
     let listed = |screen: &str| {
         let links = screen.lines().find(|line| line.contains("Monitor links"));
-        links.is_some_and(|line| line.contains("Ctrl+5 then L"))
+        links.is_some_and(|line| line.contains(" Ctrl+L "))
     };
     if monitor.wait_for_screen(listed).is_err() {
         panic!("no Monitor links binding:\n{}", monitor.screen());
@@ -455,9 +468,9 @@ fn sel_09_the_sessions_drawer_has_no_link_actions(model: HostModel) {
     lists(&mut monitor, &[&["yak", "yak-cmd"]]);
 
     // The links dialog is not the sessions drawer (#512, #853).
-    unmodal_then(&mut monitor, "\x1d?");
+    unmodal_then(&mut monitor, "\x02");
     lists_monitor_links(&mut monitor);
-    unmodal_then(&mut monitor, "\x1dg");
+    unmodal_then(&mut monitor, "\x07");
     drawer::wait_open(&mut monitor);
     monitor.send("pdrfel").unwrap();
     lists(&mut monitor, &[]);
@@ -483,11 +496,11 @@ fn dialog(screen: &str) -> Option<Vec<String>> {
     boxed(screen, LINKS)
 }
 
-/// Opens the links dialog with prefix+l, once Escape has closed the large
+/// Opens the links dialog with Ctrl+L, once Escape has closed the large
 /// drawer, which the dialog does not open over (KEY-04, #851).
 fn open(monitor: &mut Terminal) -> Vec<String> {
-    unmodal_then(monitor, "\x1dl");
-    in_box(monitor, LINKS, &["P Pair"])
+    unmodal_then(monitor, "\x0c");
+    in_box(monitor, LINKS, &["[ P Pair ]"])
 }
 
 /// Closes the links dialog with Escape, and waits until it has gone.
@@ -497,20 +510,6 @@ fn close(monitor: &mut Terminal) {
     if monitor.wait_for_screen(gone).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
-}
-
-/// The table row whose cells are `cells`, padded as the dialog pads them
-/// on a hub monitor's host: NAME takes up to 20 cells, STATE 12, VERSION
-/// 14 and LAST LINKED 11, two apart, and ADDRESS the rest.
-fn table_row(cells: &[&str]) -> String {
-    let address = dialog_room() - (20 + 12 + 14 + 11 + 4 * 2);
-    let widths = [20, 12, 14, address, 11];
-    let padded: Vec<_> = cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| format!("{cell:width$}"))
-        .collect();
-    padded.join("  ").trim_end().to_owned()
 }
 
 /// Waits until the links dialog's table row reads `cells`.
@@ -545,12 +544,12 @@ fn relay_print(hub: &Hub, index: usize) -> String {
     groups.join(":")
 }
 
-/// DLG-01 (#474, items 1 to 5): prefix+l opens the dialog over a session;
+/// DLG-01 (#474, items 1 to 5): Ctrl+L opens the dialog over a session;
 /// with no relays it says how to get a PIN.
 /// It lists each relay with its name, state, release, address and the day
 /// it last linked, in each of the six states; the detail strip gives the
 /// highlighted relay's fingerprint and pairing date, and why its link is
-/// down and what happens next; the key bar offers what applies. The key
+/// down and what happens next; the buttons are for what applies. The key
 /// bindings screen lists its command (#853), and Escape closes the
 /// dialog, back to what it covered.
 fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
@@ -562,21 +561,19 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     // With no relay remembered, the drawer has no machine column.
     lists(&mut monitor, &[&["Running", "Alpha"]]);
     let empty = open(&mut monitor);
-    let separator = "─".repeat(dialog_room());
+    let separator = "─".repeat(dialog_room() + 2);
     assert_eq!(
         empty,
         [
-            "No relays are remembered.",
-            "A relay serves another machine's sessions to this monitor.",
-            "To pair with one, run c2 relay on that machine and press p there",
-            "for a PIN, then press P here and type the relay's address and PIN.",
+            "A relay is a program on another machine that offers that machine's sessions to this",
+            "monitor. Run c2 relay on the other machine and press p there to get a PIN.",
             separator.as_str(),
-            "P Pair  Esc Close",
+            "[ P Pair ] [ Esc Close ]",
         ]
     );
     close(&mut monitor);
     lists(&mut monitor, &[&["Running", "Alpha"]]);
-    unmodal_then(&mut monitor, "\x1d?");
+    unmodal_then(&mut monitor, "\x02");
     lists_monitor_links(&mut monitor);
     hub.leave(monitor);
 
@@ -600,7 +597,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
         .collect();
 
     let mut monitor = hub.framed_with(model, &still.monitor());
-    lists(&mut monitor, &[&["local", "Alpha"], &["yak", "yak-cmd"]]);
+    lists(&mut monitor, &[&["Alpha"], &["yak", "yak-cmd"]]);
     open(&mut monitor);
     let lines = in_box(&mut monitor, LINKS, &["yak                   Linked"]);
     let linked_on = lines[1].rsplit(' ').next().unwrap().to_owned();
@@ -636,31 +633,27 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
             relay_print(&hub, index)
         )
     };
-    in_box(
-        &mut monitor,
-        LINKS,
-        &[&print(0), "P Pair  D Disconnect  E Edit  Del"],
-    );
+    in_box(&mut monitor, LINKS, &[&print(0), LINKED_BUTTONS]);
     let cases: [(usize, &str, &str); 4] = [
         (
             1,
             "on hold; retrying every minute, next attempt in ",
-            "P Pair  D Disconnect  R Reconnect  E Edit",
+            WAITING_BUTTONS,
         ),
         (
             2,
             "incompatible; upgrade climon2 on this machine, next attempt in ",
-            "P Pair  D Disconnect  R Reconnect  E Edit",
+            WAITING_BUTTONS,
         ),
         (
             3,
             "disconnected; not dialling until you reconnect it",
-            "P Pair  R Reconnect  E Edit",
+            "[ P Pair ] [ E Edit ] [ R Reconnect ]",
         ),
         (
             4,
             "the relay no longer remembers this monitor; not dialling until you pair again",
-            "P Pair again  E Edit",
+            "[ P Pair again ] [ E Edit ]",
         ),
     ];
     for (index, why, keys) in cases {
@@ -745,8 +738,8 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
         LINKS,
         &[
             "Edit the relay",
-            "Name    yak",
-            &format!("Address {address}"),
+            "Name    [ yak",
+            &format!("Address [ {address}"),
         ],
     );
     monitor.send("\x7f\x7f\x7fpi\r").unwrap();
@@ -756,7 +749,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
         &[
             "Edit the relay",
             "another relay is already named pi",
-            "Enter Save  Tab Next field  Esc Cancel",
+            "[ Cancel ] [ Save ]",
         ],
     );
     assert_eq!(names(&hub), ["yak", "pi"], "nothing is written");
@@ -782,11 +775,11 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
             "Its link closes now if one is up, its sessions leave the list,",
             "and linking with it again needs a new PIN.",
             "",
-            "[ Cancel ]  [ Forget ]",
+            "[ Cancel ] [ Forget ]",
         ]
     );
     monitor.send("\r").unwrap();
-    let cancelled = |screen: &str| !screen.contains("┌ Forget the relay ");
+    let cancelled = |screen: &str| !screen.contains("╭─ Forget the relay ");
     assert!(monitor.wait_for_screen(cancelled).is_ok());
     assert_eq!(names(&hub), ["box", "pi"], "Cancel forgets nothing");
     monitor.send("\x1b[3~").unwrap();
@@ -897,28 +890,48 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     let mut monitor = hub.framed_with(model, &env);
     let baseline = Baseline::of(&monitor);
     toasted(&hub, [first, second]);
-    lists(
-        &mut monitor,
-        &[
-            &["local", "Alpha"],
-            &["Needs attention", NAME_SHOWN, TITLES_SHOWN[0]],
-            &["Needs attention", NAME_SHOWN, TITLES_SHOWN[1]],
-            &[
-                NAME_SHOWN,
-                "refused-cmd \\u{1b}[6nARG-SECRET \\u{9b}14tmore",
-            ],
-        ],
-    );
+    let all = |screen: &str| {
+        let rows = rows(screen).unwrap_or_default();
+        rows.len() == 4 && rows.iter().any(|row| row.contains("Alpha"))
+    };
+    if monitor.wait_for_screen(all).is_err() {
+        panic!("not the four sessions:\n{}", monitor.screen());
+    }
+    // The list cuts a long title (#1484): a search finds each row, and the
+    // band names it whole once it is selected.
+    // The machine's chip is at most 16 cells, so it cuts the long name.
+    let chip = "evil]2;PWNED-…";
+    for (search, status, whole) in [
+        ("1049lA", "Needs attention", TITLES_SHOWN[0]),
+        ("1049lB", "Needs attention", TITLES_SHOWN[1]),
+        (
+            "refused",
+            "Unavailable",
+            "refused-cmd \\u{1b}[6nARG-SECRET \\u{9b}14tmore",
+        ),
+    ] {
+        drawer::wait_open(&mut monitor);
+        monitor.send(search).unwrap();
+        lists(&mut monitor, &[&[status, chip]]);
+        monitor.send("\r").unwrap();
+        drawer::wait_closed(&mut monitor);
+        let named = |screen: &str| screen.lines().next().is_some_and(|top| top.contains(whole));
+        if monitor.wait_for_screen(named).is_err() {
+            panic!("{whole:?} not in the band:\n{}", monitor.screen());
+        }
+        monitor.send("\x07").unwrap();
+    }
+    drawer::wait_open(&mut monitor);
     escape(&mut monitor);
     untouched(&monitor, &baseline, &hub.home);
 
     // The links dialog (#512) lists the relay by its name and the release
     // its Hello stated, each clipped to its column, as text; the forget
     // confirmation names it whole.
-    unmodal_then(&mut monitor, "\x1dl");
+    unmodal_then(&mut monitor, "\x0c");
     shows(
         &mut monitor,
-        "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELE…",
+        "evil]2;PWNED-NAME[2…  Linked          ]2;PWNED-RELE…",
     );
     monitor.send("\x1b[3~").unwrap();
     shows(&mut monitor, &format!("Forget {NAME_SHOWN}?"));

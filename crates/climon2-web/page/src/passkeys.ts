@@ -17,6 +17,7 @@
 import type { Passkey, Result } from "./messages";
 import { named, when } from "./paired";
 import { type Begun, creation, made } from "./passkey";
+import { undirected } from "./supplied";
 
 /** What the list says of one passkey. */
 export type Line = {
@@ -140,7 +141,7 @@ export class Passkeys {
       return;
     }
     this.removing.delete(result.id);
-    this.around.say(result.error ? refusal(result.error) : `The passkey ${removed} was removed.`);
+    this.around.say(result.error ? refusal(result.error) : `The passkey ${undirected(removed)} was removed.`);
   }
 
   /** Moves the adding on, if `result` answers the request that it waits for. */
@@ -215,7 +216,7 @@ export class Passkeys {
       return;
     }
     this.around.added();
-    this.ends(`The passkey ${name} was added.`);
+    this.ends(`The passkey ${undirected(name)} was added.`);
   }
 
   /** The adding is over, and the user is told `text` of it. */

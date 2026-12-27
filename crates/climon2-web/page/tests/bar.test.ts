@@ -14,6 +14,7 @@ function names() {
   return {
     held,
     add: (name: string) => void held.add(name),
+    contains: (name: string) => held.has(name),
     remove: (name: string) => void held.delete(name),
   };
 }
@@ -65,16 +66,18 @@ test("wloss_03: the bar flashes for a moment each time something is thrown away,
   const drawn = new Bar(all);
   drawn.show(LOST);
   written.length = 0;
-  drawn.flash();
+  // It says that it flashes anew, and not still, for a screen reader to be told once.
+  expect(drawn.flash()).toBe(true);
   expect([...bar.classList.held]).toEqual(["flash"]);
   jest.advanceTimersByTime(599);
   expect([...bar.classList.held]).toEqual(["flash"]);
   // Another one within the moment begins it anew.
-  drawn.flash();
+  expect(drawn.flash()).toBe(false);
   jest.advanceTimersByTime(599);
   expect([...bar.classList.held]).toEqual(["flash"]);
   jest.advanceTimersByTime(1);
   expect([...bar.classList.held]).toEqual([]);
+  expect(drawn.flash()).toBe(true);
   // Its words are written once: a screen reader is told once.
   expect(written).toEqual([]);
 });

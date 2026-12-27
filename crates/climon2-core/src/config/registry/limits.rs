@@ -20,8 +20,13 @@ const ASSEMBLY: Given = &[
 ];
 
 /// What the session daemon is handed for the largest clipboard copy, which
-/// the monitor reads too.
-const CLIPBOARD: Given = &[Artefact::Cli, Artefact::SessionDaemon, Artefact::Monitor];
+/// the two monitors read too.
+const CLIPBOARD: Given = &[
+    Artefact::Cli,
+    Artefact::SessionDaemon,
+    Artefact::Monitor,
+    Artefact::WebMonitor,
+];
 
 /// The monitor's own groups before the shared ones: `memory` and
 /// `history`.

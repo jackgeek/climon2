@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Versions } from "../src/versions";
+import { type Held, Versions } from "../src/versions";
 
 /** A tab whose session storage outlives its pages, and what they did, in order. */
 class Tab {
@@ -8,6 +8,9 @@ class Tab {
   /** Whether the browser lets the page read its session storage, and write it. */
   reads = true;
   writes = true;
+  /** The session that the page showed last, and what its user typed and has not inserted or saved. */
+  session: string | null = null;
+  held: Held[] = [];
 
   /** The page's versions, as the script makes them when it starts. */
   load(): Versions {
@@ -32,6 +35,9 @@ class Tab {
       },
       reload: () => this.did.push("reload"),
       stop: () => this.did.push("stop"),
+      session: () => this.session,
+      held: () => this.held,
+      waits: (held) => this.did.push(`waits ${held.map(({ name, text }) => `${name}: ${text}`)}`),
     });
   }
 }
@@ -65,6 +71,44 @@ test("a page that the web monitor took reloads itself at the next upgrade", () =
   expect(tab.did).toEqual(["reload", "reload"]);
 });
 
+test("WLOSS-11: the marker holds the session that the page showed last, by which the next page has it back, once", () => {
+  const tab = new Tab();
+  const opened = tab.load();
+  // Its user opened it: it comes back to nothing.
+  expect(opened.resumed).toBeNull();
+  opened.match();
+  tab.session = "a";
+  opened.differ();
+  expect([...tab.kept]).toEqual([["reloaded", "a"]]);
+  expect(tab.load().resumed).toEqual({ session: "a" });
+  expect(tab.kept.size).toBe(0);
+  expect(tab.load().resumed).toBeNull();
+});
+
+test("WLOSS-11: a page that showed no session comes back by itself too, to none", () => {
+  const tab = new Tab();
+  tab.load().differ();
+  expect(tab.load().resumed).toEqual({ session: null });
+});
+
+test("WLOSS-11: a page that holds the user's text does not reload, and leaves no marker", () => {
+  const tab = new Tab();
+  const held = [
+    { name: "Text to insert", text: "draft" },
+    { name: "Note", text: "" },
+  ];
+  tab.held = held;
+  tab.load().differ();
+  expect(tab.did).toEqual(["waits Text to insert: draft,Note: "]);
+  expect(tab.kept.size).toBe(0);
+  // Nor does it stop, which would discard the text, where it could not reload.
+  tab.writes = false;
+  tab.load().differ();
+  tab.reads = false;
+  tab.load().differ();
+  expect(tab.did).toEqual(Array(3).fill("waits Text to insert: draft,Note: "));
+});
+
 test("a page that cannot read or leave the marker does not reload itself", () => {
   for (const [reads, writes] of [
     [true, false],
@@ -74,8 +118,11 @@ test("a page that cannot read or leave the marker does not reload itself", () =>
     const tab = new Tab();
     tab.reads = reads;
     tab.writes = writes;
-    tab.load().differ();
+    const versions = tab.load();
+    versions.differ();
     expect(tab.did).toEqual(["stop"]);
+    // It cannot tell that it reloaded, so its user opened it.
+    expect(versions.resumed).toBeNull();
   }
 });
 
