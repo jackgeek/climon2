@@ -70,3 +70,7 @@ pub fn start_lines(port: u16) -> Vec<String> {
         NOTIFICATIONS_LINE.to_owned(),
     ]
 }
+
+/// What a web monitor that has a log prints last, before the log's path and
+/// without its date and time (see [`lines`]).
+pub const LAST: &str = "c2 web: stopped; the log is ";

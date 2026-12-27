@@ -28,7 +28,7 @@ use support::{
     Package,
     library::archive,
     scripted,
-    web::{STOPPED, c2, config, refusal, refused, started},
+    web::{c2, config, refusal, refused, started},
 };
 
 #[cfg(windows)]
@@ -163,15 +163,12 @@ fn c2_web_keeps_owner_only_files_and_stops_on_ctrl_c() {
     files.sort();
     assert_eq!(files, ["state.json", "web.lock"]);
     let port = web.port();
+    let last = web.last_line();
     let stopped = web.stop(web::INTERRUPT);
     assert_eq!(stopped.status.code(), Some(130));
     assert_eq!(
         web::lines(&stopped.stdout),
-        [
-            web::start_lines(port),
-            vec!["c2 web: stopped: Ctrl+C".to_owned()]
-        ]
-        .concat()
+        [web::start_lines(port), vec![last]].concat()
     );
     assert_eq!(String::from_utf8(stopped.stderr).unwrap(), "");
     assert!(!folder.join("state.json").exists());
@@ -602,11 +599,12 @@ fn serves_on(web: &mut WebMonitor, clock: Option<&WebClock>) {
 }
 
 /// The one line about the log among what a stopped web monitor printed: it
-/// printed its start lines, that line and its stop line, and nothing else
+/// printed its start lines, that line and its stop line `last`, which names
+/// the log all the same (WCON-03), and nothing else
 /// about the log, on stderr either. The requests that show it still serves
 /// are refused ones, so a minute's summary of the visitors may be printed
 /// too (#1364): those lines are set aside.
-fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
+fn told_of_the_log(stopped: &std::process::Output, port: u16, last: &str) -> String {
     let mut lines = web::lines(&stopped.stdout);
     lines.retain(|line| !line.starts_with("c2 web: visitors refused: "));
     // What the start says of notifications comes after a log's trouble
@@ -619,13 +617,13 @@ fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
     let [told, stop] = &lines[started.len()..] else {
         panic!("not two lines after the start: {lines:?}");
     };
-    assert_eq!(stop, STOPPED);
+    assert_eq!(stop, last);
     let stderr = String::from_utf8_lossy(&stopped.stderr);
     assert!(!stderr.contains("event"), "{stderr}");
     told.clone()
 }
 
-/// WLOG-06 (D13): a log that is full, and whose file is then taken away,
+/// WLOG-06 (D13), WCON-03: a log that is full, and whose file is then taken away,
 /// is told of once on the terminal, and the web monitor keeps serving. The
 /// start record holds the settings, so a list of push hosts longer than the
 /// log's 8 MiB fills it.
@@ -648,14 +646,14 @@ fn wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving() {
         WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, &rest))
             .unwrap_or_else(|refused| panic!("c2 web did not start: {:?}", refused.status));
     assert_refused(web.addresses()[0]);
-    let (port, file) = (web.port(), web.log_file());
+    let (port, file, last) = (web.port(), web.log_file(), web.last_line());
     let log = fs::read_to_string(&file).unwrap();
     assert_eq!(log.len(), 8 * 1024 * 1024);
     assert!(log.ends_with("\nlog limit reached\n"));
     fs::remove_dir_all(file.parent().unwrap()).unwrap();
     serves_on(&mut web, (!archive()).then_some(&clock));
     assert_eq!(
-        told_of_the_log(&web.stopped(), port),
+        told_of_the_log(&web.stopped(), port, &last),
         "c2 web: the log is full, and nothing more is written to it. The web monitor keeps \
          serving."
     );
@@ -690,7 +688,7 @@ fn with_an_unwritable_log(package: &Package, clock: &WebClock) -> (WebMonitor, O
     (web, Some(log))
 }
 
-/// WLOG-06 (D13): a log whose file can no longer be written is told of once
+/// WLOG-06 (D13), WCON-03: a log whose file can no longer be written is told of once
 /// on the terminal, however many records are lost, and the web monitor keeps
 /// serving. On Windows the log fails after the start, so it takes the clock
 /// to have a record lost, and a release archive has no clock hook: there the
@@ -705,10 +703,10 @@ fn wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving() {
     let clock = WebClock::stopped(folder.path().join("web-clock"));
     let (mut web, held) = with_an_unwritable_log(&package, &clock);
     serves_on(&mut web, (!archive()).then_some(&clock));
-    let (port, log) = (web.port(), web.log());
+    let (port, log, last) = (web.port(), web.log(), web.last_line());
     assert!(log.contains(" role=web "), "{log}");
     assert_eq!(still_running(&log), Vec::<&str>::new(), "{log}");
-    let told = told_of_the_log(&web.stopped(), port);
+    let told = told_of_the_log(&web.stopped(), port, &last);
     assert!(
         told.starts_with("c2 web: the log cannot be written (")
             && told.ends_with("), so records may be missing. The web monitor keeps serving."),

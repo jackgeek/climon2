@@ -78,13 +78,13 @@ fn page_at(web: &WebMonitor, host: &str) -> String {
 /// without their dates, after the line that it listens and before the
 /// line of notifications and the line that it stopped.
 fn said_of_addresses(web: WebMonitor) -> Vec<String> {
-    let port = web.port();
+    let (port, last) = (web.port(), web.last_line());
     let stopped = web.stop(web::INTERRUPT);
     assert_eq!(stopped.status.code(), Some(130));
     assert_eq!(String::from_utf8(stopped.stderr).unwrap(), "");
     let mut lines = web::lines(&stopped.stdout);
     assert_eq!(lines.remove(0), web::start_line(port));
-    assert_eq!(lines.pop().as_deref(), Some("c2 web: stopped: Ctrl+C"));
+    assert_eq!(lines.pop().as_deref(), Some(last.as_str()));
     // What it says of notifications follows what it says of addresses.
     assert_eq!(lines.pop().as_deref(), Some(web::NOTIFICATIONS_LINE));
     lines

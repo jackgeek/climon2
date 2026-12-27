@@ -434,6 +434,31 @@ still paired then:
 climon2: error: /home/me/.climon2/web/browsers.lock: another program holds it and did not let go of it within 5 seconds, so the file it guards was not changed. To shut every browser out, run c2 web revoke --all, which needs no lock
 ```
 
+### What the terminal says
+
+The terminal of `c2 web` prints one line for each browser and each passkey
+that is revoked, wherever that was done, and every connected web view shows
+the same words. The line names the browser or the passkey, and the place:
+`on this machine` for `c2 web revoke`, or the paired browser whose web view
+did it.
+
+```text
+2026-12-22 14:09:12 c2 web: revoked "Tablet" (c04d7e12) at http://localhost:7280, on this machine
+2026-12-22 14:10:30 c2 web: revoked "Laptop" (0d3e77c4) at https://web.example.com, in "Phone" (5f2c91ab)
+2026-12-22 14:11:02 c2 web: passkey removed: "Phone's key" (1fe5bd18), in "Phone" (5f2c91ab)
+```
+
+A browser that was paired at several addresses has a line for each. When
+[`c2 web revoke --all`](#revoking-everything) shuts out several browsers and
+passkeys at once, one line says how many:
+
+```text
+2026-12-22 14:12:47 c2 web: revoked all on this machine. Paired browsers: 2. Passkeys: 1.
+```
+
+When only one was left, it is named as for a single revocation. With none
+left there is no line.
+
 ### Removing a passkey
 
 The same command as for a browser removes a passkey. Name it by its passkey ID, such as
@@ -551,12 +576,15 @@ the command promises.
 
 ## Stopping it
 
-Press Ctrl+C in the terminal of `c2 web`. It prints one last line and exits
-with 130:
+Press Ctrl+C in the terminal of `c2 web`. It exits with 130. Its last line
+names the log of this run, which says more, such as what stopped it:
 
 ```text
-^C2026-12-22 14:20:41 c2 web: stopped: Ctrl+C
+^C2026-12-22 14:20:41 c2 web: stopped; the log is /home/me/.climon2/logs/general/web-20261222T140305Z-41873.log
 ```
+
+[Its log](#its-log) says what the file holds. When the log could not be
+opened, the last line is `stopped; this run has no log`.
 
 A termination signal ends it with 143, and closing its terminal with 129.
 
@@ -892,4 +920,5 @@ its browser was not used. It never holds a pairing code or a check
 number.
 [Diagnostics](terminals.md#diagnostics) says how long logs are kept. If the log is full or
 cannot be written, the terminal says so once and the web monitor keeps
-running.
+running. The [last line](#stopping-it) names the file then too, because it
+holds what was recorded before.

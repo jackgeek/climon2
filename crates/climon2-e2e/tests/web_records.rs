@@ -48,7 +48,7 @@ use support::{
     restart::restarted,
     scripted,
     view::{Page, closed, gets},
-    web::{STOPPED, c2, config, pair, pair_at, shown_code, stopped_clock_logging, terminal},
+    web::{c2, config, names_its_log, pair, pair_at, shown_code, stopped_clock_logging, terminal},
 };
 
 #[cfg(windows)]
@@ -289,7 +289,7 @@ fn lines_from(printed: &[String], from: &str) -> Vec<String> {
         .collect()
 }
 
-/// WLOG-01 and WLOG-05 (D1, D2, D4, D6, D12, D14, PS1), on the test's
+/// WLOG-01, WLOG-05 (D1, D2, D4, D6, D12, D14, PS1) and WCON-03, on the test's
 /// clock. One web monitor is run through a start, a pairing that is
 /// cancelled, one whose code is entered wrong and then expires, one that
 /// is completed, a passkey added, used and removed, web views connecting
@@ -605,7 +605,7 @@ fn wlog_01_every_event_is_one_record_with_its_fields_and_the_listed_ones_one_lin
         format!("restarting into climon2 {SECOND} for an upgrade"),
     ];
     assert_eq!(before_restart, expected, "{printed:?}");
-    assert_eq!(printed.last().map(String::as_str), Some(STOPPED));
+    names_its_log(printed.last().unwrap());
     // In local time: the first line is as far ahead of its record as the
     // zone is ahead of UTC, give or take a minute of a slow machine.
     let first_line = String::from_utf8_lossy(&ended.stdout).into_owned();
@@ -809,7 +809,9 @@ fn wlog_02_session_activity_names_the_session_and_the_browser_and_holds_no_text(
     // WLOG-05: the terminal has the relay's two lines, and nothing of a
     // session.
     let printed = lines(&stopped.stdout);
-    let said = lines_from(&printed, "pairing started");
+    let mut said = lines_from(&printed, "pairing started");
+    said.pop();
+    names_its_log(printed.last().unwrap());
     let here = format!("http://localhost:{}", phone.address().port());
     let started_here = format!("pairing started on this machine for {here}");
     let named_cut = format!("\"{cut}\" ({})", desk.browser_id());
@@ -836,7 +838,6 @@ fn wlog_02_session_activity_names_the_session_and_the_browser_and_holds_no_text(
         ),
         format!("{} left", named("Phone", &phone)),
         format!("{named_cut} left"),
-        STOPPED.trim_start_matches("c2 web: ").to_owned(),
     ];
     assert_eq!(said, expected, "{printed:?}");
     for session in [&alpha, &beta, &ended] {

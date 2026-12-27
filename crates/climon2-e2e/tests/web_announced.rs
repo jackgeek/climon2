@@ -523,6 +523,79 @@ fn wtoast_03_what_the_serving_machine_revokes_is_announced_as_done_there() {
     package.isolation.assert_clean();
 }
 
+/// WCON-02, WLOG-05 (D14, D18), on the test's clock: the terminal has one
+/// line for each browser and each passkey that is revoked, for a pairing
+/// that expires and for "revoke all", and no other line that says such a
+/// thing. The line names the browser or the passkey, and the place: this
+/// machine for `c2 web revoke`, and the paired browser for a web view, also
+/// when that browser revokes itself.
+#[test]
+fn wcon_02_each_revocation_and_expiry_is_one_line_that_names_who_and_where() {
+    if archive() {
+        return;
+    }
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
+    let package = Package::new();
+    let (web, clock) = stopped_clock(&package, "web.pairing_days = 1");
+    let [phone, laptop, tablet, desk, unused] =
+        ["Phone", "Laptop", "Tablet", "Desk", "Unused"].map(|name| pair(&package, &web, name));
+    let here = phone.origin();
+    let mut page = Page::open(&phone, SIZE.0, SIZE.1);
+    let mut own = Page::open(&laptop, SIZE.0, SIZE.1);
+
+    // On the serving machine: a browser, and a passkey.
+    revoke(&package, "Tablet");
+    let keys = adds_passkey(&mut page, &here, 1, "Keys");
+    revoke(&package, &keys.passkey_id());
+    // In a web view: another browser, a passkey, and the browser itself.
+    let id = desk.browser_id();
+    asks(&mut page, 3, "browser_revoke", "browser", &id);
+    let spare = adds_passkey(&mut page, &here, 4, "Spare");
+    let id = spare.passkey_id();
+    asks(&mut page, 6, "passkey_revoke", "passkey", &id);
+    let request = json!({ "type": "browser_revoke", "id": 1, "browser": laptop.browser_id() });
+    own.view.say(&request.to_string());
+    assert_eq!(closed(&mut own), 4003);
+    // A pairing that was not used for its day, and everybody else.
+    leap(&web, &clock, DAY, &mut [&mut page]);
+    pair(&package, &web, "Last");
+    let all = scripted(&package, "c2", &["web", "revoke", "--all"]);
+    assert_eq!(all.status.code(), Some(0), "{all:?}");
+
+    let printed = lines(&web.stopped().stdout);
+    let gone =
+        ["revoked", "passkey removed", "pairing expired"].map(|says| format!("c2 web: {says}"));
+    let of_these = |line: &&String| gone.iter().any(|says| line.starts_with(says));
+    let gone: Vec<&String> = printed.iter().filter(of_these).collect();
+    let in_phone = format!("in {}", named("Phone", &phone));
+    let expected = [
+        format!(
+            "revoked {} at {here}, on this machine",
+            named("Tablet", &tablet)
+        ),
+        format!(
+            "passkey removed: \"Keys\" ({}), on this machine",
+            keys.passkey_id()
+        ),
+        format!("revoked {} at {here}, {in_phone}", named("Desk", &desk)),
+        format!(
+            "passkey removed: \"Spare\" ({}), {in_phone}",
+            spare.passkey_id()
+        ),
+        format!("revoked {0} at {here}, in {0}", named("Laptop", &laptop)),
+        format!(
+            "pairing expired: {} at {here} was not used",
+            named("Unused", &unused)
+        ),
+        "revoked all on this machine. Paired browsers: 2. Passkeys: 0.".to_owned(),
+    ]
+    .map(|line| format!("c2 web: {line}"));
+    assert_eq!(gone, expected.iter().collect::<Vec<_>>(), "{printed:?}");
+    package.isolation.assert_clean();
+}
+
 /// WTOAST-03, evidence for THR-05, on the test's clock: of two web views
 /// one is told of an announcement and says nothing. A browser is paired,
 /// one is revoked and another is paired. The web view that answers is

@@ -73,13 +73,17 @@ fn it_serves_on_loopback_until_a_signal_stops_it() {
         }
         let state_file = web.state_file().to_owned();
         let start_lines = web::start_lines(web.port());
+        let (log, last) = (web.log_file(), web.last_line());
         let stopped = web.stop(signal);
         assert_eq!(stopped.status.code(), Some(status), "{signal}");
         assert_eq!(
             web::lines(&stopped.stdout),
-            [start_lines, vec![format!("c2 web: stopped: {cause}")]].concat(),
+            [start_lines, vec![last]].concat(),
             "{signal}"
         );
+        let log = fs::read_to_string(log).unwrap();
+        let record = format!("web monitor stopped status={status} cause=\"{cause}\"\n");
+        assert!(log.ends_with(&record), "{signal}: {log}");
         assert_eq!(text(&stopped.stderr), "", "{signal}");
         assert!(!state_file.exists(), "{signal}");
         home.assert_clean();
@@ -855,6 +859,7 @@ fn a_log_that_cannot_be_opened_leaves_it_serving() {
     let start = web::start_lines(web_port);
     assert_eq!(lines[..4], start[..4]);
     assert_eq!(lines[5], start[4]);
+    assert_eq!(lines[6], "c2 web: stopped; this run has no log");
     let said = &lines[4];
     assert!(said.starts_with("c2 web: this run has no log ("), "{said}");
     assert!(

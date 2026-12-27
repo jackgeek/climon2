@@ -7,7 +7,7 @@ use climon2_test_term::{
     Terminal,
     browser_pairing::{Browser, dialog_reads_keys},
     browser_signin::{PONG_MESSAGE, Socket},
-    web::{WebClock, WebMonitor},
+    web::{LAST, WebClock, WebMonitor},
 };
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
@@ -16,12 +16,15 @@ use std::{fs, path::Path, process::Output};
 /// The installed launcher.
 const LAUNCHER: &str = if cfg!(windows) { "c2.exe" } else { "c2" };
 
-/// What a web monitor prints last, once `WebMonitor::stopped` stopped it.
-pub const STOPPED: &str = if cfg!(windows) {
-    "c2 web: stopped: Ctrl+C"
-} else {
-    "c2 web: stopped: a termination signal"
-};
+/// Holds that `last`, the last line a stopped web monitor printed, says so
+/// and names the log of the run that stopped (WCON-03): of several runs in
+/// one home, only that one's log records a stop.
+pub fn names_its_log(last: &str) {
+    let log = last.strip_prefix(LAST);
+    let log = log.unwrap_or_else(|| panic!("not the last line: {last:?}"));
+    let log = fs::read_to_string(log).unwrap_or_else(|error| panic!("{last:?}: {error}"));
+    assert!(log.contains(" web monitor stopped "), "{last:?}: {log}");
+}
 
 /// `c2 <args>` of the package's executable home, for its test home.
 pub fn c2(package: &Package, args: &[&str]) -> CommandBuilder {

@@ -83,7 +83,7 @@ pub use native::interrupter;
 #[cfg(windows)]
 pub(crate) use native::reads_raw;
 pub use printed::{
-    ADVICE_LINE, NOTIFICATIONS_LINE, lines, localhost_lines, start_line, start_lines,
+    ADVICE_LINE, LAST, NOTIFICATIONS_LINE, lines, localhost_lines, start_line, start_lines,
 };
 pub use run::{END_OF_INPUT, INTERRUPT, STOP, Signal};
 
@@ -434,6 +434,19 @@ impl WebMonitor {
             panic!("not one web log of process {}: {logs:?}", self.pid());
         };
         log.clone()
+    }
+
+    /// The line it prints last when it is stopped, without its date and
+    /// time, for a run whose log is [`Self::log_file`]: asked before the
+    /// stop. The web monitor names the log by its climon2 home's canonical
+    /// path.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::log_file`] does, and when the log is gone.
+    pub fn last_line(&self) -> String {
+        let log = self.log_file().canonicalize().expect("the run's log");
+        format!("{LAST}{}", log.display())
     }
 
     /// Sends it `signal`, after the blanket checks of what it has contacted

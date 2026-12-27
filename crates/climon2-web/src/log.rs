@@ -7,16 +7,18 @@ use climon2_core::diagnostics::{CappedWriter, subscriber};
 use climon2_platform::logging::LogFile;
 use std::{
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 use tracing::Dispatch;
 
-/// Whether the run's log still takes records, and whether the user has
-/// been told that it does not.
+/// Where the run's log is, whether it still takes records, and whether the
+/// user has been told that it does not.
 pub(crate) struct Log {
     trouble: Box<dyn Fn() -> Option<String>>,
     told: bool,
+    /// Where it is. None when this run has no log.
+    file: Option<PathBuf>,
 }
 
 /// Opens the log of this run in the climon2 home `home`, for the records
@@ -24,13 +26,14 @@ pub(crate) struct Log {
 /// recorded.
 pub(crate) fn open(home: &Path, filter: Option<&str>) -> (Dispatch, Log) {
     LogFile::web(home)
-        .and_then(|log| kept(log.writer(), filter))
+        .and_then(|log| kept(log.writer(), log.path(), filter))
         .unwrap_or_else(|error| (Dispatch::none(), Log::missing(&error)))
 }
 
-/// A log kept in `file`.
+/// A log kept in `file`, which is at `path`.
 fn kept<W: Write + Send + 'static>(
     file: CappedWriter<W>,
+    path: &Path,
     filter: Option<&str>,
 ) -> io::Result<(Dispatch, Log)> {
     let failure = Arc::new(OnceLock::new());
@@ -46,21 +49,31 @@ fn kept<W: Write + Send + 'static>(
         let full = "the log is full, and nothing more is written to it";
         unwritable.or_else(|| file.capped().then(|| full.to_owned()))
     };
-    Ok((dispatch, Log::watched(trouble)))
+    Ok((dispatch, Log::watched(trouble, Some(path.to_owned()))))
 }
 
 impl Log {
-    fn watched(trouble: impl Fn() -> Option<String> + 'static) -> Self {
+    fn watched(trouble: impl Fn() -> Option<String> + 'static, file: Option<PathBuf>) -> Self {
         Self {
             trouble: Box::new(trouble),
             told: false,
+            file,
         }
     }
 
     /// No log, for `error`.
     fn missing(error: &io::Error) -> Self {
         let trouble = format!("this run has no log ({error})");
-        Self::watched(move || Some(trouble.clone()))
+        Self::watched(move || Some(trouble.clone()), None)
+    }
+
+    /// Where the log is, as the web monitor's last line says it. One that
+    /// is full or cannot be written is named too: it holds what came before.
+    pub(crate) fn named(&self) -> String {
+        match &self.file {
+            Some(file) => format!("the log is {}", file.display()),
+            None => "this run has no log".to_owned(),
+        }
     }
 
     /// What is wrong with the log, the first time that something is. A log
@@ -142,6 +155,9 @@ pub(crate) mod tests {
         }
     }
 
+    /// Where a log in memory says that it is.
+    pub(crate) const FILE: &str = "/home/me/web.log";
+
     /// Keeps tracing from deciding a callsite's interest by one thread's
     /// dispatcher alone: with two registered, every one is asked.
     fn apart() {
@@ -158,7 +174,8 @@ pub(crate) mod tests {
     /// Runs `work` with a log in `held` that takes the records passing
     /// `filter`.
     pub(crate) fn logged_at<T>(filter: &str, held: &Held, work: impl FnOnce(Log) -> T) -> T {
-        let (dispatch, log) = kept(CappedWriter::new(held.clone()), Some(filter)).unwrap();
+        let writer = CappedWriter::new(held.clone());
+        let (dispatch, log) = kept(writer, Path::new(FILE), Some(filter)).unwrap();
         tracing::dispatcher::with_default(&dispatch, || {
             apart();
             work(log)
@@ -245,6 +262,7 @@ pub(crate) mod tests {
         };
         let name = file.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("web-"), "{name}");
+        assert_eq!(log.named(), format!("the log is {}", file.display()));
         let text = fs::read_to_string(file).unwrap();
         assert!(
             text.contains(" role=web ") && text.contains("a record"),
@@ -261,6 +279,7 @@ pub(crate) mod tests {
         let told = "this run has no log (invalid CLIMON2_LOG filter)";
         assert_eq!(log.trouble().as_deref(), Some(told));
         assert_eq!(log.trouble(), None);
+        assert_eq!(log.named(), "this run has no log");
 
         let home = tempfile::tempdir().unwrap();
         fs::write(home.path().join("logs"), "not a folder").unwrap();
@@ -269,5 +288,6 @@ pub(crate) mod tests {
         let told = log.trouble().unwrap();
         assert!(told.starts_with("this run has no log ("), "{told}");
         assert_eq!(log.trouble(), None);
+        assert_eq!(log.named(), "this run has no log");
     }
 }
