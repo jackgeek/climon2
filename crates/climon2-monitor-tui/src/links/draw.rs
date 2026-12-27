@@ -10,10 +10,10 @@
 //! box of its own over the dialog. Every text is cut with `…` to the room it has, and every
 //! relay's text arrives from the monitor library already shown literally.
 use super::{
-    Act, Bar, Chooser, LinksDialog,
+    Act, Bar, Chooser, LinksDialog, Pairing,
     answering::Asked,
     field::Field,
-    forms::{Editing, Forgetting, Form, Naming, Pairing, With},
+    forms::{Editing, Forgetting, Form, Naming},
 };
 use crate::{
     annotations::wrap,
@@ -77,7 +77,7 @@ pub(crate) struct Drawn {
 }
 
 /// One line of the dialog's content.
-enum Part<'a> {
+pub(super) enum Part<'a> {
     Text(Line<'static>),
     /// A rule across the dialog, joined to its line.
     Rule,
@@ -356,11 +356,6 @@ fn draw_part(
             let field = (label, placeholder, &field);
             return draw_field(field, (row, style), buffer).filter(|_| focused);
         }
-        Part::Choice { chooser, focused } => {
-            if let Some((area, _)) = labelled("Transport", row, buffer) {
-                chooser.draw(focused, theme, area, buffer);
-            }
-        }
         Part::Row {
             line,
             highlighted,
@@ -372,8 +367,10 @@ fn draw_part(
             });
         }
         Part::Rule => look.rule(area, row.y, buffer),
-        Part::Asked(line, asked) => asked.draw(&line, row, buffer),
-        part => draw_plain(&part, row, theme, buffer),
+        part => {
+            draw_plain(&part, row, theme, buffer);
+            draw_transport(&part, row, theme, buffer);
+        }
     }
     None
 }
@@ -385,6 +382,20 @@ fn draw_plain(part: &Part<'_>, row: Rect, theme: Theme, buffer: &mut Buffer) {
     }
     if let Part::Buttons(buttons, foot) = part {
         foot.draw(buttons, theme, row, buffer);
+    }
+}
+
+/// Draws a form's transport chooser, or the line that says its plugin asks
+/// something, on `row`.
+fn draw_transport(part: &Part<'_>, row: Rect, theme: Theme, buffer: &mut Buffer) {
+    if let Part::Asked(line, asked) = part {
+        asked.draw(line, row, buffer);
+    }
+    let Part::Choice { chooser, focused } = part else {
+        return;
+    };
+    if let Some((area, _)) = labelled("Transport", row, buffer) {
+        chooser.draw(*focused, theme, area, buffer);
     }
 }
 
@@ -600,14 +611,14 @@ fn asking(asks: bool, key: Option<String>) -> String {
 }
 
 /// A form's lines and fields.
-type Parts<'a> = Vec<Part<'a>>;
+pub(super) type Parts<'a> = Vec<Part<'a>>;
 
 /// What an empty address and an empty PIN show after the cursor (chrome.md,
 /// "Placeholders"); a name's field has no placeholder.
-const ADDRESS: Option<&str> = Some("host:port");
-const PIN: Option<&str> = Some("8 digits");
+pub(super) const ADDRESS: Option<&str> = Some("host:port");
+pub(super) const PIN: Option<&str> = Some("8 digits");
 
-fn field(
+pub(super) fn field(
     (label, placeholder): (&'static str, Option<&'static str>),
     field: &Field,
     focused: bool,
@@ -620,54 +631,12 @@ fn field(
     }
 }
 
-fn text(text: impl Into<String>) -> Part<'static> {
+pub(super) fn text(text: impl Into<String>) -> Part<'static> {
     Part::Text(Line::from(text.into()))
 }
 
-impl Pairing {
-    /// The heading the pairing form starts with.
-    fn title(&self) -> &'static str {
-        match self.with {
-            With::New { .. } => "Pair with a relay",
-            With::Again { .. } => "Pair again",
-        }
-    }
-
-    fn parts(&self) -> Parts<'_> {
-        let at = self.foot.field();
-        let mut parts = self.with.parts(at);
-        // The PIN is the last field, or the only one.
-        let last = at == Some([0, 2][usize::from(self.with.chooser().is_some())]);
-        parts.push(field(("PIN", PIN), &self.pin, last));
-        let pairing = format!("Pairing with the relay at {}...", self.with.address());
-        let said = self.error.clone().or(self.pairing.then_some(pairing));
-        let said = said.map(Part::Message);
-        parts.extend(said.or(self.with.chooser().and_then(unread)));
-        parts
-    }
-}
-
-impl With {
-    /// The fields that ask for the relay, the one `at` its place focused, or
-    /// what is known of it.
-    fn parts(&self, at: Option<usize>) -> Parts<'_> {
-        match self {
-            Self::New { address, transport } => vec![
-                field(("Address", ADDRESS), address, at == Some(0)),
-                Part::Choice {
-                    chooser: transport,
-                    focused: at == Some(1),
-                },
-            ],
-            Self::Again { name, address, .. } => {
-                vec![text(format!("Pair again with {name} at {address}"))]
-            }
-        }
-    }
-}
-
 /// Why `chooser` has no plugin to offer, if they could not be read.
-fn unread(chooser: &Chooser) -> Option<Part<'static>> {
+pub(super) fn unread(chooser: &Chooser) -> Option<Part<'static>> {
     chooser.unread().map(|why| Part::Message(why.to_owned()))
 }
 

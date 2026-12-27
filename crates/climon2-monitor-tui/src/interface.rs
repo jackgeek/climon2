@@ -574,16 +574,9 @@ impl Interface {
         let edited = self.edited(&rows);
         let waiting = self.waiting();
         self.follow(&rows);
+        self.follow_plugins();
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
-        let asked = self.monitor.pairing_prompt();
-        device.links.pairing_asks(asked.as_ref());
-        if device.links.finds() {
-            self.monitor.find_plugins();
-        }
-        if let Some(installed) = self.monitor.installed() {
-            device.links.installed(installed);
-        }
         // A hub monitor, which remembers a relay, has a status strip
         // (#511).
         let highlighted = device.drawer.highlighted(&rows);

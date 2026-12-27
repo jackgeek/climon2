@@ -77,6 +77,20 @@ impl Interface {
         self.device.links.follow_prompt(waits);
     }
 
+    /// The links dialog learns which transport plugins there are, which are
+    /// looked for when it wants them, and what the plugin of the pairing
+    /// under way asks (#2405).
+    pub(super) fn follow_plugins(&mut self) {
+        let links = &mut self.device.links;
+        links.pairing_asks(self.monitor.pairing_prompt().as_ref());
+        if links.finds() {
+            self.monitor.find_plugins();
+        }
+        if let Some(installed) = self.monitor.installed() {
+            links.installed(installed);
+        }
+    }
+
     /// The relay command whose key `input` is, while the links dialog shows
     /// its table.
     pub(super) fn relay_command(&self, input: &Routed) -> Option<Command> {

@@ -224,6 +224,29 @@ struct Route {
     number: RelayNumber,
 }
 
+/// The wait for a plugin that has given no candidate.
+struct Wait<'a> {
+    /// Its answer, if it gave one itself.
+    empty: Option<warned::Empty>,
+    /// What it said since it was asked.
+    ready: &'a Ready,
+    /// Whether its transport was up before.
+    was_up: bool,
+    /// Whether it had a prompt open since.
+    prompted: bool,
+    /// When the wait ends, which an open prompt puts off.
+    until: &'a mut Instant,
+}
+
+impl Wait<'_> {
+    /// Whether something happened that makes the plugin, which stands as
+    /// `stood`, worth asking again.
+    fn news(&self, stood: Option<&Stood>) -> bool {
+        let came_up = !self.was_up && stood.is_some_and(up);
+        self.ready.said() || self.prompted || came_up
+    }
+}
+
 /// What is known of a plugin that has given no candidate.
 #[derive(Clone, Copy, Debug)]
 struct Known<'a> {
@@ -252,6 +275,19 @@ enum Next {
     Prompted,
     /// It will have none, which this sentence says.
     End(String),
+}
+
+impl Next {
+    /// What this makes of the wait for it, if that is over, as it is for a
+    /// plugin that asks nothing once it is too `late`.
+    fn over(self, late: Option<String>) -> Option<Result<(), String>> {
+        match self {
+            Self::Ask => Some(late.map_or(Ok(()), Err)),
+            Self::Wait => late.map(Err),
+            Self::Prompted => None,
+            Self::End(why) => Some(Err(why)),
+        }
+    }
 }
 
 impl Route {
@@ -285,7 +321,7 @@ impl Route {
         let (address, label) = (planned.address(), planned.label());
         let ready = Ready::default();
         let mut until = None;
-        while self.phase.at() != At::GivenUp {
+        while !self.given_up() {
             let up = self.stood(name).is_some_and(|stood| up(&stood));
             ready.take();
             let resolve = &self.transports;
@@ -295,57 +331,69 @@ impl Route {
                 return Ok(found);
             }
             let first = || self.clock.now() + RESOLVE_WITHIN;
-            let until = until.get_or_insert_with(first);
-            self.awaited(name, (&ready, up), until)?;
+            let wait = Wait {
+                empty: ready.empty(),
+                ready: &ready,
+                was_up: up,
+                prompted: false,
+                until: until.get_or_insert_with(first),
+            };
+            self.awaited(name, wait)?;
         }
         Err(GIVEN_UP.to_owned())
     }
 
     /// Waits until the plugin `name`, which gave no candidate, is worth
-    /// asking again, or says why it is not: by `until` at the latest, which
-    /// an open prompt puts off. `ready` is what it said since it was asked,
-    /// and `up` whether its transport was up before.
-    fn awaited(
-        &self,
-        name: &PluginName,
-        (ready, was_up): (&Ready, bool),
-        until: &mut Instant,
-    ) -> Result<(), String> {
-        let empty = ready.empty();
-        let mut prompted = false;
+    /// asking again, or says why it is not: by the end of `wait` at the
+    /// latest.
+    fn awaited(&self, name: &PluginName, mut wait: Wait<'_>) -> Result<(), String> {
         loop {
             // Read first: a prompt that puts the deadline off is then seen
             // by any look that finds it passed.
             let now = self.clock.now();
-            if self.phase.answered.swap(false, Ordering::Relaxed) {
-                prompted = true;
-                *until = now + RESOLVE_WITHIN;
+            if self.given_up() {
+                return Err(GIVEN_UP.to_owned());
             }
-            let stood = self.stood(name);
-            let stood = stood.as_ref();
-            let phase = self.phase.at();
-            let known = Known {
-                stood,
-                empty: empty.as_ref(),
-                prompts: self.prompts,
-                declined: phase == At::Declined,
-                news: ready.said() || prompted || (!was_up && stood.is_some_and(up)),
-            };
-            match next(name, known) {
-                Next::End(why) => return Err(why),
-                _ if phase == At::GivenUp || self.stopping.load(Ordering::Relaxed) => {
-                    return Err(GIVEN_UP.to_owned());
-                }
-                Next::Prompted => {
-                    prompted = true;
-                    *until = now + RESOLVE_WITHIN;
-                }
-                _ if now >= *until => return Err(known.unhelpful(name)),
-                Next::Ask => return Ok(()),
-                Next::Wait => self.clock.kept(PAIRING_WAIT, now),
+            if let Some(over) = self.looked(name, &mut wait, now) {
+                return over;
             }
+            self.clock.kept(PAIRING_WAIT, now);
             System.pause(TICK);
         }
+    }
+
+    /// One look of that wait at the time `now`: what it came to, if it is
+    /// over.
+    fn looked(
+        &self,
+        name: &PluginName,
+        wait: &mut Wait<'_>,
+        now: Instant,
+    ) -> Option<Result<(), String>> {
+        let answered = self.phase.answered.swap(false, Ordering::Relaxed);
+        let stood = self.stood(name);
+        let known = Known {
+            stood: stood.as_ref(),
+            empty: wait.empty.as_ref(),
+            prompts: self.prompts,
+            declined: self.phase.at() == At::Declined,
+            news: answered || wait.news(stood.as_ref()),
+        };
+        let next = next(name, known);
+        if answered || next == Next::Prompted {
+            wait.prompted = true;
+            *wait.until = now + RESOLVE_WITHIN;
+        }
+        let late = (now >= *wait.until).then(|| known.unhelpful(name));
+        next.over(late)
+    }
+
+    /// Whether the pairing is given up, as it is once the monitor stops.
+    fn given_up(&self) -> bool {
+        if self.stopping.load(Ordering::Relaxed) {
+            self.phase.leave(At::GivenUp);
+        }
+        self.phase.at() == At::GivenUp
     }
 
     fn stood(&self, name: &PluginName) -> Option<Stood> {
@@ -373,21 +421,25 @@ impl Known<'_> {
         warned::offers_none(name, why)
     }
 
-    /// The sentence for a plugin that will give no candidate as it stands.
+    /// The sentence for a plugin that will give no candidate as it stands,
+    /// or whose user declined what it asked.
     fn ended(self, name: &PluginName) -> Option<String> {
-        let stood = self.stood?;
-        match stood.condition {
-            Condition::NotLoaded => {
-                let why = stood.why.as_deref().unwrap_or_default();
-                Some(warned::not_loaded(name, why))
+        let stood = self.stood;
+        match stood.map(|stood| stood.condition) {
+            Some(Condition::NotLoaded) => {
+                let why = stood.and_then(|stood| stood.why.as_deref());
+                Some(warned::not_loaded(name, why.unwrap_or_default()))
             }
-            Condition::Failed | Condition::Restarting => Some(self.unhelpful(name)),
-            _ if self.prompts => None,
-            _ => {
-                let mute = waits_for_sign_in(stood) || stood.prompt.is_some();
-                mute.then(|| warned::mute(name))
-            }
+            Some(Condition::Failed | Condition::Restarting) => Some(self.unhelpful(name)),
+            _ if self.mute() => Some(warned::mute(name)),
+            _ => self.declined.then(|| self.unhelpful(name)),
         }
+    }
+
+    /// Whether it needs its user, whom it cannot ask here.
+    fn mute(self) -> bool {
+        let asks = |stood: &Stood| waits_for_sign_in(stood) || stood.prompt.is_some();
+        !self.prompts && self.stood.is_some_and(asks)
     }
 
     /// Whether the plugin may have a candidate later without being asked
@@ -403,17 +455,16 @@ fn next(name: &PluginName, known: Known<'_>) -> Next {
     if let Some(ended) = known.ended(name) {
         return Next::End(ended);
     }
-    if known.declined {
-        return Next::End(known.unhelpful(name));
-    }
     if known.stood.is_some_and(|stood| stood.prompt.is_some()) {
         return Next::Prompted;
     }
-    match (known.news, known.hopeful()) {
-        (true, _) => Next::Ask,
-        (_, true) => Next::Wait,
-        _ => Next::End(known.unhelpful(name)),
+    if known.news {
+        return Next::Ask;
     }
+    if known.hopeful() {
+        return Next::Wait;
+    }
+    Next::End(known.unhelpful(name))
 }
 
 #[cfg(test)]

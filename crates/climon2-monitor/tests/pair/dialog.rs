@@ -144,9 +144,17 @@ impl Hub {
         self.monitor.answer_prompt(to, reply);
     }
 
-    /// The plugin `foo` in the one process it was started as.
-    fn started_once(&self) {
-        assert_eq!(self.plugins.starts("foo"), 1);
+    /// How many processes of `foo` were started before it was last asked by
+    /// the pairing, `nth` in all.
+    fn started_before(&self, nth: usize) -> usize {
+        let heard = self.plugins.heard("foo");
+        let methods = heard.iter().filter_map(|line| line["method"].as_str());
+        let mut asked = 0;
+        let until = methods.take_while(|method| {
+            asked += usize::from(*method == "resolve");
+            asked < nth
+        });
+        until.filter(|method| *method == "hello").count()
     }
 
     fn leave(mut self) {
@@ -431,7 +439,7 @@ fn prm_02_a_pairing_goes_on_once_its_plugins_question_is_answered() {
     assert!(hub.monitor.pairing_prompt().is_some());
     hub.replies(prompt, "sam", Stroke::Enter);
     assert_eq!(hub.came_to(), Ok("buildbox".to_owned()));
-    hub.started_once();
+    assert_eq!(hub.started_before(2), 1, "the same process is asked again");
     assert_eq!(hub.monitor.pairing_prompt(), None);
     relay.seen();
     let digits: String = pin

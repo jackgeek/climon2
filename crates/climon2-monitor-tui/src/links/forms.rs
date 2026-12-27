@@ -3,16 +3,14 @@
 //! forget confirmation. Each ends in [buttons](crate::buttons), takes keys
 //! and clicks and says what to ask the monitor for; a form whose change is
 //! under way stays open until the monitor says what it came to.
-use super::{Chooser, Field};
+use super::{Chooser, Field, Pairing};
 use crate::{
     buttons::{Button, Foot},
     press::{Press, press},
     router::Routed,
 };
 use climon2_core::plugin::PluginName;
-use climon2_monitor::{
-    Change, Installed, Linking, Paired, Pin, PublicKey, RelayView, links::Edits,
-};
+use climon2_monitor::{Change, Installed, Linking, Paired, PublicKey, RelayView, links::Edits};
 
 /// Why a PIN was not taken: as `c2 monitor pair` says it, before anything
 /// is dialled (CM11).
@@ -32,29 +30,34 @@ pub(crate) enum Form {
 }
 
 /// A field of a form, as its keys and clicks reach it.
-enum Input<'a> {
+pub(super) enum Input<'a> {
     Text(&'a mut Field),
     Choice(&'a mut Chooser),
 }
 
+impl Input<'_> {
+    fn take(self, press: Press<'_>) {
+        match self {
+            Self::Text(field) => type_in(field, press),
+            Self::Choice(chooser) => chooser.take(press),
+        }
+    }
+}
+
 /// What input leaves of a form, and what it asks the monitor for.
-type Step = (Option<Form>, Option<Linking>);
+pub(super) type Step = (Option<Form>, Option<Linking>);
 
 impl Form {
     /// Input for the form. While the pairing it asked for runs, input
     /// waits; Escape cancels otherwise.
-    pub(crate) fn input(mut self, input: &Routed) -> Step {
+    pub(crate) fn input(self, input: &Routed) -> Step {
         if self.is_pairing() {
             return (Some(self), None);
         }
         match press(input) {
             Some(Press::Cancel) => (None, None),
             Some(press) => self.key(press),
-            None if self.stepped(input) => (Some(self), None),
-            None => {
-                let button = self.foot_mut().input(input);
-                self.pressed(button)
-            }
+            None => self.clicked(input),
         }
     }
 
@@ -74,31 +77,28 @@ impl Form {
         if press == Press::Enter {
             return self.submit();
         }
-        match self.focused() {
-            Some(Input::Text(field)) => type_in(field, press),
-            Some(Input::Choice(chooser)) => chooser.take(press),
-            None => {}
+        if let Some(field) = self.focused() {
+            field.take(press);
         }
         (Some(self), None)
     }
 
-    /// Whether `input` is a click on an arrow of its chooser, which steps
-    /// wherever the focus is.
-    fn stepped(&mut self, input: &Routed) -> bool {
-        let Routed::Mouse(mouse) = input else {
-            return false;
-        };
-        let chooser = self.chooser_mut();
-        chooser.is_some_and(|chooser| chooser.click(*mouse))
+    /// Input that is no key: a click on an arrow of its chooser steps
+    /// wherever the focus is, and one on a button presses it.
+    fn clicked(mut self, input: &Routed) -> Step {
+        if let (Routed::Mouse(mouse), Some(chooser)) = (input, self.chooser_mut())
+            && chooser.click(*mouse)
+        {
+            return (Some(self), None);
+        }
+        let button = self.foot_mut().input(input);
+        self.pressed(button)
     }
 
     /// Its transport chooser, if it has one.
     pub(crate) fn chooser_mut(&mut self) -> Option<&mut Chooser> {
         match self {
-            Self::Pair(pairing) => match &mut pairing.with {
-                With::New { transport, .. } => Some(transport),
-                With::Again { .. } => None,
-            },
+            Self::Pair(pairing) => pairing.with.chooser_mut(),
             Self::Edit(editing) => Some(&mut editing.transport),
             _ => None,
         }
@@ -246,123 +246,6 @@ const EDITS: [(Press<'static>, Edit); 5] = [
     (Press::End, Field::end),
 ];
 
-/// The pairing form (#474, items 6, 7 and 10; #2405): the relay it pairs
-/// with, and the PIN.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Pairing {
-    pub(crate) with: With,
-    pub(crate) pin: Field,
-    pub(crate) foot: Foot,
-    pub(crate) error: Option<String>,
-    /// The pairing it asked for runs.
-    pub(crate) pairing: bool,
-}
-
-/// The relay a pairing is with.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum With {
-    /// One at the address typed, reached through the transport chosen.
-    New { address: Field, transport: Chooser },
-    /// A remembered one again, at its address and through its transport: the
-    /// form asks only for the PIN.
-    Again {
-        name: String,
-        address: String,
-        transport: Option<PluginName>,
-    },
-}
-
-impl With {
-    pub(crate) fn address(&self) -> &str {
-        match self {
-            Self::New { address, .. } => address.text(),
-            Self::Again { address, .. } => address,
-        }
-    }
-
-    /// The transport to pair through, or why the one shown cannot be.
-    fn transport(&self) -> Result<Option<PluginName>, String> {
-        match self {
-            Self::New { transport, .. } => transport.chosen(),
-            Self::Again { transport, .. } => Ok(transport.clone()),
-        }
-    }
-
-    pub(crate) fn chooser(&self) -> Option<&Chooser> {
-        match self {
-            Self::New { transport, .. } => Some(transport),
-            Self::Again { .. } => None,
-        }
-    }
-}
-
-impl Pairing {
-    /// Pairing with a new relay: the address first, and no transport of
-    /// those `installed` chosen.
-    pub(crate) fn new(installed: Option<&Installed>) -> Self {
-        let with = With::New {
-            address: Field::default(),
-            transport: Chooser::on(None, installed),
-        };
-        Self::with(with, 3)
-    }
-
-    /// Pairing again with `relay`.
-    pub(crate) fn again(relay: &RelayView) -> Self {
-        let with = With::Again {
-            name: relay.name.clone(),
-            address: relay.address.clone(),
-            transport: transport(relay),
-        };
-        Self::with(with, 1)
-    }
-
-    /// The form for pairing `with` a relay, of `fields` fields.
-    fn with(with: With, fields: usize) -> Self {
-        Self {
-            with,
-            pin: Field::masked(),
-            foot: Foot::new(fields, 2),
-            error: None,
-            pairing: false,
-        }
-    }
-
-    fn fields(&mut self) -> Vec<Input<'_>> {
-        let pin = Input::Text(&mut self.pin);
-        match &mut self.with {
-            With::New { address, transport } => {
-                vec![Input::Text(address), Input::Choice(transport), pin]
-            }
-            With::Again { .. } => vec![pin],
-        }
-    }
-
-    /// What it asks for: once there is an address, a transport that can be
-    /// chosen and a PIN of 8 digits. Otherwise which is wrong.
-    fn asked(&self) -> Result<Linking, String> {
-        let address = self.with.address().trim().to_owned();
-        if address.is_empty() {
-            return Err(NO_ADDRESS.to_owned());
-        }
-        let transport = self.with.transport()?;
-        let pin = Pin::parse(self.pin.text()).ok_or(NOT_A_PIN)?;
-        Ok(Linking::Pair {
-            address,
-            pin,
-            transport,
-        })
-    }
-
-    /// Pairs, or says what is wrong with the form, and dials nothing.
-    fn submit(mut self) -> Step {
-        let asked = self.asked();
-        self.error = asked.as_ref().err().cloned();
-        self.pairing = asked.is_ok();
-        (Some(Form::Pair(self)), asked.ok())
-    }
-}
-
 /// Naming a relay just paired with (#474, items 8 and 9): its suggested
 /// name and fingerprint, to compare with the relay's screen, and a name
 /// field filled with the suggested name. Keep name keeps the name typed, and
@@ -465,7 +348,7 @@ impl Editing {
 }
 
 /// The plugin `relay`'s record names.
-fn transport(relay: &RelayView) -> Option<PluginName> {
+pub(super) fn transport(relay: &RelayView) -> Option<PluginName> {
     PluginName::parse(&relay.transport.as_ref()?.name)
 }
 

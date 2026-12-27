@@ -18,6 +18,7 @@ mod chooser;
 mod draw;
 mod field;
 mod forms;
+mod pairing;
 mod table;
 mod toasts;
 
@@ -35,7 +36,8 @@ use climon2_core::keys::ControlKey;
 use climon2_monitor::command::{Command, ConsumerCommand, HighlightedRelay, KeyMode, Keymap};
 use climon2_monitor::{Installed, LinkNews, Linking, PublicKey, RelayView};
 use field::Field;
-use forms::{Editing, Forgetting, Form, Naming, Pairing};
+use forms::{Editing, Forgetting, Form, Naming};
+use pairing::Pairing;
 use ratatui::layout::{Position, Rect};
 use std::cell::{Cell, RefCell};
 
