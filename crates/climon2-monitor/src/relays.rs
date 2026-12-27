@@ -141,13 +141,17 @@ fn value(standing: Standing) -> Option<SessionState> {
     match standing {
         Standing::Dialling => Some(SessionState::Dialling),
         Standing::Linked => None,
-        Standing::Down { ending, .. } if ending == redial::NOT_PAIRED => {
-            Some(SessionState::PairAgain)
-        }
-        Standing::Down { ending, .. } if ending == redial::NO_TRANSPORT => {
-            Some(SessionState::NoTransport)
-        }
-        Standing::Down { ending, .. } => Some(ending.label.state()),
+        Standing::Down { ending, .. } => Some(downed(ending)),
+    }
+}
+
+/// The state of a relay whose link is down after `ending`: the label its
+/// rows show, but for the two endings only a relay's own state names.
+fn downed(ending: redial::Ending) -> SessionState {
+    match ending {
+        redial::NOT_PAIRED => SessionState::PairAgain,
+        redial::NO_TRANSPORT => SessionState::NoTransport,
+        _ => ending.label.state(),
     }
 }
 

@@ -378,18 +378,22 @@ impl<L: Launch> Kept<L> {
             return;
         }
         match now {
-            Standing::NotLoaded(why) => {
-                let warned = self.warned.replace(why.clone());
-                if warned.as_ref() != Some(&why) {
-                    tracing::warn!(plugin = %name, %why, "transport plugin not loaded");
-                }
-            }
+            Standing::NotLoaded(why) => self.unloaded(name, why),
             Standing::Restarting(why) => {
                 self.warned = None;
                 tracing::warn!(plugin = %name, %why, "transport plugin crashed");
             }
             _ => {}
         }
+    }
+
+    /// Says in the log that the plugin `name` is not loaded, for `why`,
+    /// unless that was the last thing said of it.
+    fn unloaded(&mut self, name: &PluginName, why: Unloaded) {
+        if self.warned.as_ref() != Some(&why) {
+            tracing::warn!(plugin = %name, %why, "transport plugin not loaded");
+        }
+        self.warned = Some(why);
     }
 
     /// Whether the plugin was stopped and nothing of it runs any more.
@@ -638,17 +642,18 @@ fn received(
 /// plugin that is not loaded, has crashed or cannot be asked contributes
 /// nothing, which answers the question now.
 fn put<L: Launch>(question: &mut Question, plugin: Option<&mut Plugin<L>>, now: Duration) -> bool {
-    if let Some(stopping) = &plugin
-        && stopping.standing() == Standing::Stopped
-    {
-        return true;
-    }
     let Some(plugin) = plugin else {
         return answered(question, Ok(Vec::new()));
     };
-    if matches!(plugin.standing(), Standing::NotLoaded(_)) {
-        return answered(question, Err(NotLoaded));
+    match plugin.standing() {
+        Standing::Stopped => true,
+        Standing::NotLoaded(_) => answered(question, Err(NotLoaded)),
+        _ => put_to(question, plugin, now),
     }
+}
+
+/// Puts `question` to `plugin`, which is loaded, as [`put`] does.
+fn put_to<L: Launch>(question: &mut Question, plugin: &mut Plugin<L>, now: Duration) -> bool {
     let Some(mut talking) = plugin.host() else {
         return answered(question, Ok(Vec::new()));
     };
