@@ -404,6 +404,11 @@ test("WMSG-03: Ctrl+Break goes nowhere but to a session that takes input, and no
   expect(await drove(page)).toEqual([]);
   await breaks(page);
   expect(await drove(page)).toEqual(["break 2"]);
+  // Nor is it given anything once the connection is lost.
+  await page.evaluate(() => ends(1006));
+  await expect(page.locator("#lost")).toBeVisible();
+  await breaks(page);
+  expect(await drove(page)).toEqual(["break 2"]);
 });
 
 test("WKEY-02: the keys change and leave a real session, which is typed none of them @all", async ({ page, web, clocks, used }) => {
