@@ -438,9 +438,13 @@ fn tst_09_a_tip_holds_eight_seconds_or_until_a_click() {
     }
     let settings = format!("{STILL}tui.animation_ms.toast_hold = 0\n");
     let package = package(&settings, "version = 1\nfirst_run_hint_shown = true\n");
-    for clicked in [false, true] {
+    let shown = || TIPS.map(|tip| count(&package, tip)).iter().sum::<u16>();
+    for (clicked, times) in [(false, 1), (true, 2)] {
         let (mut terminal, clock) = stopped(&package);
         until(&terminal, "a tip", |screen| toasts(screen).len() == 1);
+        // The host can show a tip before the monitor knows that it has
+        // written it, from when the tip holds: then it counts the tip (#2541).
+        give_up::wait_for("the tip counted", || (shown() == times).then_some(()));
         let tip = toasts(&terminal.screen());
         if clicked {
             let corner = (usize::from(ROWS) - 3, 100);
@@ -465,8 +469,7 @@ fn tst_09_a_tip_holds_eight_seconds_or_until_a_click() {
         assert_eq!(said.len(), 2, "the tip and the bell's notice: {said:?}");
         collapsed::exited(terminal);
     }
-    let shown = TIPS.map(|tip| count(&package, tip)).iter().sum::<u16>();
-    assert_eq!(shown, 2);
+    assert_eq!(shown(), 2);
     package.assert_clean();
 }
 

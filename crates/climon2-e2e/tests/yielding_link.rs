@@ -112,9 +112,7 @@ fn ending(package: &Package, title: &str, name: &str) -> String {
 /// Finds the ended session `title` in the session finder and chooses it.
 fn chooses_ended(monitor: &mut Terminal, title: &str) {
     monitor.send("\x07").unwrap();
-    monitor.send(title).unwrap();
-    lists(monitor, &[&["Succeeded", title]]);
-    monitor.send("\x1b[B").unwrap();
+    support::remote::highlights(monitor, "Succeeded", title);
     monitor.send("\r").unwrap();
 }
 

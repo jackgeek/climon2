@@ -1,6 +1,8 @@
 name: Checks
 
-# Documentation-only changes skip checks, except the Markdown these checks'
+# A change to the website alone (site/, tools/test-pages.py) skips checks: the
+# Pages workflow tests it (#2463).
+# Documentation-only changes skip checks too, except the Markdown these checks'
 # tests read (#987). Later patterns override earlier ones. Each page listed
 # after "!**/*.md" is there for these tests:
 #
@@ -33,6 +35,8 @@ on:
       - "**"
       - "!**/*.md"
       - "!LICENSE"
+      - "!site/**"
+      - "!tools/test-pages.py"
       - "docs/for-humans/protocol/**/*.md"
       - "docs/for-humans/guide/commands.md"
       - "docs/for-humans/guide/configuration.md"
@@ -48,6 +52,8 @@ on:
       - "**"
       - "!**/*.md"
       - "!LICENSE"
+      - "!site/**"
+      - "!tools/test-pages.py"
       - "docs/for-humans/protocol/**/*.md"
       - "docs/for-humans/guide/commands.md"
       - "docs/for-humans/guide/configuration.md"

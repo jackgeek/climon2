@@ -24,7 +24,7 @@ mod support;
 use climon2_core::{
     config::MonitorConfig,
     diagnostics::{CappedWriter, Filter, dispatch},
-    layout::{ExecutableHome, HomeLayout},
+    layout::HomeLayout,
     protocol::TerminalSize,
 };
 use climon2_link::{
@@ -33,7 +33,7 @@ use climon2_link::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Clock, Consumer, Control, Event, HolderId, Inputs, Monitor, Presence,
-    Returning, SessionAt, SessionState, System, Verdict, load,
+    Returning, SessionAt, SessionState, System, Verdict,
     toast::{Timings, Toast},
 };
 use climon2_test_term::{give_up, hook_clock::StillClock};
@@ -57,6 +57,7 @@ use support::{
         monitor_process, relay_limits,
     },
     kill_session,
+    library::no_library,
     pair::{RelayHome, StillLinks, hub_monitor_in, leave, pair, rename, says, times},
     remote::{enter, finish, local_monitor, shows, watched},
 };
@@ -517,7 +518,8 @@ const PAST_BACKOFF: Duration = Duration::from_secs(30);
 /// it take a round, so a scenario that takes none has a hub monitor that
 /// processes nothing and grants no credit. Its links' clock stands still
 /// for good; the clock of everything else stands still unless the
-/// scenario moves it.
+/// scenario moves it. Its sessions are all the relay's, so it loads no
+/// client library into this process ([`no_library`]).
 struct Retaking {
     monitor: Monitor,
     clock: Arc<Standing>,
@@ -528,14 +530,13 @@ struct Retaking {
 impl Retaking {
     fn on(hub: &Package) -> Self {
         let clock = Standing::new();
-        let executables = ExecutableHome::new(&hub.executable_home()).unwrap();
         let recorded = Recorded::default();
         let writer = CappedWriter::new(recorded.clone());
         let home = HomeLayout::at(&hub.isolation.climon2_home()).unwrap();
         let mut monitor = Monitor::start(Inputs {
             transports: climon2_monitor::Transports::installed(&hub.executable_home(), &home),
             home,
-            load: load::loader(executables),
+            load: no_library(),
             config: MonitorConfig::parse(b"").unwrap(),
             own: None,
             filter: "info".to_owned(),
