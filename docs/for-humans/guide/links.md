@@ -137,7 +137,7 @@ with a PIN is open, close it first.
 │ From the transport plugin mytunnel, not from climon2: │
 │ Paste the token from your account page.               │
 │                                                       │
-│ > ••••••••▏                                           │
+│ Answer  ••••••••▏                                     │
 │                                                       │
 │ Enter Send  Esc Cancel                                │
 └───────────────────────────────────────────────────────┘

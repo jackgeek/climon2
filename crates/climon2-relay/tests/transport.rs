@@ -408,9 +408,9 @@ fn prm_03_a_prompt_waits_behind_its_key_and_opens_as_inert_text() {
     relay.shows("┌ transport foo ─");
     relay.shows(HEADING);
     relay.shows("│ Sign in to [31mthe provider.");
-    relay.shows(&format!("│ {url}"));
-    relay.shows("│ Code ABCD-1234");
-    relay.shows("│ Enter Dismiss  Esc Cancel");
+    relay.shows(&format!("│ Open  {url}"));
+    relay.shows("│ Code  ABCD-1234");
+    relay.shows("│ Enter Done  Esc Cancel");
     // No room for climon2's line: nothing of the prompt either.
     relay.0.resize(8, 120).unwrap();
     relay.shows("│ Enlarge the terminal");
@@ -444,11 +444,11 @@ fn prm_03_a_hidden_answer_goes_to_its_plugin_and_is_seen_nowhere() {
     relay.shows(BAR_WAITING);
     relay.0.send("i").unwrap();
     relay.shows("│ Paste your authtoken");
-    relay.shows("│ > ▏");
+    relay.shows("│ Answer  ▏");
     // `Ж` stands in no text of the relay's, so one drawn cell gives it away.
     let typed = "spcaf-Жi";
     relay.0.send(format!("{typed}x\x7f")).unwrap();
-    relay.shows(&format!("│ > {}▏", "•".repeat(8)));
+    relay.shows(&format!("│ Answer  {}▏", "•".repeat(8)));
     let long = "Жauthtok-of-sam-".repeat(40);
     relay.0.paste(format!("{long}\r\n")).unwrap();
     let dots = "•".repeat(60);
@@ -484,7 +484,7 @@ fn prm_03_escape_cancels_and_a_withdrawn_question_takes_no_answer() {
     relay.0.send("i").unwrap();
     relay.shows("│ Which account?");
     relay.0.send("sam").unwrap();
-    relay.shows("│ > sam▏");
+    relay.shows("│ Answer  sam▏");
     relay.0.send("\x1b").unwrap();
     assert_eq!(answered(&run, 1)["error"]["data"]["code"], "cancelled");
     relay.hides("transport foo ─");
@@ -500,7 +500,7 @@ fn prm_03_escape_cancels_and_a_withdrawn_question_takes_no_answer() {
     relay.0.send("i\r").unwrap();
     relay.shows("│ Second question");
     relay.0.send("half-an-account").unwrap();
-    relay.shows("│ > half-an-account▏");
+    relay.shows("│ Answer  half-an-account▏");
     run.notify("prompt-done", &json!({}));
     prompt(
         &run,
@@ -516,7 +516,7 @@ fn prm_03_escape_cancels_and_a_withdrawn_question_takes_no_answer() {
     relay.hides("no longer asks");
     relay.0.send("i").unwrap();
     relay.shows("│ Third question");
-    relay.shows("│ > ▏");
+    relay.shows("│ Answer  ▏");
     // What comes with the Enter that sends it is no key of the dashboard's.
     relay.0.send("yes\rf").unwrap();
     assert_eq!(answered(&run, 3)["result"], json!({"answer": "yes"}));
