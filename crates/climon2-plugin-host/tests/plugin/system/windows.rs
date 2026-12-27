@@ -1,5 +1,5 @@
 //! The scenarios' machine on Windows.
-#[path = "../../../../climon2-plugin-base/tests/checks/held.rs"]
+#[path = "../../../../climon2-plugin-base/tests/checks/held_windows.rs"]
 mod held;
 
 pub use held::{holds, inheritable};
