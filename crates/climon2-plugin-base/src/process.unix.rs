@@ -24,7 +24,7 @@ impl Process {
     pub(super) fn ask(&self, stopping: Stopping) -> bool {
         let signal = match stopping {
             Stopping::Interrupt => libc::SIGINT,
-            Stopping::Terminate => libc::SIGTERM,
+            Stopping::Terminate | Stopping::AtOnce => libc::SIGTERM,
         };
         // kill takes no pointers. The child has not been waited for, so the
         // number is still its own.

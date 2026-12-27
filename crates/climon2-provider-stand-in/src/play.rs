@@ -20,7 +20,6 @@ const NOT_PLAYED: u8 = 125;
 
 /// Runs the installed program.
 pub fn main() -> ExitCode {
-    #[cfg(unix)]
     crate::signals::hold_all();
     let failure = match call() {
         Ok((script, player)) => player.play(&script),
@@ -45,10 +44,6 @@ fn call() -> Result<(Script, Player), String> {
         Some(ToProgram::Refuse(why)) => return Err(why),
         _ => return Err("its test is gone".to_owned()),
     };
-    #[cfg(windows)]
-    if !script.signals.is_empty() {
-        return Err("a script's signals are not played on Windows yet (WPLG-07)".to_owned());
-    }
     let (happens, events) = channel();
     listen(from_test, happens);
     let player = Player {
@@ -77,22 +72,18 @@ enum Event {
     Released(String),
     Noted,
     TestGone,
-    #[cfg_attr(windows, allow(dead_code, reason = "Ctrl+Break comes with WPLG-07"))]
     Signal(Signal),
 }
 
 /// Starts the threads that turn what the test and the system say into
 /// events.
 fn listen(mut from_test: BufReader<TcpStream>, happens: Sender<Event>) {
-    #[cfg(unix)]
-    {
-        let happens = happens.clone();
-        thread::spawn(move || {
-            crate::signals::each_of_all(|signal| {
-                let _ = happens.send(Event::Signal(signal));
-            })
-        });
-    }
+    let signals = happens.clone();
+    thread::spawn(move || {
+        crate::signals::each_of_all(|signal| {
+            let _ = signals.send(Event::Signal(signal));
+        })
+    });
     thread::spawn(move || {
         while let Some(message) = receive(&mut from_test) {
             let _ = happens.send(match message {
@@ -130,7 +121,6 @@ impl Player {
             self.noted();
             match end {
                 End::Exited(code) => std::process::exit(code.into()),
-                #[cfg(unix)]
                 End::Signalled(signal) => crate::signals::die_of(signal),
                 _ => std::process::exit(1),
             }

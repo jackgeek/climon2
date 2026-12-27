@@ -10,7 +10,9 @@
 //! three streams.
 //!
 //! The program shares the plugin's console, which its host gave it with no
-//! window, so none appears.
+//! window, so none appears. It is the head of a console process group of
+//! its own: Ctrl+Break can be sent to one group and reaches no program of
+//! another, nor the plugin.
 use crate::Stopping;
 use std::{
     collections::BTreeMap,
@@ -30,15 +32,16 @@ use windows_sys::{
     Win32::{
         Foundation::{FALSE, HANDLE_FLAG_INHERIT, SetHandleInformation, TRUE},
         System::{
+            Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent},
             JobObjects::{
                 CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
                 SetInformationJobObject, TerminateJobObject,
             },
             Threading::{
-                CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
-                InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+                CREATE_NEW_PROCESS_GROUP, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+                DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
+                INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
                 PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
                 UpdateProcThreadAttribute, WaitForSingleObject,
@@ -55,6 +58,8 @@ pub(super) struct Process {
     /// The program's own process. While this is open its number names no
     /// other process.
     process: OwnedHandle,
+    /// That number, which is its console process group's too.
+    pid: u32,
     /// The job of this one start: the program and everything it starts. No
     /// other process has a handle to it.
     job: OwnedHandle,
@@ -86,12 +91,15 @@ impl Process {
             ],
             job: job.as_raw_handle(),
         };
-        let process = start.create()?;
-        Ok(Self { process, job })
+        let (process, pid) = start.create()?;
+        Ok(Self { process, pid, job })
     }
 
-    pub(super) fn ask(&self, _stopping: Stopping) -> bool {
-        false
+    pub(super) fn ask(&self, stopping: Stopping) -> bool {
+        // The call takes no pointers. The process is open, so the number
+        // names its group and no other.
+        stopping != Stopping::AtOnce
+            && check(unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, self.pid) }).is_ok()
     }
 
     pub(super) fn kill(&mut self) {
@@ -99,8 +107,11 @@ impl Process {
         unsafe { TerminateJobObject(self.job.as_raw_handle(), KILLED) };
     }
 
+    /// What the program started ends here with it. That may hold the
+    /// program's streams, which then would not close.
     pub(super) fn reap(&mut self) -> Option<i32> {
         wait_for(&self.process);
+        self.kill();
         let mut code = u32::default();
         // The handle is open, and the call writes one u32.
         let read = check(unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) });
@@ -166,7 +177,7 @@ struct Start {
 }
 
 impl Start {
-    fn create(&mut self) -> io::Result<OwnedHandle> {
+    fn create(&mut self) -> io::Result<(OwnedHandle, u32)> {
         let mut attributes = Attributes::new(2)?;
         attributes.update(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &self.streams)?;
         attributes.update(PROC_THREAD_ATTRIBUTE_JOB_LIST, &self.job)?;
@@ -190,7 +201,9 @@ impl Start {
                 ptr::null(),
                 ptr::null(),
                 TRUE,
-                CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                CREATE_NEW_PROCESS_GROUP
+                    | CREATE_UNICODE_ENVIRONMENT
+                    | EXTENDED_STARTUPINFO_PRESENT,
                 self.environment.as_ptr().cast(),
                 ptr::null(),
                 &startup.StartupInfo,
@@ -200,7 +213,8 @@ impl Start {
         // Both handles are new and owned by nothing else.
         unsafe {
             drop(OwnedHandle::from_raw_handle(information.hThread));
-            Ok(OwnedHandle::from_raw_handle(information.hProcess))
+            let process = OwnedHandle::from_raw_handle(information.hProcess);
+            Ok((process, information.dwProcessId))
         }
     }
 }

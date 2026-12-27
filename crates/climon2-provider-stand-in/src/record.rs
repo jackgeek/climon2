@@ -107,7 +107,10 @@ enum Event {
     Closed,
     NotText,
     Marked(String),
-    #[cfg_attr(windows, allow(dead_code, reason = "Ctrl+Break comes with WPLG-07"))]
+    #[cfg_attr(
+        windows,
+        allow(dead_code, reason = "a run is interrupted on Unix alone")
+    )]
     Interrupted,
 }
 

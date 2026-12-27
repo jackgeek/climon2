@@ -24,14 +24,18 @@ const LONGEST_LINE: u64 = 65_536;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Run(pub(crate) u64);
 
-/// How a program is asked to end, before it is killed. On Windows it is
-/// killed at once (#2443).
+/// How a program is asked to end, before it is killed 3 seconds later.
+/// Windows has no signals: there Ctrl+Break asks it, sent to the program and
+/// what it started and to nothing else.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stopping {
     /// SIGINT, as Ctrl+C at a terminal.
     Interrupt,
     /// SIGTERM.
     Terminate,
+    /// SIGTERM, and on Windows a kill at once: for a program that leaves
+    /// nothing behind however it ends.
+    AtOnce,
 }
 
 /// Where a program printed a line.

@@ -1,14 +1,14 @@
 //! The Plugin layer of WPLG-07 and WPLG-08 for climon2's own packaged
 //! plugins (#2443): which file each takes for its provider's program, and
-//! what becomes of what that program started. Tailscale's refusal to a
+//! how that program is ended, with what it started. Tailscale's refusal to a
 //! second Windows user is in `first_party.rs`.
 use crate::{
     host_gone::{HUB, Host},
     packaged::Packaged,
-    support::playing,
+    support::{PORT, playing},
 };
 use climon2_plugin_host::Serving;
-use climon2_provider_stand_in::{End, Program, ProviderStandIn, Script};
+use climon2_provider_stand_in::{End, Program, ProviderStandIn, Script, Signal};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -160,4 +160,59 @@ fn wplg_07_what_a_providers_program_started_ends_with_it() {
     packaged.scenario.runs_once(&packaged.executable);
     plugin.stop(packaged.scenario.now);
     packaged.scenario.finish(&mut plugin);
+}
+
+/// WPLG-07: `tailscale serve` is ended at once, with no Ctrl+Break before.
+#[test]
+fn wplg_07_tailscale_serve_is_ended_at_once() {
+    let packaged = Packaged::new("tailscale", Program::Tailscale, "", &[]);
+    packaged.plays(TAILSCALE.version, "version");
+    packaged.plays(TAILSCALE.asks, "status-certified");
+    packaged.plays(&["serve"], "serve-https");
+    let mut plugin = packaged.start(Serving::Web { port: PORT });
+    let serve = packaged.provider.wait_for_call(&["serve"], 1);
+    plugin.stop(packaged.scenario.now);
+    packaged.scenario.finish(&mut plugin);
+    assert_eq!(serve.wait_for_end(), End::Killed);
+    assert_eq!(serve.signals(), []);
+}
+
+/// WPLG-07, for the one long run the dev tunnel plugin has so far, its
+/// sign-in: Ctrl+Break asks it to end. One that obeys ends by itself; one
+/// that ignores it is ended with what it started. The plugin shares their
+/// console and goes on, so it was not reached.
+#[test]
+fn wplg_07_a_dev_tunnel_sign_in_gets_ctrl_break_and_the_plugin_does_not() {
+    for obeys in [true, false] {
+        let packaged = Packaged::new("devtunnel", Program::Devtunnel, "", &[]);
+        packaged.plays(DEVTUNNEL.version, "version");
+        packaged.plays(DEVTUNNEL.asks, "user-not-logged-in");
+        let provider = &packaged.provider;
+        let then = if obeys {
+            r#"{"exit": 0}"#
+        } else {
+            "\"goes-on\""
+        };
+        let signals = format!(r#""stays", "signals": {{"CTRL_BREAK": {{"then": {then}}}}}"#);
+        let run = r#"{"starts": "helper"}, {"wait": "signed-in"}"#;
+        provider.answer(&["user", "login"], script("devtunnel", run, &signals));
+        let ignores = r#""stays", "signals": {"CTRL_BREAK": {"then": "goes-on"}}"#;
+        provider.answer(&["helper"], script("devtunnel", "", ignores));
+        let mut plugin = packaged.start(Serving::Hub);
+        packaged.scenario.until(&mut plugin, "the sign-in", |_, _| {
+            let calls = provider.calls();
+            calls.iter().any(|call| call.arguments() == ["helper"])
+        });
+        let login = provider.wait_for_call(&["user", "login"], 1);
+        packaged.plays(DEVTUNNEL.asks, "user-logged-in");
+        packaged.scenario.ready(&mut plugin);
+        let end = if obeys { End::Exited(0) } else { End::Killed };
+        assert_eq!(login.wait_for_end(), end);
+        assert_eq!(login.signals(), [Signal::CtrlBreak]);
+        let helper = provider.wait_for_call(&["helper"], 1);
+        assert_eq!(helper.wait_for_end(), End::Killed);
+        packaged.scenario.runs_once(&packaged.executable);
+        plugin.stop(packaged.scenario.now);
+        packaged.scenario.finish(&mut plugin);
+    }
 }

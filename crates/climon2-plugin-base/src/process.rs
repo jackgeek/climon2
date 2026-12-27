@@ -15,7 +15,7 @@ impl Process {
     /// the variables it has. It has no input, and prints to `output` and
     /// `errors`, which nothing here holds open afterwards.
     ///
-    /// On Windows it runs in a job of its own inside the plugin's, with
+    /// On Windows it runs in a console process group of its own and in a job of its own inside the plugin's, with
     /// everything it starts, and inherits those three streams and no other
     /// handle. Only an `.exe` file is started there.
     pub(crate) fn start(
@@ -28,8 +28,10 @@ impl Process {
 
     /// Asks the program, which must not have been reaped, to end by itself,
     /// and says whether it was asked. On Linux and macOS it is sent the
-    /// signal of `stopping`. On Windows there is no way to ask yet, and the
-    /// caller kills it.
+    /// signal of `stopping`. On Windows it is sent Ctrl+Break, with whatever
+    /// it started that still is in its console process group. Not asked, for
+    /// [`Stopping::AtOnce`] or because it has no console, it is the caller's
+    /// to kill.
     pub(crate) fn ask(&self, stopping: Stopping) -> bool {
         self.0.ask(stopping)
     }

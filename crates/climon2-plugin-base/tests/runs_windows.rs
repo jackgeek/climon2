@@ -1,12 +1,13 @@
 //! What only Windows does with a run (#2443; WPLG-07): each has a job of its
 //! own that ends what the program started with it, a program inherits its
-//! own streams alone, and no script is ever run.
+//! own streams alone, Ctrl+Break reaches one run alone, and no script is ever
+//! run.
 #![cfg(windows)]
 #[path = "checks/held.rs"]
 mod held;
 mod runner;
 
-use climon2_provider_stand_in::{Call, End, Script};
+use climon2_provider_stand_in::{Call, End, Script, Signal};
 use held::{holds, inheritable};
 use runner::{RUNNER, Runner, Started, served::Served, started};
 use serde_json::json;
@@ -14,14 +15,20 @@ use std::{
     fs, io,
     os::windows::io::{AsRawHandle, RawHandle},
     process::Command,
+    time::Duration,
 };
 
+const GRACE: Duration = Duration::from_secs(3);
+const MILLISECOND: Duration = Duration::from_millis(1);
+
 /// Has a call that begins with `word` start a helper, and then do what
-/// `then` says. The helper goes on until it is ended.
+/// `then` says. The helper goes on until it is ended, and both ignore being
+/// asked to end.
 fn has_a_helper(started: &Started, word: &str, then: &serde_json::Value) {
     let script = |run, then| {
         let source = json!({"by-hand": "a test of the plugin base"});
-        let script = json!({"program": "ngrok", "source": source, "run": run, "then": then});
+        let mut script = json!({"program": "ngrok", "source": source, "run": run, "then": then});
+        script["signals"] = json!({"CTRL_BREAK": {"then": "goes-on"}});
         Script::parse(&script.to_string()).unwrap()
     };
     let helper = format!("{word}-helper");
@@ -32,9 +39,10 @@ fn has_a_helper(started: &Started, word: &str, then: &serde_json::Value) {
     started.provider.answer(&[&helper], script(run, stays));
 }
 
-/// Runs `word` for the relay of that name. Gives the run and its helper.
-fn run(started: &mut Started, word: &str) -> [Call; 2] {
-    started.run(word, word, "terminate");
+/// Runs `word` for the relay of that name, which is ended as `stopping`
+/// says. Gives the run and its helper.
+fn run(started: &mut Started, word: &str, stopping: &str) -> [Call; 2] {
+    started.run(word, word, stopping);
     let helper = format!("{word}-helper");
     [word, &helper].map(|word| {
         let call = started.provider.wait_for_call(&[word], 1);
@@ -55,13 +63,14 @@ fn what_a_program_started_ends_with_its_own_run() {
     ] {
         has_a_helper(&started, word, &then);
     }
-    let ended = run(&mut started, "ended");
-    let exits = run(&mut started, "exits");
-    let stopped = run(&mut started, "stopped");
+    let ended = run(&mut started, "ended", "at once");
+    let exits = run(&mut started, "exits", "at once");
+    let stopped = run(&mut started, "stopped", "at once");
 
     started.release("ended");
     for call in ended {
         assert_eq!(call.wait_for_end(), End::Killed);
+        assert_eq!(call.signals(), []);
     }
     started.served.next();
     exits[0].release("helped");
@@ -80,6 +89,46 @@ fn what_a_program_started_ends_with_its_own_run() {
     }
 }
 
+/// Ctrl+Break reaches the run it is for, with what that started, and neither
+/// another run nor the plugin, which is this test's program. One that
+/// ignores it is ended with its helper 3 seconds later on the plugin's
+/// clock.
+#[test]
+fn ctrl_break_reaches_one_run_alone_and_what_ignores_it_is_ended() {
+    let mut started = started(json!([]), json!("stays"), json!({}));
+    for word in ["one", "two"] {
+        has_a_helper(&started, word, &json!("stays"));
+    }
+    let one = run(&mut started, "one", "interrupt");
+    let two = run(&mut started, "two", "terminate");
+    started.release("one");
+    for call in &one {
+        call.wait_for_signal(Signal::CtrlBreak);
+    }
+    started.served.next();
+    started.served.advance(GRACE - MILLISECOND);
+    // It goes on with its run.
+    assert!(one.iter().all(|call| call.end().is_none()));
+    started.served.advance(MILLISECOND);
+    for call in &one {
+        assert_eq!(call.wait_for_end(), End::Killed);
+        assert_eq!(call.signals(), [Signal::CtrlBreak]);
+    }
+    for call in &two {
+        assert_eq!(call.end(), None);
+        assert_eq!(call.signals(), []);
+    }
+    started.served.notify("stop", json!({}));
+    for call in &two {
+        call.wait_for_signal(Signal::CtrlBreak);
+    }
+    started.served.pass(GRACE);
+    started.served.over();
+    for call in &two {
+        assert_eq!(call.wait_for_end(), End::Killed);
+    }
+}
+
 /// A plugin's own standard streams are handles that a program it starts
 /// could inherit, as its host made them. Here this test is the plugin, with
 /// three such pipes.
@@ -90,7 +139,7 @@ fn a_program_and_what_it_starts_hold_nothing_of_the_plugins() {
     own.iter().copied().for_each(inheritable);
     let mut started = started(json!([]), json!("stays"), json!({}));
     has_a_helper(&started, "one", &json!("stays"));
-    let calls = run(&mut started, "one");
+    let calls = run(&mut started, "one", "at once");
     // The control: a program started in the usual way has them.
     let mut usual = Command::new(started.provider.path()).spawn().unwrap();
     started.provider.wait_for_call(&[], 3);
