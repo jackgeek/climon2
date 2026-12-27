@@ -11,6 +11,7 @@ use crate::{
     system,
 };
 use climon2_core::plugin::PluginName;
+use climon2_platform::link_socket;
 use climon2_plugin_host::{
     Address, Event, HostPort, PromptKind, Report, Serving, Snapshot, Standing,
 };
@@ -355,8 +356,9 @@ fn ts_02_a_relay_in_the_tailnet_itself_is_reported_and_not_forwarded() {
     let here = running.replace("100.64.0.5", "127.0.0.1");
     assert_ne!(here, running);
     for listens in ["127.0.0.1:0", "0.0.0.0:0"] {
-        let relay = TcpListener::bind(listens).unwrap();
-        let port = relay.local_addr().unwrap().port();
+        // Bound as the relay binds it.
+        let relay = link_socket::listen(listens.parse().unwrap()).unwrap();
+        let port = relay.local_address().unwrap().port();
         let packaged = Tailscale::new("funnel = true\n");
         packaged.plays("status-running");
         let status = Script::parse(&here).unwrap();
@@ -371,16 +373,22 @@ fn ts_02_a_relay_in_the_tailnet_itself_is_reported_and_not_forwarded() {
 }
 
 /// TS-06's first refusal, at the relay end: the sentence its user reads.
+/// Windows has no operator to set, and the user reads Tailscale's own line.
 #[test]
-fn a_refused_forward_names_the_operator_setting() {
+fn a_refused_forward_says_what_its_user_can_do() {
     let packaged = Tailscale::new("");
     packaged.plays("status-running");
     packaged.provider.answer(&["serve"], script("serve-denied"));
     let mut plugin = packaged.start(Serving::Relay { port: PORT });
-    let refused = "its provider reported a fault; \
-                   the plugin says \"Tailscale does not let this user serve a port. \
-                   Run once: sudo tailscale set --operator=$USER\"";
-    assert_eq!(packaged.says(&mut plugin, refused), refused);
+    let why = if cfg!(windows) {
+        "Tailscale did not serve the port: \
+         sending serve config: Access denied: serve config denied"
+    } else {
+        "Tailscale does not let this user serve a port. \
+         Run once: sudo tailscale set --operator=$USER"
+    };
+    let refused = format!("its provider reported a fault; the plugin says \"{why}\"");
+    assert_eq!(packaged.says(&mut plugin, &refused), refused);
     plugin.stop(packaged.scenario.now);
     packaged.scenario.finish(&mut plugin);
 }

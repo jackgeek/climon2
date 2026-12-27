@@ -81,18 +81,14 @@ fn metadata(text: impl Into<String>) -> impl Fn(&Setup) {
     move |setup| fs::write(setup.metadata(), &text).unwrap()
 }
 
-fn files() -> Vec<Broken> {
+/// The modes the file check refuses. Windows has none: what it refuses is
+/// WPLG-02's.
+fn files_others_may_write() -> Vec<Broken> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let files = |seen, breaks: Box<dyn Fn(&Setup)>| broken(Check::Files, seen, breaks);
-    let large = format!("{EVERYTHING}#{}", "x".repeat(16_384));
     vec![
-        files(
-            "not installed",
-            Box::new(|setup| fs::remove_file(setup.program()).unwrap()),
-        ),
-        files(
-            "its metadata file is missing",
-            Box::new(|setup| fs::remove_file(setup.metadata()).unwrap()),
-        ),
         files(
             "not a regular executable file",
             Box::new(modes(Setup::program, 0o644)),
@@ -108,6 +104,21 @@ fn files() -> Vec<Broken> {
         files(
             "in a directory writable by group or others",
             Box::new(modes(Setup::plugins, 0o757)),
+        ),
+    ]
+}
+
+fn files() -> Vec<Broken> {
+    let files = |seen, breaks: Box<dyn Fn(&Setup)>| broken(Check::Files, seen, breaks);
+    let large = format!("{EVERYTHING}#{}", "x".repeat(16_384));
+    vec![
+        files(
+            "not installed",
+            Box::new(|setup| fs::remove_file(setup.program()).unwrap()),
+        ),
+        files(
+            "its metadata file is missing",
+            Box::new(|setup| fs::remove_file(setup.metadata()).unwrap()),
         ),
         files(
             "its metadata file cannot be read",
@@ -345,6 +356,7 @@ fn endings() -> Vec<Broken> {
 fn catalogue() -> Vec<Broken> {
     let all = [
         files(),
+        files_others_may_write(),
         before_any_start(),
         replies(),
         lines(),
@@ -390,6 +402,7 @@ fn kit_01(catalogue: Vec<Broken>) {
 #[cfg_attr(windows, ignore = "no plugin starts on Windows yet (#2441)")]
 fn kit_01_a_fault_of_the_files_fails_the_files() {
     kit_01(files());
+    kit_01(files_others_may_write());
 }
 
 #[test]

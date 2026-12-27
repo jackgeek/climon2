@@ -67,7 +67,7 @@ pub fn run() -> ! {
         arguments,
     };
     wire::send(&test, &FromProgram::Run(started.clone()));
-    let mut told = BufReader::new(test.try_clone().expect("a second handle"));
+    let mut told = BufReader::new(wire::second(&test));
     let behaviour = match wire::receive(&mut told) {
         Some(ToProgram::Behave(behaviour)) => behaviour,
         Some(ToProgram::ByHand(does)) => run_by_hand(&name, does, &mut told),
@@ -179,7 +179,7 @@ fn child(address: &str, parent: &str, pries: bool) -> ! {
         pry(&test);
     }
     wire::send(&test, &FromProgram::Child(started));
-    let mut told = BufReader::new(test.try_clone().expect("a second handle"));
+    let mut told = BufReader::new(wire::second(&test));
     while let Some(command) = wire::receive::<ToProgram>(&mut told) {
         if matches!(command, ToProgram::Ping) {
             wire::send(&test, &FromProgram::Alive);
@@ -190,7 +190,7 @@ fn child(address: &str, parent: &str, pries: bool) -> ! {
 
 /// Has its test told of all that is typed at this process's console.
 fn pry(test: &TcpStream) {
-    let test = test.try_clone().expect("a second handle");
+    let test = wire::second(test);
     console::pry(move |line| wire::send(&test, &FromProgram::Typed(line)));
 }
 

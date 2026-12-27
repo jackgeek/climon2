@@ -113,6 +113,24 @@ pub fn address_file(program: &Path) -> PathBuf {
     std::env::temp_dir().join(name)
 }
 
+/// A second handle to `test`. No process that this one starts inherits it:
+/// Windows lets a copy of a socket be inherited unless it is told not to,
+/// and a connection that a child holds outlives its owner.
+pub fn second(test: &TcpStream) -> TcpStream {
+    let second = test.try_clone().expect("a second handle");
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+        // The socket is open, and is a handle of the system's.
+        let kept = unsafe {
+            SetHandleInformation(second.as_raw_socket() as HANDLE, HANDLE_FLAG_INHERIT, 0)
+        };
+        assert_ne!(kept, 0, "{}", std::io::Error::last_os_error());
+    }
+    second
+}
+
 /// Sends `message`. One that cannot be sent has no reader left, which the
 /// sender's own reading side notices.
 pub fn send(mut to: &TcpStream, message: &impl Serialize) {

@@ -9,6 +9,7 @@ use crate::{
     host_gone::{HUB, Host},
     packaged::{Packaged, SIGN_IN_NEEDED, Shown},
     support::{PORT, sentence},
+    system,
 };
 use climon2_plugin_host::{Event, Reply, Report, Serving, Standing};
 use climon2_plugin_stand_in::wait_for;
@@ -86,7 +87,7 @@ fn fp_01_the_packaged_devtunnel_is_loaded_in_every_role_and_end() {
         } else {
             assert_eq!(packaged.reported(&mut plugin), CANNOT_YET);
         }
-        let program = format!("{} serve", packaged.executable.display());
+        let program = system::as_a_plugin(&packaged.executable);
         assert_eq!(packaged.scenario.processes(), [program]);
         plugin.stop(packaged.scenario.now);
         packaged.scenario.finish(&mut plugin);

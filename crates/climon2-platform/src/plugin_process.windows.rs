@@ -272,7 +272,7 @@ impl Process {
         })?;
         let running = members.pids.iter().take(members.listed as usize);
         let started = running.filter(|&&pid| pid != self.pid as usize);
-        Ok(started.filter(|&&pid| !hosts_a_console(pid as u32)).count())
+        Ok(started.filter(|&&pid| is_a_program(pid as u32)).count())
     }
 
     pub(super) fn kill(&mut self) {
@@ -310,13 +310,14 @@ impl Default for Members {
     }
 }
 
-/// Whether the process `pid` runs the system's console host. One that
-/// cannot be looked at is taken for a program of the plugin's.
-fn hosts_a_console(pid: u32) -> bool {
+/// Whether the process `pid` of a job runs a program that the plugin
+/// started, and not the system's console host. One that is ending has no
+/// name any more, and is not counted.
+fn is_a_program(pid: u32) -> bool {
     let name = open(pid).ok().flatten().and_then(|process| image(&process));
     name.is_some_and(|name| {
         let file = Path::new(&name).file_name().unwrap_or_default();
-        file.eq_ignore_ascii_case("conhost.exe")
+        !file.eq_ignore_ascii_case("conhost.exe")
     })
 }
 
