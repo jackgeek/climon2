@@ -1,6 +1,6 @@
 //! The closed state value each row, the selected session and the links
 //! dialog's STATE column carry beside their label (#848; the redesign's
-//! "Status as data" seam, #618): one of `ST-01` to `ST-20` of
+//! "Status as data" seam, #618): one of `ST-01` to `ST-21` of
 //! docs/for-humans/behaviour/session-status.md. The library decides the
 //! state and keeps the label's text; a consumer's theme maps the state to
 //! a colour and style, and never parses a label.
@@ -50,11 +50,13 @@ pub enum SessionState {
     RelayFull,
     /// ST-20, `Pair again`: only a relay in the links dialog shows it.
     PairAgain,
+    /// ST-21, `No transport`: only a relay's own state shows it.
+    NoTransport,
 }
 
 impl SessionState {
     /// Every state, in ID order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::NeedsAttention,
         Self::Acknowledged,
         Self::Running,
@@ -75,9 +77,10 @@ impl SessionState {
         Self::Removing,
         Self::RelayFull,
         Self::PairAgain,
+        Self::NoTransport,
     ];
 
-    /// Its ID in the state table: `ST-01` to `ST-20`.
+    /// Its ID in the state table: `ST-01` to `ST-21`.
     pub fn id(self) -> String {
         let number = Self::ALL.iter().position(|state| *state == self);
         format!("ST-{:02}", number.expect("every state is listed") + 1)
@@ -92,7 +95,8 @@ impl SessionState {
     /// Its status letter, which stands for the label where a session shows
     /// as one block, such as the collapsed sessions drawer
     /// (docs/for-humans/behaviour/monitor/sessions-drawer.md, "The collapsed
-    /// drawer"). None for `Pair again`, which no session's row shows.
+    /// drawer"). None for `Pair again` and `No transport`, which no
+    /// session's row shows.
     pub fn letter(self) -> Option<char> {
         LETTERS[self as usize]
     }
@@ -101,7 +105,7 @@ impl SessionState {
 /// Each state's letter, in the order of their IDs. States a reader need not
 /// tell apart in a block share one: both `Failed`, both `Disconnected`, and
 /// `Link lost` with `Dialling`.
-const LETTERS: [Option<char>; 20] = [
+const LETTERS: [Option<char>; 21] = [
     Some('N'),
     Some('A'),
     Some('R'),
@@ -122,11 +126,12 @@ const LETTERS: [Option<char>; 20] = [
     Some('X'),
     Some('Q'),
     None,
+    None,
 ];
 
 /// Each state's label, or its prefix for the failed states, in the order
 /// of their IDs.
-const TEXTS: [&str; 20] = [
+const TEXTS: [&str; 21] = [
     "Needs attention",
     "Acknowledged",
     "Running",
@@ -147,6 +152,7 @@ const TEXTS: [&str; 20] = [
     "Removing",
     "Relay full",
     "Pair again",
+    "No transport",
 ];
 
 /// Whether `label` is a label the state table gives `state`, written from
@@ -181,7 +187,7 @@ fn ntstatus(label: &str) -> bool {
 
 /// Each state's label in the state table, but the failed ones.
 #[cfg(test)]
-const TABLE: [(SessionState, &str); 18] = [
+const TABLE: [(SessionState, &str); 19] = [
     (SessionState::NeedsAttention, "Needs attention"),
     (SessionState::Acknowledged, "Acknowledged"),
     (SessionState::Running, "Running"),
@@ -200,6 +206,7 @@ const TABLE: [(SessionState, &str); 18] = [
     (SessionState::Removing, "Removing"),
     (SessionState::RelayFull, "Relay full"),
     (SessionState::PairAgain, "Pair again"),
+    (SessionState::NoTransport, "No transport"),
 ];
 
 #[cfg(test)]
@@ -229,7 +236,8 @@ mod tests {
     }
 
     /// DRW-12 (Library, #1478): every state has the letter the collapsed
-    /// drawer's table gives its status, and `Pair again` has none.
+    /// drawer's table gives its status; `Pair again` and
+    /// `No transport` have none.
     #[test]
     fn drw_12_each_state_has_its_statuss_letter() {
         use SessionState as S;
@@ -263,14 +271,15 @@ mod tests {
             );
         }
         assert_eq!(S::PairAgain.letter(), None);
+        assert_eq!(S::NoTransport.letter(), None);
     }
 
     /// Every state has its own ID, in table order.
     #[test]
     fn each_state_has_its_id() {
         let ids: Vec<_> = SessionState::ALL.iter().map(|state| state.id()).collect();
-        let wanted: Vec<_> = (1..=20).map(|number| format!("ST-{number:02}")).collect();
+        let wanted: Vec<_> = (1..=21).map(|number| format!("ST-{number:02}")).collect();
         assert_eq!(ids, wanted);
-        assert_eq!(SessionState::PairAgain.id(), "ST-20");
+        assert_eq!(SessionState::NoTransport.id(), "ST-21");
     }
 }

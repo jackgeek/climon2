@@ -140,6 +140,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   user typed it: a host name or an IP literal (an IPv6 one bracketed), a
   colon and a port, resolved at each dial and each result tried in turn. An
   address with no host or port is `InvalidInput`.
+  `link_socket::dialable(&str)` is that rule by itself, for a caller that
+  must not dial an address of another kind, such as one only a transport
+  plugin can use.
   `LinkStream::read(&mut [u8], deadline)` reads what has arrived, `Ok(0)` at
   the end of the stream; `write_all` sends. Every expired deadline is
   `TimedOut`, and `dial` and `read` refuse a zero deadline as `InvalidInput`.

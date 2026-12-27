@@ -438,6 +438,20 @@ when the plugin gave none and the monitor used the one it remembers. It goes
 when the link ends, and is never saved with the pairing. Each monitor runs its
 own plugins, so two monitors can show different states.
 
+Some addresses mean something only to the plugin, such as the name of a
+tunnel. While that plugin is not loaded, the relay shows `No transport`, and
+the strip says what is missing:
+
+```text
+needs transport mytunnel: not installed; checking again every minute
+```
+
+Install the plugin, or fix what the strip names. The monitor looks again every
+minute, or at once when you press `R`, and the link comes back without pairing
+again or restarting the monitor. A relay whose address is an ordinary host and
+port is dialled there meanwhile, and for it only `R` looks at the plugin
+again.
+
 ### Answering a transport plugin
 
 A plugin sometimes needs you, usually to sign in to its provider. Nothing
@@ -584,7 +598,7 @@ and the strip under the [sessions list](monitor.md#the-sessions-list) names the 
 | `On hold` | The relay's user cut the link, or a monitor of another climon2 home has the relay. | Tries again every minute |
 | `Relay full` | The relay is already linked with 8 monitors of this climon2 home. The reason says to see `c2 monitor list`, which lists them. | Tries again every minute |
 | `Upgrade` | The two ends share no link revision. | Tries every minute, until one machine upgrades |
-| `Disconnected` | You disconnected it, it forgot this monitor, or you forgot it. | Does not dial it |
+| `Disconnected` | You disconnected it, it forgot this monitor, or you forgot it. Or it needs a transport plugin that is not loaded. | Does not dial it. Looks for the plugin every minute |
 | `Dialling` | A dial is under way, or the monitor has not yet tried: it has just started, or you reconnected the relay. | Dials now, and says how it went |
 
 A session keeps running on its own machine when its link is lost. While the
@@ -592,6 +606,8 @@ link is down you can read its history, which is read-only, and the monitor
 connects to the session again when the link returns. Anything you typed while
 the link was down is not sent. A copy the session made meanwhile is still
 there, and is announced when the link returns. A relay
+whose transport plugin is not loaded may show `No transport` in the links
+dialog; [A relay's transport](#a-relays-transport) says what to do. A relay
 that no longer remembers your monitor shows `Pair again`: pair with it again.
 The first monitor the relay answers with "not paired" marks the relay in the
 home's store. Within a second every monitor of the home shows `Pair again`,

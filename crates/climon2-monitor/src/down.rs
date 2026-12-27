@@ -99,13 +99,14 @@ pub(crate) fn summary<'a>(links: impl IntoIterator<Item = (&'a str, bool)>) -> S
 /// The strip while a row of the relay called `relay` is highlighted, its
 /// link down after `ending` and dialled again at `next`, if ever, on the
 /// links' clock, which reads `now`: the relay, why, and what happens next.
+/// `ended` is as [`reason`] takes it.
 pub(crate) fn explained(
     relay: &str,
-    ending: Ending,
+    ended: (Ending, &str),
     next: Option<Instant>,
     now: Instant,
 ) -> String {
-    format!("{UNLINKED} {relay}: {}", reason(relay, ending, next, now))
+    format!("{UNLINKED} {relay}: {}", reason(relay, ended, next, now))
 }
 
 /// The strip while a row of the relay called `relay` is highlighted, a
@@ -123,23 +124,33 @@ pub(crate) const DIALLING: &str = "dialling";
 /// and with a stream awaiting the relay's resources.
 pub(crate) const SEE_LIST: &str = " (see c2 monitor list)";
 
-/// Why the link to the relay called `relay` is down after `ending`, and
+/// Why the link to the relay called `relay` is down after `ending`, for
+/// `why` as `transport_line.rs` words it, and
 /// what happens next, dialled again at `next`, if ever, on the links'
 /// clock, which reads `now`: as the strip and the links dialog's detail
 /// strip say it (#474, item 3).
-pub(crate) fn reason(relay: &str, ending: Ending, next: Option<Instant>, now: Instant) -> String {
+pub(crate) fn reason(
+    relay: &str,
+    (ending, why): (Ending, &str),
+    next: Option<Instant>,
+    now: Instant,
+) -> String {
     let then = match next {
         Some(next) => redialled(relay, ending, next.saturating_duration_since(now)),
         None => stopped(ending).to_owned(),
     };
     let listed = ["", SEE_LIST][usize::from(ending.label == Label::RelayFull)];
-    format!("{}{listed}; {then}", ending.why)
+    format!("{why}{listed}; {then}")
 }
 
 /// What happens next to a relay called `relay` dialled again in `wait`
 /// after `ending`: redialled after the backoff, retried every minute, or
-/// retried every minute until the machine behind upgrades.
+/// retried every minute until the machine behind upgrades. One that needs
+/// its transport is not dialled then, but looked at again.
 fn redialled(relay: &str, ending: Ending, wait: Duration) -> String {
+    if ending == redial::NO_TRANSPORT {
+        return "checking again every minute".to_owned();
+    }
     let lead = match (ending.label, ending.pace) {
         (Label::Upgrade(behind), _) => format!("upgrade climon2 on {}", behind.machine(relay)),
         (_, Pace::Slow) => "retrying every minute".to_owned(),
@@ -339,10 +350,10 @@ mod tests {
             ),
         ];
         for (ending, next, said) in cases {
-            let strip = explained("buildbox", ending, next, now);
+            let strip = explained("buildbox", (ending, ending.why), next, now);
             assert_eq!(strip, format!("○ buildbox: {said}"), "{ending:?}");
         }
-        let past = explained("buildbox", LOST, Some(now), now + SECOND);
+        let past = explained("buildbox", (LOST, LOST.why), Some(now), now + SECOND);
         assert_eq!(past, "○ buildbox: link lost; redialling, next attempt now");
     }
 }

@@ -365,7 +365,8 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   incompatible relay, `"behind":"relay"|"monitor"`. The causes are
   `link_lost`, `relay_stopping`, `relay_restarting`, `cut`, `not_paired`,
   `on_hold`, `busy`, `replaced`, `protocol_violation`, `relay_full`,
-  `incompatible`, `disconnected`, `forgotten` and `stopped`. A relay with no
+  `incompatible`, `disconnected`, `forgotten`, `stopped` and `no_transport`
+  (#2403). A relay with no
   report yet is absent. `"transports"`, left out when empty, gives each
   transport plugin the monitor needs:
   `{"name":<name>,"state":<state>,"why":<sentence>}`, the state one of

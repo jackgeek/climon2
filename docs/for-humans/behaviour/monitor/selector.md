@@ -205,7 +205,7 @@ sixth until it links or fails:
 | `On hold` | the relay's user cut the link or holds the relay, or another [hub home](../../../../GLOSSARY.md#monitor-links) has it or replaced this one | retries every minute |
 | `Relay full` | the relay already links 8 monitors of this climon2 home ([#708](https://github.com/jackgeek/climon2/issues/708)) | retries every minute |
 | `Upgrade` | the two share no link revision | retries every minute, until one machine upgrades |
-| `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped | does not dial it |
+| `Disconnected` | this monitor's user disconnected the relay, the relay no longer remembers this monitor, the relay was forgotten, or the monitor stopped; or only a [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) that is not loaded could use its address ([#2403](https://github.com/jackgeek/climon2/issues/2403)) | does not dial it; looks for the plugin again every minute |
 | `Dialling` | a dial the user asked for, by reconnecting the relay or pairing with it again, is under way; the links dialog also says it from the start for each relay the monitor dials, which has no rows until it links ([#512](https://github.com/jackgeek/climon2/issues/512), owner decision 2026-11-29) | dials it now |
 
 While the monitor remembers a relay, a **status strip** sits on the row
@@ -219,7 +219,10 @@ reconnected or paired again. With `Relay full` the reason is followed by
 `(see c2 monitor list)`, the one place that lists the home's monitors holding
 the relay's slots ([#781](https://github.com/jackgeek/climon2/issues/781),
 item 3): `○ buildbox: relay full (see c2 monitor list); retrying every minute,
-next attempt in 60s`. A session stream the relay refuses as out of resources
+next attempt in 60s`. A relay that needs a transport plugin that is not
+loaded says so in the [links dialog's words](links-dialog.md#a-relay-that-needs-its-transport):
+`○ yak: needs transport mytunnel: not installed; checking again every minute`.
+A session stream the relay refuses as out of resources
 says it the same way in its `Awaiting resources` row's reason: `relay out of
 resources (see c2 monitor list)`. Otherwise it shows one state mark per relay, `●`
 while linked and `○` while not. Enter on such a row opens its retained

@@ -34,6 +34,7 @@ use climon2_link::PublicKey;
 use climon2_platform::key_storage::KeyStore;
 use running::Running;
 use std::{
+    borrow::Cow,
     io,
     time::{Duration, SystemTime},
 };
@@ -136,7 +137,7 @@ fn listed(relay: &Relay, running: &[Running], now: SystemTime) -> Listed {
         last_linked_at: relay.last_linked_at,
         fingerprint: PublicKey::from_bytes(*relay.relay_public_key.as_bytes()).fingerprint(),
         paired_at: relay.paired_at,
-        why: marked.why.map(str::to_owned),
+        why: marked.why.map(Cow::into_owned),
         monitors,
     }
 }
@@ -169,13 +170,13 @@ fn current(relay: &Relay, status: &Status, written: SystemTime, now: SystemTime)
         };
     }
     let report = reported(status, relay);
-    let shown = remote::derived(relay, report);
     let transport = transport(status, relay);
+    let shown = remote::derived(relay, report, transport);
     let state = transport.and_then(|transport| transport.state);
     Monitored {
         state: shown.state.map(str::to_owned),
         version: shown.release,
-        why: shown.why.map(str::to_owned),
+        why: shown.why.map(Cow::into_owned),
         transport_state: state.map(|state| state.to_string()),
         transport_why: transport.and_then(|transport| transport.why.clone()),
         linked_through: report.and_then(linked_through),

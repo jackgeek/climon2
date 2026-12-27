@@ -29,7 +29,7 @@ use crate::remote::LinkClock;
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use climon2_plugin_host::{
     Candidates, Event, HostPort, Launch, Places, Plugin, Programs, PromptNumber, RelayNumber,
-    Reply, Serving, Snapshot, Standing, State, Unresolved,
+    Reply, Serving, Snapshot, Standing, State, Unloaded, Unresolved,
 };
 use std::{
     collections::BTreeMap,
@@ -194,7 +194,27 @@ struct Question {
     /// Whether the plugin has been sent it. One that is still starting
     /// is sent it once it has acknowledged `start`.
     put: bool,
-    answer: Sender<Vec<HostPort>>,
+    /// Whether a plugin that is not loaded gets the checks before a start
+    /// afresh for it.
+    recheck: bool,
+    answer: Sender<Offered>,
+}
+
+/// What a plugin contributes to a pass: the candidates to dial, in its
+/// order, or that it is not loaded.
+pub(crate) type Offered = Result<Vec<HostPort>, NotLoaded>;
+
+/// The plugin is not loaded, which [`Standings`] says by the time a link
+/// thread hears this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NotLoaded;
+
+/// Where a relay is asked about: its stored address, and whether a plugin
+/// that is not loaded is to be looked at again first (#2403).
+#[derive(Clone, Copy)]
+pub(crate) struct Whereabouts<'a> {
+    pub(crate) address: &'a str,
+    pub(crate) recheck: bool,
 }
 
 #[cfg(test)]
@@ -229,30 +249,33 @@ impl Question {
 
 impl Asking {
     /// Asks `plugin` where the relay its caller numbers `relay` can be
-    /// dialled, giving it the relay's stored `address` and its user's
+    /// dialled, giving it the relay's stored address and its user's
     /// `label` for it. What it receives is the candidates to dial, in the
-    /// plugin's order: none when the plugin contributes nothing, and no
-    /// answer at all once the monitor stops. The relay uses the plugin,
-    /// which holds its path, from now until [`Asking::release`]. Asking
-    /// again gives up a question still open for it, and asking for another
-    /// `address` begins another path. Meanwhile each `ready` of the plugin
-    /// is said to `ready`.
+    /// plugin's order: none when the plugin contributes nothing, that it is
+    /// [`NotLoaded`], and no answer at all once the monitor stops. A plugin
+    /// not loaded is looked at again first when `whereabouts` says so:
+    /// installed since, or its files mended, it is started (#2403). The
+    /// relay uses the plugin, which holds its path, from now until
+    /// [`Asking::release`]. Asking again gives up a question still open for
+    /// it, and asking for another address begins another path. Meanwhile each
+    /// `ready` of the plugin is said to `ready`.
     pub(crate) fn resolve(
         &self,
         plugin: &PluginName,
         relay: RelayNumber,
-        address: &str,
+        whereabouts: Whereabouts<'_>,
         label: &str,
         ready: &Ready,
-    ) -> Receiver<Vec<HostPort>> {
+    ) -> Receiver<Offered> {
         let (answer, candidates) = mpsc::channel();
         let question = Question {
             plugin: plugin.clone(),
             relay,
-            address: address.to_owned(),
+            address: whereabouts.address.to_owned(),
             label: label.to_owned(),
             ready: ready.clone(),
             put: false,
+            recheck: whereabouts.recheck,
             answer,
         };
         let _ = self.0.send(Request::Resolve(question));
@@ -290,7 +313,7 @@ impl Asking {
     /// `release <plugin> <relay>`.
     #[cfg(test)]
     pub(crate) fn answering(
-        answer: impl Fn(&str) -> Option<Vec<HostPort>> + Send + 'static,
+        answer: impl Fn(&str) -> Option<Offered> + Send + 'static,
     ) -> (Self, Receiver<String>) {
         let ((ask, asked), (tell, told)) = (mpsc::channel(), mpsc::channel());
         thread::spawn(move || {
@@ -316,6 +339,9 @@ struct Kept<L: Launch> {
     /// Each relay whose path the plugin holds, or is to hold, with the
     /// address it was last asked about. With none the plugin is stopped.
     users: BTreeMap<RelayNumber, User>,
+    /// Why the log last said it is not loaded, until it is: a plugin looked
+    /// at every minute is warned of once for each reason.
+    warned: Option<Unloaded>,
 }
 
 /// A relay that uses a plugin.
@@ -341,6 +367,28 @@ impl<L: Launch> Kept<L> {
     fn release(&mut self, relay: RelayNumber) {
         if let Some(mut talking) = self.plugin.host() {
             talking.release(relay);
+        }
+    }
+
+    /// Says in the log how the plugin `name`, which `stood` otherwise,
+    /// stands now, if that is a warning it has not just had.
+    fn stands(&mut self, name: &PluginName, stood: &Standing) {
+        let now = self.plugin.standing();
+        if *stood == now {
+            return;
+        }
+        match now {
+            Standing::NotLoaded(why) => {
+                let warned = self.warned.replace(why.clone());
+                if warned.as_ref() != Some(&why) {
+                    tracing::warn!(plugin = %name, %why, "transport plugin not loaded");
+                }
+            }
+            Standing::Restarting(why) => {
+                self.warned = None;
+                tracing::warn!(plugin = %name, %why, "transport plugin crashed");
+            }
+            _ => {}
         }
     }
 
@@ -392,6 +440,7 @@ impl<L: Launch + Clone> Owner<L> {
         self.turned();
         let stands = self.stands();
         self.standings.leave(stands);
+        self.put();
         self.kept(clock, now);
     }
 
@@ -438,26 +487,31 @@ impl<L: Launch + Clone> Owner<L> {
 
     /// The relay of `question` uses its plugin, which is started if this
     /// monitor does not run it. One that is not loaded gets the checks
-    /// before a start afresh when another relay comes to want it.
+    /// before a start afresh when another relay comes to want it, or when
+    /// the question asks for that.
     fn resolve(&mut self, question: Question) {
         let relay = question.relay;
         let afresh = self.give_up(&question.plugin, relay);
         if let Some(kept) = self.plugins.get_mut(&question.plugin) {
             let new = kept.used(&question, afresh);
-            if new && matches!(kept.plugin.standing(), Standing::NotLoaded(_)) {
+            if (new || question.recheck) && matches!(kept.plugin.standing(), Standing::NotLoaded(_))
+            {
                 kept.plugin.stop(self.now);
             }
         } else {
-            let plugin = self.started(&question.plugin);
-            let users = BTreeMap::from([(relay, question.user())]);
-            let kept = Kept { plugin, users };
+            let mut kept = Kept {
+                plugin: self.started(&question.plugin),
+                users: BTreeMap::from([(relay, question.user())]),
+                warned: None,
+            };
+            kept.stands(&question.plugin, &Standing::Stopped);
             self.plugins.insert(question.plugin.clone(), kept);
         }
         self.open.push(question);
     }
 
     /// Starts the plugin `name`. One that fails a check before its start
-    /// is not loaded, which the log says.
+    /// is not loaded.
     fn started(&self, name: &PluginName) -> Plugin<L> {
         let launch = self.launch.clone();
         let (places, options) = (&self.places, &self.options);
@@ -466,7 +520,6 @@ impl<L: Launch + Clone> Owner<L> {
         if !self.prompting {
             plugin.cannot_prompt();
         }
-        stands(name, &Standing::Stopped, &plugin.standing());
         plugin
     }
 
@@ -502,17 +555,23 @@ impl<L: Launch + Clone> Owner<L> {
     }
 
     /// Each plugin takes its turn: what it resolved answers the question
-    /// that waited for it, and each question not yet put is put to its
-    /// plugin, or answered with nothing.
+    /// that waited for it.
     fn turned(&mut self) {
         for (name, kept) in &mut self.plugins {
             let stood = kept.plugin.standing();
             for event in kept.plugin.turn(self.now) {
                 heard(name, event, &kept.users, &mut self.open);
             }
-            stands(name, &stood, &kept.plugin.standing());
+            kept.stands(name, &stood);
         }
         self.settle();
+    }
+
+    /// Each question not yet put is put to its plugin, or answered at once
+    /// when that contributes nothing. How the plugins stand was left for
+    /// the monitor before, so a link thread's report that rests on it finds
+    /// it there.
+    fn put(&mut self) {
         let (plugins, now) = (&mut self.plugins, self.now);
         self.open.retain_mut(|question| {
             question.put || {
@@ -534,6 +593,7 @@ impl<L: Launch + Clone> Owner<L> {
             let plugin = self.started(&name);
             if let Some(kept) = self.plugins.get_mut(&name) {
                 kept.plugin = plugin;
+                kept.stands(&name, &Standing::Stopped);
             }
         }
     }
@@ -583,8 +643,14 @@ fn put<L: Launch>(question: &mut Question, plugin: Option<&mut Plugin<L>>, now: 
     {
         return true;
     }
-    let Some(mut talking) = plugin.and_then(Plugin::host) else {
-        return nothing(question);
+    let Some(plugin) = plugin else {
+        return answered(question, Ok(Vec::new()));
+    };
+    if matches!(plugin.standing(), Standing::NotLoaded(_)) {
+        return answered(question, Err(NotLoaded));
+    }
+    let Some(mut talking) = plugin.host() else {
+        return answered(question, Ok(Vec::new()));
     };
     if matches!(talking.state(), State::Greeting | State::Unacknowledged) {
         return true;
@@ -592,12 +658,12 @@ fn put<L: Launch>(question: &mut Question, plugin: Option<&mut Plugin<L>>, now: 
     // The host's code refuses a plugin that cannot be asked.
     let (address, label) = (&question.address, &question.label);
     question.put = talking.resolve(now, question.relay, address, label);
-    question.put || nothing(question)
+    question.put || answered(question, Ok(Vec::new()))
 }
 
-/// Answers `question` with no candidates: it waits no more.
-fn nothing(question: &Question) -> bool {
-    let _ = question.answer.send(Vec::new());
+/// Answers `question` with what its plugin `offered`: it waits no more.
+fn answered(question: &Question, offered: Offered) -> bool {
+    let _ = question.answer.send(offered);
     false
 }
 
@@ -634,25 +700,7 @@ fn resolved(
         tracing::debug!(plugin = %name, ?why, "transport plugin gave no candidates");
     }
     let candidates = answer.map(|found| found.addresses).unwrap_or_default();
-    let _ = open.remove(index).answer.send(candidates);
-}
-
-/// Says in the log that the plugin `name`, which `stood` otherwise, now
-/// is not loaded, or has crashed and is to be started again, with the
-/// host's sentence for the reason.
-fn stands(name: &PluginName, stood: &Standing, now: &Standing) {
-    if stood == now {
-        return;
-    }
-    match now {
-        Standing::NotLoaded(why) => {
-            tracing::warn!(plugin = %name, %why, "transport plugin not loaded");
-        }
-        Standing::Restarting(why) => {
-            tracing::warn!(plugin = %name, %why, "transport plugin crashed");
-        }
-        _ => {}
-    }
+    let _ = open.remove(index).answer.send(Ok(candidates));
 }
 
 /// The plugins in memory of `tests/transport.rs`, which names this crate.
@@ -708,6 +756,7 @@ mod tests {
             label: "desk".to_owned(),
             ready: Ready::default(),
             put: true,
+            recheck: false,
             answer,
         }];
         let late = |relay| Event::Resolved {
@@ -719,7 +768,7 @@ mod tests {
         assert!(candidates.try_recv().is_err());
         heard(&foo, late(8), &users, &mut open);
         assert!(open.is_empty());
-        assert_eq!(candidates.try_recv(), Ok(Vec::new()));
+        assert_eq!(candidates.try_recv(), Ok(Ok(Vec::new())));
     }
 
     /// #2401: the plugins' thread waits as long as its plugins let it: 10
@@ -736,10 +785,14 @@ mod tests {
         let links = Arc::clone(&clock) as LinkClock;
         let running = transports.start(links, tracing::Dispatch::none()).unwrap();
         let foo = PluginName::parse("foo").unwrap();
+        let desk = Whereabouts {
+            address: "desk:7420",
+            recheck: false,
+        };
         let answer = running
             .asking
-            .resolve(&foo, 7, "desk:7420", "desk", &Ready::default());
-        assert_eq!(answer.recv(), Ok(Vec::new()));
+            .resolve(&foo, 7, desk, "desk", &Ready::default());
+        assert_eq!(answer.recv(), Ok(Ok(Vec::new())));
         let looked = |wanted: Duration| {
             wait_for("a wait of the plugins' thread", || {
                 let looks = clock.waits.lock().unwrap();

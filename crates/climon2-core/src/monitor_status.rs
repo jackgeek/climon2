@@ -140,6 +140,9 @@ pub enum Cause {
     Disconnected,
     Forgotten,
     Stopped,
+    /// Nothing was dialled: only the relay's transport plugin can use its
+    /// stored address, and that plugin is not loaded.
+    NoTransport,
     /// A cause another release wrote, which this one does not know.
     #[serde(other)]
     Unknown,

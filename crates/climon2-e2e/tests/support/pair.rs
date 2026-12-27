@@ -675,6 +675,10 @@ pub struct StillLinks {
 /// cap is 8 seconds.
 const PAST_BACKOFF: u64 = 30_000;
 
+/// Further on the links' clock than the minute, with its jitter of up to 20
+/// percent, after which a relay on the slow pace is tried again.
+const PAST_SLOW_PACE: u64 = 80_000;
+
 /// Further on the links' clock than the first delay of a backoff that
 /// starts at 1 second or less, with its jitter of up to 20 percent, and
 /// short of the 15 seconds of silence that lose a link.
@@ -738,13 +742,28 @@ impl StillLinks {
     /// [`StillLinks::redial`] for a monitor that waits to dial `waiting`
     /// relays again, once each of them waits.
     pub fn redial_all(&self, hub: &Package, waiting: usize) {
+        self.waited(hub, waiting, PAST_FIRST_DELAY);
+    }
+
+    /// Lets a hub monitor of `hub` with a relay on the slow pace, and no
+    /// link up, try that relay again: [`StillLinks::redial`] past the
+    /// minute. Whether there is a clock to do so: a release archive has
+    /// none, and the wait is a minute of real time.
+    pub fn next_minute(&self, hub: &Package) -> bool {
+        self.waited(hub, 1, PAST_SLOW_PACE);
+        self.monitor.is_some()
+    }
+
+    /// Moves the monitors' clock on by `wait` once `waiting` relays wait to
+    /// be dialled again at its reading.
+    fn waited(&self, hub: &Package, waiting: usize, wait: u64) {
         let Some(clock) = &self.monitor else {
             return;
         };
         let at = self.monitor_at.get();
         let line = format!("test hook: redial wait kept at {at} ms on a clock standing still");
         says(hub, "monitor", &line, waiting);
-        let at = at + PAST_FIRST_DELAY;
+        let at = at + wait;
         clock.set(at);
         self.monitor_at.set(at);
     }
