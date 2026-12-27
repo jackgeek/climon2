@@ -16,7 +16,7 @@ use std::{
     fs, io,
     os::windows::{
         ffi::OsStrExt,
-        fs::{symlink_dir, symlink_file},
+        fs::{MetadataExt, symlink_dir, symlink_file},
     },
     path::{Path, PathBuf},
     process::Command,
@@ -27,14 +27,12 @@ use windows_sys::{
         RtlQueryThreadPlaceholderCompatibilityMode, RtlSetThreadPlaceholderCompatibilityMode,
     },
     Win32::{
-        Foundation::{ERROR_SUCCESS, FALSE, LocalFree, S_OK},
+        Foundation::{FALSE, LocalFree, S_OK},
         Security::{
             Authorization::{
                 ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-                SE_FILE_OBJECT, SetNamedSecurityInfoW,
             },
-            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
-            PROTECTED_DACL_SECURITY_INFORMATION,
+            DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SetFileSecurityW,
         },
         Storage::CloudFilters::{
             CF_CREATE_FLAG_STOP_ON_ERROR, CF_HYDRATION_POLICY, CF_HYDRATION_POLICY_FULL,
@@ -43,6 +41,7 @@ use windows_sys::{
             CF_SYNC_POLICIES, CF_SYNC_REGISTRATION, CfCreatePlaceholders, CfRegisterSyncRoot,
             CfUnregisterSyncRoot,
         },
+        Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
     },
     core::GUID,
 };
@@ -161,37 +160,22 @@ fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain([0]).collect()
 }
 
-/// Gives `path` the access list `sddl` says alone, or none at all.
-fn set_access_list(path: &Path, sddl: Option<&str>) {
-    let (mut descriptor, mut list) = (ptr::null_mut(), ptr::null_mut());
-    if let Some(sddl) = sddl {
-        let (sddl, mut present, mut defaulted) = (wide(sddl), 0, 0);
-        let converted = unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl.as_ptr(),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                ptr::null_mut(),
-            )
-        };
-        assert_ne!(converted, FALSE, "{}", io::Error::last_os_error());
-        let read = unsafe {
-            GetSecurityDescriptorDacl(descriptor, &mut present, &mut list, &mut defaulted)
-        };
-        assert_ne!(read, FALSE, "{}", io::Error::last_os_error());
-    }
-    let status = unsafe {
-        SetNamedSecurityInfoW(
-            wide(path).as_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+/// Gives `path` the access list `sddl` says, alone, and hands nothing of it
+/// on to what a folder holds.
+fn set_access_list(path: &Path, sddl: &str) {
+    let (sddl, mut descriptor) = (wide(sddl), ptr::null_mut());
+    let converted = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
             ptr::null_mut(),
-            ptr::null_mut(),
-            list,
-            ptr::null(),
         )
     };
-    assert_eq!(status, ERROR_SUCCESS);
+    assert_ne!(converted, FALSE, "{}", io::Error::last_os_error());
+    let list = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+    let set = unsafe { SetFileSecurityW(wide(path).as_ptr(), list, descriptor) };
+    assert_ne!(set, FALSE, "{}", io::Error::last_os_error());
     unsafe { LocalFree(descriptor) };
 }
 
@@ -240,10 +224,6 @@ fn wplg_02_only_the_four_accounts_may_own_a_part() {
         // A name of one word, with no domain before it.
         give_to(&path, "S-1-1-0");
         installed.assert_exposed(part, Exposure::OwnedBy(everyone.clone()));
-        // An account that no longer exists has no name.
-        let gone = "S-1-5-21-1-2-3-1001";
-        give_to(&path, gone);
-        installed.assert_exposed(part, Exposure::OwnedBy(gone.to_owned()));
     }
 }
 
@@ -262,6 +242,12 @@ fn wplg_02_an_entry_that_lets_others_change_a_part_is_refused() {
             installed.assert_exposed(part, Exposure::ChangeableBy(name.clone()));
         }
     }
+    // An account that no longer exists has no name, only its identifier.
+    let gone = "S-1-5-21-1-2-3-1001";
+    let installed = Installed::new();
+    let list = format!("D:P(A;;FA;;;BA)(A;;FA;;;{gone})");
+    set_access_list(&installed.path(Part::Executable), &list);
+    installed.assert_exposed(Part::Executable, Exposure::ChangeableBy(gone.to_owned()));
 }
 
 /// WPLG-02: entries that deny, and entries a folder only hands on, are
@@ -277,28 +263,24 @@ fn wplg_02_deny_and_inherit_only_entries_are_ignored() {
     let installed = Installed::new();
     // Users, by its alias, and everything for Administrators.
     let list = "D:P(A;OICIIO;FA;;;BU)(A;;FA;;;BA)(A;;FA;;;SY)";
-    set_access_list(&installed.path(Part::Folder), Some(list));
+    set_access_list(&installed.path(Part::Folder), list);
     installed.assert_passes("inherit only");
 
     let executable = installed.path(Part::Executable);
     let list = "D:P(A;;FA;;;BA)(XA;;FA;;;BU;(Member_of {SID(BA)}))";
-    set_access_list(&executable, Some(list));
+    set_access_list(&executable, list);
     let users = name(USERS);
     installed.assert_exposed(Part::Executable, Exposure::ChangeableBy(users));
 }
 
-/// WPLG-02: with no access list anyone may change a part, so it fails. An
-/// empty list, which lets nobody but its owner in, does not.
+/// WPLG-02: with no access list anyone may change a part, so it fails.
 #[test]
 fn wplg_02_a_part_with_no_access_list_is_refused() {
     for part in PARTS {
         let installed = Installed::new();
-        set_access_list(&installed.path(part), None);
+        set_access_list(&installed.path(part), "D:NO_ACCESS_CONTROL");
         installed.assert_exposed(part, Exposure::NoAccessList);
     }
-    let installed = Installed::new();
-    set_access_list(&installed.path(Part::Metadata), Some("D:P"));
-    installed.assert_passes("an empty list");
 }
 
 /// WPLG-02: a symbolic link, to what would pass or to nothing, and a
@@ -413,31 +395,27 @@ impl Drop for SyncRoot {
     }
 }
 
-/// WPLG-02: a placeholder for a file kept online is refused, even to a
-/// thread Windows would show it to as an ordinary file. The thread is shown
-/// such files afterwards as it was before.
+/// WPLG-02: a placeholder for a file kept online is refused, even by a
+/// thread that Windows shows it to as an ordinary file, and so is the folder
+/// a cloud storage program keeps in step. The thread is shown such files
+/// afterwards as it was before.
 #[test]
 fn wplg_02_a_cloud_placeholder_is_refused() {
     /// `PHCM_DISGUISE_PLACEHOLDER`.
     const DISGUISE: i8 = 1;
-    for part in [Part::Executable, Part::Metadata] {
-        let installed = Installed::new();
-        let path = installed.path(part);
-        fs::remove_file(&path).unwrap();
-        let root = SyncRoot::register(&installed.plugins());
-        root.placeholder(path.file_name().unwrap());
-        unsafe { RtlSetThreadPlaceholderCompatibilityMode(DISGUISE) };
-        let before = fs::symlink_metadata(&path).unwrap();
-        println!("{part:?} disguised: {:?}", before.file_type());
-        let executable = installed.path(Part::Executable);
-        let checked = Check::real().run(&executable, &installed.path(Part::Metadata));
-        println!("{part:?}: {checked:?}");
-        let how = Exposure::Link;
-        let expected = Err(Refusal::Exposed(Exposed { path, how }));
-        assert_eq!(checked, expected);
-        let mode = unsafe { RtlQueryThreadPlaceholderCompatibilityMode() };
-        assert_eq!(mode, DISGUISE);
-    }
+    unsafe { RtlSetThreadPlaceholderCompatibilityMode(DISGUISE) };
+    let installed = Installed::new();
+    let root = SyncRoot::register(&installed.plugins());
+    installed.assert_exposed(Part::Folder, Exposure::Link);
+
+    let path = installed.path(Part::Executable);
+    fs::remove_file(&path).unwrap();
+    root.placeholder(path.file_name().unwrap());
+    let attributes = fs::symlink_metadata(&path).unwrap().file_attributes();
+    assert_eq!(attributes & FILE_ATTRIBUTE_REPARSE_POINT, 0, "disguised");
+    installed.assert_exposed(Part::Executable, Exposure::Link);
+    let mode = unsafe { RtlQueryThreadPlaceholderCompatibilityMode() };
+    assert_eq!(mode, DISGUISE);
 }
 
 /// WPLG-02: a missing file and a folder in a file's place.

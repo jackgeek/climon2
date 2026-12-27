@@ -104,8 +104,9 @@ fn wplg_02_a_plugin_others_may_change_is_named_and_not_started() {
     let plugins = setup.plugins();
     install(&plugins, "climon2-transport-foo");
     let parts = [
-        plugins.clone(),
+        // The folder's fault is found before the metadata file's.
         plugins.join("climon2-transport-foo.toml"),
+        plugins.clone(),
         plugins.join("climon2-transport-foo.exe"),
     ];
     let (mut before, mut after) = (String::new(), String::new());
