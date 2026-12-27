@@ -424,11 +424,12 @@ jobs:
       - name: Test the relay and its fixture replay
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-relay --no-fail-fast
-      # The web monitor's own tests (#1433); this builds the climon2-web.exe
-      # that a test install without a zip holds.
-      - name: Test the web monitor
+      # Builds the climon2-web.exe that a test install without a zip holds
+      # (#1433). The package has no platform code, so its own tests run on
+      # Linux only (ADR 0026); the Web tests run the program here.
+      - name: Build the web monitor
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p climon2-web --no-fail-fast
+        run: cargo test --locked -p climon2-web --no-run
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
         if: ${{ !cancelled() }}

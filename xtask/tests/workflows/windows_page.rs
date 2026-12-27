@@ -83,7 +83,7 @@ fn the_windows_page_job_tests_the_exact_windows_zip_in_chromium() {
     );
 }
 
-/// #1433: the Windows Test job runs the web monitor's own tests, and then the
+/// #1433: the Windows Test job builds the web monitor's program, and then runs the
 /// Web layer against the exact zip, with no scenario left to a build of the
 /// workspace.
 #[test]
@@ -93,7 +93,7 @@ fn the_windows_test_job_runs_the_web_layer_against_the_zip() {
     in_order(
         &test,
         &[
-            "run: cargo test --locked -p climon2-web --no-fail-fast",
+            "run: cargo test --locked -p climon2-web --no-run",
             "name: release-dist-windows-x86_64-msvc",
             "- name: Test the packaged web monitor",
             "cargo test --locked -p climon2-e2e --test web --test web_requests --test web_page --test web_windows --no-fail-fast",
