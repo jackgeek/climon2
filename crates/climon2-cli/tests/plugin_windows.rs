@@ -140,11 +140,11 @@ fn tlk_12_a_relay_is_reached_through_its_plugin(model: HostModel) {
         return;
     };
     let (package, home) = (Package::new(), Home::new());
+    let plugins = home.home().join("plugins");
+    fs::create_dir_all(&plugins).unwrap();
     let config = "[relay]\ntransport = \"foo\"\n";
     fs::write(home.home().join("config.toml"), config).unwrap();
     let stand_in = PluginStandIn::new();
-    let plugins = home.home().join("plugins");
-    fs::create_dir(&plugins).unwrap();
     stand_in.install(&plugins, "foo", "link = [\"relay\"]\n");
     stand_in.next(Behaviour::exact().supporting(false, &["relay"]));
 
