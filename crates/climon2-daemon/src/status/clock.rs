@@ -118,7 +118,11 @@ mod hooked {
     /// whenever it changes a clock or sets `.hold` lets the daemon sleep
     /// while idle, as time moves only when the test moves it (#1461). Until
     /// its first connection the daemon reads the file every [`PAUSE`], for
-    /// tests that set the clock without waking it. The turns started so far
+    /// tests that set the clock without waking it; from then on only a turn
+    /// that took a connection, or was held, reads it. So the turn that reads
+    /// a value also took the connection that announced it, and none is left
+    /// to cause another turn (#2654). The end of the first turn that took a
+    /// connection is said by a `.woken` sibling. The turns started so far
     /// and the sleeps the loop took with nothing under way are written to a
     /// `.turns` sibling just before `.ack`.
     pub struct HookedClock {
@@ -131,6 +135,10 @@ mod hooked {
         sleeps: u64,
         /// The test woke the daemon at least once.
         woken: bool,
+        /// The `.woken` sibling says so.
+        said_woken: bool,
+        /// This turn reads the file.
+        reads: bool,
         wake: Option<SocketListener>,
     }
 
@@ -161,6 +169,8 @@ mod hooked {
                 turns: u64::default(),
                 sleeps: u64::default(),
                 woken: false,
+                said_woken: false,
+                reads: true,
                 path,
                 millis: u64::default(),
                 acknowledged: None,
@@ -175,13 +185,17 @@ mod hooked {
 
     impl Clock for HookedClock {
         fn turn_starting(&mut self) -> io::Result<()> {
+            let mut told = false;
             while self.wake.as_ref().is_some_and(|wake| wake.accept().is_ok()) {
-                self.woken = true;
+                told = true;
             }
+            self.woken |= told;
             while sibling(&self.path, ".hold").try_exists()? {
                 fs::write(sibling(&self.path, ".held"), b"")?;
                 std::thread::sleep(PAUSE);
+                told = true;
             }
+            self.reads = told || !self.woken;
             self.turns += 1;
             Ok(())
         }
@@ -199,7 +213,9 @@ mod hooked {
         }
 
         fn now(&mut self) -> Now {
-            self.millis = self.read().unwrap_or(self.millis);
+            if self.reads {
+                self.millis = self.read().unwrap_or(self.millis);
+            }
             Now {
                 monotonic: Duration::from_millis(self.millis),
                 utc: Utc::from_unix_millis(self.millis).expect("a value read as a UTC time"),
@@ -207,6 +223,10 @@ mod hooked {
         }
 
         fn turn_ended(&mut self) -> io::Result<()> {
+            if self.woken && !self.said_woken {
+                fs::write(sibling(&self.path, ".woken"), b"")?;
+                self.said_woken = true;
+            }
             if self.acknowledged != Some(self.millis) {
                 let counts = format!("{} {}", self.turns, self.sleeps);
                 fs::write(sibling(&self.path, ".turns"), counts)?;
@@ -251,6 +271,39 @@ mod hooked {
             assert_eq!(turn(&mut clock, "2000"), "2 1");
             assert_eq!(ready(&clock), 0);
             assert_eq!(clock.rest(Duration::from_secs(9)), Duration::MAX);
+        }
+
+        /// #2654: once woken, a turn with no wake to take leaves a new value
+        /// for the turn that takes its wake, and acknowledges nothing; the
+        /// end of the first turn that took one is said. A turn that was held
+        /// reads the clock too.
+        #[test]
+        fn once_woken_only_a_turn_that_took_a_wake_or_was_held_reads_the_clock() {
+            let home = tempfile::tempdir().unwrap();
+            let path = home.path().join("clock");
+            let mut clock = HookedClock::new(path.clone());
+            let read = |clock: &mut HookedClock, millis: &str| {
+                turn(clock, millis);
+                fs::read_to_string(sibling(&path, ".ack")).unwrap()
+            };
+            let said = || sibling(&path, ".woken").exists();
+            assert_eq!((read(&mut clock, "1000"), said()), ("1000".into(), false));
+            let wake = || drop(SocketStream::connect(sibling(&path, ".wake")).unwrap());
+            wake();
+            assert_eq!((read(&mut clock, "2000"), said()), ("2000".into(), true));
+            assert_eq!(read(&mut clock, "3000"), "2000");
+            wake();
+            assert_eq!(read(&mut clock, "3000"), "3000");
+
+            let hold = sibling(&path, ".hold");
+            fs::write(&hold, b"").unwrap();
+            let held = sibling(&path, ".held");
+            let released = std::thread::spawn(move || {
+                climon2_test_term::give_up::wait_for("the hold", || held.exists().then_some(()));
+                fs::remove_file(hold).unwrap();
+            });
+            assert_eq!(read(&mut clock, "4000"), "4000");
+            released.join().unwrap();
         }
     }
 }

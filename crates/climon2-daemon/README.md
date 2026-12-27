@@ -912,7 +912,9 @@ space. The daemon listens at `PATH.wake`; a test that connects to it whenever
 it changes PATH or creates `PATH.hold` makes the daemon sleep, once idle, until
 the next connection, as time moves only when the test sets it. Until its first
 connection, or when it cannot listen there, the daemon reads PATH every 2 ms,
-for tests that set the clock without waking it. The job looks run on the
+for tests that set the clock without waking it; from the first on, only a turn
+that took a connection, or was held, reads PATH. The end of the first turn
+that took a connection is said by the file `PATH.woken`. The job looks run on the
 timers clock (`CLIMON2_DAEMON_TIMERS_CLOCK`): one standing still gives an idle
 daemon no deadline, so a test that moves it to a job look wakes the daemon too.
 A failure to write these files is a session I/O failure.

@@ -8,7 +8,7 @@
 use super::{
     advance, end_by_kill, exited, fixture_pid,
     interactive::{Attached, geometry},
-    stand_status_clock, status,
+    rested, stand_status_clock, status,
     status::Watcher,
     turns,
 };
@@ -31,6 +31,7 @@ fn resting_with(mode: &str, configure: impl FnOnce(&mut Command)) -> (Session, S
         crate::keep(command);
         configure(command);
     });
+    rested(&session);
     advance(&session, 1);
     (session, timers)
 }
@@ -73,6 +74,7 @@ fn a_session_waiting_for_its_first_client_sleeps_between_turns() {
     let (session, timers) = crate::timed_with("silent", |command, home| {
         stand_status_clock(command, home);
     });
+    rested(&session);
     advance(&session, 1);
     advance(&session, 2);
     let (turned, slept) = turns(&session);

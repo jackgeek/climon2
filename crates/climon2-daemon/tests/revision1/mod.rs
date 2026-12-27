@@ -262,6 +262,17 @@ fn wake(path: &std::path::Path) {
     let _ = UnixStream::connect(path.with_extension("wake"));
 }
 
+/// Wakes the daemon for the first time, and waits, bounded, until a turn
+/// that took that has ended. From then on each value set by [`move_clock`]
+/// costs one turn: before, the daemon may read a value on its own and be
+/// woken for it in a later turn (#2654).
+fn rested(session: &Session) {
+    let path = clock_file(session);
+    wake(&path);
+    let woken = path.with_extension("woken");
+    give_up::wait_for("the daemon to be woken", || woken.exists().then_some(()));
+}
+
 /// The turns the daemon of `session` had started when it acknowledged the
 /// controllable clock's last value, and the sleeps it had taken with
 /// nothing under way.
