@@ -3,14 +3,14 @@
 //! The host's real start code runs the executable a release ships from a
 //! version folder, and only Microsoft's `devtunnel` program is a stand-in.
 //! The plugin runs on the system's clock, so a test here waits for what it
-//! says and never for a time; the times are held to in the plugin's own
-//! tests.
+//! says and never for a time, and bears an answer that comes too late; the
+//! times are held to in the plugin's own tests.
 use crate::{
     host_gone::{HUB, Host},
     packaged::{Packaged, SIGN_IN_NEEDED, Shown},
     support::{PORT, sentence},
 };
-use climon2_plugin_host::{Event, Reply, Report, Serving, Standing};
+use climon2_plugin_host::{Reply, Serving};
 use climon2_plugin_stand_in::wait_for;
 use climon2_provider_stand_in::{Program, ProviderStandIn};
 use std::{
@@ -83,12 +83,11 @@ fn fp_01_the_packaged_devtunnel_is_loaded_in_every_role_and_end() {
         let mut plugin = packaged.start(serving);
         let hub = serving == Serving::Hub;
         if hub {
-            packaged.ready(&mut plugin);
+            packaged.scenario.ready(&mut plugin);
         } else {
             assert_eq!(packaged.reported(&mut plugin), CANNOT_YET);
         }
-        let program = format!("{} serve", packaged.executable.display());
-        assert_eq!(packaged.scenario.processes(), [program]);
+        packaged.scenario.runs_once(&packaged.executable);
         plugin.stop(packaged.scenario.now);
         packaged.scenario.finish(&mut plugin);
         assert_eq!(packaged.provider.calls().is_empty(), !hub);
@@ -156,11 +155,14 @@ fn dt_01_a_signed_out_user_is_signed_in_by_device_code_through_a_prompt() {
     // The user backs out: the sign-in is gone, and the state stays.
     assert!(plugin.host().unwrap().answer(number, Reply::Cancelled));
     login.wait_for_end();
-    assert_eq!(plugin.standing(), SIGN_IN_NEEDED);
+    let scenario = &packaged.scenario;
+    scenario.until(&mut plugin, "the state to stay", |plugin, _| {
+        plugin.standing() == SIGN_IN_NEEDED
+    });
 
     // Signed in with `devtunnel` itself, or by another instance.
     packaged.plays(USER, "user-logged-in");
-    packaged.ready(&mut plugin);
+    scenario.ready(&mut plugin);
     assert!(plugin.host().unwrap().prompt().is_none());
     assert_eq!(packaged.ran(LOGIN), 1);
 
@@ -172,11 +174,8 @@ fn dt_01_a_signed_out_user_is_signed_in_by_device_code_through_a_prompt() {
     login.release("signed-in");
     login.wait_for_end();
     packaged.plays(USER, "user-logged-in");
-    packaged.withdrawn(&mut plugin, |_, events| events.contains(&Event::Ready));
-    assert!(matches!(
-        plugin.standing(),
-        Standing::Running(Report::Up(_))
-    ));
+    scenario.ready(&mut plugin);
+    assert!(plugin.host().unwrap().prompt().is_none());
 
     plugin.stop(packaged.scenario.now);
     packaged.scenario.finish(&mut plugin);
@@ -193,22 +192,22 @@ fn dt_01_a_host_that_cannot_prompt_is_not_prompted_again() {
     let mut plugin = packaged.start(Serving::Hub);
     plugin.cannot_prompt();
     let scenario = &packaged.scenario;
-    scenario.until(&mut plugin, "the sign-in to be ended", |_, _| {
+    scenario.until(&mut plugin, "the sign-in to be ended", |plugin, _| {
         let calls = packaged.provider.calls();
         let mut logins = calls.iter().filter(|call| call.arguments() == LOGIN);
-        logins.any(|login| login.end().is_some())
+        let ended = logins.any(|login| login.end().is_some());
+        ended && plugin.standing() == SIGN_IN_NEEDED
     });
-    assert_eq!(plugin.standing(), SIGN_IN_NEEDED);
     assert!(plugin.host().unwrap().prompt().is_none());
 
     packaged.plays(USER, "user-logged-in");
-    packaged.ready(&mut plugin);
+    scenario.ready(&mut plugin);
     packaged.plays(USER, "user-not-logged-in");
     scenario.until(&mut plugin, "the login to be lost", |plugin, _| {
         plugin.standing() == SIGN_IN_NEEDED
     });
     packaged.plays(USER, "user-logged-in");
-    packaged.ready(&mut plugin);
+    scenario.ready(&mut plugin);
     plugin.stop(scenario.now);
     scenario.finish(&mut plugin);
     assert_eq!(packaged.ran(LOGIN), 1);
@@ -254,7 +253,8 @@ fn fp_07_two_instances_for_one_home_and_a_sign_in_completed_by_one() {
     logins[0].wait_for_end();
     packaged.plays(USER, "user-logged-in");
     for plugin in &mut plugins {
-        packaged.withdrawn(plugin, |_, events| events.contains(&Event::Ready));
+        packaged.scenario.ready(plugin);
+        assert!(plugin.host().unwrap().prompt().is_none());
     }
     logins[1].wait_for_end();
     for plugin in &mut plugins {
@@ -272,10 +272,9 @@ fn dt_09_a_program_that_is_too_old_is_told_with_what_to_do() {
     let packaged = devtunnel("", "user-logged-in");
     packaged.plays(VERSION, "version-too-old");
     let mut plugin = packaged.start(Serving::Hub);
-    let why = packaged.reported(&mut plugin);
     let begins = "the program it drives is missing or too old; \
                   the plugin says \"devtunnel is version 1.0.2213, older than 1.0.2214; install";
-    assert!(why.starts_with(begins), "{why}");
+    let why = packaged.scenario.says(&mut plugin, "devtunnel", begins);
     assert!(why.contains("set the option program"), "{why}");
     assert!(why.chars().count() <= 500 && !why.contains('|'), "{why}");
     let refused = packaged.refused(&mut plugin, "joyful-horse-4mqvwdx.eun1");
