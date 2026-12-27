@@ -2,11 +2,11 @@
 //! promises on Windows alone, at the Web layer: `c2 web` in a test home,
 //! real programs, no browser. The scenarios are the Windows form of
 //! WREQ-01, WREQ-01-W, the ways a console stops the web monitor
-//! (WLIFE-02-W, the part with no web view), and that another account of the
-//! machine gets nothing (WREV-07-W, WCMD-07-W; THR-15). Ctrl+Break at
-//! `c2 web pair`, which only Windows has, is here too (#1435). Every other
-//! scenario is written once for every platform, in the package's other files
-//! that build on Windows.
+//! (WLIFE-02-W, the part with no web view; `web_stop.rs` has the rest), and
+//! that another account of the machine gets nothing (WREV-07-W, WCMD-07-W;
+//! THR-15). Ctrl+Break at `c2 web pair`, which only Windows has, is here too
+//! (#1435). Every other scenario is written once for every platform, in the
+//! package's other files that build on Windows.
 //!
 //! WREV-07-W and WCMD-07-W read each descriptor with the harness's own
 //! reader (`climon2_test_term::web::Kept`), and reach for each file as a

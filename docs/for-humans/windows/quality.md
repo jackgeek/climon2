@@ -180,9 +180,16 @@ zip, by these files of `crates/climon2-e2e/tests`:
   `web_revoke_all.rs`: pairing, signing in and the commands of `c2 web`
   ([#1435](https://github.com/jackgeek/climon2/issues/1435)). They run on
   macOS and Linux too.
+- `web_views.rs`, `web_show.rs`, `web_slow.rs`, `web_share.rs`,
+  `web_grace.rs`, `web_behind.rs`, `web_history.rs`, `web_delete.rs`,
+  `web_stop.rs` and `web_resume.rs`: real sessions that web views show, drive
+  and share ([#1436](https://github.com/jackgeek/climon2/issues/1436)). They
+  run on macOS and Linux too. The sessions there run a few lines of bash. Here
+  they run the test program once more, as a full-screen program that writes
+  the same bytes (`tests/windows/programs.rs`).
 
-Some scenarios of the last group move a clock or have a `c2` state another
-version. The zip's programs have no test hooks, so these scenarios pass there
+Some scenarios of the last two groups move a clock or have a `c2` state
+another version. The zip's programs have no test hooks, so these scenarios pass there
 without running, and the job runs their files a second time on a test build.
 No other test file of that package builds on Windows.
 
