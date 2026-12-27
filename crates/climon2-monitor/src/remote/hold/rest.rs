@@ -136,6 +136,11 @@ impl Linking {
 mod tests {
     use super::super::tests::*;
     use super::*;
+    use crate::{monitor::Clock, remote::tests::Still};
+    use std::{
+        sync::{Mutex, mpsc},
+        time::SystemTime,
+    };
 
     /// Owner decision on #512, #789: a relay whose record waits for it
     /// to change is told to the monitor as not dialling once for each
@@ -214,5 +219,52 @@ mod tests {
         linking.ending.store(false, Ordering::Relaxed);
         linking.stopping.store(true, Ordering::Relaxed);
         assert!(linking.rested(None, &dialled));
+    }
+
+    /// A clock that stands still and tells of each wait looked at and kept.
+    struct Kept(Arc<Still>, Mutex<mpsc::Sender<()>>);
+
+    impl Clock for Kept {
+        fn now(&self) -> Instant {
+            self.0.now()
+        }
+
+        fn wall(&self) -> SystemTime {
+            self.0.wall()
+        }
+
+        fn kept(&self, _: &'static str, _: Instant) {
+            let _ = self.1.lock().unwrap().send(());
+        }
+    }
+
+    /// #2400: a relay that rests looks for its plugin's `ready`, and for
+    /// being told to end, by itself: each ends the wait though the store's
+    /// watcher publishes nothing after it, and the clock stands still.
+    #[test]
+    fn a_wait_ends_for_ready_or_the_roster_with_no_new_look_at_the_store() {
+        for ready in [true, false] {
+            let (mut linking, _heard, _directory) = linking();
+            let (keeps, kept) = mpsc::channel();
+            linking.clock = Arc::new(Kept(Still::new(), Mutex::new(keeps)));
+            let dialled = waiting(false, false);
+            linking.snapshots.publish(vec![dialled.clone()]);
+            let said = linking.held_by(&PluginName::parse("foo").unwrap());
+            let next = Some(linking.clock.now() + Duration::from_secs(1));
+            linking.waits(redial::LOST, next);
+            let ending = Arc::clone(&linking.ending);
+            let resting = thread::spawn(move || linking.rest(next, &dialled));
+            // Once as the rest begins, and then within its wait.
+            for _ in 0..2 {
+                crate::give_up::received("the wait looked at", &kept);
+            }
+            if ready {
+                said.say();
+            } else {
+                ending.store(true, Ordering::Relaxed);
+            }
+            crate::give_up::wait_for("the wait to end", || resting.is_finished().then_some(()));
+            resting.join().unwrap();
+        }
     }
 }

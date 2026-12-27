@@ -98,7 +98,7 @@ impl Linking {
 
     /// `plugin` holds the relay's path from now, and says `ready` where
     /// this gives: one another plugin held is released first.
-    fn held_by(&self, plugin: &PluginName) -> Ready {
+    pub(super) fn held_by(&self, plugin: &PluginName) -> Ready {
         let held = |path: &Path| path.plugin == *plugin;
         if !self.path.borrow().as_ref().is_some_and(held) {
             self.release();
