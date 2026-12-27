@@ -11,16 +11,19 @@ export const SLIP = 15;
 /** Fingers, each at its place on the page. */
 type Fingers = ArrayLike<{ clientX: number; clientY: number }>;
 
+/** A place on the page, by its edges. */
+type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
+
 /** Whether the last finger was lifted, alone, within `box`: `touches` are those still down. */
-export function liftedOn(
-  box: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
-  { touches, changedTouches }: { touches: Fingers; changedTouches: Fingers },
-): boolean {
+export function liftedOn(box: Box, { touches, changedTouches }: { touches: Fingers; changedTouches: Fingers }): boolean {
   const finger = changedTouches[0];
-  if (!finger || changedTouches.length > 1 || touches.length > 0) {
+  if (!finger || touches.length + changedTouches.length > 1) {
     return false;
   }
-  const { clientX: x, clientY: y } = finger;
+  return within(box, finger);
+}
+
+function within(box: Box, { clientX: x, clientY: y }: Fingers[number]): boolean {
   return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 }
 

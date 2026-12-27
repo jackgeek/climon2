@@ -55,16 +55,22 @@ export class Turned {
     if (!typing) {
       return undefined;
     }
-    const by = whole - above.height;
-    this.covers = { by, whole };
+    this.covers = { by: whole - above.height, whole };
+    return this.counts(this.covers.by) ? above : { ...above, height: whole - this.hidden(whole, wide) };
+  }
+
+  /** Whether what iOS says is covered, `by`, is all that is: the whole keyboard, or the bar alone. */
+  private counts(by: number): boolean {
     if (by > BAR) {
       this.attached = false;
-      return above;
+      return true;
     }
-    if (this.attached) {
-      return above;
-    }
-    return { ...above, height: whole - (this.covered.get(whole) ?? (whole > wide ? UPRIGHT : SIDEWAYS)) };
+    return this.attached;
+  }
+
+  /** What the keyboard covers of a page of this size, as iOS counted it last or else estimated. */
+  private hidden(whole: number, wide: number): number {
+    return this.covered.get(whole) ?? (whole > wide ? UPRIGHT : SIDEWAYS);
   }
 
   /** Nothing is covered any longer: what was covered last is what the keyboard covers. */
