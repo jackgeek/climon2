@@ -3,8 +3,8 @@
 //! it ends (measured, #944), so nothing here is ever cleaned up. It is never
 //! run with `--bg`, which would outlive the plugin.
 //!
-//! What it forwards is the role's to say, in its arguments. The web role
-//! (#2420) can use this too.
+//! What it forwards, and whether it is `tailscale serve` or `tailscale
+//! funnel`, is the role's to say, in its arguments.
 use crate::program::TAILSCALE;
 use climon2_plugin_base::{Code, Event, Host, Run, State, Stopping, Stream, Trouble};
 use std::{
@@ -66,7 +66,7 @@ struct Said {
 }
 
 impl Serve {
-    /// One that runs `tailscale serve` with `arguments`, and nothing yet.
+    /// One that runs `tailscale` with `arguments`, and nothing yet.
     pub fn new(arguments: Vec<String>) -> Self {
         Self {
             arguments,
@@ -123,7 +123,7 @@ impl Serve {
 
     fn run(&mut self, now: Duration, host: &mut Host) {
         let mut command = TAILSCALE.command(&self.program);
-        command.arg("serve").args(&self.arguments);
+        command.args(&self.arguments);
         self.again = None;
         self.command = Some(Command {
             run: host.run(command, Stopping::Terminate),

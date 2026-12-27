@@ -111,7 +111,17 @@ Three other boundaries have their own records and are not repeated here:
   plugin opens the forward to the internet. A relay the user has listen on its
   Tailscale address or on every address is forwarded nowhere and is as open as
   the user made it. The plugin takes any listener on that address and port for
-  the relay, so the address it reports is, like every other, a hint. The relay at the other end still has to prove itself to
+  the relay, so the address it reports is, like every other, a hint. In the
+  web role, in which no program starts it yet
+  ([#2411](https://github.com/jackgeek/climon2/issues/2411)), it has Tailscale
+  serve the web monitor's one loopback port over HTTPS to machines of the
+  user's Tailscale network, for as long as the plugin runs. Only the option
+  `funnel = true`, written by the user, opens that address to anyone on the
+  internet; nothing else does, and a value that is not `true` or `false` is
+  refused. It reports which of the two is in force. With either, the encryption
+  ends on the serving machine, and pairing alone decides who gets in. An HTTPS
+  certificate makes the machine's name in that network public. The plugin does
+  not look at what else the user has Tailscale serve or open. The relay at the other end still has to prove itself to
   the hub monitor as on any other
   [monitor link](../../GLOSSARY.md#monitor-links)
   ([`climon2-transport-tailscale`](../../crates/climon2-transport-tailscale/README.md)).

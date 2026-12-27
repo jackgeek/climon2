@@ -139,6 +139,26 @@ pub fn not_the_operator() -> String {
     }
 }
 
+/// What an address of the web role leads to by either command.
+pub const TARGET: &str = "http://127.0.0.1:49152";
+
+/// The state once a browser can reach the web monitor at `origin`, which
+/// the user's own devices alone can read.
+pub fn up_on(origin: &str, reach: &str) -> Value {
+    let address = json!({"origin": origin, "reads": "devices", "reach": reach});
+    state(json!({"state": "up", "addresses": [address]}))
+}
+
+pub const CERTIFICATES: &str = "HTTPS certificates must be enabled for your tailnet before \
+                                Tailscale can serve the web monitor. This page says how.";
+pub const CERTIFICATES_PAGE: &str = "https://tailscale.com/docs/how-to/set-up-https-certificates";
+
+/// The state while the certificates are missing and no prompt says so.
+pub fn uncertified() -> Value {
+    let message = format!("{CERTIFICATES} {CERTIFICATES_PAGE}");
+    retrying("provider-error", &message)
+}
+
 /// The plugin at the hub end, driving `provider`.
 pub struct Hub {
     pub served: Served,
@@ -208,6 +228,54 @@ impl Relay {
     }
 }
 
+/// The plugin in the web role, for a web monitor on [`PORT`], driving
+/// `provider`.
+pub struct Web {
+    pub served: Served,
+    pub provider: ProviderStandIn,
+    _folder: tempfile::TempDir,
+}
+
+impl Web {
+    /// `serve` plays every command that serves, `tailscale serve` or
+    /// `tailscale funnel`.
+    pub fn new(status: &str, serve: &str, mut options: Value) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let provider = provider(folder.path(), status);
+        for command in ["serve", "funnel"] {
+            provider.answer(&[command], script(serve));
+        }
+        options["program"] = json!(provider.path());
+        let mut served = Served::web::<Tailscale>(&PLUGIN, PORT, options);
+        assert_eq!(served.next(), state(json!({"state": "starting"})));
+        Self {
+            served,
+            provider,
+            _folder: folder,
+        }
+    }
+
+    /// The next status plays `status`.
+    pub fn becomes(&mut self, status: &str) {
+        self.provider.answer(STATUS, script(status));
+        self.served.advance(POLL);
+    }
+
+    /// Every command that was to serve, in order.
+    pub fn serves(&self) -> Vec<Vec<String>> {
+        let calls = self.provider.calls().into_iter();
+        let arguments = calls.map(|call| call.arguments().to_vec());
+        arguments
+            .filter(|arguments| arguments != &["version"] && arguments != STATUS)
+            .collect()
+    }
+
+    pub fn finish(mut self) {
+        self.served.close();
+        self.served.over();
+    }
+}
+
 /// The plugin with no loop and no process: the test plays its loop.
 pub struct Bare {
     pub session: Session<Tailscale>,
@@ -217,16 +285,16 @@ pub struct Bare {
 impl Bare {
     pub fn started(program: &Path) -> Self {
         let options = json!({"options": {"program": program}});
-        Self::serving("hub", options)
+        Self::serving(json!({"role": "link", "end": "hub"}), options)
     }
 
-    /// The plugin at `end` of the link role, which `start` starts.
-    fn serving(end: &str, start: Value) -> Self {
+    /// The plugin in the role `hello` asks for, which `start` starts.
+    fn serving(mut hello: Value, start: Value) -> Self {
         let mut bare = Self {
             session: Session::new(&PLUGIN),
             now: Duration::from_millis(86_400_123),
         };
-        let hello = json!({"versions": [1], "role": "link", "end": end});
+        hello["versions"] = json!([1]);
         for (id, method, params) in [(1, "hello", hello), (2, "start", start)] {
             let line = json!({"id": id, "method": method, "params": params}).to_string();
             let next = bare.session.hear(bare.now, line.as_bytes());
@@ -275,7 +343,15 @@ impl Bare {
     pub fn forwarding(port: u16, mut options: Value) -> Self {
         options["program"] = json!(std::env::current_exe().unwrap());
         let start = json!({"port": port, "options": options});
-        Self::found(Self::serving("relay", start))
+        let relay = json!({"role": "link", "end": "relay"});
+        Self::found(Self::serving(relay, start))
+    }
+
+    /// The same in the web role, for a web monitor on [`PORT`].
+    pub fn publishing(mut options: Value) -> Self {
+        options["program"] = json!(std::env::current_exe().unwrap());
+        let start = json!({"port": PORT, "options": options});
+        Self::found(Self::serving(json!({"role": "web"}), start))
     }
 
     fn found(mut bare: Self) -> Self {

@@ -320,13 +320,17 @@ that says what it supports. The other three are not built.
 user's own `tailscale` program for a moment at a time, to read its version and,
 every 5 seconds, its status. While the machine is signed out it also runs
 `tailscale login`, until the user has signed in or backs out, or the plugin ends.
-It writes no file and listens on no port. In the web role it says that it
-cannot set up a connection yet, and starts nothing.
+It writes no file and listens on no port.
 
 **Current (#2419):** beside a relay it does the same, and also keeps one
 `tailscale serve` running in the foreground, which has Tailscale forward the
 relay's port. That program ends with the plugin and leaves no setting behind. A
 relay that already listens on the machine's Tailscale address gets none.
+
+**Current (#2420):** in the web role it keeps one `tailscale serve`, or with the
+option `funnel = true` one `tailscale funnel`, running the same way, which has
+Tailscale serve the web monitor's port over HTTPS. No program starts it in that
+role yet ([#2411](https://github.com/jackgeek/climon2/issues/2411)).
 
 **Current (#2396):** the start itself exists on Linux and macOS, in
 `climon2-plugin-host`. A relay uses it (#2408) to run the one plugin its user

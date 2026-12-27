@@ -1,0 +1,14 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "The words were measured of a second `tailscale serve --tcp` on one port, of 1.104.2 on Linux, for #944, and are here with port 443. No second `serve --https` was run. The stream and the exit code are written from the documentation"
+  },
+  "run": [
+    {
+      "stderr": "sending serve config: updating config: listener already exists for port 443\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}
