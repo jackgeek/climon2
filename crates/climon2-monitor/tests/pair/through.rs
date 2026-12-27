@@ -695,6 +695,25 @@ fn a_plugin_is_given_30_seconds_to_have_candidates() {
     }
 }
 
+/// A plugin that becomes ready while its answer is awaited, and then answers
+/// that it has none, is asked again: its answer may be older than its news.
+#[test]
+fn a_plugin_that_is_ready_before_it_answers_none_is_asked_again() {
+    let hub = Hub::new();
+    let (relay, pin) = invited("buildbox");
+    let candidate = Says::dial(&[relay.address]);
+    hub.plugins.script("foo", &[Says::Silent, candidate]);
+    let mut console = Scripted::terminal();
+    let plugins = hub.plugins.clone();
+    console
+        .once(hub.asked(1), hub.sends(&notice("ready", &json!({}))))
+        .once(|| true, || ())
+        .once(|| true, move || plugins.offer::<&str>("foo", &[]));
+    hub.pair(TRANSPORT_ADDRESS, Some("foo"), &pin, &mut console)
+        .unwrap();
+    assert!(hub.asked(2)());
+}
+
 /// PRM-01 in a command: an open prompt has no deadline, and its user's
 /// answer begins the 30 seconds afresh.
 #[test]
@@ -840,6 +859,32 @@ fn a_failed_pairing_run_spends_the_pin() {
         "{unpaired:?}"
     );
     relay.seen();
+    assert!(untouched(&next), "the PIN went to a second relay");
+}
+
+/// So does a pairing run that succeeded with a first link that did not:
+/// the invitation was used, and no other relay is given the PIN.
+#[test]
+fn a_failed_first_link_spends_the_pin() {
+    let hub = Hub::new();
+    let mut relay = TestRelay::named("buildbox");
+    relay.serve(key());
+    let pin = relay.invitations.mint(now(), &mut System);
+    let (next, _) = invited("next");
+    hub.plugins
+        .script("foo", &[Says::dial(&[relay.address, next.address])]);
+    let unpaired = hub
+        .pair(
+            TRANSPORT_ADDRESS,
+            Some("foo"),
+            &pin,
+            &mut Scripted::terminal(),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(unpaired, Unpaired::Refused(_, Refusal::FirstLink)),
+        "{unpaired:?}"
+    );
     assert!(untouched(&next), "the PIN went to a second relay");
 }
 

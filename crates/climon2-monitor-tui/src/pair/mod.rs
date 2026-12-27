@@ -166,6 +166,14 @@ mod tests {
         assert_eq!(reported(&paired("yak", false), true), line("yak"));
     }
 
+    /// PRM-04: a pairing that worked exits 0, and one that was stopped as
+    /// what stopped it says.
+    #[test]
+    fn prm_04_a_pairing_ends_the_command_with_its_status() {
+        assert_eq!(ended(Ok(paired("buildbox", false)), false).unwrap(), 0);
+        assert_eq!(ended(Err(Unpaired::Stopped(130)), false).unwrap(), 130);
+    }
+
     fn read(terminal: bool, input: &str) -> (String, String) {
         let mut prompt = Vec::new();
         let typed = read_pin(terminal, &mut input.as_bytes(), &mut prompt).unwrap();

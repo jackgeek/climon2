@@ -326,9 +326,10 @@ fn log_06_a_pairings_result_is_logged_without_its_pin() {
     );
 
     let (_directory, home) = self::home();
-    let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = listener.local_address().unwrap().to_string();
-    drop(listener);
+    // Held to the end: a port let go could be given to another test's relay,
+    // which would answer the dial (#1180).
+    let nothing = climon2_test_net::Refusing::bind();
+    let address = nothing.address().to_string();
     let logged = logged_pairing(&home, &address, &pin);
     assert!(logged.contains("INFO"), "{logged}");
     assert!(
@@ -369,9 +370,10 @@ fn each_pairing_makes_a_fresh_keypair_and_replaces_only_its_relays_record() {
 #[test]
 fn an_unreachable_relay_is_named_as_such_and_nothing_is_stored() {
     let (_directory, home) = home();
-    let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = listener.local_address().unwrap().to_string();
-    drop(listener);
+    // Held to the end: a port let go could be given to another test's relay,
+    // which would answer the dial (#1180).
+    let nothing = climon2_test_net::Refusing::bind();
+    let address = nothing.address().to_string();
     let refused = pair(&home, &address, &pin("12345678")).unwrap_err();
     assert!(matches!(refused, Unpaired::Unreachable(..)), "{refused:?}");
     assert!(

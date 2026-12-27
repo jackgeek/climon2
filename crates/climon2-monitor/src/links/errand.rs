@@ -147,7 +147,9 @@ struct Errand<'a, L: Launch> {
     crashed: Option<String>,
 }
 
-/// Whether a plugin that has no candidates may yet have some.
+/// Whether a plugin that has no candidates may yet have some: at first
+/// there is none.
+#[derive(Default)]
 struct Hope {
     /// It said that it is not ready, or something changed since it was last
     /// asked.
@@ -198,12 +200,7 @@ impl<'a, L: Launch> Errand<'a, L> {
             now,
             prompt: None,
             question: Question::Unasked,
-            hope: Hope {
-                any: false,
-                declined: false,
-                until: now,
-                again: false,
-            },
+            hope: Hope::default(),
             crashed: None,
         }
     }
@@ -391,12 +388,10 @@ impl<'a, L: Launch> Errand<'a, L> {
     /// its user `declined` it. A question it has yet to answer is not asked
     /// twice: it answers knowing what its user said.
     fn refreshed(&mut self, declined: bool) {
-        self.hope = Hope {
-            any: true,
-            declined,
-            until: self.now + RESOLVE_WITHIN,
-            again: matches!(self.question, Question::Empty(_)),
-        };
+        self.hope.any = true;
+        self.hope.declined = declined;
+        self.hope.until = self.now + RESOLVE_WITHIN;
+        self.hope.again = matches!(self.question, Question::Empty(_));
     }
 
     fn heard(&mut self, event: Event) -> Result<(), u32> {
@@ -404,16 +399,19 @@ impl<'a, L: Launch> Errand<'a, L> {
             Event::Prompted(_) => return self.prompted(),
             Event::Unprompted(_) => self.unprompted(),
             Event::Resolved { answer, .. } => self.resolved(answer),
-            Event::Diagnostic(line) => logged(self.name, &line),
-            Event::Ready | Event::Reported => self.changed(&event),
+            told => self.told(&told),
         }
         Ok(())
     }
 
     /// The plugin says it is ready, or how its transport does: once that is
-    /// up, it is as good as ready.
-    fn changed(&mut self, event: &Event) {
-        self.hope.again |= matches!(event, Event::Ready) || self.up();
+    /// up, it is as good as ready. Or it wrote a line for the log.
+    fn told(&mut self, event: &Event) {
+        match event {
+            Event::Diagnostic(line) => logged(self.name, line),
+            Event::Ready => self.hope.again = true,
+            _ => self.hope.again |= self.up(),
+        }
     }
 
     fn up(&self) -> bool {
