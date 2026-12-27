@@ -48,14 +48,14 @@ impl Account {
     }
 
     /// What the user types to sign in without this plugin.
-    fn by_hand(self) -> String {
+    fn yourself(self) -> String {
         format!("Sign in with: devtunnel {}", self.login().join(" "))
     }
 }
 
 impl Notice {
     fn text(&self, account: Account) -> String {
-        let by_hand = account.by_hand();
+        let yourself = account.yourself();
         match self {
             Self::Code(_) => format!(
                 "Sign in to dev tunnels with your {} account: \
@@ -63,10 +63,10 @@ impl Notice {
                 account.name()
             ),
             Self::Unshown => format!(
-                "devtunnel gave no sign-in address and code that can be shown here. {by_hand}"
+                "devtunnel gave no sign-in address and code that can be shown here. {yourself}"
             ),
-            Self::Spent => format!("The sign-in did not complete. {by_hand}"),
-            Self::Declined => by_hand,
+            Self::Spent => format!("The sign-in did not complete. {yourself}"),
+            Self::Declined => yourself,
         }
     }
 
