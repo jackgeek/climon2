@@ -150,7 +150,10 @@ names the address and skips the question:
 $ c2 web pair --address https://tunnel.example.net
 ```
 
-An address that the running web monitor does not serve ends the command
+`--address localhost` pairs at `localhost` when the web monitor has public
+addresses too. `http://localhost`, with any port or none, means the same.
+
+A public address that the running web monitor does not serve ends the command
 with 125 and the addresses it does serve. Ctrl+C at the question ends the
 command with 130, and nothing was started.
 
@@ -186,9 +189,22 @@ itself never draws a QR code. A pairing at `localhost` has none either,
 because a QR code is for another device, which cannot reach `localhost`.
 
 Scanning the QR code is the safer way to enter a code on another device,
-because the address comes from the web monitor and not from typing. The
-pairing code works at every address the web monitor serves, so a browser
-can also type it at `localhost`.
+because the address comes from the web monitor and not from typing.
+
+A pairing code works only at the address its pairing was started for, the
+one shown with it. That holds for a code from `c2 web pair` and for one
+from a paired browser, which is for the address that browser is at.
+`localhost` on any port is one address, so a browser that reaches the web
+monitor through a forward from another local port can use a `localhost`
+code. Typed at any other address, the right code is refused as a wrong one
+is, and counts as one of the five wrong codes that cancel a pairing. The
+browser is not told why; the web monitor's log names the address the code
+was typed at.
+
+On another device, `localhost` is whatever answers on that device's own
+port. When you pair through an SSH forward, do it only from a device whose
+other users you trust: neither the address nor the check number shows that
+a page there is somebody else's.
 
 ### Approving it
 
