@@ -12,11 +12,12 @@ use climon2_platform::{
     home_lock::{self, Held, Taken},
     link_socket::{self, LinkListener},
 };
+use climon2_test_net::{OwnPort, listens};
 use std::{
     ffi::OsString,
     fs::File,
     io::{self, Write},
-    net::{SocketAddr, TcpStream},
+    net::TcpStream,
     os::fd::{AsRawFd, RawFd},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -33,21 +34,22 @@ const WAIT: Duration = Duration::from_secs(10);
 struct Relay {
     _folder: tempfile::TempDir,
     lock_path: PathBuf,
-    address: SocketAddr,
+    port: OwnPort,
     handover: Handover,
 }
 
-/// A relay's listener on loopback and its lock in a fresh folder.
+/// A relay's listener on a port of the test's own and its lock in a fresh
+/// folder.
 fn relay() -> Relay {
     let folder = tempfile::tempdir().unwrap();
     let lock_path = folder.path().join("relay.lock");
     let lock = held(&lock_path);
-    let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = listener.local_address().unwrap();
+    let port = OwnPort::claim();
+    let listener = link_socket::listen(port.address()).unwrap();
     Relay {
         _folder: folder,
         lock_path,
-        address,
+        port,
         handover: Handover::new(vec![listener], lock),
     }
 }
@@ -132,12 +134,12 @@ fn the_program_a_command_runs_holds_the_listener_and_the_lock() {
     }
 
     assert!(busy(&relay.lock_path), "the program holds the lock");
-    TcpStream::connect(relay.address).expect("the port is still open");
+    TcpStream::connect(relay.port.address()).expect("the port is still open");
 
     child.stdin.take().unwrap().write_all(b"done\n").unwrap();
     assert!(child.wait().unwrap().success());
     drop(held(&relay.lock_path));
-    assert!(TcpStream::connect(relay.address).is_err());
+    assert!(!listens(relay.port.address()).unwrap());
 }
 
 /// Only the program the command runs gets them. Another program this
@@ -163,7 +165,7 @@ fn a_program_started_while_a_hand_over_is_prepared_holds_neither() {
 
     assert!(!busy(&relay.lock_path), "the other program holds the lock");
     assert!(
-        TcpStream::connect(relay.address).is_err(),
+        !listens(relay.port.address()).unwrap(),
         "the other program holds the listener"
     );
 
@@ -178,7 +180,7 @@ fn a_program_started_while_a_hand_over_is_prepared_holds_neither() {
 fn a_hand_over_taken_is_the_listener_and_the_lock_that_were_passed() {
     let _inheriting = INHERITING.lock().unwrap();
     let relay = relay();
-    let early = TcpStream::connect(relay.address).unwrap();
+    let early = TcpStream::connect(relay.port.address()).unwrap();
     let mut command = Command::new("/bin/true");
     relay.handover.pass(&mut command).unwrap();
     let value = named(&command);
@@ -194,7 +196,7 @@ fn a_hand_over_taken_is_the_listener_and_the_lock_that_were_passed() {
     let [listener] = &listeners[..] else {
         panic!("one listener");
     };
-    assert_eq!(listener.local_address().unwrap(), relay.address);
+    assert_eq!(listener.local_address().unwrap(), relay.port.address());
     accepts(listener);
     drop(early);
     assert!(busy(&relay.lock_path));
@@ -274,7 +276,7 @@ fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
     let (listener, lock) = numbers(&value);
     let folder = tempfile::tempdir().unwrap();
     let plain = File::create(folder.path().join("plain")).unwrap();
-    let connected = TcpStream::connect(relay.address).unwrap();
+    let connected = TcpStream::connect(relay.port.address()).unwrap();
     let another_open = File::open(path).unwrap();
     let not_listening = [plain.as_raw_fd(), connected.as_raw_fd()];
     for descriptor in not_listening {

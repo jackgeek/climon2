@@ -39,6 +39,8 @@ workspace = true
 # The Windows exec tests check the daemon's job and end processes left running;
 # the monitor tests stall a library load with an oplock.
 [target.'cfg(windows)'.dev-dependencies]
+# Ports that no other test's listener takes (#2562).
+climon2-test-net = { path = "../climon2-test-net" }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",

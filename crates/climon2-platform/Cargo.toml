@@ -31,6 +31,8 @@ workspace = true
 # Its own tests build the hook clock, as a package's tests may (#322).
 climon2-platform = { path = ".", features = ["test-hooks"] }
 climon2-fixtures = { path = "../climon2-fixtures" }
+# Ports that no other test's listener takes (#2562).
+climon2-test-net = { path = "../climon2-test-net" }
 filetime = "0.2.29"
 serde_json.workspace = true
 tempfile = "3.27.0"
