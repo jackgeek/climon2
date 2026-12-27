@@ -488,9 +488,8 @@ fn write(
         buffer.set_stringn(x, y, machine, room, chip);
     }
     let after = taken.min(room);
-    if lines.wraps != Wraps::No {
+    if let Some(broken) = lines.broken(room) {
         let starts = std::iter::once(after).chain(std::iter::repeat(0));
-        let broken = lines.broken(room).unwrap_or_default();
         for ((y, start), line) in (y..).zip(starts).zip(broken) {
             buffer.set_string(x + start as u16, y, line, style);
         }
