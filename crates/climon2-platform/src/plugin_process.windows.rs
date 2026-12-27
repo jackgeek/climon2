@@ -154,7 +154,9 @@ struct Start {
 }
 
 impl Start {
-    fn create(&mut self) -> io::Result<(OwnedHandle, OwnedHandle, u32)> {
+    /// The attributes that name the job and all that is inherited. They
+    /// point into this `Start`.
+    fn attributes(&self) -> io::Result<Attributes> {
         let mut attributes = Attributes::new(2)?;
         attributes.update(
             PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
@@ -166,6 +168,11 @@ impl Start {
             (&raw const self.job).cast(),
             size_of_val(&self.job),
         )?;
+        Ok(attributes)
+    }
+
+    fn create(&mut self) -> io::Result<(OwnedHandle, OwnedHandle, u32)> {
+        let mut attributes = self.attributes()?;
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
