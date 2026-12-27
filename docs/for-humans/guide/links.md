@@ -297,7 +297,8 @@ your answer or closes a message, Esc cancels the question, and Ctrl+C stops the
 command without pairing. An answer the plugin wants hidden shows as dots. What
 you type before a question appears is not taken as its answer. Without a
 terminal, for example in a script, no question can be asked: pair in a terminal
-once to sign in. A running monitor cannot show a plugin's questions yet either.
+once to sign in. A running monitor shows a plugin's questions
+[in its links dialog](#answering-a-transport-plugin).
 
 A plugin that cannot be used is only a warning:
 
@@ -378,11 +379,12 @@ and Space or Enter presses one:
 | `E` | Edit | Change its name and address (this renames it) |
 | `D` | Disconnect | Close its link and stop dialling it |
 | `R` | Reconnect | Dial a relay that is disconnected or waiting to dial again: every monitor of the home dials it now |
+| `S` | Answer | Open what its transport plugin asks, [when it asks something](#answering-a-transport-plugin) |
 | Del | Forget | Forget it, after asking |
 | Esc | Close | Close the dialog |
 
 These are commands too: Pair relay, Edit relay, Disconnect relay, Reconnect
-relay and Forget relay. Choosing one in the command palette (`Ctrl+P`) opens
+relay, Answer transport prompt and Forget relay. Choosing one in the command palette (`Ctrl+P`) opens
 the dialog with its button focused, or Pair's form, and changes nothing until
 you press the button. The key bindings screen (`Ctrl+B`) lists them under
 `Links dialog`, and you can change their keys there.
@@ -435,6 +437,40 @@ alone.
 when the plugin gave none and the monitor used the one it remembers. It goes
 when the link ends, and is never saved with the pairing. Each monitor runs its
 own plugins, so two monitors can show different states.
+
+### Answering a transport plugin
+
+A plugin sometimes needs you, usually to sign in to its provider. Nothing
+opens by itself and your typing stays in your session. The relay's transport
+line says so:
+
+```text
+Transport tailscale · Sign-in needed · S answers its question
+```
+
+Open the links dialog, highlight the relay and press `S`:
+
+```text
+From the transport plugin tailscale, not from climon2:
+Sign in to Tailscale at this address to connect this machine to your tailnet.
+Open  https://login.tailscale.com/a/1a2b3c4d5e6f
+
+Enter Done  C Copy address  Esc Cancel
+```
+
+The first line is climon2's, and the rest is the plugin's. Open the address in
+a browser yourself, or press `C` to copy it. When you have signed in, the
+box closes by itself and the monitor dials the relay at its next try; press `R`
+to dial at once.
+
+A question takes your answer on one line, shown as dots if the plugin wants it
+hidden. Enter sends it, and Esc cancels. If the plugin takes a question back
+while you type, the box says so and your text is dropped. If the terminal is
+too small to show the first line and some of the plugin's words, it asks you
+to enlarge the terminal.
+
+Only answer a question you expect: climon2 names the plugin that asks but
+cannot check what it says.
 
 ### When the monitor cannot read its pairings
 
