@@ -704,7 +704,7 @@ The monitor and the other commands ignore it.
 
 The [web monitor](../../../GLOSSARY.md#web-monitor) reads the `web` table
 once, when it starts, and again when it restarts for
-[an upgrade](commands.md#the-web-monitor). Besides it, the web monitor uses `client.escape_prefix`,
+[an upgrade](web.md#restarting-into-a-new-version). Besides it, the web monitor uses `client.escape_prefix`,
 `client.take_control_key`, `tui.keys.mode`, `tui.show_key_hints`,
 `runtime.directory` and `monitor.limits`. No other `tui` setting changes it.
 
@@ -715,14 +715,14 @@ once, when it starts, and again when it restarts for
   given as numbers, such as `"https://192.0.2.1"`, is refused.
 - `web.transport` is `"none"` or a transport plugin's name: 1 to 32 of `a-z`,
   `0-9` and `-`, starting with a letter. This version has no transport
-  plugins, so [`c2 web`](commands.md#the-web-monitor) stops when the setting
+  plugins, so [`c2 web`](web.md#addresses-and-transports) stops when the setting
   names one.
 - `web.notifications.extra_push_hosts` lists host names exactly, with no
   wildcard, scheme or port, such as `"push.example.com"`. Capitals are read
   as lower case. A name with a dot after it and an address given as numbers
   are refused. The web monitor sends notifications to a listed host as it
   does to a known push service, so list only the push service of a browser
-  you use; [`c2 web status`](commands.md#whether-it-runs) names a host that
+  you use; [`c2 web status`](web.md#whether-it-runs) names a host that
   a browser needed. The list is read when `c2 web` starts.
 - `web.header.items` and `web.strip.items` take the seven items of
   `tui.status_bar.items` (see [the status bar items](#the-status-bar-items)),
