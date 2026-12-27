@@ -31,6 +31,7 @@ flowchart TB
     plugin_host["climon2-plugin-host"]
     plugin_base["climon2-plugin-base"]
     tailscale["climon2-transport-tailscale"]
+    devtunnel["climon2-transport-devtunnel"]
 
     cli --> core
     cli --> config
@@ -70,12 +71,13 @@ flowchart TB
     plugin_host --> core
     plugin_host --> platform
     tailscale --> plugin_base
+    devtunnel --> plugin_base
 ```
 
 | Crate | Purpose |
 | --- | --- |
 | `climon2-launcher` | The `c2` executable, the command users type. It reads the install home's `current` version and hands off to that version's `climon2-cli`. |
-| `climon2-cli` | The `climon2-cli` executable behind every `c2` command: `exec`, `attach`, `kill`, `list` and `monitor`. It orchestrates startup and talks to other executables only through their contracts. |
+| `climon2-cli` | The `climon2-cli` executable behind every `c2` command: `exec`, `attach`, `kill`, `list` and `monitor`. It also holds the checks of `c2 plugin check`, which plays the host against a plugin through `climon2-plugin-host`. It orchestrates startup and talks to other executables only through their contracts. |
 | `climon2-client` | The version-matched, byte-transparent terminal [client](../../../GLOSSARY.md#sessions) that connects a terminal to one session daemon ([ADR 0001](../../adr/0001-version-matched-client-and-frozen-hello.md)), and the client library the monitor loads for each session. |
 | `climon2-daemon` | The session daemon: it owns one session's PTY and output pump, so clients never own terminal handles. |
 | `climon2-install` | The installer: it places a release into a climon2 executable home, atomically on macOS and Linux; on Windows it also adds that home to the user's `PATH`. |
@@ -85,6 +87,7 @@ flowchart TB
 | `climon2-plugin-host` | The host's side of [transport plugins](../behaviour/transport-plugin/README.md), optional programs that make the web monitor or a relay reachable: it finds a plugin by its name in one of two fixed places, has the platform crate check that no other user could have replaced the plugin's files, reads the metadata file that says what the plugin supports, and reads the user's options files for plugins once, when its caller starts. It also holds the host's half of the messages a started plugin and climon2 exchange, and checks everything a plugin writes before using it. It starts a plugin's program through the platform crate on Linux and macOS, and reads no clock: its caller hands it the time. It is a crate of its own because `c2 plugin list` needs it, the monitor library and the relay start plugins through it, and the CLI never depends on the monitor library. |
 | `climon2-plugin-base` | What climon2's own transport plugins share: a plugin's half of the messages it exchanges with climon2, the check of its options, the loop it runs in, on a clock a test can replace, and the running of its provider's program: finding it, reading what it prints and ending it. It depends on no workspace crate, so it holds the [platform files](platform-files.md) the plugins need. |
 | `climon2-transport-tailscale` | The `climon2-transport-tailscale` executable, climon2's own transport plugin for Tailscale. Beside a hub monitor it turns a relay's name on the user's Tailscale network into addresses to dial, and beside a relay it has Tailscale forward the relay's port on that network. In the web role it has Tailscale serve the web monitor over HTTPS, though no program starts it for that yet. It and every later plugin of climon2's may depend on `climon2-plugin-base` and no other workspace crate, so they use only what any plugin can: the [documented messages](../protocol/transport-plugin/README.md). |
+| `climon2-transport-devtunnel` | The `climon2-transport-devtunnel` executable, climon2's own transport plugin for Microsoft dev tunnels. It finds the user's `devtunnel` program and signs them in to the service with a code they type on a web page, shown through the program that started the plugin. It sets up no tunnel yet. It depends on `climon2-plugin-base` and no other workspace crate. |
 | `climon2-vt` | The virtual terminal of the session daemon and of the monitor library's per-session models: a pure, platform-neutral adapter around upstream Alacritty that keeps every engine type private. |
 | `climon2-discovery` | Session discovery shared by the CLI, which runs whole passes, and the [monitor](../../../GLOSSARY.md#sessions) and the relay, which run incremental, bounded passes. |
 | `climon2-monitor-tui` | The monitor's terminal interface, with the `climon2-monitor` binary that `c2 monitor` starts: it owns the host terminal, decodes its input into the monitor library's actions and paints what the library offers with Ratatui. |
@@ -175,6 +178,7 @@ flowchart TB
         plugin_host["climon2-plugin-host"]
         plugin_base["climon2-plugin-base"]
         tailscale["climon2-transport-tailscale"]
+        devtunnel["climon2-transport-devtunnel"]
         relay["climon2-relay"]
         link["climon2-link"]
         platform["climon2-platform"]
@@ -206,7 +210,9 @@ flowchart TB
     plugin_host -.->|"dev, Unix"| plugin_stand_in
     plugin_host -.->|"dev, Unix"| provider_stand_in
     tailscale -.->|"dev"| provider_stand_in
+    devtunnel -.->|"dev"| provider_stand_in
     plugin_base -.->|"dev"| provider_stand_in
+    cli -.->|"dev"| plugin_stand_in
     link_peers --> core
     link_peers --> embed
     link_peers --> link
@@ -254,7 +260,7 @@ flowchart TB
 | `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It also holds the readers that find the monitor's header, small sessions drawer and toasts in a screen's text, which the interface's own tests, the packaged suites and the measurement harness share. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
 | `climon2-test-home` | Temporary climon2 homes for tests, whose runtime directories, which the product keeps outside the home, are removed with them. `climon2-test-term` depends on the monitor and the relay, so their own tests use this crate directly. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
-| `climon2-plugin-stand-in` | The [plugin stand-in](../../../GLOSSARY.md#testing) as a program: a transport plugin that keeps the contract exactly or with one chosen defect and reports to its test how it was started, and the checks a test makes after each scenario that nothing was left running and no secret was written. It depends on no workspace crate. The tests of `climon2-plugin-host`, of the relay and of `climon2-e2e` start it as a real plugin. |
+| `climon2-plugin-stand-in` | The [plugin stand-in](../../../GLOSSARY.md#testing) as a program: a transport plugin that keeps the contract exactly or with one chosen defect and reports to its test how it was started, and the checks a test makes after each scenario that nothing was left running and no secret was written. It depends on no workspace crate. The tests of `climon2-plugin-host`, of the relay and of `climon2-e2e` start it as a real plugin. Those of `climon2-cli` have `c2 plugin check` check it. |
 | `climon2-provider-stand-in` | The [provider stand-in](../../../GLOSSARY.md#testing), which plays scripted runs of the command-line tool a transport plugin drives, and the command that records such a script from the real tool. It depends on no workspace crate. The tests of climon2's own plugins, and those of `climon2-plugin-host` that start one, put it in the real tool's place. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
 | `climon2-fixtures` | Stand-in executables for tests: a terminal program, a full-screen TUI, a CLI, a session daemon, the library host and the client library stand-in; it also tells tests where Cargo leaves the second-release fixture. |

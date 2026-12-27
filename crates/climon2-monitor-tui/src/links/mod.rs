@@ -355,6 +355,7 @@ mod tests {
             fingerprint: relay.fingerprint(),
             paired: "2026-11-27".to_owned(),
             down: None,
+            transport: None,
             offers,
         }
     }
@@ -822,6 +823,7 @@ mod tests {
             fingerprint: relay.fingerprint(),
             relay,
             suggested: "buildbox".to_owned(),
+            taken: Some("buildbox".to_owned()),
             known,
         }
     }

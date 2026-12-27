@@ -1,8 +1,9 @@
 //! #2416 (FP-02): climon2's own transport plugins, as a release installs
 //! them: `c2 plugin list` finds each in the version folder and can use it,
 //! and `c2 plugin options` prints what its metadata file says. Neither
-//! starts a plugin. What a started one does is tested where the host's code
-//! is, in `climon2-plugin-host/tests/plugin/first_party.rs`.
+//! starts a plugin. `c2 plugin check` does, and each passes it (#2435). What
+//! else a started one does is tested where the host's code is, in `climon2-plugin-host/tests/plugin/first_party.rs` and
+//! `devtunnel.rs` beside it.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -19,22 +20,28 @@ fn printed(package: &Package, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// The plugins a release installs so far. Each has the web role and both
+/// ends of the link role.
+const INSTALLED: [&str; 2] = ["tailscale", "devtunnel"];
+
 #[test]
-fn an_installed_climon2_lists_tailscale_as_usable() {
+fn an_installed_climon2_lists_its_own_plugins_as_usable() {
     let package = Package::new();
     let listed = printed(&package, &["plugin", "list", "--json"]);
     let rows: serde_json::Value = serde_json::from_str(&listed).unwrap();
     let rows = rows.as_array().unwrap();
-    let row = rows.iter().find(|row| row["name"] == "tailscale").unwrap();
     let home = package.executable_home().canonicalize().unwrap();
-    let program = home.join(VERSION).join("climon2-transport-tailscale");
-    assert_eq!(row["from"], "climon2");
-    assert_eq!(row["check"], "ok", "{row}");
-    assert_eq!(
-        row["supports"],
-        serde_json::json!({ "web": true, "link": ["hub", "relay"] })
-    );
-    assert_eq!(row["path"], program.to_str().unwrap());
+    for name in INSTALLED {
+        let row = rows.iter().find(|row| row["name"] == name).unwrap();
+        let program = home.join(VERSION).join(format!("climon2-transport-{name}"));
+        assert_eq!(row["from"], "climon2");
+        assert_eq!(row["check"], "ok", "{row}");
+        assert_eq!(
+            row["supports"],
+            serde_json::json!({ "web": true, "link": ["hub", "relay"] })
+        );
+        assert_eq!(row["path"], program.to_str().unwrap());
+    }
     package.assert_clean();
 }
 
@@ -54,5 +61,46 @@ fn fp_02_the_options_command_prints_every_option_of_tailscale() {
             "# program = \"/usr/bin/tailscale\"",
         ]
     );
+    package.assert_clean();
+}
+
+#[test]
+fn fp_02_the_options_command_prints_every_option_of_devtunnel() {
+    let package = Package::new();
+    let printed = printed(&package, &["plugin", "options", "transport", "devtunnel"]);
+    let options: Vec<_> = printed
+        .lines()
+        .filter(|line| line.contains(" = "))
+        .collect();
+    assert_eq!(
+        options,
+        [
+            "# account = \"microsoft\"",
+            "# allow_anonymous = false",
+            "# label = \"work-laptop\"",
+            "# program = \"/usr/local/bin/devtunnel\"",
+        ]
+    );
+    package.assert_clean();
+}
+
+/// #2435: climon2's own plugins keep the rules `c2 plugin check` holds every
+/// plugin to. It never starts a transport, so no provider's program runs.
+/// Nothing here judges how fast they answer.
+#[test]
+fn each_installed_plugin_passes_climon2s_own_check() {
+    let package = Package::new();
+    for name in INSTALLED {
+        let check = ["plugin", "check", "transport", name, "--no-deadlines"];
+        let report = printed(&package, &check);
+        assert!(
+            report.contains("ok       run by hand (rule 23)"),
+            "{report}"
+        );
+        assert!(!report.contains("FAILED"), "{report}");
+        let mut skipped = report.lines().filter(|line| line.starts_with("skipped"));
+        let untimed = |line: &str| line.ends_with("the time is not checked with --no-deadlines");
+        assert!(skipped.all(untimed), "{report}");
+    }
     package.assert_clean();
 }

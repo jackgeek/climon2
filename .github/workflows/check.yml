@@ -1,6 +1,8 @@
 name: Checks
 
-# Documentation-only changes skip checks, except the Markdown these checks'
+# A change to the website alone (site/, tools/test-pages.py) skips checks: the
+# Pages workflow tests it (#2463).
+# Documentation-only changes skip checks too, except the Markdown these checks'
 # tests read (#987). Later patterns override earlier ones. Each page listed
 # after "!**/*.md" is there for these tests:
 #
@@ -33,6 +35,8 @@ on:
       - "**"
       - "!**/*.md"
       - "!LICENSE"
+      - "!site/**"
+      - "!tools/test-pages.py"
       - "docs/for-humans/protocol/**/*.md"
       - "docs/for-humans/guide/commands.md"
       - "docs/for-humans/guide/configuration.md"
@@ -48,6 +52,8 @@ on:
       - "**"
       - "!**/*.md"
       - "!LICENSE"
+      - "!site/**"
+      - "!tools/test-pages.py"
       - "docs/for-humans/protocol/**/*.md"
       - "docs/for-humans/guide/commands.md"
       - "docs/for-humans/guide/configuration.md"
@@ -393,7 +399,7 @@ jobs:
       # above builds (#2416). No host starts a plugin on Windows yet (#2441).
       - name: Test the first-party transport plugins
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p climon2-plugin-base -p climon2-transport-tailscale --no-fail-fast
+        run: cargo test --locked -p climon2-plugin-base -p climon2-transport-tailscale -p climon2-transport-devtunnel --no-fail-fast
       # The PERF-01 harness's own tests, its Windows process sampling among
       # them (#1213); the measurements themselves are the Measure workflow's.
       - name: Test the measurement harness

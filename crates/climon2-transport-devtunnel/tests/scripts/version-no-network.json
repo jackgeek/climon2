@@ -1,0 +1,14 @@
+{
+  "program": "devtunnel",
+  "source": {
+    "by-hand": "The lines `devtunnel --version` of 1.0.2214 printed on Linux (2026-12-26) with no network to reach, all on its standard output, and its exit code"
+  },
+  "run": [
+    {
+      "stdout": "Tunnel CLI version: 1.0.2214+1f0bfebb14\n\nTunnel service URI        : https://global.rel.tunnels.api.visualstudio.com/\n\nYou are using an older version of the devtunnel CLI. Please upgrade to the latest version by using one of the method(s):\n- Direct download: https://aka.ms/TunnelsCliDownload/linux-x64\n\nWarning: Failed to get tunnel service version info: Network is unreachable (global.rel.tunnels.api.visualstudio.com:443)\n"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

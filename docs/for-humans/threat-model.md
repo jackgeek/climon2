@@ -91,6 +91,9 @@ Three other boundaries have their own records and are not repeated here:
   input closing can outlive a program that was killed, and on Linux before
   5.9 the same holds
   ([starting a plugin](../../crates/climon2-platform/README.md#starting-a-plugin)).
+  `c2 plugin check` starts a plugin in the same way, once more with no
+  argument, and gives it none of the user's options. It shows that the plugin
+  keeps some rules of the contract, never that it can be trusted.
 - **climon2's own `tailscale` plugin** asks the
   user's `tailscale` program for its version and its status, and never turns
   Tailscale on or off or signs out. Beside a hub monitor it opens no port. On a machine that is
@@ -125,6 +128,30 @@ Three other boundaries have their own records and are not repeated here:
   the hub monitor as on any other
   [monitor link](../../GLOSSARY.md#monitor-links)
   ([`climon2-transport-tailscale`](../../crates/climon2-transport-tailscale/README.md)).
+- **climon2's own `devtunnel` plugin**, beside a hub monitor, asks the
+  user's `devtunnel` program, Microsoft's command-line tool for dev tunnels,
+  for its version and whether a user is signed in. It creates, changes and
+  opens no tunnel yet. While nobody is signed in it runs that program's
+  sign-in by device code, in which the user opens a web page and types a
+  short code, and passes on the page's address and the code in one prompt.
+  The login stays in the `devtunnel` program's own store: the plugin never
+  sees it, keeps no file, and puts nothing of it on a command line or in a
+  program's environment. The code is in the prompt and nowhere else: no
+  state, no log line and no file holds it. What the sign-in prints is checked
+  for form: only a line that names one address, which is a device sign-in
+  page of the account's own provider, Microsoft or GitHub, and a code in a
+  code's form is shown. Any other address is refused, the sign-in is ended
+  and the user is told to sign in with `devtunnel` themselves. This does not
+  vouch for the `devtunnel` program itself, which is the user's, or for the
+  page: a code deserves the care any sign-in does, and the user should type
+  one only for a sign-in they began. The sign-in ends with the plugin and
+  when the user backs out of it, and a user who backs out is not asked again
+  until a login has come and gone. It runs the program by its full path,
+  from the `program` option or `PATH`, never from the working directory, and
+  does not check who else could have replaced it. Microsoft operates the
+  service and holds the account, as the
+  [transport provider](#terms) of every dev tunnel
+  ([`climon2-transport-devtunnel`](../../crates/climon2-transport-devtunnel/README.md)).
 - **A transport plugin at the hub end of a link** decides where the hub
   monitor dials a relay and nothing else. The monitor gives it the relay's
   stored address, the user's name for the relay and a handle drawn at
@@ -134,8 +161,12 @@ Three other boundaries have their own records and are not repeated here:
   key pinned at pairing as for a stored address, so an address that leads
   to another machine links nothing. A reply that arrives before that
   handshake is not proof of who sent it, and never stops the monitor from
-  trying the addresses left. A plugin's addresses are used for one attempt
-  and are never stored. This does not hide from the plugin, or from the
+  trying the addresses left. A pairing gives the PIN's one try to a single
+  relay: once a pairing run has begun with the machine at one address, no
+  other address is tried. A plugin's addresses are used for one attempt
+  and are never kept with the pairing. While a link made through one is up,
+  the monitor's status file, which only the user can read, names it for
+  `c2 monitor list`. This does not hide from the plugin, or from the
   provider behind it, which relays the user links to and when; and a plugin
   that answers with nothing useful can keep a relay from being reached,
   though never an established link from staying up. Each monitor starts
@@ -164,8 +195,16 @@ Three other boundaries have their own records and are not repeated here:
   to the plugin that asked, and to no other plugin, log or file. This does
   not make a plugin's words true: a plugin runs as the user and is trusted in
   intent, so a prompt deserves the care its provider's own sign-in page does.
-  Only the host's code does this so far; no climon2 program draws a prompt
-  yet, and a hub monitor and a relay answer a plugin that asks that they
+  `c2 monitor pair` shows prompts so, in its own terminal, which echoes
+  nothing by itself while the plugin runs: a hidden answer shows as dots. It
+  reads the PIN before it starts the plugin, which is never given it, and what
+  was typed before a prompt appeared answers no prompt.
+  A relay shows a prompt so on its own screen, and only once its user asks to
+  see it: a prompt never opens by itself, and what was typed before it was
+  opened, or after it is gone, is no answer to it. A hidden answer is drawn as
+  dots and is on no screen. climon2 opens no address a prompt holds. It does
+  not defend against someone who can read the relay's terminal or its memory.
+  A running hub monitor shows no prompt yet, and answers a plugin that asks that it
   cannot ([`show`](protocol/transport-plugin/show.md),
   [`ask`](protocol/transport-plugin/ask.md)).
 

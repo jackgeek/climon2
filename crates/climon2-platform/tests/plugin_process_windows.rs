@@ -14,5 +14,7 @@ fn no_plugin_is_started_for_want_of_a_start() {
         .err()
         .unwrap();
     assert_eq!(error.kind(), ErrorKind::Unsupported);
+    let error = plugin_process::start_by_hand(&program, folder.path()).err();
+    assert_eq!(error.unwrap().kind(), ErrorKind::Unsupported);
     const { assert!(!plugin_process::ENDS_WITH_HOST) };
 }

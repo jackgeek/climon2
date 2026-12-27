@@ -65,3 +65,36 @@ pub fn wait_for<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
         thread::sleep(PAUSE);
     }
 }
+
+/// Ends a hung test that waits inside the code it tests: that code calls
+/// back, such as for the time, and the callback calls [`GiveUp::unless_hung`].
+pub struct GiveUp {
+    started: Instant,
+}
+
+impl Default for GiveUp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GiveUp {
+    pub fn new() -> Self {
+        Self {
+            started: Instant::now(),
+        }
+    }
+
+    /// Does nothing until the test has run for five minutes.
+    ///
+    /// # Panics
+    ///
+    /// From then on, naming `what` was waited for.
+    pub fn unless_hung(&self, what: &str) {
+        assert!(
+            self.started.elapsed() < LIMIT,
+            "gave up waiting for {what} after {} s",
+            LIMIT.as_secs()
+        );
+    }
+}

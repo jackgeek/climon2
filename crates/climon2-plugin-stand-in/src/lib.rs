@@ -22,7 +22,7 @@ pub mod program;
 mod stand_in;
 mod wire;
 
-pub use behaviour::{Behaviour, Hello, Resolve, Start, Stop};
-pub use give_up::wait_for;
+pub use behaviour::{Behaviour, ByHand, Defect, Hello, Resolve, Start, Stop};
+pub use give_up::{GiveUp, wait_for};
 pub use stand_in::{Child, EVERYTHING, PluginStandIn, Run};
 pub use wire::Started;

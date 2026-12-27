@@ -459,6 +459,11 @@ run. Struck through are those that exist:
   ~~supplied file facts~~ (#2389) ~~and a launcher that hands the host
   stand-ins in place of processes, with a standard error and a closable
   standard input~~ (#2393), all in the tests of `climon2-plugin-host`;
+- a relay that runs without a terminal, for that half of PRM-03. A relay
+  refuses to start without one (RLY-01 of the
+  [monitor link acceptance criteria](../monitor-link/acceptance.md)), so
+  nothing can reach that half and it is open. The half on the dashboard is
+  built (#2409);
 - the plugin stand-in: ~~its exact form in memory, with the defects of
   WIRE-01 to WIRE-10 and HOST-05~~ (#2391, #2392 and #2395, beside the
   harness), ~~those of WIRE-11 to WIRE-13 and of HST-04~~ (#2393), ~~its
@@ -466,8 +471,8 @@ run. Struck through are those that exist:
   the defects of WIRE-11, WIRE-13, WIRE-15 and HST-04 and the blanket
   checks~~ (#2396, in the test-only
   [`climon2-plugin-stand-in`](../../../../crates/climon2-plugin-stand-in/README.md)).
-  The program's defects for the rest of the hostile catalogue and for KIT-01
-  do not exist yet;
+  ~~The program's defects for KIT-01~~ (#2435) exist too; those for the rest
+  of the hostile catalogue do not yet;
 - ~~the provider stand-in, its script format, and the command that records a
   script from a real provider program~~ (#2415, in the test-only
   [`climon2-provider-stand-in`](../../../../crates/climon2-provider-stand-in/README.md));
@@ -487,9 +492,9 @@ run. Struck through are those that exist:
 - ~~the Host layer for the hub monitor: plugins in memory handed to the
   monitor library, on the links' clock the test moves~~ (#2399, in the
   tests of `climon2-monitor`), and ~~the plugin stand-in installed in a
-  packaged hub's home for the Pair layer~~ (#2399, in `climon2-e2e`). No
-  command writes a relay's transport yet, so those scenarios write it into
-  the link store themselves;
+  packaged hub's home for the Pair layer~~ (#2399, in `climon2-e2e`). Those
+  scenarios write a relay's transport into the link store themselves; the
+  ones of `c2 monitor pair --transport` (#2402) let the command write it;
 - ~~two monitors of one home at the Host layer, each with plugins in memory of
   its own, one of which can ignore its `stop`~~ (#2401, in the tests of
   `climon2-monitor`);

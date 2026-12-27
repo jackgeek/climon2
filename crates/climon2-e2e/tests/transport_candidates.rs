@@ -2,8 +2,8 @@
 //! TLK-07. A packaged hub monitor whose record of a packaged relay names
 //! a transport plugin asks that plugin where to dial, and dials there
 //! itself. The plugin is the plugin stand-in, installed in the hub's home
-//! as a real program. No command writes a record's transport yet, so each
-//! scenario writes it into the link store itself. Expectations come from
+//! as a real program. Each scenario writes the plugin's name into the link
+//! store itself; `pair_transport.rs` has the command do it. Expectations come from
 //! the redial and candidates resolution of #901.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -15,10 +15,15 @@ mod support;
 #[path = "transport_candidates/ownership.rs"]
 mod ownership;
 
+/// #2404: what the packaged monitor and `c2 monitor list` show of a
+/// transport (TLK-07, TLK-14 and WIRE-09).
+#[path = "transport_candidates/shown.rs"]
+mod shown;
+
 use climon2_plugin_stand_in::{Behaviour, EVERYTHING, PluginStandIn, Resolve, Run};
 use climon2_test_term::{Terminal, give_up, refusing::Refusing};
 use serde_json::{Value, json};
-use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, io::Read, net::TcpListener, os::unix::fs::PermissionsExt, path::Path};
 use support::{
     Package,
     pair::{RelayHome, StillLinks, hub_monitor_in, leave, links, links_file, lists, rename, says},
@@ -252,14 +257,20 @@ fn tlk_02_a_transport_address_is_reached_only_where_the_plugin_says() {
     paired.finish(monitor);
 }
 
-/// A listener that takes a dial and never speaks, and how many it took.
+/// A listener that takes a dial and never speaks, and how many it took
+/// that spoke to it.
 fn silent() -> (String, impl Fn() -> usize) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let held = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let taken = held.clone();
     std::thread::spawn(move || {
-        for dial in listener.incoming().flatten() {
+        for mut dial in listener.incoming().flatten() {
+            // The monitor sets its handshake deadline before it sends its
+            // first byte. The connection alone comes before that, and a
+            // clock moved then would move the deadline with it (#2561).
+            let spoke = dial.read(&mut [0]);
+            assert_eq!(spoke.unwrap(), 1, "the monitor said nothing");
             held.lock().unwrap().push(dial);
         }
     });

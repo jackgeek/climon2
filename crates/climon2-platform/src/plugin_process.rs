@@ -62,7 +62,15 @@ pub struct Process(os::Process);
 /// Starts the plugin `program`, a full path, with `home` as its working
 /// directory.
 pub fn start(program: &Path, home: &Path) -> io::Result<Process> {
-    os::start(program, home).map(Process)
+    os::start(program, home, &[ONLY_ARGUMENT]).map(Process)
+}
+
+/// Starts the plugin `program` as [`start`] does, but with no argument at
+/// all: as someone who runs it by hand would. Only `c2 plugin check` does
+/// this (#2435), to see that such a plugin says what it is and exits. No
+/// host serves with one.
+pub fn start_by_hand(program: &Path, home: &Path) -> io::Result<Process> {
+    os::start(program, home, &[]).map(Process)
 }
 
 impl Process {
@@ -85,6 +93,13 @@ impl Process {
     /// What the plugin's standard error holds now.
     pub fn diagnostics(&mut self) -> Output {
         self.0.diagnostics()
+    }
+
+    /// How many processes the plugin started still run, in the group a kill
+    /// ends. The plugin's own process is never counted, and neither is
+    /// anything it moved out of the group.
+    pub fn left_running(&self) -> io::Result<usize> {
+        self.0.left_running()
     }
 
     /// Ends the plugin's whole process group at once, and waits until the

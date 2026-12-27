@@ -195,6 +195,7 @@ impl Linking {
         self.tell(Heard::Linked {
             relay: self.relay,
             release,
+            reached: self.reached.borrow().clone(),
         });
     }
 

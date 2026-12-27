@@ -143,6 +143,8 @@ const WINDOWS_WORKSPACE: &[&[&str]] = &[
         "climon2-plugin-base",
         "-p",
         "climon2-transport-tailscale",
+        "-p",
+        "climon2-transport-devtunnel",
     ],
     // The CLI's tests but the end-to-end scenarios #328 ported
     // (docs/for-humans/windows/qualification.md), which the Windows Test job

@@ -55,6 +55,9 @@ branch it compares the whole branch with its last common commit with
 - Changes confined to `docs/research/`, `probes/`, `LICENSE` and Markdown
   outside `docs/for-humans/protocol/` need no private runner. Moving code
   into an ignored folder still counts at its old path.
+- The website (`site/` and its test, `tools/test-pages.py`) needs none either,
+  and starts no hosted checks but Docs and Pages, whose test `merge-ready`
+  waits for ([#2463](https://github.com/jackgeek/climon2/issues/2463)).
 - Other changes need Linux coverage, even a test edit with no mutants.
 - Windows and macOS run only when a platform file of their own system
   changes. A **platform file** is a source file compiled for some operating

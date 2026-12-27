@@ -424,7 +424,7 @@ fn sibling_payload_runs_real_installed_launcher_with_literal_arguments() {
     .unwrap();
     // Cargo builds no metadata file: it is read from the plugin's package.
     let packages = workspace.root.join("packages");
-    for (plugin, metadata) in std::iter::zip(["climon2-transport-tailscale"], METADATA) {
+    for (plugin, metadata) in std::iter::zip(climon2_install::PLUGINS, METADATA) {
         fs::create_dir_all(packages.join(plugin)).unwrap();
         fs::write(packages.join(plugin).join(metadata), "web = true\n").unwrap();
     }

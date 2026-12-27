@@ -316,6 +316,14 @@ fn group_of(member: NonZeroU32) -> Option<NonZeroU32> {
     u32::try_from(group).ok().and_then(NonZeroU32::new)
 }
 
+/// The processes that run in the process group `group` of this process's own
+/// session.
+pub(crate) fn running_in_group(group: u32) -> io::Result<Vec<NonZeroU32>> {
+    // getsid reads this process's own entry.
+    let session = unsafe { libc::getsid(0) };
+    os::listed_pids(ProcessList::Group, group, session)
+}
+
 /// Takes a non-zero PID, so neither `kill(0)` (the caller's group) nor a negative target
 /// (a group, or `-1`: every permitted process) is expressible here.
 fn kill_process(member: NonZeroU32) -> io::Result<()> {

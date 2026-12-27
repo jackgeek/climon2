@@ -94,6 +94,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
             fingerprint: relay.identity.public().fingerprint(),
             paired: "1970-01-01".to_owned(),
             down: None,
+            transport: None,
             offers: Offers {
                 disconnect: true,
                 reconnect: false,
