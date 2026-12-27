@@ -15,9 +15,13 @@
 //!
 //! A release archive sends to real push services alone and has no clock that
 //! a test moves, so these scenarios do not run against one.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -26,16 +30,19 @@ use climon2_test_term::{
     push_service::{PushService, Subscription},
     web::{WebClock, WebMonitor},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
-use std::fs;
 use support::{
     Package, detach,
     library::archive,
     looks::{View, hidden},
-    push::{LISTED, steer, steered, told_of, turn_on},
-    web::pair,
+    push::{LISTED, ended, pair, steer, steered, told_of, turn_on},
+    web::c2,
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
 
 /// More than this may not pass at once: a web view that says nothing for 15
 /// seconds counts as lost.
@@ -157,11 +164,10 @@ impl Scene {
 
     fn ends(self) {
         self.web.check_contacts();
-        let stopped = self.web.stop(Signal::SIGTERM);
-        assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
+        self.web.stopped();
         // Only now: a session that ends while the web monitor leaves it
         // does not confirm that.
-        fs::write(self.hub.isolation.home().join("finish"), "").unwrap();
+        ended(&self.hub);
         assert_eq!(self.service.received().len(), self.received);
     }
 }
@@ -179,6 +185,11 @@ impl Scene {
 #[test]
 fn wpush_04_a_notification_is_sent_only_when_nobody_is_looking() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let [amber, beryl, coral, dune, ember] = [
@@ -235,8 +246,7 @@ fn wpush_04_a_notification_is_sent_only_when_nobody_is_looking() {
 
     // Its user views the session in a terminal.
     let needs = scene.raises(ember);
-    let mut command = scene.hub.command("c2");
-    command.args(["attach", &needs]);
+    let command = c2(&scene.hub, &["attach", &needs]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
     scene.desk.sees(ember, "acknowledged");
     scene.passes(15_000);
@@ -261,6 +271,11 @@ fn wpush_04_a_notification_is_sent_only_when_nobody_is_looking() {
 #[test]
 fn wpush_04_a_notification_is_held_for_as_long_as_the_setting_says() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let title = "Fjord-raven-66";

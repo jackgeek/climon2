@@ -7,8 +7,7 @@
 use super::{
     Package,
     looks::{View, hidden},
-    push::{LISTED, renew, steer, steered, told_of, turn_on},
-    web::pair,
+    push::{LISTED, ended, pair, renew, steer, steered, told_of, turn_on},
 };
 use climon2_test_term::{
     blanket,
@@ -17,7 +16,6 @@ use climon2_test_term::{
     push_service::{PushService, Subscription},
     web::{WebClock, WebMonitor},
 };
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -255,8 +253,8 @@ impl Scene {
     pub fn ends(self) {
         self.web.check_contacts();
         // The sessions end once nobody can be told of it.
-        assert_eq!(self.web.stop(Signal::SIGTERM).status.code(), Some(143));
-        fs::write(self.hub.isolation.home().join("finish"), "").unwrap();
+        self.web.stopped();
+        ended(&self.hub);
         assert_eq!(self.service.received().len(), self.received);
     }
 }

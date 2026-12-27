@@ -18,9 +18,13 @@
 //!
 //! A release archive sends to real push services alone and has no clock that
 //! a test moves, so these scenarios do not run against one.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[cfg(unix)]
 #[allow(dead_code)]
+mod support;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "windows/mod.rs"]
 mod support;
 
 use climon2_test_term::{
@@ -31,25 +35,23 @@ use climon2_test_term::{
     web::{WebClock, WebMonitor, ask, lines},
 };
 use climon2_transport_stand_in::{Headers, Transport};
-use nix::sys::signal::Signal;
 use serde_json::{Value, json};
-use std::{
-    fs::{self, OpenOptions},
-    io::Write as _,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    path::PathBuf,
-    process::Output,
-};
+use std::{fs, path::PathBuf, process::Output};
 use support::{
     Package,
     library::archive,
     looks::{View, hidden},
-    push::{LISTED, steer, steered},
+    push::{LISTED, assert_private, ended, pair, pair_at, private_file, steer, steered},
     scene::{Device, PAIRED, Scene},
     scripted,
     view::closed,
-    web::{c2, config, listing, pair, pair_at, paired, stopped_clock},
+    web::{c2, config, listing, paired, stopped_clock},
 };
+
+#[cfg(windows)]
+climon2_test_term::console_interrupter!();
+#[cfg(windows)]
+climon2_test_term::outside_relay!();
 
 const ATTENTION: &str = "Needs attention";
 const TEST: &str = "Notifications are on";
@@ -67,8 +69,7 @@ fn subscriptions(package: &Package) -> Option<Vec<Value>> {
     let file = web_folder(package).join("subscriptions.json");
     let text = fs::read(&file).ok()?;
     // WREV-07: whoever wrote it last, only the user can open it.
-    let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600, "{}", file.display());
+    assert_private(&file);
     let file: Value = serde_json::from_slice(&text).expect("JSON");
     assert_eq!(file["version"], 1);
     Some(file["subscriptions"].as_array().expect("a list").clone())
@@ -215,6 +216,11 @@ fn wpush_07_a_pairing_that_ends_takes_its_subscription_with_it() {
     if archive() {
         return;
     }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let titles = ["Amber-heron-11", "Beryl-otter-22"];
     let [amber, beryl] = titles;
     let mut scene = Scene::staged(&titles, &["phone", "tablet", "laptop", "desk"]);
@@ -277,6 +283,11 @@ fn wpush_07_a_pairing_that_ends_takes_its_subscription_with_it() {
 #[test]
 fn wcmd_04_another_browsers_notifications_are_turned_off_and_never_on() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let amber = "Amber-heron-11";
@@ -347,12 +358,12 @@ fn wcmd_04_another_browsers_notifications_are_turned_off_and_never_on() {
     } = scene;
     drop(devices);
     monitor.check_contacts();
-    assert_eq!(monitor.stop(Signal::SIGTERM).status.code(), Some(143));
+    monitor.stopped();
     stands(&hub, &[("phone", "on"), ("desk", "on")]);
 
     // WPUSH-11: what a web monitor says when it starts.
     let (monitor, _clock) = started_again(&hub, &service, 0);
-    let said = lines(&monitor.stop(Signal::SIGTERM).stdout);
+    let said = lines(&monitor.stopped().stdout);
     let start = "c2 web: notifications: browsers that have them on: 2. They go only to the push \
                  services of Apple, Google, Microsoft and Mozilla and to the hosts that \
                  web.notifications.extra_push_hosts lists: push.example.net.";
@@ -366,7 +377,7 @@ fn wcmd_04_another_browsers_notifications_are_turned_off_and_never_on() {
     assert_eq!(subscribed(&hub).as_deref(), Some(&[desk][..]));
     stands(&hub, &[("phone", "off"), ("desk", "on")]);
     assert_eq!(paired(&hub).len(), 2, "nobody is revoked");
-    fs::write(hub.isolation.home().join("finish"), "").unwrap();
+    ended(&hub);
     assert_eq!(service.received().len(), received);
 }
 
@@ -379,6 +390,11 @@ fn wcmd_04_another_browsers_notifications_are_turned_off_and_never_on() {
 #[test]
 fn wpush_07_a_pairing_that_ends_while_nothing_runs_leaves_no_subscription() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let amber = "Amber-heron-11";
@@ -398,7 +414,7 @@ fn wpush_07_a_pairing_that_ends_while_nothing_runs_leaves_no_subscription() {
     } = scene;
     drop(devices);
     monitor.check_contacts();
-    assert_eq!(monitor.stop(Signal::SIGTERM).status.code(), Some(143));
+    monitor.stopped();
 
     let revoked = printed(&web(&hub, &["revoke", "tablet"]));
     assert!(revoked.starts_with("Revoked \"tablet\""), "{revoked}");
@@ -420,8 +436,8 @@ fn wpush_07_a_pairing_that_ends_while_nothing_runs_leaves_no_subscription() {
     let test = ("climon2".to_owned(), TEST.to_owned());
     assert_eq!(said(&all[received], &at), Some(test));
     monitor.check_contacts();
-    assert_eq!(monitor.stop(Signal::SIGTERM).status.code(), Some(143));
-    fs::write(hub.isolation.home().join("finish"), "").unwrap();
+    monitor.stopped();
+    ended(&hub);
     assert_eq!(service.received().len(), received + 1);
 }
 
@@ -435,6 +451,11 @@ fn wpush_07_a_pairing_that_ends_while_nothing_runs_leaves_no_subscription() {
 #[test]
 fn wpush_08_a_browser_is_warned_once_three_days_before_its_pairing_ends() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let titles = ["Amber-heron-11", "Beryl-otter-22"];
@@ -513,6 +534,11 @@ fn wpush_08_a_web_monitor_that_starts_late_says_the_days_that_are_left() {
     if archive() {
         return;
     }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
+        return;
+    }
     let mut scene = Scene::staged(&["Amber-heron-11"], &["phone", "desk"]);
     let mut devices = std::mem::take(&mut scene.devices).into_iter();
     let [phone, desk] = [(); 2].map(|()| {
@@ -530,7 +556,7 @@ fn wpush_08_a_web_monitor_that_starts_late_says_the_days_that_are_left() {
         ..
     } = scene;
     monitor.check_contacts();
-    assert_eq!(monitor.stop(Signal::SIGTERM).status.code(), Some(143));
+    monitor.stopped();
     assert_eq!(service.received().len(), received, "nobody was warned yet");
 
     let (mut monitor, clock) = started_again(&hub, &service, 29 * DAY);
@@ -543,13 +569,13 @@ fn wpush_08_a_web_monitor_that_starts_late_says_the_days_that_are_left() {
     assert_eq!(told(&phone.1), [warning("in 2 days")]);
     monitor.move_clock(&clock, 30 * DAY - 1000);
     monitor.check_contacts();
-    assert_eq!(monitor.stop(Signal::SIGTERM).status.code(), Some(143));
+    monitor.stopped();
 
     // Another start in the last hours of the phone's pairing.
     let (monitor, _clock) = started_again(&hub, &service, 31 * DAY - 1000);
     subscribed_are(&hub, &[phone.0.key_text()]);
-    fs::write(hub.isolation.home().join("finish"), "").unwrap();
-    assert_eq!(monitor.stop(Signal::SIGTERM).status.code(), Some(143));
+    ended(&hub);
+    monitor.stopped();
     assert_eq!(
         service.received().len(),
         received + 2,
@@ -563,6 +589,11 @@ fn wpush_08_a_web_monitor_that_starts_late_says_the_days_that_are_left() {
 #[test]
 fn wpush_08_a_completed_pairing_is_told_to_the_other_browsers() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let amber = "Amber-heron-11";
@@ -610,13 +641,8 @@ fn subscribe(package: &Package, subscribed: &[(&Value, &Subscription)]) {
         })
         .collect();
     let file = json!({ "version": 1, "subscriptions": entries });
-    let mut written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(web_folder(package).join("subscriptions.json"))
-        .unwrap();
-    written.write_all(file.to_string().as_bytes()).unwrap();
+    let path = web_folder(package).join("subscriptions.json");
+    private_file(&path, &file.to_string());
 }
 
 /// WPUSH-07 (N24): one browser is paired at a public address and at
@@ -629,6 +655,11 @@ fn subscribe(package: &Package, subscribed: &[(&Value, &Subscription)]) {
 #[test]
 fn wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let package = Package::new();
@@ -646,7 +677,7 @@ fn wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later()
     pair_at(&package, &there, "phone", &public);
     let here = there.carried_to_local(monitor.addresses()[0]);
     pair_at(&package, &here, "phone at localhost", &here.origin());
-    monitor.stop(Signal::SIGTERM);
+    monitor.stopped();
     let browsers = paired(&package);
     let (public_one, local_one) = (Subscription::new("public"), Subscription::new("local"));
     subscribe(
@@ -672,7 +703,7 @@ fn wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later()
     assert_eq!(subscriptions(&package).map(|all| all.len()), Some(2));
     assert_eq!(paired(&package).len(), 2, "its pairing stays");
     monitor.check_contacts();
-    monitor.stop(Signal::SIGTERM);
+    monitor.stopped();
     assert_eq!(service.received().len(), 2);
 
     // Served at the public address again.
@@ -689,9 +720,9 @@ fn wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later()
     let to_local = received[2..].iter().filter_map(|one| said(one, &local_one));
     assert_eq!(to_local.collect::<Vec<_>>(), [next]);
     monitor.check_contacts();
-    monitor.stop(Signal::SIGTERM);
+    monitor.stopped();
     assert_eq!(service.received().len(), 4);
-    fs::write(package.isolation.home().join("finish"), "").unwrap();
+    ended(&package);
 }
 
 /// WPUSH-06 (N21; owner, 2026-12-25), on the test's clock: the test
@@ -704,6 +735,11 @@ fn wpush_07_a_browser_whose_address_is_not_served_is_sent_nothing_now_or_later()
 #[test]
 fn wpush_06_a_renewal_gets_no_test_notification_and_a_press_does() {
     if archive() {
+        return;
+    }
+    // cargo's job lets no session daemon out of it.
+    #[cfg(windows)]
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let titles = ["Amber-heron-11", "Beryl-otter-22", "Coral-finch-33"];
