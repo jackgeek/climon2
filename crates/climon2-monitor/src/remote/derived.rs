@@ -122,6 +122,7 @@ mod tests {
     use climon2_core::{
         monitor_status::Retry,
         pairing::{PrivateKey, PublicKey},
+        plugin::PluginName,
     };
 
     fn relay(disconnected: bool, forgotten_by_relay: bool) -> Relay {
@@ -203,6 +204,33 @@ mod tests {
                 "{report:?}"
             );
         }
+    }
+
+    /// #2403 (#938, items 25 and 44): a relay that needs its transport shows
+    /// so, with the reason that plugin is not loaded while its report says
+    /// it is not, and no reason that belongs to another state of it.
+    #[test]
+    fn a_relay_that_needs_its_transport_names_it_and_why_it_is_not_loaded() {
+        let foo = PluginName::parse("foo").unwrap();
+        let relay = Relay {
+            transport: Some(foo.clone()),
+            ..relay(false, false)
+        };
+        let report = down(Cause::NoTransport, None);
+        let stands = |state| TransportReport {
+            name: foo.clone(),
+            state,
+            why: Some("not installed".to_owned()),
+        };
+        let shown = |stood: Option<TransportReport>| derived(&relay, Some(&report), stood.as_ref());
+        let needs = |why| shows("No transport", None, Some(why));
+        let said = needs("needs transport foo: not installed");
+        assert_eq!(shown(Some(stands(Some(Condition::NotLoaded)))), said);
+        for other in [Some(Condition::Failed), None] {
+            let bare = needs("needs transport foo");
+            assert_eq!(shown(Some(stands(other))), bare, "{other:?}");
+        }
+        assert_eq!(shown(None), needs("needs transport foo"));
     }
 
     /// A cause this release does not know, or an incompatible link that
