@@ -122,8 +122,13 @@ fn prm_06_an_answer_reaches_only_the_plugin_that_asked() {
     assert!(!said("foo").contains("a-project"));
     assert!(!said("bar").contains("sam-the-account"));
     assert!(!format!("{}{}", said("foo"), said("bar")).contains("too-late"));
-    let root = hub.root.clone();
+    let (root, _kept) = (hub.root.clone(), hub._directory.take());
     hub.leave();
+    assert_ne!(
+        holding(&root, "foo"),
+        [""; 0],
+        "the store is looked through"
+    );
     for word in ["sam-the-account", "a-project", "too-late", "Which"] {
         assert_eq!(holding(&root, word), [""; 0], "{word}");
     }
@@ -221,7 +226,8 @@ fn hst_05_a_storm_of_prompts_is_one_offer_and_nothing_else() {
     for id in 0..STORM {
         hub.asks("foo", 2 * id, &format!("Ask {id}?"));
         hub.asks("foo", 2 * id + 1, "A second?");
-        hub.states(&json!({"state": "retrying", "message": format!("try {id}")}));
+        let message = format!("try {id}");
+        hub.states(&json!({"state": "retrying", "code": "provider-error", "message": message}));
         if id + 1 < STORM {
             hub.sends("foo", &done);
         }

@@ -27,6 +27,9 @@ tracing = "0.1.44"
 unicode-width = "0.2.3"
 
 [dev-dependencies]
+# Only so that its tests can have a prompt, which nothing but a host makes
+# (#2406): shipped code sees the monitor library's.
+climon2-plugin-host = { path = "../climon2-plugin-host" }
 # Only to build the terminal models its tests show: shipped code sees the
 # monitor library's read-only views (ADR 0011, rule 4).
 climon2-vt = { path = "../climon2-vt" }
@@ -37,6 +40,10 @@ tempfile = "3.27.0"
 
 # For the key file test support the tests share with the platform's (#789).
 [target.'cfg(unix)'.dev-dependencies]
+# The transport plugin its tests' relays name, a real program (#2406). Its
+# executable is built by `cargo test --workspace`, or by
+# `cargo test -p climon2-plugin-stand-in --no-run`.
+climon2-plugin-stand-in = { path = "../climon2-plugin-stand-in" }
 libc = "0.2.191"
 
 # On Unix climon2-test-term builds the monitor with its test hooks; on

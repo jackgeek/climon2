@@ -88,6 +88,12 @@ impl Bar {
         };
     }
 
+    /// Something covered the buttons: none is pressed, and no relay is
+    /// known to be highlighted, until a frame shows them again.
+    pub(super) fn covered(&mut self) {
+        self.seen = Seen::default();
+    }
+
     /// Whether the user knows `relay` is the highlighted one: a frame has
     /// shown it so, or they highlighted it themselves.
     pub(super) fn knows(&self, relay: &RelayView) -> bool {
@@ -123,6 +129,7 @@ fn offered(relay: Option<&RelayView>) -> Vec<Act> {
         ConsumerCommand::Pair => true,
         ConsumerCommand::Disconnect => offers.disconnect,
         ConsumerCommand::Reconnect => offers.reconnect,
+        ConsumerCommand::Answer => offers.answer,
         _ => relay.is_some(),
     };
     let commands = RELAY_COMMANDS.map(|(command, _)| command);
@@ -252,7 +259,8 @@ mod tests {
                 ("Reconnect", Change::Reconnect),
             ] {
                 let (dialog, asked) = pressed(name, how);
-                assert_eq!(asked, Some(Linking::Relay(listed[1].relay, change)));
+                let wanted = Linking::Relay(listed[1].relay, change);
+                assert_eq!(asked, Some(Asks::Link(wanted)));
                 assert!(dialog.on_table());
             }
             let form = |name| {
@@ -340,7 +348,7 @@ mod tests {
             assert_eq!(dialog.input(&press, &gone), None, "another relay");
             assert!(is(focused(&dialog, &gone), "Disconnect"));
             let asked = Linking::Relay(gone[0].relay, Change::Disconnect);
-            assert_eq!(dialog.input(&press, &gone), Some(asked));
+            assert_eq!(dialog.input(&press, &gone), Some(Asks::Link(asked)));
 
             // A command that stays is pressed where it now is.
             let mut dialog = on(1, "Forget", &listed);
@@ -401,7 +409,10 @@ mod tests {
         let mut dialog = chosen(Reconnect, &listed[1..]);
         assert!(is(focused(&dialog, &listed[1..]), "Reconnect"));
         let asked = Linking::Relay(listed[1].relay, Change::Reconnect);
-        assert_eq!(dialog.input(&enter(), &listed[1..]), Some(asked));
+        assert_eq!(
+            dialog.input(&enter(), &listed[1..]),
+            Some(Asks::Link(asked))
+        );
 
         let mut dialog = chosen(Disconnect, &listed);
         dialog.input(&DOWN, &listed);
