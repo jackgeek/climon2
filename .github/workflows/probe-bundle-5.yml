@@ -1,0 +1,53 @@
+name: Probe bundle 5 windows
+on:
+  push:
+    branches: [probe/tp-bundle-5]
+permissions:
+  contents: read
+concurrency:
+  group: probe-tp-bundle-5
+  cancel-in-progress: true
+jobs:
+  archive:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git checkout HEAD^ -- .github
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: probe-tp-bundle-5-archive
+      - uses: actions/cache@v4
+        with:
+          path: target/conpty
+          key: conpty-${{ hashFiles('pins/conpty.txt') }}
+      - if: ${{ !cancelled() }}
+        run: cargo xtask dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: climon2-windows-live
+          path: target/dist/*
+          retention-days: 14
+      - shell: powershell
+        run: |
+          Expand-Archive (Get-Item target\dist\climon2-*.zip) -DestinationPath "$env:RUNNER_TEMP\unz"
+          & (Get-Item "$env:RUNNER_TEMP\unz\climon2-*\install.exe") --dir "$env:LOCALAPPDATA\climon2-tailscale" --no-modify-path
+          $c2 = "$env:LOCALAPPDATA\climon2-tailscale\c2.exe"
+          $env:CLIMON2_HOME = "$env:USERPROFILE\c2-try"
+          New-Item -ItemType Directory -Force $env:CLIMON2_HOME | Out-Null
+          & $c2 plugin list
+          & $c2 plugin check transport tailscale; "check-tailscale $LASTEXITCODE"; $a = $LASTEXITCODE
+          & $c2 plugin check transport devtunnel; "check-devtunnel $LASTEXITCODE"
+          exit ($a + $LASTEXITCODE)
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-plugin-stand-in -p climon2-plugin-host -p climon2-launcher -p climon2-monitor-tui -p climon2-relay --no-run
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p climon2-cli --test plugin_windows --test plugin --test plugin_check --test relay_windows --test monitor_links_windows
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p climon2-monitor-tui -p climon2-monitor
