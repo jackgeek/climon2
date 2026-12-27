@@ -322,7 +322,7 @@ pub(crate) fn hooked_only(source: &str) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
-fn is_test_fn(function: &syn::ItemFn) -> bool {
+pub(crate) fn is_test_fn(function: &syn::ItemFn) -> bool {
     function
         .attrs
         .iter()

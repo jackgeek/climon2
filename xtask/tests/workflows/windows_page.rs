@@ -1,4 +1,4 @@
-//! #1432, #1433, #1435, #1436, #1437, #1438: what check.yml proves of the web monitor on Windows. The page built
+//! #1432, #1433, #1435, #1436, #1437, #1438, #1440: what check.yml proves of the web monitor on Windows. The page built
 //! there is the page the Page tests test on Linux, byte for byte, and a small
 //! set of those tests runs there, in Chromium, against the packaged programs.
 use super::{job, workflow};
@@ -253,6 +253,73 @@ fn the_windows_test_job_runs_the_notification_scenarios_on_the_test_build() {
     );
     let web = at(&test, "run: cargo test --locked -p climon2-web --no-run");
     assert!(web < test.len() - step.len(), "its program is built first");
+}
+
+/// #1440: the Windows Test job runs the rest of the Web layer against the zip,
+/// and its scenarios with a hook on the test build. That every scenario is
+/// in some step is held by xtask's `qualify::web::on_windows`.
+#[test]
+fn the_windows_test_job_runs_the_rest_of_the_web_layer() {
+    let check = workflow("check.yml");
+    let test = job(&check, "windows-test");
+    let packaged = web_layer(&[
+        "web_actions",
+        "web_annotations",
+        "web_checks",
+        "web_clipboard",
+        "web_impostor",
+        "web_jump",
+        "web_keys",
+        "web_large",
+        "web_links",
+        "web_links_dialog",
+        "web_memory",
+        "web_messages",
+        "web_pasting",
+        "web_preferences",
+        "web_records",
+        "web_reopen",
+        "web_settings",
+        "web_snapshot",
+        "web_viewing",
+    ]);
+    in_order(
+        step(&test, "Test the rest of the package's web layer"),
+        &[ZIP, "export CLIMON2_E2E_ARCHIVE", &packaged],
+    );
+    let hooked = web_layer(&[
+        "web",
+        "web_announced",
+        "web_expiry",
+        "web_loss",
+        "web_policy",
+        "web_sixteen",
+        "web_toasts",
+        "web_visitors",
+    ]);
+    let hooked = format!("run: {hooked}");
+    let records = web_layer(&["web_records"]);
+    let build = "cargo build --locked -p climon2-second-release";
+    for (name, wanted) in [
+        (
+            "Test the rest of the web layer on a test build",
+            vec![hooked.as_str()],
+        ),
+        (
+            "Test the web monitor's records in a time zone ahead of UTC",
+            vec![
+                "tzutil //s \"Nepal Standard Time\"",
+                "trap 'tzutil //s \"$before\"' EXIT",
+                build,
+                &records,
+            ],
+        ),
+    ] {
+        let step = step(&test, name);
+        in_order(step, &wanted);
+        let archive = |line: &&str| line.contains("CLIMON2_E2E_ARCHIVE");
+        assert!(!step.iter().any(archive), "{step:#?}");
+    }
 }
 
 /// The Platforms job tells its script the pull request's own branch, by which
