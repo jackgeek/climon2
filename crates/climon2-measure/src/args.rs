@@ -9,13 +9,17 @@ use std::{path::PathBuf, time::Duration};
 pub const USAGE: &str = "\
 Usage: climon2-measure run --archive <climon2-*.tar.gz> --out <directory>
                            [--seconds <1..=600>] [--geometry <80x24|200x60|500x200>]... [--only <text>]
-       climon2-measure workload --title <title> --rate <bytes/s> [--attention <fifo>] [--heuristic]
+                           [--browser <tools>]
+       climon2-measure workload --title <title> --rate <bytes/s> [--history <lines>]
+                                [--attention <fifo>] [--heuristic]
 
 run measures the PERF-01 matrix on the exact candidate archive and writes report.json and
 report.md to the output directory. --seconds sets each scenario's window (default 60, the
 owner's decision; shorter windows are for local proof only and are declared in the report).
 --geometry limits the run to those geometries (default all three); --only to case IDs
-containing the text. A missed target is a failed Measure case in the report, not a failure
+containing the text. --browser is the folder with the page tests' Node, Playwright and Chromium,
+for the cases that a real browser measures; cargo xtask measure --with-browser gives it.
+A missed target is a failed Measure case in the report, not a failure
 of this command; only a harness error is.
 workload is the measured sessions' application.";
 
@@ -30,6 +34,8 @@ pub struct Run {
     pub window: Duration,
     pub geometries: Vec<Geometry>,
     pub only: Option<String>,
+    /// The folder with Node, Playwright and Chromium.
+    pub browser: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -79,7 +85,14 @@ fn only_known(values: &[(&str, &str)], known: &[&str]) -> Result<(), String> {
 fn run(values: &[(&str, &str)]) -> Result<Run, String> {
     only_known(
         values,
-        &["--archive", "--out", "--seconds", "--geometry", "--only"],
+        &[
+            "--archive",
+            "--out",
+            "--seconds",
+            "--geometry",
+            "--only",
+            "--browser",
+        ],
     )?;
     let seconds = match single(values, "--seconds")? {
         None => WINDOW.as_secs(),
@@ -105,11 +118,12 @@ fn run(values: &[(&str, &str)]) -> Result<Run, String> {
         window: Duration::from_secs(seconds),
         geometries,
         only: single(values, "--only")?.map(str::to_owned),
+        browser: single(values, "--browser")?.map(PathBuf::from),
     })
 }
 
 fn workload(values: &[(&str, &str)], heuristic: bool) -> Result<Workload, String> {
-    only_known(values, &["--title", "--rate", "--attention"])?;
+    only_known(values, &["--title", "--rate", "--history", "--attention"])?;
     let rate = single(values, "--rate")?.ok_or("--rate is required")?;
     Ok(Workload {
         title: single(values, "--title")?
@@ -118,6 +132,10 @@ fn workload(values: &[(&str, &str)], heuristic: bool) -> Result<Workload, String
         rate: rate
             .parse()
             .map_err(|_| "--rate must be bytes per second")?,
+        history: single(values, "--history")?
+            .unwrap_or("0")
+            .parse()
+            .map_err(|_| "--history must be a number of lines")?,
         attention: single(values, "--attention")?.map(PathBuf::from),
         heuristic,
     })
@@ -142,6 +160,7 @@ mod tests {
                 window: Duration::from_secs(60),
                 geometries: GEOMETRIES.to_vec(),
                 only: None,
+                browser: None,
             }))
         );
         assert_eq!(
@@ -159,6 +178,8 @@ mod tests {
                 "/1/",
                 "--geometry",
                 "80x24",
+                "--browser",
+                "t",
             ]),
             Ok(Command::Run(Run {
                 archive: "a".into(),
@@ -166,6 +187,7 @@ mod tests {
                 window: Duration::from_secs(5),
                 geometries: vec![GEOMETRIES[1], GEOMETRIES[0]],
                 only: Some("/1/".to_owned()),
+                browser: Some("t".into()),
             }))
         );
     }
@@ -215,6 +237,7 @@ mod tests {
             Ok(Command::Workload(Workload {
                 title: "s001".to_owned(),
                 rate: 720,
+                history: 0,
                 attention: None,
                 heuristic: false,
             }))
@@ -227,17 +250,32 @@ mod tests {
                 "0",
                 "--title",
                 "h",
+                "--history",
+                "12000",
                 "--attention",
                 "f"
             ]),
             Ok(Command::Workload(Workload {
                 title: "h".to_owned(),
                 rate: 0,
+                history: 12_000,
                 attention: Some("f".into()),
                 heuristic: true,
             }))
         );
         assert!(parsed(&["workload", "--title", "s", "--rate", "fast"]).is_err());
+        assert!(
+            parsed(&[
+                "workload",
+                "--title",
+                "s",
+                "--rate",
+                "1",
+                "--history",
+                "all"
+            ])
+            .is_err()
+        );
         assert!(parsed(&["workload", "--rate", "1"]).is_err());
         assert!(parsed(&["run", "--heuristic", "x"]).is_err());
     }

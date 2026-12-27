@@ -345,6 +345,7 @@ mod tests {
         let limits = Limits {
             bytes: 2 * mandatory.current_model + 40_000,
             history_rows: 1000,
+            history_bytes: usize::MAX,
         };
         let mut parser = Parser::new();
         let held = authority(2, 3);

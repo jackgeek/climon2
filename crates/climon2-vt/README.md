@@ -135,7 +135,7 @@ place.
   character for `CSI n b` (the controls vte executes in the sequence, then
   the character), and a UTF-8 sequence cut off by an escape prints its
   replacement character in its own model.
-- `Model::new(geometry, Limits { bytes, history_rows })` admits a blank model
+- `Model::new(geometry, Limits { bytes, history_rows, history_bytes })` admits a blank model
   only if its mandatory allocation fits `bytes`: the engine for that geometry
   and a 32 KiB reserve for what the front filter and the engine hold
   briefly. Otherwise it returns `Rejected { needed, limit }`. A model that
@@ -185,6 +185,11 @@ place.
   monitor's pressure policy across sessions (#119), and returns false once
   only the first chunk is left. `Model::history()` shows at most
   `history_rows` rows.
+- `history_bytes` bounds what history, with the cells' extra data, may take
+  within `bytes` (#2485). A chunk that would pass it is not admitted, except
+  the first, and the oldest rows are discarded instead. It holds for a staged
+  restoration as it is fed, and the current model's history yields, down to
+  its first chunk, until both are within it together.
 - `Model::stage(geometry)` starts a restoration in a separate model, admitted
   only if it fits beside the current one once that model's oldest history
   has yielded; later `feed` calls build it, and the current model's history
@@ -326,6 +331,7 @@ monitor's evidence.
 | LIM-03 Contract: wide characters at the bound and one past it | `wide_characters_are_accepted_at_the_bound_and_rejected_one_byte_past_it` |
 | LIM-03 Contract: combining marks at the bound and one past it | `combining_marks_are_accepted_at_the_bound_and_rejected_one_byte_past_it` |
 | LIM-03 Contract: auxiliary cell data (underline colour) at the bound and one past it, invalid bytes included; colours changed between cells keep no more than charged | `underline_coloured_cells_are_accepted_at_the_bound_and_rejected_one_byte_past_it`, `cells_under_changing_underline_colours_keep_no_more_than_they_were_charged` |
+| LIM-03 Contract (#2485): history is kept within `history_bytes` while it is fed, live and staged, at the bound and one byte below it, the first chunk apart; the current model's yields to a staged one, no more than is needed | `history_never_grows_past_its_bytes`, `a_staged_restoration_and_the_current_history_share_their_bytes`, `the_current_history_yields_to_a_staged_one_no_more_than_is_needed` |
 | LIM-03 Contract: history yields its oldest chunk, never the first, before live output, the alternate screen, staging or a staged restoration is rejected: whole at the bound, oldest chunk discarded one byte below it, including the #159 review's worked cases (200x60 within 64 MiB; staging at 500x200 after 3,100 rows); an unfilled chunk yields without losing a row | `live_output_discards_the_oldest_history_instead_of_being_rejected`, `history_yields_its_oldest_chunk_to_live_output_one_byte_below_the_bound`, `history_never_yields_its_first_chunk`, `history_yields_to_the_alternate_screen`, `an_unfilled_history_chunk_yields_without_losing_a_row`, `staging_a_restoration_discards_the_current_models_oldest_history_first`, `staging_never_takes_the_current_models_first_history_chunk`, `a_staged_restoration_takes_room_from_the_current_models_history_first` |
 | LIM-03 Contract: the monitor shortens history a chunk at a time, releasing it at once, never the first chunk (#119) | `shortening_history_releases_the_oldest_chunk_and_never_the_first` |
 | LIM-03 Contract: restoration staging at the bound and one past it | `restoration_staging_is_accepted_at_the_bound_and_rejected_one_byte_past_it` |

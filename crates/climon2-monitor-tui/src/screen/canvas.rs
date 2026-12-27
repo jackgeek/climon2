@@ -326,6 +326,7 @@ mod tests {
         let limits = Limits {
             bytes: 64 << 20,
             history_rows: 2,
+            history_bytes: usize::MAX,
         };
         let geometry = Geometry::for_host(60, 2).unwrap();
         let mut model = Model::new(geometry, limits).unwrap();

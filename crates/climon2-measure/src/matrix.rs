@@ -3,7 +3,9 @@
 //! scenario's sessions write at; and LIM-13's relay flood
 //! (docs/for-humans/behaviour/monitor-link/acceptance.md), the same job with
 //! remote sessions in place of half the local ones; and #860's drawer fades
-//! (CHR-12's Measure case, #946) at the boundary geometry.
+//! (CHR-12's Measure case, #946) at the boundary geometry; and the web
+//! monitor's measurements (WMEAS-01 to WMEAS-03,
+//! docs/for-humans/behaviour/web-monitor/acceptance-commands.md).
 
 use std::{fmt, str::FromStr};
 
@@ -124,9 +126,19 @@ pub enum Scenario {
     /// #860: the sessions drawer moves between small and large, fading its
     /// text and the session's cells, at the frame cap.
     DrawerFades,
+    /// WMEAS-01: 16 web views, each on a busy session with full history.
+    WebViews,
+    /// WMEAS-01: the sessions a web monitor with three web views admits,
+    /// beside those the terminal monitor does.
+    WebRoom,
+    /// WMEAS-02: typing in one web view, alone and beside another whose
+    /// session writes without end.
+    WebTyping,
+    /// WMEAS-03: loading the page until a session with full history shows.
+    WebLoad,
 }
 
-/// Every scenario, in the order PERF-01 lists them.
+/// Every PERF-01 scenario, in the order PERF-01 lists them.
 pub const SCENARIOS: [Scenario; 8] = [
     Scenario::PassiveIdle,
     Scenario::BackgroundOutput,
@@ -151,6 +163,10 @@ impl fmt::Display for Scenario {
             Self::StalledNewerStarts => "stalled-newer-starts",
             Self::RelayFlood => "relay-flood",
             Self::DrawerFades => "drawer-fades",
+            Self::WebViews => "web-views",
+            Self::WebRoom => "web-room",
+            Self::WebTyping => "web-typing",
+            Self::WebLoad => "web-load",
         })
     }
 }
@@ -170,6 +186,20 @@ pub struct Rates {
 const BACKGROUND_RATE: u32 = 720;
 /// 256 KiB a second.
 const SUSTAINED_RATE: u32 = 256 * 1024;
+/// More lines than a session daemon and a monitor keep by default, 10,000
+/// rows, so that a session that wrote them has full history.
+const FULL_HISTORY: u32 = 12_000;
+
+/// The geometry of the web monitor's cases: the one at which resolution
+/// #1134 counts the sessions beside web views (item 7).
+const WEB: Geometry = GEOMETRIES[1];
+/// The web monitor's cases and the sessions each offers.
+const WEB_CASES: [(Scenario, u32); 4] = [
+    (Scenario::WebViews, 16),
+    (Scenario::WebRoom, 100),
+    (Scenario::WebTyping, 2),
+    (Scenario::WebLoad, 1),
+];
 
 impl Scenario {
     /// The fixed output rates the scenario's sessions write at.
@@ -179,18 +209,56 @@ impl Scenario {
             Self::SustainedOutput => (0, SUSTAINED_RATE, 0),
             Self::RelayFlood => (BACKGROUND_RATE, 0, SUSTAINED_RATE),
             Self::DrawerFades => (BACKGROUND_RATE, BACKGROUND_RATE, 0),
+            Self::WebViews => (SUSTAINED_RATE, SUSTAINED_RATE, 0),
+            Self::WebTyping => (SUSTAINED_RATE, 0, 0),
             Self::PassiveIdle
             | Self::Loading
             | Self::Switching
             | Self::ReconnectStorm
             | Self::ContinuousArrivals
-            | Self::StalledNewerStarts => (0, 0, 0),
+            | Self::StalledNewerStarts
+            | Self::WebRoom
+            | Self::WebLoad => (0, 0, 0),
         };
         Rates {
             background,
             selected,
             remote,
         }
+    }
+
+    /// The lines each session writes at once when it starts.
+    pub fn history(self) -> u32 {
+        match self {
+            Self::WebViews | Self::WebLoad => FULL_HISTORY,
+            _ => 0,
+        }
+    }
+
+    /// The web monitor's acceptance scenario it is the measurement of.
+    pub fn web(self) -> Option<&'static str> {
+        match self {
+            Self::WebViews | Self::WebRoom => Some("WMEAS-01"),
+            Self::WebTyping => Some("WMEAS-02"),
+            Self::WebLoad => Some("WMEAS-03"),
+            _ => None,
+        }
+    }
+
+    /// Why a web monitor's scenario is left out, if it is.
+    fn left_out(self, windows: bool, browser: bool) -> Option<&'static str> {
+        self.web()?;
+        if windows {
+            return Some("the web monitor's measurements are not run on Windows");
+        }
+        (self.in_browser() && !browser).then_some(
+            "no browser was given (cargo xtask measure --with-browser, on x86_64 GNU/Linux)",
+        )
+    }
+
+    /// Whether it is measured in a real browser.
+    pub fn in_browser(self) -> bool {
+        matches!(self, Self::WebTyping | Self::WebLoad)
     }
 }
 
@@ -213,13 +281,27 @@ impl Case {
             _ => 0,
         }
     }
+
+    /// Why the case is not measured, if it is not: on `windows`, or without
+    /// a `browser` it needs.
+    pub fn left_out(&self, windows: bool, browser: bool) -> Option<&'static str> {
+        if self.releases == Releases::Mixed {
+            return Some(
+                "no ten-release mixed-version fixture exists yet (owner question on #121)",
+            );
+        }
+        self.scenario.left_out(windows, browser)
+    }
 }
 
 impl fmt::Display for Case {
-    /// The case's stable ID: a relay flood is LIM-13's and the drawer fades
-    /// CHR-12's, each of one release.
+    /// The case's stable ID: a relay flood is LIM-13's, the drawer fades
+    /// CHR-12's and the web monitor's cases WMEAS's, each of one release.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (geometry, population) = (self.geometry, self.population);
+        if let Some(id) = self.scenario.web() {
+            return write!(formatter, "{id}/{geometry}/{population}/{}", self.scenario);
+        }
         match self.scenario {
             Scenario::RelayFlood => {
                 write!(formatter, "LIM-13/{geometry}/{population}/relay-flood")
@@ -250,8 +332,8 @@ fn populations(geometry: Geometry) -> [Population; 3] {
 /// Every case at the given geometries, in matrix order: geometry, then
 /// population, then releases, then scenario; after each geometry's PERF-01
 /// cases, its LIM-13 relay floods of many sessions, 10 and the largest;
-/// last, at the boundary geometry, #860's drawer fades with its largest
-/// population.
+/// then, at the boundary geometry, #860's drawer fades with its largest
+/// population, and at [`WEB`] the web monitor's cases.
 pub fn matrix(geometries: &[Geometry]) -> Vec<Case> {
     let mut cases = Vec::new();
     for &geometry in geometries {
@@ -284,6 +366,14 @@ pub fn matrix(geometries: &[Geometry]) -> Vec<Case> {
                 scenario: Scenario::DrawerFades,
             });
         }
+        if geometry == WEB {
+            cases.extend(WEB_CASES.map(|(scenario, sessions)| Case {
+                geometry,
+                population: Population::Sessions(sessions),
+                releases: Releases::One,
+                scenario,
+            }));
+        }
     }
     cases
 }
@@ -310,7 +400,7 @@ mod tests {
     #[test]
     fn the_matrix_runs_every_evidence_point_and_capacity_at_the_boundary() {
         let cases = matrix(&GEOMETRIES);
-        assert_eq!(cases.len(), 3 * (3 * 2 * 8 + 2) + 1);
+        assert_eq!(cases.len(), 3 * (3 * 2 * 8 + 2) + 1 + 4);
         let ids: HashSet<_> = cases.iter().map(ToString::to_string).collect();
         assert_eq!(ids.len(), cases.len(), "every ID is unique");
         for id in [
@@ -338,7 +428,7 @@ mod tests {
     #[test]
     fn a_geometry_selects_only_its_own_cases() {
         let cases = matrix(&[GEOMETRIES[1]]);
-        assert_eq!(cases.len(), 50);
+        assert_eq!(cases.len(), 54);
         assert!(cases.iter().all(|case| case.geometry == GEOMETRIES[1]));
         assert_eq!(
             cases[47].to_string(),
@@ -445,6 +535,61 @@ mod tests {
         assert_eq!(only, [last]);
     }
 
+    /// WMEAS-01 to WMEAS-03: once each, at 200x60 alone, of one release. Two
+    /// have sessions with more lines than the 10,000 rows that are kept.
+    #[test]
+    fn the_web_monitors_cases_run_once_at_200x60() {
+        let web = |geometry: Geometry| -> Vec<Case> {
+            let cases = matrix(&[geometry]).into_iter();
+            cases.filter(|case| case.scenario.web().is_some()).collect()
+        };
+        let cases = web(GEOMETRIES[1]);
+        let ids: Vec<String> = cases.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            ids,
+            [
+                "WMEAS-01/200x60/16/web-views",
+                "WMEAS-01/200x60/100/web-room",
+                "WMEAS-02/200x60/2/web-typing",
+                "WMEAS-03/200x60/1/web-load",
+            ]
+        );
+        assert!(web(GEOMETRIES[0]).is_empty() && web(GEOMETRIES[2]).is_empty());
+        let history: Vec<u32> = cases.iter().map(|case| case.scenario.history()).collect();
+        assert_eq!(history, [12_000, 0, 0, 12_000]);
+        assert_eq!(Scenario::PassiveIdle.history(), 0);
+        assert!(cases.iter().all(|case| case.releases == Releases::One));
+    }
+
+    /// Mixed releases have no fixture. The web monitor's cases are not run
+    /// on Windows, and those of a real browser only where there is one.
+    #[test]
+    fn a_case_that_cannot_be_measured_says_why() {
+        let reasons = |only: &str, windows: bool, browser: bool| -> Vec<Option<&str>> {
+            let cases = selected(&[GEOMETRIES[1]], Some(only), true);
+            let reasons = cases.iter().map(|case| case.left_out(windows, browser));
+            reasons
+                .map(|reason| reason.and_then(|reason| reason.split(' ').nth(1)))
+                .collect()
+        };
+        assert_eq!(reasons("WMEAS", true, true), [Some("web"); 4]);
+        assert_eq!(reasons("WMEAS", false, true), [None; 4]);
+        let browser = Some("browser");
+        assert_eq!(
+            reasons("WMEAS", false, false),
+            [None, None, browser, browser]
+        );
+        let passive = [None, Some("ten-release")];
+        assert_eq!(
+            reasons("/10/one-release/passive-idle", true, false),
+            passive[..1]
+        );
+        assert_eq!(
+            reasons("/10/ten-releases/passive-idle", false, true),
+            passive[1..]
+        );
+    }
+
     /// The capacity case offers 100 sessions, as many as the others' largest.
     #[test]
     fn a_population_offers_its_sessions() {
@@ -465,6 +610,10 @@ mod tests {
         assert_eq!(rates(Scenario::SustainedOutput), (0, 262_144, 0));
         assert_eq!(rates(Scenario::RelayFlood), (720, 0, 262_144));
         assert_eq!(rates(Scenario::DrawerFades), (720, 720, 0));
+        assert_eq!(rates(Scenario::WebViews), (262_144, 262_144, 0));
+        assert_eq!(rates(Scenario::WebTyping), (262_144, 0, 0));
+        assert_eq!(rates(Scenario::WebRoom), (0, 0, 0));
+        assert_eq!(rates(Scenario::WebLoad), (0, 0, 0));
         for scenario in SCENARIOS {
             if !matches!(
                 scenario,

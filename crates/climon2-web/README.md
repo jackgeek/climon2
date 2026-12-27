@@ -2205,8 +2205,9 @@ whose screen has a side shorter than 600 pixels, whatever the setting is.
 
 | Part | What it shows and does |
 |---|---|
-| Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard, and by the left and right arrow keys while the edge itself has it. It is at least 160 pixels wide and leaves the session 320. |
+| Sidebar, expanded | A [row](#session-rows-and-their-search) for each session. Its edge is dragged to another width, or moved by `+` and `-` while the sidebar has the keyboard, and by the left and right arrow keys while the edge itself has it. It is at least 160 pixels wide and leaves the session 320, with its frame. |
 | Sidebar, collapsed | A circle for each session, in the session's colour, with the letter of its status. A click switches to it. Its hover title and accessible name are the session's label and status in full. |
+| Frame | Round the session on all four sides, 8 pixels wide, in the session's colour ([#2511](https://github.com/jackgeek/climon2/issues/2511)). |
 | [Annotations drawer](#the-annotations-drawer) | Under the session, while it is open: the session's name and note, to be edited. |
 | Header | The selected session's label, status and control state, the key mode, what is wrong, [the links slot](#remote-sessions-and-links), and the toolbar. A button of the toolbar is disabled until the ticket that builds its command. |
 | Large sessions list | A [panel](#panels) at the left edge, 900 pixels wide or 85% of a narrower page, with a [search](#session-rows-and-their-search), each session's name, title, machine and status, and the annotations of the highlighted row. |
@@ -2241,6 +2242,13 @@ What it promises:
   gives the session one new size, when it has settled.
 - **No resize for the large list.** It lies over the session, which keeps its
   size underneath.
+- **The frame takes nothing from the session and never changes its size.** The
+  columns and rows that the page reports are those that fit inside it. For a
+  session without a colour, and with no session, the frame has its room and is
+  not seen. What stands in the session's place or is said over it lies inside
+  the frame. While the connection is lost the frame is grey, and the session
+  keeps its colours. The phone layout has none: the band under its strip has
+  the colour.
 - **A way back.** A sidebar that is closed leaves a button in the header,
   which expands it. Hidden
   drawers leave a strip 24 pixels wide at the left edge, which covers no
@@ -3505,8 +3513,8 @@ What it promises:
 What it does not promise:
 
 - The two edges that a mouse drags, of the sidebar and of the annotations, are
-  8 pixels wide, and 24 on a touch device. A wider one would lie over cells of
-  the session and over a scroll bar. The arrow keys move them too.
+  8 pixels wide, and 24 on a touch device. They lie over the frame round the
+  session, and a wider one would lie over its cells and over a scroll bar. The arrow keys move them too.
 - Without Minimum contrast a session's colours are its program's. Lines and
   blocks that a program draws with characters keep their colours with it.
 - A user's own style sheet and a forced-colours mode are not tried.
@@ -4112,7 +4120,7 @@ What it promises:
 - **Choosing the toast's session clears it** in every web view, wherever it was
   chosen.
 - **It covers no control.** On a phone it is at the top of the page, and in
-  the wide layout at the top right of the session. Where that would cover a
+  the wide layout at the top right of the session, inside its frame. Where that would cover a
   button, a field, a confirmation, the lost-connection bar or what a pointer
   is pressed on, it goes to the nearest clear place, and with none it waits.
 - **It takes no drag** that began beside it, such as a selection in the
@@ -5546,6 +5554,12 @@ The licences of the packages, the font and the icons are in
   For WUI-03 the window goes from 1200 to 860 pixels and back, a pixel at a
   time: the header folds at one width, the same in both directions. The test
   slot holds one relay.
+- `crates/climon2-e2e/browser/tests/frame.spec.ts` holds the frame round the
+  session, a part of WUI-02, in Chromium, Firefox and WebKit: its width and its
+  colour for each of the sixteen and for none, that no change of colour changes
+  a size, that a real session's columns and rows fit inside it, and that it is
+  grey while the connection is lost and not there on a phone. What lies over the
+  session is compared with the room inside the frame.
 - `crates/climon2-e2e/browser/tests/phone.spec.ts` holds the Page layer of
   WUI-01 and WUI-04, in Chromium, and what needs no finger in Firefox and
   WebKit too. The window crosses the threshold a pixel at a time with a search
@@ -5925,6 +5939,9 @@ The licences of the packages, the font and the icons are in
   and the bar's flash on its way. Minimum contrast is held on some 300 pairs
   of colours that a program draws dim. A zoom to 200% is a window of half as
   many pixels: no real browser zoom and no real phone has a part in it.
+  Three small windows are looked at a second time with text as wide as a wide
+  system font has it, in a font of the page's own, so that this does not hang
+  on the fonts of the computer that runs the test (`browser/wider-text.ts`).
   `phone.spec.ts` holds more of WACC-09, and `page/tests/lifting.test.ts` and
   `page/tests/colours.test.ts` hold WACC-07 in the page's logic.
 - `crates/climon2-e2e/browser/tests/links-dialog.spec.ts` holds the Page
@@ -6499,6 +6516,7 @@ scenario say `supplement` there instead of a layer.
 | WLIM-05 Web: request headers of exactly 32 KiB are accepted and one byte over is refused; a pairing body of 16 KiB is read whole and one byte over is refused for its size; a body where none is allowed is refused; thousands of page loads in a row are each answered | `wlim_05_exactly_the_cap_is_accepted_one_over_is_refused_and_none_for_arriving_too_often` (`climon2-e2e/tests/web_requests.rs`) |
 | WSIGN-04 Web, for a pairing that `c2 web pair` starts: the code is 8 characters of the alphabet and is accepted with a space, with a hyphen, in lower case and pasted; both sides show the same six-digit check number, each by its own reckoning, and the command shows the address the new browser used; only the approval admits, under the name the user chose; the pairing is in an owner-only file that holds the public key only; the browser ID is the one the stand-in works out from its key | `wsign_04_a_browser_is_paired_once_the_command_approves_it` (`climon2-e2e/tests/web_pairing.rs`) |
 | WSIGN-04 Web, what admits nobody: another code, Enter with Cancel chosen as it is at the start, keys typed before the buttons were drawn, and a command that ended | `wsign_04_a_browser_that_is_not_approved_is_not_paired` (`climon2-e2e/tests/web_pairing.rs`) |
+| WSIGN-04 Web, a key pressed the moment the approval dialog is drawn counts: the command is held right after it wrote the buttons, and Ctrl+C is there when it goes on | `a_key_pressed_as_the_dialog_appears_counts` (`climon2-web/tests/web.rs`) |
 | WSIGN-04 Web, the time limit: on the test's clock a browser still waits 299,999 ms after it entered the code, and at 300,000 ms the pairing has ended with nobody paired, the code refused, and the command and the browser each saying that the time ran out | `wsign_04_an_unanswered_pairing_ends_at_five_minutes` (`climon2-e2e/tests/web_pairing.rs`) |
 | WSIGN-04 Web, for a pairing that a web view starts: the code is 8 characters of the alphabet and is accepted in lower case with a hyphen; the new browser is told the name of the paired browser whose approval it waits for; the web view is shown the six-digit check number that the new browser reckons from its own key, the name it gave itself and the address it used; only the approval admits, under a changed name and under the suggested one, and the new browser then signs in; a connection that did not sign in starts nothing | `wsign_04_a_paired_web_view_pairs_another_browser` (`climon2-e2e/tests/web_pair_from_view.rs`) |
 | WSIGN-04 Web, the time limit of a pairing that a web view starts: on the test's clock, with the web view there all the time, a browser still waits 299,999 ms after it entered the code, and at 300,000 ms the pairing has ended with nobody paired, the code refused, and the web view and the browser each told that the time ran out | `wsign_04_a_web_views_unanswered_pairing_ends_at_five_minutes` (`climon2-e2e/tests/web_pair_from_view.rs`) |

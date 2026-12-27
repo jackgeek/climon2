@@ -150,6 +150,7 @@ mod tests {
         let limits = Limits {
             bytes: 64 << 20,
             history_rows: 2,
+            history_bytes: usize::MAX,
         };
         let mut evicted = Model::new(Geometry::for_host(6, 3).unwrap(), limits).unwrap();
         let mut parser = Parser::new();

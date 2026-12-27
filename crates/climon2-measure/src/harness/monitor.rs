@@ -105,6 +105,7 @@ impl Bench {
         Ok(Measured {
             admitted: Some(fleet.admitted.len() as u32),
             fades: None,
+            web: None,
             relay: relay.map(|relayed| Relayed {
                 usage: sample::usage(&sampled.relays),
                 ..relayed
@@ -128,7 +129,13 @@ impl Bench {
         second: u32,
     ) -> io::Result<()> {
         match case.scenario {
-            Scenario::PassiveIdle | Scenario::Loading | Scenario::DrawerFades => {}
+            Scenario::PassiveIdle
+            | Scenario::Loading
+            | Scenario::DrawerFades
+            | Scenario::WebViews
+            | Scenario::WebRoom
+            | Scenario::WebTyping
+            | Scenario::WebLoad => {}
             Scenario::BackgroundOutput => {
                 probes.record(Probe::Input, input(terminal, &tokens.next(), PROBE));
                 if second % 5 == 1 {
@@ -224,6 +231,7 @@ impl Bench {
         }
         Ok(Measured {
             admitted: Some(admitted),
+            web: None,
             relay: None,
             fades: None,
             sampled: sampler.finish(),

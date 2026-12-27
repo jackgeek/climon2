@@ -17,12 +17,17 @@ use std::{
 pub const LINE: &[u8; 72] =
     b"measured output abcdefghijklmnopqrstuvwxyz 0123456789 abcdefghijklmnopq\n";
 
+/// What a session that wrote history says after the last line of it.
+pub const HISTORY_ENDS: &str = "history ends";
+
 /// What the application does, from its arguments.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Workload {
     pub title: String,
     /// Output bytes per second.
     pub rate: u32,
+    /// Lines written at once when it starts, before [`HISTORY_ENDS`].
+    pub history: u32,
     /// A FIFO whose lines ask for a status report ([`answer`]).
     pub attention: Option<PathBuf>,
     /// Report nothing, so the daemon's own heuristic sets the status.
@@ -64,10 +69,23 @@ pub fn opening(workload: &Workload) -> Vec<u8> {
     bytes
 }
 
+/// The lines of history the application writes after its [`opening`], and
+/// then [`HISTORY_ENDS`]; nothing without any.
+pub fn history(lines: u32) -> Vec<u8> {
+    if lines == 0 {
+        return Vec::new();
+    }
+    let mut bytes = LINE.repeat(lines as usize);
+    bytes.extend(HISTORY_ENDS.as_bytes());
+    bytes.push(b'\n');
+    bytes
+}
+
 /// Runs the application until its terminal goes away.
 pub fn run(workload: &Workload) -> io::Result<()> {
     let mut out = io::stdout();
     out.write_all(&opening(workload))?;
+    out.write_all(&history(workload.history))?;
     out.flush()?;
     if workload.rate > 0 {
         let rate = workload.rate;
@@ -139,6 +157,17 @@ mod tests {
         );
     }
 
+    /// Full history is its lines and then a last one that says so, which no
+    /// other output does; a session without any writes neither.
+    #[test]
+    fn history_is_its_lines_and_a_last_one_that_ends_it() {
+        let written = String::from_utf8(history(3)).unwrap();
+        let line = String::from_utf8(LINE.to_vec()).unwrap();
+        assert_eq!(written, format!("{line}{line}{line}history ends\n"));
+        assert!(!line.contains(HISTORY_ENDS));
+        assert_eq!(history(0), b"");
+    }
+
     /// Attention is a blocked question; working clears it.
     #[test]
     fn the_fifo_asks_for_attention_or_working() {
@@ -160,6 +189,7 @@ mod tests {
         let mut workload = Workload {
             title: "s001".to_owned(),
             rate: 0,
+            history: 0,
             attention: None,
             heuristic: false,
         };

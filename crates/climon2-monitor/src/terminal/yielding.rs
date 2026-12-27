@@ -303,6 +303,7 @@ mod tests {
     const LIMITS: Limits = Limits {
         bytes: 64 << 20,
         history_rows: 1000,
+        history_bytes: usize::MAX,
     };
 
     fn authority(period: u64) -> Authority {

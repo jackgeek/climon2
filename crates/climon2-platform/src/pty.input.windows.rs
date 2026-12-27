@@ -37,10 +37,7 @@ impl Input {
     /// has room again.
     pub(super) fn pumped(sink: impl Write + Send + 'static, waker: Arc<Waker>) -> Self {
         let (chunks, queued) = mpsc::sync_channel(QUEUED);
-        let room = Arc::new(Room {
-            wanted: AtomicBool::new(false),
-            waker,
-        });
+        let room = Arc::new(Room::unwanted(waker));
         let made = Arc::clone(&room);
         std::thread::spawn(move || pump(sink, queued, &made));
         Self { chunks, room }
@@ -80,6 +77,12 @@ struct Room {
 }
 
 impl Room {
+    /// Nobody waits for room yet.
+    fn unwanted(waker: Arc<Waker>) -> Self {
+        let wanted = AtomicBool::new(false);
+        Self { wanted, waker }
+    }
+
     fn made(&self) {
         if self.wanted.swap(false, Ordering::SeqCst) {
             self.waker.raise();
@@ -140,6 +143,23 @@ mod tests {
         let error = input.write(&bytes).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
         (input, reader, taken)
+    }
+
+    /// Room is told only to a loop that wants it, and once: a raise that
+    /// nobody waits for would cost the session's daemon a turn.
+    #[test]
+    fn room_is_told_once_and_only_when_it_is_wanted() {
+        let room = Room::unwanted(Arc::new(Notifier::waker().unwrap()));
+        let raised = || wait(&mut [room.waker.watch()], Duration::ZERO).unwrap() > 0;
+        room.made();
+        assert!(!raised(), "nobody asked");
+        room.wanted.store(true, Ordering::SeqCst);
+        room.made();
+        wait(&mut [room.waker.watch()], Duration::MAX).unwrap();
+        assert!(raised());
+        room.waker.clear();
+        room.made();
+        assert!(!raised(), "told already");
     }
 
     /// #2251: once a full queue's pipe is read, each wait for room ends, and

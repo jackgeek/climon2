@@ -16,7 +16,7 @@ import { Frames } from "../frames";
 import { expect, test } from "../harness";
 import { signedIn } from "../pairing";
 import { Program } from "../program";
-import { resizeWindow } from "../room";
+import { FRAMED, inFrame, resizeWindow } from "../room";
 import { shown } from "../shown";
 import { SHOWN, listens, toastGoes, toastHeard } from "../toast";
 import type { WebMonitor } from "../web-monitor";
@@ -142,8 +142,9 @@ for (const { name, ...size } of LAYOUTS) {
     if (name === "phone") {
       expect([x, y, width]).toEqual([8, 8, PHONE.width - 16]);
     } else {
-      const session = (await page.locator("#terminal").boundingBox()) as { x: number; y: number };
-      expect(x + width).toBeCloseTo(WIDE.width - 8, 0);
+      // 8 pixels from the inner side of the frame round the session.
+      const session = await inFrame(page);
+      expect(x + width).toBeCloseTo(WIDE.width - FRAMED - 8, 0);
       expect(y).toBeCloseTo(session.y + 8, 0);
       expect(x).toBeGreaterThan(session.x);
     }

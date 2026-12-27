@@ -322,7 +322,7 @@ test("WTERM-10: outside the mode Copy selection copies what is selected in the s
 
   const box = (await page.locator("#terminal .xterm-screen").boundingBox()) as { x: number; y: number; width: number; height: number };
   const [cell, line] = [box.width / 60, box.height / 10];
-  // From the second cell: the edge of the sidebar lies over half of the first.
+  // From the second cell: the press is past the middle of the first.
   const drags = async () => {
     await page.mouse.move(box.x + 6, box.y + line / 2);
     await page.mouse.down();

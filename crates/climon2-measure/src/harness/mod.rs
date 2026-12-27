@@ -10,7 +10,8 @@
 //! The monitor's own side is in `monitor`, the standalone baseline in
 //! `standalone`, the drawer fades in `fades`, the requirements in
 //! `qualify`; the sessions drawer and the links dialog are driven as the
-//! packaged suites find them (`drawer`, `links`).
+//! packaged suites find them (`drawer`, `links`). The web monitor's cases
+//! (WMEAS) are in `web`.
 
 pub mod candidate;
 mod departure;
@@ -27,6 +28,9 @@ mod qualify;
 pub mod remote;
 pub mod sampler;
 mod standalone;
+#[cfg_attr(unix, path = "web/unix.rs")]
+#[cfg_attr(windows, path = "web/windows.rs")]
+mod web;
 mod within;
 
 use crate::{
@@ -36,10 +40,11 @@ use crate::{
     fades::Fades,
     gaps::Gaps,
     harness::within::Within,
-    matrix::{Case, Population, Releases, Scenario, selected},
+    matrix::{Case, Population, Scenario, selected},
     relay::Relayed,
     report::{Mode, Outcome, Qualification, Record, Report, Run, outcome},
     sample,
+    web::Web,
 };
 use candidate::{Candidate, Session, User};
 use climon2_test_term::{Options, Terminal};
@@ -359,14 +364,22 @@ pub struct Bench {
     candidate: Candidate,
     measure: PathBuf,
     window: Duration,
+    /// The folder with Node, Playwright and Chromium, if one was given.
+    browser: Option<PathBuf>,
 }
 
 impl Bench {
-    pub fn new(candidate: Candidate, measure: PathBuf, window: Duration) -> Self {
+    pub fn new(
+        candidate: Candidate,
+        measure: PathBuf,
+        window: Duration,
+        browser: Option<PathBuf>,
+    ) -> Self {
         Self {
             candidate,
             measure,
             window,
+            browser,
         }
     }
 
@@ -387,10 +400,11 @@ impl Bench {
                 rates.background
             };
             let attention = index >= 2 && case.scenario == Scenario::BackgroundOutput;
-            let session = fleet.user.start(
+            let session = fleet.user.start_with_history(
                 &self.measure,
                 &format!("s{index:03}"),
                 rate,
+                case.scenario.history(),
                 attention,
                 false,
             )?;
@@ -441,8 +455,7 @@ impl Bench {
     /// population, and the standalone clients; or #860's drawer fades'
     /// runs.
     pub fn case(&self, case: Case) -> (Record, Option<String>) {
-        if case.releases == Releases::Mixed {
-            let reason = "no ten-release mixed-version fixture exists yet (owner question on #121)";
+        if let Some(reason) = case.left_out(cfg!(windows), self.browser.is_some()) {
             return (
                 Record {
                     case,
@@ -455,6 +468,7 @@ impl Bench {
         let mut runs = Vec::new();
         let result = match case.scenario {
             Scenario::DrawerFades => self.fading(&case, &mut runs),
+            scenario if scenario.web().is_some() => self.web_case(&case, &mut runs),
             _ => self.measured(&case, &mut runs),
         };
         let (outcome, error) = match result {
@@ -514,19 +528,33 @@ impl Bench {
         colours: Replies,
     ) -> io::Result<Run> {
         let start = Instant::now();
-        let mut fleet = self.fleet(case, limits.as_ref())?;
+        let fleet = self.fleet(case, limits.as_ref())?;
         eprintln!(
             "climon2-measure: {case} {}: {} sessions started in {:.1} s",
             mode.name(),
             fleet.daemons().len(),
             start.elapsed().as_secs_f64()
         );
+        self.run_of(case, mode, limits, colours, fleet)
+    }
+
+    /// [`Bench::run`] with the sessions of `fleet`.
+    fn run_of(
+        &self,
+        case: &Case,
+        mode: Mode,
+        limits: Option<Value>,
+        colours: Replies,
+        mut fleet: Fleet,
+    ) -> io::Result<Run> {
+        let start = Instant::now();
         let mut probes = Probes::default();
         let mut measured = match (mode, case.scenario) {
             (Mode::Monitor, Scenario::DrawerFades) => {
                 let host = fades::Host::of(limits.as_ref(), colours);
                 self.fades(case, &mut fleet, &mut probes, host)
             }
+            (Mode::Web, _) => self.web(case, &mut fleet, &mut probes),
             (Mode::Monitor, Scenario::Loading) => {
                 self.monitor_loading(case, &mut fleet, &mut probes)
             }
@@ -543,9 +571,7 @@ impl Bench {
             start.elapsed().as_secs_f64()
         );
         Ok(Run {
-            mode,
             configuration: limits,
-            offered: case.population.offered(),
             admitted: measured.admitted,
             clients: sample::usage(&measured.sampled.clients),
             daemons: sample::usage(&measured.sampled.daemons),
@@ -556,7 +582,9 @@ impl Bench {
             backlog_max: Some(measured.sampled.backlog_max),
             relay: measured.relay,
             fades: measured.fades,
+            web: measured.web,
             notes: measured.notes,
+            ..Run::of(mode, case.population.offered())
         })
     }
 
@@ -588,6 +616,7 @@ struct Measured {
     admitted: Option<u32>,
     relay: Option<Relayed>,
     fades: Option<Fades>,
+    web: Option<Web>,
     sampled: sampler::Sampled,
     components: Option<sample::Components>,
     display_bytes: u64,
@@ -611,7 +640,7 @@ pub fn measure(options: &args::Run) -> io::Result<bool> {
     let measure = std::env::current_exe()?;
     let candidate = Candidate::install(&options.archive)?;
     let environment = environment::environment(&candidate, options.window);
-    let bench = Bench::new(candidate, measure, options.window);
+    let bench = Bench::new(candidate, measure, options.window, options.browser.clone());
     let only = options.only.as_deref();
     let cases = selected(&options.geometries, only, host::RELAY_FLOOD);
     let mut clean = true;
