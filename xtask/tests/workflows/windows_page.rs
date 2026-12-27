@@ -318,7 +318,6 @@ fn the_windows_test_job_runs_the_rest_of_the_web_layer() {
     ]);
     let hooked = format!("run: {hooked}");
     let records = web_layer(&["web_records"]);
-    let build = "cargo build --locked -p climon2-second-release";
     for (name, wanted) in [
         (
             "Test the rest of the web layer on a test build",
@@ -329,7 +328,6 @@ fn the_windows_test_job_runs_the_rest_of_the_web_layer() {
             vec![
                 "tzutil //s \"Nepal Standard Time\"",
                 "trap 'tzutil //s \"$before\"' EXIT",
-                build,
                 &records,
             ],
         ),
@@ -338,6 +336,9 @@ fn the_windows_test_job_runs_the_rest_of_the_web_layer() {
         in_order(step, &wanted);
         let archive = |line: &&str| line.contains("CLIMON2_E2E_ARCHIVE");
         assert!(!step.iter().any(archive), "{step:#?}");
+        // A build of the fixture alone has Cargo link the tests again (#2586).
+        let builds = |line: &&str| line.contains("cargo build");
+        assert!(!step.iter().any(builds), "{step:#?}");
     }
 }
 

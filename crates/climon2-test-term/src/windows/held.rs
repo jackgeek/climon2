@@ -350,6 +350,26 @@ impl Observed {
     }
 }
 
+/// Every process that `parent`, which itself started at `since`, started and
+/// that still runs. While one is observed, no other process gets its number.
+pub(super) fn started_by(parent: u32, since: u64) -> Vec<Observed> {
+    let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+    let below = processes().into_iter().filter(|entry| entry.1 == parent);
+    below
+        .filter_map(|(pid, _, program)| {
+            let process = open(pid, access)?;
+            // An older process names a parent that ended, whose number
+            // `parent` has now.
+            let started = climon2_platform::process::start_time(pid).ok()??;
+            (started >= since).then_some(Observed {
+                pid,
+                program,
+                process,
+            })
+        })
+        .collect()
+}
+
 /// The process that runs `program` and that `root`, or a process it started,
 /// started: a launcher waits for the program it stands for.
 ///

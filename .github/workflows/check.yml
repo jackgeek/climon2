@@ -571,6 +571,8 @@ jobs:
         run: cargo test --locked -p climon2-e2e --test web --test web_announced --test web_expiry --test web_loss --test web_policy --test web_sixteen --test web_toasts --test web_visitors --no-fail-fast
       # The terminal and the log tell local time. A hosted runner is on UTC,
       # where local time could not be told from it.
+      # Nothing is built here: the program is the one that ran against the zip,
+      # and the second release beside it is there from the steps before (#2586).
       - name: Test the web monitor's records in a time zone ahead of UTC
         if: ${{ !cancelled() }}
         shell: bash
@@ -580,7 +582,6 @@ jobs:
           before="$(tzutil //g)"
           tzutil //s "Nepal Standard Time"
           trap 'tzutil //s "$before"' EXIT
-          cargo build --locked -p climon2-second-release
           cargo test --locked -p climon2-e2e --test web_records --no-fail-fast
       # Without CLIMON2_E2E_ARCHIVE the archive tests pass without running;
       # the Windows Archive job runs them.
