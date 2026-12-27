@@ -265,21 +265,16 @@ fn private_file(path: &Path, text: &str) {
 /// home where none was: the test writes the file that a pairing leaves.
 fn known(package: &Package, web: &WebMonitor, name: &str) -> Browser {
     let browser = Browser::open(web.addresses()[0]);
+    // Paired as the web monitor started, so the pairing has not ended.
+    let since = web.state().since;
     let entry = json!({
         "address": browser.origin(), "key": browser.key_text(), "name": name,
-        "paired": now(), "shown": null, "used": now(),
+        "paired": since, "shown": null, "used": since,
     });
     let file = json!({ "browsers": [entry], "version": 1 });
     let path = package.isolation.climon2_home().join(r"web\browsers.json");
     private_file(&path, &format!("{file}\n"));
     browser
-}
-
-/// The seconds since the epoch: a pairing's date, by which no pairing here
-/// has ended.
-fn now() -> u64 {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    now.expect("a time after the epoch").as_secs()
 }
 
 /// The `result` of `request`, which `view` sends.
@@ -634,7 +629,7 @@ fn wcmd_07_w_a_changed_runtime_directory_is_refused_and_left_as_it_was() {
     let listener = climon2_platform::runtime::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
     let state = json!({
-        "addresses": [], "pid": std::process::id(), "port": port, "since": now(),
+        "addresses": [], "pid": std::process::id(), "port": port, "since": 1,
         "socket": socket, "version": "1",
     });
     let home = package.isolation.climon2_home();
