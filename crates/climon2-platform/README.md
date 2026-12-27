@@ -317,9 +317,13 @@ link code uses none of them: its callers do, and pass time and randomness in.
   open and untouched. The bytes stay in the system's memory: on Unix in a
   pipe whose writing end is closed before the restart, of which the value
   names only the descriptor. They are never in a file, an argument or the
-  value itself. On Windows every call fails as unsupported until the web
-  monitor restarts there (#1438). Tests: `tests/memo_unix.rs` and the unit
-  tests of each platform file.
+  value itself. On Windows (#1438) they are in such a pipe too, which no
+  program can inherit. The value names the process that gives the memo, by
+  process ID and start time, and its handle, and the new program reads the
+  pipe through its own copy of that handle, as it takes a hand-over. So the
+  program that gives the memo must still run then. What both share is
+  `src/lib.giving.windows.rs`. Tests: `tests/seam_memo.rs` (the contract),
+  `tests/memo_unix.rs` and `tests/memo_windows.rs`.
 - `loopback::Loopback` is one of the machine's two loopback addresses, for
   the web monitor (#1325). `Loopback::listen(port)` binds and listens there,
   on exactly that port, as `link_socket` binds: exclusively on Windows. A

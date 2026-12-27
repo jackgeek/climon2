@@ -365,10 +365,10 @@ has loaded.
   shows a standard user binding both listeners with the option.
 - **UAC off**, as on the owner's VM, and a machine in a domain.
 - **The filtered-token cases on Windows Server 2025** of probes 1 and 4.
-- **The web monitor's own restart.** The probe copies two listeners as the
-  hand-over does. The hand-over's own code with two listeners and the home
-  lock is shown by `WLIFE-03-W` when
-  [#1438](https://github.com/jackgeek/climon2/issues/1438) builds it.
+- **The web monitor's own restart**, by these probes. They copy two listeners
+  as the hand-over does. The hand-over's own code with two listeners and the
+  home lock is shown by `WLIFE-03-W` since
+  [#1438](https://github.com/jackgeek/climon2/issues/1438).
 - **The ConPTY hosts** that #545 ran its close probe in.
 
 ## Checks by hand

@@ -598,8 +598,7 @@ where `<monitor>` is the first 8 hexadecimal digits of the monitor instance ID
 of the monitor that opened the stream
 ([#746](https://github.com/jackgeek/climon2/issues/746)). The Windows release ships it as `climon2-relay.exe` (#548), and it runs
 the same on Windows, with a firewall warning when it listens off loopback
-([ADR 0013](../../adr/0013-windows-link-security.md)). Its upgrade restart is
-not built on Windows yet ([#551](https://github.com/jackgeek/climon2/issues/551)).
+([ADR 0013](../../adr/0013-windows-link-security.md)).
 
 **Current (#509):** a relay restarts itself when its installation's
 `current` file names a new version. On macOS and Linux it closes its links,
