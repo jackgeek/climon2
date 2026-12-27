@@ -6,7 +6,10 @@
 //! make, so it never does what the user did not see focused, and a relay
 //! command's own key runs on no relay they did not see highlighted.
 use super::*;
-use crate::buttons::{Button, Foot};
+use crate::{
+    buttons::{Button, Foot},
+    press::Pressing,
+};
 
 /// What a button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

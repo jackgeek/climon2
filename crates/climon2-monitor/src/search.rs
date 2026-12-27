@@ -6,7 +6,8 @@
 //! ignoring case, in its search [`text`] (`status machine: title`, without
 //! the machine for a local session), as `fuzzy-matcher`'s `SkimMatcherV2`
 //! finds them; scores never reorder the rows.
-use crate::registry::{LOCAL, View, clip};
+use crate::registry::{LOCAL, View};
+use climon2_core::fit::clip;
 use fuzzy_matcher::{FuzzyMatcher, skim::SkimMatcherV2};
 use unicode_width::UnicodeWidthChar;
 

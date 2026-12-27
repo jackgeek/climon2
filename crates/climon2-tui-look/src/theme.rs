@@ -14,10 +14,11 @@ use crate::{
     mix::ink,
     palette::{Ground, Palette, Reply, Rgb},
 };
-use climon2_core::config::tui::{
-    Background, Color as Setting, StatusStyles, Style as Styled, TuiSettings,
+use climon2_core::{
+    config::tui::{Background, Color as Setting, StatusStyles, Style as Styled, TuiSettings},
+    fit::truncate,
+    state::SessionState,
 };
-use climon2_monitor::SessionState;
 use elements::Elements;
 use ratatui::{
     buffer::Buffer,
@@ -29,7 +30,7 @@ use std::ffi::{OsStr, OsString};
 
 mod elements;
 
-pub(crate) use elements::lay;
+pub use elements::lay;
 
 /// Bright black, palette index 8 (SGR 90).
 const BRIGHT_BLACK: Color = Color::DarkGray;
@@ -38,7 +39,7 @@ const BRIGHT_BLACK: Color = Color::DarkGray;
 /// drawn, whether the host takes 24-bit colour, and the state labels'
 /// settings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Settings {
+pub struct Settings {
     /// Whether anything has a colour: false in monochrome.
     colour: bool,
     /// Whether the host takes 24-bit colour, so a fill or a blended line
@@ -77,8 +78,8 @@ impl Settings {
     /// The default labels, in monochrome when `no_color`, the `NO_COLOR`
     /// environment variable, is set and not empty, on a host not known to
     /// take 24-bit colour.
-    #[cfg(test)]
-    pub(crate) fn new(no_color: Option<&OsStr>) -> Self {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn new(no_color: Option<&OsStr>) -> Self {
         Self {
             colour: no_color.is_none_or(OsStr::is_empty),
             direct: false,
@@ -93,10 +94,7 @@ impl Settings {
     /// The labels `tui` sets, in monochrome as its `color` and `no_color`
     /// say, on a host that takes 24-bit colour as `colorterm`, the
     /// `COLORTERM` environment variable, says.
-    pub(crate) fn of(
-        tui: &TuiSettings,
-        (no_color, colorterm): (Option<&OsStr>, Option<&OsStr>),
-    ) -> Self {
+    pub fn of(tui: &TuiSettings, (no_color, colorterm): (Option<&OsStr>, Option<&OsStr>)) -> Self {
         Self {
             colour: tui.color.colours(no_color),
             direct: direct(colorterm),
@@ -113,7 +111,7 @@ impl Settings {
 /// environment `variable`s. Windows Terminal draws 24-bit colour and does not
 /// set `COLORTERM`, so it is known by its own `WT_SESSION`; a `COLORTERM`
 /// that is set decides, also an empty one.
-pub(crate) fn colorterm(variable: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
+pub fn colorterm(variable: impl Fn(&str) -> Option<OsString>) -> Option<OsString> {
     let windows_terminal = || variable("WT_SESSION").filter(|session| !session.is_empty());
     variable("COLORTERM").or_else(|| windows_terminal().map(|_| "truecolor".into()))
 }
@@ -126,7 +124,7 @@ fn direct(colorterm: Option<&OsStr>) -> bool {
 
 /// How the TUI colours its own cells.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Theme {
+pub struct Theme {
     /// Whether anything has a colour: false in monochrome.
     colour: bool,
     /// The host's colours show bright black unreadable against its
@@ -165,8 +163,8 @@ impl Theme {
     /// The theme of the default labels before any host colour is known,
     /// in monochrome when `no_color`, the `NO_COLOR` environment variable,
     /// is set and not empty.
-    #[cfg(test)]
-    pub(crate) fn new(no_color: Option<&OsStr>) -> Self {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn new(no_color: Option<&OsStr>) -> Self {
         Self::made(Settings::new(no_color), &Palette::default())
     }
 
@@ -209,7 +207,7 @@ impl Theme {
     }
 
     /// `colour` as drawn: none in monochrome.
-    pub(crate) fn colour(self, colour: Color) -> Color {
+    pub fn colour(self, colour: Color) -> Color {
         [Color::Reset, colour][usize::from(self.colour)]
     }
 
@@ -225,7 +223,7 @@ impl Theme {
     /// is bright black, to be read (#1210). Its lines and marks take
     /// [`Theme::colour`] instead. In monochrome it has no style, so that a
     /// reversed status bar stays reversed under it.
-    pub(crate) fn text(self, colour: Color) -> Style {
+    pub fn text(self, colour: Color) -> Style {
         let shown = [colour, BRIGHT_BLACK][usize::from(colour == Color::Black)];
         let text = Style::new().fg(self.readable(shown));
         [Style::new(), text][usize::from(self.colour)]
@@ -263,31 +261,31 @@ impl Theme {
 
     /// The highlighted row of the sessions drawer, small or large, and of
     /// the links dialog's table.
-    pub(crate) fn drawer_highlight(self) -> Highlight {
+    pub fn drawer_highlight(self) -> Highlight {
         self.highlights.drawer
     }
 
     /// The command palette's highlighted entry.
-    pub(crate) fn palette_highlight(self) -> Highlight {
+    pub fn palette_highlight(self) -> Highlight {
         self.highlights.palette
     }
 
     /// The style of `state`'s label: its colour and style as its setting
     /// gives them.
-    pub(crate) fn status(self, state: SessionState) -> Style {
+    pub fn status(self, state: SessionState) -> Style {
         self.labels[state as usize]
     }
 
     /// The line of the session frame and of the selected row's: the
     /// session's `colour`, or that of `drawer.selected` without one. Black
     /// stays black, as no text is drawn in it.
-    pub(crate) fn frame(self, colour: Option<Color>) -> Style {
+    pub fn frame(self, colour: Option<Color>) -> Style {
         Style::new().fg(colour.map_or(self.line, |colour| self.colour(colour)))
     }
 
     /// The selected row's title: bold and italic as `drawer.selected` says,
     /// whose colour is the frame's alone.
-    pub(crate) fn selected_title(self) -> Style {
+    pub fn selected_title(self) -> Style {
         self.title
     }
 
@@ -295,7 +293,7 @@ impl Theme {
     /// its letter black or white, whichever has the better contrast on it.
     /// Monochrome has no block, so the letter takes the style of its status
     /// label: only `Needs attention` stands out.
-    pub(crate) fn block(self, state: SessionState, fill: Color) -> Style {
+    pub fn block(self, state: SessionState, fill: Color) -> Style {
         if !self.colour {
             return self.status(state);
         }
@@ -307,14 +305,14 @@ impl Theme {
     /// A remote session's machine where it is plain text, in the small
     /// drawer's rows: bright black, or the default foreground once the host
     /// shows bright black unreadable, and no colour in monochrome.
-    pub(crate) fn machine_text(self) -> Style {
+    pub fn machine_text(self) -> Style {
         Style::new().fg(self.readable(BRIGHT_BLACK))
     }
 
     /// The small drawer's cue for sessions out of sight: bright black as
     /// [`Theme::machine_text`] is, or red and bold while one of them needs
     /// attention.
-    pub(crate) fn cue(self, attention: bool) -> Style {
+    pub fn cue(self, attention: bool) -> Style {
         let red = Style::new().fg(self.colour(Color::Red));
         let red = red.add_modifier(Modifier::BOLD);
         [self.machine_text(), red][usize::from(attention)]
@@ -324,7 +322,7 @@ impl Theme {
     /// default colours unless set otherwise, in monochrome too. On a row
     /// drawn `reversed`, the highlighted one, it is the other way about, so
     /// the chip stands apart from its row as it does on any other.
-    pub(crate) fn machine(self, reversed: bool) -> Style {
+    pub fn machine(self, reversed: bool) -> Style {
         let flip = [Modifier::empty(), Modifier::REVERSED][usize::from(reversed)];
         let modifier = self.machine.add_modifier ^ flip;
         Style {
@@ -335,7 +333,7 @@ impl Theme {
 
     /// `text`, the label of `state`, in its style, padded one space each
     /// side in the same style.
-    pub(crate) fn label(self, state: SessionState, text: &str) -> Span<'static> {
+    pub fn label(self, state: SessionState, text: &str) -> Span<'static> {
         Span::styled(padded(text), self.status(state))
     }
 }
@@ -349,7 +347,7 @@ fn inks(direct: bool) -> [Color; 2] {
 
 /// The widest a machine chip is drawn, its padding included
 /// (sessions-drawer.md, "Large layout").
-pub(crate) const CHIP_CELLS: usize = 16;
+pub const CHIP_CELLS: usize = 16;
 
 /// A remote session's machine, the relay `name`, as a chip (chrome.md, "The
 /// machine chip"; #1474): padded one space each side, at most `room` cells
@@ -359,9 +357,9 @@ pub(crate) const CHIP_CELLS: usize = 16;
 /// Only this draws text from a session or a relay as a styled run of its
 /// own in the chrome: a title, a name or a note is drawn plain, or in its
 /// session's colour, so none of them can look like a chip.
-pub(crate) fn chip(name: &str, room: usize) -> Option<String> {
+pub fn chip(name: &str, room: usize) -> Option<String> {
     let cells = room.min(CHIP_CELLS).checked_sub(2)?;
-    let shown = climon2_monitor::truncate(name, cells);
+    let shown = truncate(name, cells);
     (!shown.is_empty()).then(|| padded(&shown))
 }
 
@@ -388,7 +386,7 @@ fn modified(set: Styled) -> Style {
 }
 
 /// A status label's text as drawn: one space each side.
-pub(crate) fn padded(text: &str) -> String {
+pub fn padded(text: &str) -> String {
     format!(" {text} ")
 }
 
@@ -443,7 +441,7 @@ fn ordered(status: StatusStyles) -> [Styled; 20] {
 /// Draws the cells of `area` in `style` alone, whatever style they had: a
 /// status label's cells take only its state's style, even on a reversed
 /// row. A tint behind them stays.
-pub(crate) fn restyle(buffer: &mut Buffer, area: Rect, style: Style) {
+pub fn restyle(buffer: &mut Buffer, area: Rect, style: Style) {
     let plain = Style {
         bg: None,
         ..Style::reset()
@@ -454,7 +452,7 @@ pub(crate) fn restyle(buffer: &mut Buffer, area: Rect, style: Style) {
 
 /// The host's colours as its replies report them, and the theme they make.
 #[derive(Clone, Debug)]
-pub(crate) struct Colours {
+pub struct Colours {
     palette: Palette,
     settings: Settings,
     theme: Theme,
@@ -466,13 +464,13 @@ const LINE: f64 = 0.35;
 impl Colours {
     /// No host colour known yet, with the default labels, in monochrome as
     /// `no_color` says.
-    #[cfg(test)]
-    pub(crate) fn new(no_color: Option<&OsStr>) -> Self {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn new(no_color: Option<&OsStr>) -> Self {
         Self::with(Settings::new(no_color))
     }
 
     /// No host colour known yet, with the labels `settings` give.
-    pub(crate) fn with(settings: Settings) -> Self {
+    pub fn with(settings: Settings) -> Self {
         Self {
             palette: Palette::default(),
             settings,
@@ -484,7 +482,7 @@ impl Colours {
     /// foreground moved 35% toward the background where the host reported
     /// both and takes 24-bit colour, bright black otherwise, and no colour
     /// in monochrome. Never a session's colour.
-    pub(crate) fn dialog_line(&self) -> Color {
+    pub fn dialog_line(&self) -> Color {
         let gray = self
             .faded(Color::Reset, LINE)
             .filter(|_| self.settings.direct);
@@ -495,7 +493,7 @@ impl Colours {
     /// background moved 30% toward the default foreground where the host
     /// reported both and takes 24-bit colour, bright black otherwise, and
     /// no colour in monochrome.
-    pub(crate) fn track(&self) -> Color {
+    pub fn track(&self) -> Color {
         let mixed = self.palette.fill(Color::Reset);
         let mixed = mixed.filter(|_| self.theme.colour && self.settings.direct);
         mixed.map_or_else(
@@ -507,7 +505,7 @@ impl Colours {
     /// What darkens the cells behind a dialog (chrome.md, "The backdrop"):
     /// nothing in monochrome, or on a host that has not reported its
     /// colours or takes no 24-bit colour.
-    pub(crate) fn backdrop(&self) -> Backdrop {
+    pub fn backdrop(&self) -> Backdrop {
         if self.settings.colour && self.settings.direct {
             Backdrop::of(self.palette)
         } else {
@@ -519,7 +517,7 @@ impl Colours {
     /// bright white on a band between `tint`, the dialog's, and the
     /// highlight, or bold and underlined in monochrome, or on a host that
     /// has not reported its colours or takes no 24-bit colour.
-    pub(crate) fn heading(&self, tint: Option<Color>) -> Style {
+    pub fn heading(&self, tint: Option<Color>) -> Style {
         let fills = self.settings.colour && self.settings.direct;
         let band = tint.filter(|_| fills);
         let band = band.and_then(|tint| self.palette.band(tint));
@@ -530,12 +528,12 @@ impl Colours {
     }
 
     /// Keeps the colour a host reply reported, whenever it arrives.
-    pub(crate) fn reply(&mut self, reply: Reply) {
+    pub fn reply(&mut self, reply: Reply) {
         self.palette.keep(reply);
         self.theme = Theme::made(self.settings, &self.palette);
     }
 
-    pub(crate) fn theme(&self) -> Theme {
+    pub fn theme(&self) -> Theme {
         self.theme
     }
 
@@ -543,7 +541,7 @@ impl Colours {
     /// RGB values of both are known and colours are drawn; otherwise none,
     /// and a fade is one step (docs/tui/colours.md, "Animation without RGB
     /// values").
-    pub(crate) fn faded(&self, colour: Color, share: f64) -> Option<Color> {
+    pub fn faded(&self, colour: Color, share: f64) -> Option<Color> {
         let faded = self
             .palette
             .faded(colour, share)
@@ -554,14 +552,14 @@ impl Colours {
     /// Whether cells can fade: colours are drawn and the host reported
     /// both default colours (docs/tui/drawers.md, "Animation"). Without
     /// them nothing fades (#911).
-    pub(crate) fn fades(&self) -> bool {
+    pub fn fades(&self) -> bool {
         self.theme.colour && self.palette.defaults()
     }
 
     /// Fades `cell`'s foreground and background `share` (0 to 1) of the
     /// way to the background, while [`Colours::fades`]: a colour with no
     /// RGB value known, and the default background, stay as they are.
-    pub(crate) fn fade(&self, cell: &mut ratatui::buffer::Cell, share: f64) {
+    pub fn fade(&self, cell: &mut ratatui::buffer::Cell, share: f64) {
         if !self.fades() {
             return;
         }
@@ -585,7 +583,7 @@ impl Colours {
     /// host's background toward its foreground once both are known, and a
     /// colour is used as given. None in monochrome, or while `"auto"`
     /// cannot be made: the status bar is then reversed.
-    pub(crate) fn tint(&self, background: Background) -> Option<Color> {
+    pub fn tint(&self, background: Background) -> Option<Color> {
         let tint = match background {
             Background::Auto => self.palette.tint().map(|[r, g, b]| Color::Rgb(r, g, b)),
             Background::Color(colour) => Some(converted(colour)),
@@ -595,17 +593,18 @@ impl Colours {
 }
 
 /// A colour the settings name, as drawn: `default` is the terminal's own.
-pub(crate) fn converted(colour: Setting) -> Color {
+pub fn converted(colour: Setting) -> Color {
     match colour {
         Setting::Default => Color::Reset,
-        Setting::Ansi(index) => crate::paint::ANSI[usize::from(index % 16)],
+        Setting::Ansi(index) => crate::palette::ANSI[usize::from(index % 16)],
         Setting::Indexed(index) => Color::Indexed(index),
         Setting::Rgb(r, g, b) => Color::Rgb(r, g, b),
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-fixtures"))]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+pub mod tests {
     use super::*;
     use crate::palette::Slot;
 
@@ -616,18 +615,18 @@ pub(crate) mod tests {
     /// A host that takes 24-bit colour and reported a foreground of 200 on
     /// black, green as `#00c864` and yellow as `#c86400`, with the default
     /// settings: its highlight is [`BRIGHT`].
-    pub(crate) fn bright() -> Theme {
+    pub fn bright() -> Theme {
         Theme::made(direct(StatusStyles::default()), &answered())
     }
 
     /// Black moved 22% toward 200, and so [`bright`]'s fill behind
     /// `Running`, `#003c1e`.
-    pub(crate) const BRIGHT: Color = Color::Rgb(44, 44, 44);
-    pub(crate) const BRIGHT_RUNNING: Color = Color::Rgb(44, 91, 67);
+    pub const BRIGHT: Color = Color::Rgb(44, 44, 44);
+    pub const BRIGHT_RUNNING: Color = Color::Rgb(44, 91, 67);
 
     /// A host to draw a theme on.
     #[derive(Clone, Copy, Debug)]
-    pub(crate) enum Host {
+    pub enum Host {
         /// It has said nothing of its colours, nor that it takes 24-bit
         /// colour.
         Silent,
@@ -641,7 +640,7 @@ pub(crate) mod tests {
     }
 
     /// The theme `config`, the text of a `config.toml`, makes on `host`.
-    pub(crate) fn themed(config: &str, host: Host) -> Theme {
+    pub fn themed(config: &str, host: Host) -> Theme {
         let config = climon2_core::config::MonitorConfig::parse(config.as_bytes()).unwrap();
         let mono = matches!(host, Host::Monochrome).then_some(OsStr::new("1"));
         let direct = !matches!(host, Host::Silent);
@@ -680,8 +679,8 @@ pub(crate) mod tests {
         let running = SessionState::Running;
         let (black, white) = (Color::Black, Color::White);
         let unknown = Theme::new(None);
-        for fill in crate::paint::ANSI {
-            let dark = [0, 1, 4, 5, 8, 12].map(|at: usize| crate::paint::ANSI[at]);
+        for fill in crate::palette::ANSI {
+            let dark = [0, 1, 4, 5, 8, 12].map(|at: usize| crate::palette::ANSI[at]);
             let ink = [black, white][usize::from(dark.contains(&fill))];
             let wanted = Style::new().fg(ink).bg(fill);
             assert_eq!(unknown.block(running, fill), wanted, "{fill:?}");

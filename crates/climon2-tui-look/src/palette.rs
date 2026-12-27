@@ -8,9 +8,29 @@ use crate::mix::{contrast, mix};
 /// A colour as 8-bit red, green and blue.
 pub(crate) type Rgb = [u8; 3];
 
+/// The 16 ANSI colours in SGR order.
+pub const ANSI: [ratatui::style::Color; 16] = [
+    ratatui::style::Color::Black,
+    ratatui::style::Color::Red,
+    ratatui::style::Color::Green,
+    ratatui::style::Color::Yellow,
+    ratatui::style::Color::Blue,
+    ratatui::style::Color::Magenta,
+    ratatui::style::Color::Cyan,
+    ratatui::style::Color::Gray,
+    ratatui::style::Color::DarkGray,
+    ratatui::style::Color::LightRed,
+    ratatui::style::Color::LightGreen,
+    ratatui::style::Color::LightYellow,
+    ratatui::style::Color::LightBlue,
+    ratatui::style::Color::LightMagenta,
+    ratatui::style::Color::LightCyan,
+    ratatui::style::Color::White,
+];
+
 /// Which colour a reply gives.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Slot {
+pub enum Slot {
     /// A palette index, 0 to 255.
     Index(u8),
     Foreground,
@@ -19,9 +39,9 @@ pub(crate) enum Slot {
 
 /// One colour a host reply gives.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Reply {
-    pub(crate) slot: Slot,
-    pub(crate) rgb: Rgb,
+pub struct Reply {
+    pub slot: Slot,
+    pub rgb: Rgb,
 }
 
 /// Bright black's palette index.
@@ -141,7 +161,7 @@ impl Palette {
 fn index(colour: ratatui::style::Color) -> Option<usize> {
     match colour {
         ratatui::style::Color::Indexed(index) => Some(usize::from(index)),
-        colour => crate::paint::ANSI.iter().position(|ansi| *ansi == colour),
+        colour => ANSI.iter().position(|ansi| *ansi == colour),
     }
 }
 
@@ -155,7 +175,7 @@ pub(crate) enum Ground {
 /// The colour a host reply's string gives: `body` is what follows `ESC ]`
 /// up to its BEL or ST, such as `4;8;rgb:8080/8080/8080` or
 /// `11;rgb:0/0/0`. None for any other string, or a colour it cannot read.
-pub(crate) fn reply(body: &[u8]) -> Option<Reply> {
+pub fn reply(body: &[u8]) -> Option<Reply> {
     let (slot, spec) = slot(std::str::from_utf8(body).ok()?)?;
     Some(Reply {
         slot,

@@ -6,15 +6,8 @@
 //! bold on the highlight's fill. A row too wide for its dialog drops its key
 //! letters, then whole buttons from its end, but never the focused one: a
 //! button nobody can see is never the one a key presses.
-use crate::{
-    dialog::cells,
-    highlight::lit,
-    mouse::{Gesture, Mouse},
-    press::{Press, press},
-    router::Routed,
-    theme::Theme,
-};
-use climon2_monitor::truncate;
+use crate::{dialog::cells, highlight::lit, press::Press, theme::Theme};
+use climon2_core::fit::truncate;
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -28,7 +21,7 @@ const GAP: usize = 1;
 
 /// One button.
 #[derive(Clone, Debug)]
-pub(crate) struct Button {
+pub struct Button {
     /// The key that presses it wherever the focus is, shown before its
     /// name, if it has one.
     key: Option<String>,
@@ -38,7 +31,7 @@ pub(crate) struct Button {
 }
 
 impl Button {
-    pub(crate) const fn new(name: &'static str) -> Self {
+    pub const fn new(name: &'static str) -> Self {
         Self {
             key: None,
             name,
@@ -47,7 +40,7 @@ impl Button {
     }
 
     /// A button that does what cannot be undone.
-    pub(crate) const fn danger(name: &'static str) -> Self {
+    pub const fn danger(name: &'static str) -> Self {
         Self {
             key: None,
             name,
@@ -56,7 +49,7 @@ impl Button {
     }
 
     /// The button, pressed by `key` too wherever the focus is, if any.
-    pub(crate) fn keyed(self, key: Option<String>) -> Self {
+    pub fn keyed(self, key: Option<String>) -> Self {
         Self { key, ..self }
     }
 
@@ -121,7 +114,7 @@ fn beside(press: Press<'_>, button: usize) -> usize {
 /// The focus in a dialog that ends in buttons, and where the last frame
 /// drew them.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Foot {
+pub struct Foot {
     /// The places the focus has before the buttons: a form's fields.
     fields: usize,
     buttons: usize,
@@ -135,7 +128,7 @@ pub(crate) struct Foot {
 impl Foot {
     /// `buttons` buttons after `fields` fields, the first of all focused:
     /// with no field that is the first button, a confirmation's Cancel.
-    pub(crate) fn new(fields: usize, buttons: usize) -> Self {
+    pub fn new(fields: usize, buttons: usize) -> Self {
         Self {
             fields,
             buttons,
@@ -145,24 +138,24 @@ impl Foot {
     }
 
     /// The focused field, unless a button has the focus.
-    pub(crate) fn field(&self) -> Option<usize> {
+    pub fn field(&self) -> Option<usize> {
         (self.at < self.fields).then_some(self.at)
     }
 
     /// The focused button, unless a field has the focus.
-    pub(crate) fn button(&self) -> Option<usize> {
+    pub fn button(&self) -> Option<usize> {
         self.at.checked_sub(self.fields)
     }
 
     /// Whether `button` is the last, which in a form or a confirmation does
     /// what the dialog is for; any before it cancels.
-    pub(crate) fn confirms(&self, button: usize) -> bool {
+    pub fn confirms(&self, button: usize) -> bool {
         button + 1 == self.buttons
     }
 
     /// There are now `buttons` buttons, and a focus on a button is on the
     /// one at `focused`. None is drawn yet.
-    pub(crate) fn change(&mut self, buttons: usize, focused: Option<usize>) {
+    pub fn change(&mut self, buttons: usize, focused: Option<usize>) {
         self.buttons = buttons;
         self.at = focused.map_or(self.at, |button| self.fields + button);
         self.hide();
@@ -170,7 +163,7 @@ impl Foot {
 
     /// Takes a key: it moves the focus, or presses the focused button,
     /// which is returned. A field's own keys are left to it.
-    pub(crate) fn press(&mut self, press: Press<'_>) -> Option<usize> {
+    pub fn press(&mut self, press: Press<'_>) -> Option<usize> {
         let stops = self.fields + self.buttons;
         match press {
             Press::Tab => self.at = (self.at + 1) % stops,
@@ -187,31 +180,20 @@ impl Foot {
         matches!(press, Press::Enter | Press::Space).then_some(button)
     }
 
-    /// Takes a key or a mouse report: the button it presses, if any.
-    pub(crate) fn input(&mut self, input: &Routed) -> Option<usize> {
-        match input {
-            Routed::Mouse(mouse) => self.click(*mouse),
-            input => self.press(press(input)?),
-        }
-    }
-
-    /// The button `mouse` presses, if it is a click on one the last frame
-    /// showed.
-    pub(crate) fn click(&self, mouse: Mouse) -> Option<usize> {
-        let at = Position::from(mouse.host_cell());
+    /// The button the last frame drew at `at`, if any.
+    pub fn under(&self, at: Position) -> Option<usize> {
         let drawn = self.drawn.borrow();
-        let clicked = drawn.iter().position(|area| area.contains(at));
-        clicked.filter(|_| mouse.gesture() == Gesture::Click)
+        drawn.iter().position(|area| area.contains(at))
     }
 
     /// This frame has not drawn the buttons, or not yet.
-    pub(crate) fn hide(&self) {
+    pub fn hide(&self) {
         self.drawn.borrow_mut().clear();
     }
 
     /// Draws `buttons` from the left of `row`, one row of the dialog, or
     /// none on a host with no room for it.
-    pub(crate) fn draw(&self, buttons: &[Button], theme: Theme, row: Rect, buffer: &mut Buffer) {
+    pub fn draw(&self, buttons: &[Button], theme: Theme, row: Rect, buffer: &mut Buffer) {
         self.hide();
         if row.is_empty() {
             return;
@@ -272,15 +254,6 @@ mod tests {
             assert_eq!(foot.press(Press::Tab), None);
         }
         foot
-    }
-
-    fn click(column: u16, row: u16) -> Mouse {
-        Mouse {
-            code: 0,
-            column: column + 1,
-            row: row + 1,
-            released: false,
-        }
     }
 
     /// LNK-05 (pure supplement, #1486; chrome.md, "Buttons"): the focus
@@ -357,34 +330,35 @@ mod tests {
         assert_eq!(line(&drawn(&field, 7)), "", "none fits");
     }
 
-    /// LNK-06 (pure supplement, #1486): a click presses the button drawn
-    /// under it and no other: not one that was dropped, not the cells
+    /// LNK-06 (pure supplement, #1486): a cell has the button drawn
+    /// there and no other: not one that was dropped, not the cells
     /// beside or between, and nothing once the row is hidden or has no
     /// room.
     #[test]
-    fn lnk_06_a_click_presses_the_button_under_it() {
+    fn lnk_06_a_cell_has_the_button_drawn_there() {
         let foot = focused(2);
-        assert_eq!(foot.click(click(2, 1)), None, "nothing drawn yet");
+        assert_eq!(foot.under(Position::new(2, 1)), None, "nothing drawn yet");
         drawn(&foot, 28);
-        let row: Vec<_> = (0..24).map(|column| foot.click(click(column, 1))).collect();
+        let row: Vec<_> = (0..24)
+            .map(|column| foot.under(Position::new(column, 1)))
+            .collect();
         let mut wanted = vec![None; 24];
         wanted[2..10].fill(Some(0));
         wanted[11..20].fill(Some(2));
         assert_eq!(row, wanted);
-        assert_eq!(foot.click(click(2, 0)), None);
-        assert_eq!(foot.click(click(0, 0)), None, "a dropped one is nowhere");
-        let released = Mouse {
-            released: true,
-            ..click(2, 1)
-        };
-        assert_eq!(foot.click(released), None);
+        assert_eq!(foot.under(Position::new(2, 0)), None);
+        assert_eq!(
+            foot.under(Position::new(0, 0)),
+            None,
+            "a dropped one is nowhere"
+        );
         let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 1));
         foot.draw(&buttons(), bright(), Rect::new(0, 1, 4, 0), &mut buffer);
         assert_eq!(buffer, Buffer::empty(buffer.area));
-        assert_eq!(foot.click(click(2, 1)), None, "no room");
+        assert_eq!(foot.under(Position::new(2, 1)), None, "no room");
         drawn(&foot, 28);
         foot.hide();
-        assert_eq!(foot.click(click(2, 1)), None, "hidden");
+        assert_eq!(foot.under(Position::new(2, 1)), None, "hidden");
     }
 
     /// LNK-05 and DRW-08 (pure supplement, #1486): only the focused button

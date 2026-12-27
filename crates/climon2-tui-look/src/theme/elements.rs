@@ -77,45 +77,45 @@ fn uncoloured(style: Style) -> Style {
 
 impl Theme {
     /// The title of the sessions list, the large drawer.
-    pub(crate) fn drawer_title(self) -> Style {
+    pub fn drawer_title(self) -> Style {
         self.elements.title
     }
 
     /// A separator line of the small drawer: bright black, or the default
     /// foreground once the host shows bright black unreadable, unless set
     /// (chrome.md, "The contrast check").
-    pub(crate) fn separator(self) -> Style {
+    pub fn separator(self) -> Style {
         self.elements.separator
     }
 
     /// The letters a search of commands matched, over their row's style.
-    pub(crate) fn palette_match(self) -> Style {
+    pub fn palette_match(self) -> Style {
         self.elements.matched
     }
 
     /// A command's keys in the command palette, over their row's style.
-    pub(crate) fn palette_keys(self) -> Style {
+    pub fn palette_keys(self) -> Style {
         self.elements.keys
     }
 
     /// A command that cannot run now and its reason, over their row's style.
-    pub(crate) fn palette_unavailable(self) -> Style {
+    pub fn palette_unavailable(self) -> Style {
         self.elements.unavailable
     }
 
     /// The header's control slot, over its row's style.
-    pub(crate) fn control(self) -> Style {
+    pub fn control(self) -> Style {
         self.elements.control
     }
 
     /// The header's key mode, over its row's style: cyan unless set.
-    pub(crate) fn mode(self) -> Style {
+    pub fn mode(self) -> Style {
         self.elements.mode
     }
 
     /// The session's own error in the header, over its row's style: red
     /// unless set.
-    pub(crate) fn error(self) -> Style {
+    pub fn error(self) -> Style {
         self.elements.error
     }
 }
@@ -123,7 +123,7 @@ impl Theme {
 /// Draws the cells of `area` in `style` over the style they have. An
 /// inverted style turns a cell the other way about, so that on a reversed
 /// row it still stands apart, as the machine chip does.
-pub(crate) fn lay(buffer: &mut Buffer, area: Rect, style: Style) {
+pub fn lay(buffer: &mut Buffer, area: Rect, style: Style) {
     for position in area.intersection(buffer.area).positions() {
         let cell = &mut buffer[position];
         let turned = cell.modifier & style.add_modifier & Modifier::REVERSED;

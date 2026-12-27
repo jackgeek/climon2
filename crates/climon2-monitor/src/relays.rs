@@ -6,10 +6,9 @@
 //! the time is the links' clock's. Every text a relay or its record
 //! supplies is shown literally.
 use crate::{
-    redial,
+    SessionState, redial,
     registry::literal,
     remote::{Known, Standing},
-    state::SessionState,
 };
 use climon2_core::calendar;
 use climon2_link::PublicKey;

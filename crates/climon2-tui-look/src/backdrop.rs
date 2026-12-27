@@ -18,11 +18,11 @@ const CONFIRMATION: f64 = 0.4;
 /// What darkens the cells behind a dialog: the host's colours, or nothing
 /// where none can be darkened.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Backdrop(Option<Palette>);
+pub struct Backdrop(Option<Palette>);
 
 impl Backdrop {
     /// Darkens nothing.
-    pub(crate) const NONE: Self = Self(None);
+    pub const NONE: Self = Self(None);
 
     /// Darkens by the host's reported colours, `palette`: nothing until
     /// both default colours are known.
@@ -31,7 +31,7 @@ impl Backdrop {
     }
 
     /// Darkens all of `buffer` as what lies behind a dialog.
-    pub(crate) fn behind_dialog(self, buffer: &mut Buffer) {
+    pub fn behind_dialog(self, buffer: &mut Buffer) {
         self.darken(DIALOG, buffer);
     }
 

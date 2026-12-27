@@ -4,6 +4,7 @@
 //! rewritten as palette entries; then the cursor, or none. Nothing is erased
 //! first and a frame asks the host nothing: the monitor's own start-up
 //! queries are in `queries.rs`.
+pub(crate) use crate::palette::ANSI;
 use ratatui::{
     buffer::{Buffer, Cell, CellWidth},
     style::{Color, Modifier},
@@ -108,26 +109,6 @@ const MODIFIERS: [(Modifier, &str); 7] = [
     (Modifier::REVERSED, "7"),
     (Modifier::HIDDEN, "8"),
     (Modifier::CROSSED_OUT, "9"),
-];
-
-/// The 16 ANSI colours in SGR order.
-pub(crate) const ANSI: [Color; 16] = [
-    Color::Black,
-    Color::Red,
-    Color::Green,
-    Color::Yellow,
-    Color::Blue,
-    Color::Magenta,
-    Color::Cyan,
-    Color::Gray,
-    Color::DarkGray,
-    Color::LightRed,
-    Color::LightGreen,
-    Color::LightYellow,
-    Color::LightBlue,
-    Color::LightMagenta,
-    Color::LightCyan,
-    Color::White,
 ];
 
 /// The whole rendition of `cell`, from SGR 0, with its underline in its

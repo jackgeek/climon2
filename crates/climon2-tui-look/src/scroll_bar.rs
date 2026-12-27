@@ -18,13 +18,13 @@ const EIGHTHS: u128 = 8;
 
 /// What a scrolling element shows of its lines.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Scrolled {
+pub struct Scrolled {
     /// How many lines it has in all.
-    pub(crate) total: usize,
+    pub total: usize,
     /// How many of them are in view.
-    pub(crate) shown: usize,
+    pub shown: usize,
     /// How many are above the first in view.
-    pub(crate) above: usize,
+    pub above: usize,
 }
 
 /// One cell of a bar: the block it draws, and whether its colours are
@@ -91,7 +91,7 @@ pub(crate) fn cells(track: u16, scrolled: Scrolled) -> Vec<Cell> {
 /// Draws the bar of what is `scrolled` down `column`, over whatever is
 /// there: the thumb in the default foreground on `track`, the track's
 /// colour. Nothing drawn before it shows in its cells.
-pub(crate) fn draw(column: Rect, scrolled: Scrolled, track: Color, buffer: &mut Buffer) {
+pub fn draw(column: Rect, scrolled: Scrolled, track: Color, buffer: &mut Buffer) {
     let column = Rect {
         width: column.width.min(1),
         ..column
@@ -119,7 +119,7 @@ fn uncover(position: Position, buffer: &mut Buffer) {
 
 /// A bar's cells as text for a test, top first: each block, with `~` after
 /// one whose colours are swapped.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-fixtures"))]
 pub(crate) fn text(cells: &[Cell]) -> String {
     let marks = cells
         .iter()
@@ -128,8 +128,8 @@ pub(crate) fn text(cells: &[Cell]) -> String {
 }
 
 /// The bar drawn in column `x` of `buffer` on the `rows`, as [`text`].
-#[cfg(test)]
-pub(crate) fn drawn(buffer: &Buffer, x: u16, rows: std::ops::Range<u16>) -> String {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn drawn(buffer: &Buffer, x: u16, rows: std::ops::Range<u16>) -> String {
     let cells: Vec<Cell> = rows
         .map(|y| {
             let cell = &buffer[(x, y)];
