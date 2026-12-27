@@ -5607,7 +5607,7 @@ The licences of the packages, the font and the icons are in
   `key-bindings.spec.ts`.
 - `crates/climon2-e2e/browser/tests/keyboard-room.spec.ts` holds a part of
   WUI-04 in Chromium, Firefox and WebKit: the strip that gives way to the key
-  row. The rooms that the on-screen keyboard leaves are those that Safari and
+  row, and the two above the keyboard of an iPhone that was turned. The rooms that the on-screen keyboard leaves are those that Safari and
   the web app of the Home Screen reported in the iOS Simulator with iOS 27.
   That it costs a real session no size is Chromium's alone. The keyboard is the
   test's, as in `phone.spec.ts`.
