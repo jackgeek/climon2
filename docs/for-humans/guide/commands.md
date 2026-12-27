@@ -709,7 +709,7 @@ can be used. It starts none of them and changes nothing:
 ```text
 NAME       KIND       FROM     SUPPORTS                   CHECK                         USED BY  OPTIONS  PATH
 tailscale  transport  climon2  web, link hub, link relay  ok                            -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-tailscale
-devtunnel  transport  climon2  -                          not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-devtunnel
+devtunnel  transport  climon2  web, link hub, link relay  ok                            -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-devtunnel
 ngrok      transport  climon2  -                          not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ngrok
 ssh        transport  climon2  -                          not installed                 -        -        /home/you/.local/share/climon2/1.2.3/climon2-transport-ssh
 mytunnel   transport  plugins  web, link relay            ok                            relay    yes      /home/you/.climon2/plugins/climon2-transport-mytunnel
@@ -721,9 +721,10 @@ looks on `PATH` or in the working directory:
 
 - `tailscale`, `devtunnel`, `ngrok` and `ssh` are reserved for climon2's own
   plugins, which belong in the folder of the climon2 version you run (`FROM`
-  is `climon2`). Only `tailscale` is installed so far. A
-  [relay](links.md#through-tailscale) can use it, and a monitor can use it to
-  [pair with a relay](links.md#pair-through-a-transport-plugin).
+  is `climon2`). Only `tailscale` and `devtunnel` are installed so far. A
+  [relay](links.md#through-tailscale) can use `tailscale`, and a monitor can use
+  it to [pair with a relay](links.md#pair-through-a-transport-plugin).
+  `devtunnel` can only sign you in so far: it sets up no connection.
 - Any other plugin is in the `plugins` folder of the climon2 home (`FROM` is
   `plugins`). climon2 never creates that folder.
 

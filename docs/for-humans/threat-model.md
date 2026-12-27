@@ -115,6 +115,30 @@ Three other boundaries have their own records and are not repeated here:
   the hub monitor as on any other
   [monitor link](../../GLOSSARY.md#monitor-links)
   ([`climon2-transport-tailscale`](../../crates/climon2-transport-tailscale/README.md)).
+- **climon2's own `devtunnel` plugin**, beside a hub monitor, asks the
+  user's `devtunnel` program, Microsoft's command-line tool for dev tunnels,
+  for its version and whether a user is signed in. It creates, changes and
+  opens no tunnel yet. While nobody is signed in it runs that program's
+  sign-in by device code, in which the user opens a web page and types a
+  short code, and passes on the page's address and the code in one prompt.
+  The login stays in the `devtunnel` program's own store: the plugin never
+  sees it, keeps no file, and puts nothing of it on a command line or in a
+  program's environment. The code is in the prompt and nowhere else: no
+  state, no log line and no file holds it. What the sign-in prints is checked
+  for form: only a line that names one address, which is a device sign-in
+  page of the account's own provider, Microsoft or GitHub, and a code in a
+  code's form is shown. Any other address is refused, the sign-in is ended
+  and the user is told to sign in with `devtunnel` themselves. This does not
+  vouch for the `devtunnel` program itself, which is the user's, or for the
+  page: a code deserves the care any sign-in does, and the user should type
+  one only for a sign-in they began. The sign-in ends with the plugin and
+  when the user backs out of it, and a user who backs out is not asked again
+  until a login has come and gone. It runs the program by its full path,
+  from the `program` option or `PATH`, never from the working directory, and
+  does not check who else could have replaced it. Microsoft operates the
+  service and holds the account, as the
+  [transport provider](#terms) of every dev tunnel
+  ([`climon2-transport-devtunnel`](../../crates/climon2-transport-devtunnel/README.md)).
 - **A transport plugin at the hub end of a link** decides where the hub
   monitor dials a relay and nothing else. The monitor gives it the relay's
   stored address, the user's name for the relay and a handle drawn at

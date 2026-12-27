@@ -382,6 +382,8 @@ mod tests {
         "1.2.3/libclimon2_client.dylib",
         "1.2.3/climon2-transport-tailscale",
         "1.2.3/climon2-transport-tailscale.toml",
+        "1.2.3/climon2-transport-devtunnel",
+        "1.2.3/climon2-transport-devtunnel.toml",
     ];
 
     /// #1629: the macOS archive holds exactly its agreed files, the client

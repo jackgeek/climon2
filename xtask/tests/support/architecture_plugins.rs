@@ -45,7 +45,12 @@ fn fp_09_first_party_plugins_use_only_the_public_contract() {
         .iter()
         .map(|package| package.name.as_str())
         .collect();
-    assert_eq!(names, [PLUGIN_BASE, "climon2-transport-tailscale"]);
+    let expected = [
+        PLUGIN_BASE,
+        "climon2-transport-devtunnel",
+        "climon2-transport-tailscale",
+    ];
+    assert_eq!(names, expected);
     for package in plugins {
         assert_eq!(plugin_violations(package, &workspace), [""; 0]);
     }

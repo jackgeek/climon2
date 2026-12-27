@@ -40,6 +40,7 @@ const PACKAGES: &[&str] = &[
     "xtask",
     "climon2-plugin-base",
     "climon2-transport-tailscale",
+    "climon2-transport-devtunnel",
 ];
 /// The second-release fixture is built as its own version, the release
 /// identity it describes (owner decision on #97, 2026-11-15; ADR 0004).
@@ -168,6 +169,7 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
         // FP-09: climon2's own plugins reach nothing of climon2 but the
         // public contract; `plugin_violations` has the whole rule.
         "climon2-transport-tailscale" => &[PLUGIN_BASE],
+        "climon2-transport-devtunnel" => &[PLUGIN_BASE],
         _ => &[],
     }
 }
@@ -274,6 +276,7 @@ fn shipped_targets_have_the_agreed_names_and_libraries() {
         ("climon2-monitor-tui", "climon2-monitor"),
         ("climon2-relay", "climon2-relay"),
         ("climon2-transport-tailscale", "climon2-transport-tailscale"),
+        ("climon2-transport-devtunnel", "climon2-transport-devtunnel"),
     ] {
         let package = metadata.packages.iter().find(|p| p.name == name).unwrap();
         let binaries: Vec<_> = package
