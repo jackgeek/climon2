@@ -1,0 +1,14 @@
+{
+  "program": "tailscale",
+  "source": {
+    "by-hand": "The sentence is one the program 1.104.2 holds for a machine whose tailnet does not allow Funnel. No refused `tailscale funnel` was run, so the stream and the exit code are guesses"
+  },
+  "run": [
+    {
+      "stderr": "Funnel not available; \"funnel\" node attribute not set. See https://tailscale.com/s/no-funnel.\n"
+    }
+  ],
+  "then": {
+    "exit": 1
+  }
+}

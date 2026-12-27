@@ -94,10 +94,10 @@ impl Dialling {
     /// steps the monitor until it shows the name: its latest look holds
     /// every change stored before the rename (#776).
     fn renamed(&mut self, name: &str) {
-        let rename = Change::Edit {
+        let rename = Change::Edit(climon2_monitor::links::Edits {
             name: Some(name.to_owned()),
-            address: None,
-        };
+            ..Default::default()
+        });
         let rename = Action::Link(Linking::Relay(self.key(), rename));
         self.monitor.act(rename, now(), &Fake);
         let reached = give_up::poll_for(|| {

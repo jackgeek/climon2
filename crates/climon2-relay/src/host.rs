@@ -13,10 +13,11 @@ use std::{
     time::Duration,
 };
 
-/// The relay's own alternate screen.
-const ENTER: &[u8] = b"\x1b[?1049h";
+/// The relay's own alternate screen, with pasted text marked as pasted, so
+/// that none of it is taken for the dashboard's keys (#2409).
+const ENTER: &[u8] = b"\x1b[?1049h\x1b[?2004h";
 /// Default colours, the cursor shown again, and the shell's screen back.
-const LEAVE: &[u8] = b"\x1b[0m\x1b[?25h\x1b[?1049l";
+const LEAVE: &[u8] = b"\x1b[0m\x1b[?25h\x1b[?2004l\x1b[?1049l";
 /// How long one wait for input lasts before signals are checked again.
 const TICK: Duration = Duration::from_millis(20);
 const READ_BYTES: usize = 256;

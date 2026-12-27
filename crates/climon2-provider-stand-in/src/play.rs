@@ -10,7 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, BufReader, Write},
     net::TcpStream,
-    process::ExitCode,
+    process::{Command, ExitCode, Stdio},
     sync::mpsc::{Receiver, Sender, channel},
     thread,
 };
@@ -20,7 +20,6 @@ const NOT_PLAYED: u8 = 125;
 
 /// Runs the installed program.
 pub fn main() -> ExitCode {
-    #[cfg(unix)]
     crate::signals::hold_all();
     let failure = match call() {
         Ok((script, player)) => player.play(&script),
@@ -45,10 +44,6 @@ fn call() -> Result<(Script, Player), String> {
         Some(ToProgram::Refuse(why)) => return Err(why),
         _ => return Err("its test is gone".to_owned()),
     };
-    #[cfg(windows)]
-    if !script.signals.is_empty() {
-        return Err("a script's signals are not played on Windows yet (WPLG-07)".to_owned());
-    }
     let (happens, events) = channel();
     listen(from_test, happens);
     let player = Player {
@@ -64,6 +59,7 @@ fn call() -> Result<(Script, Player), String> {
 fn called() -> Called {
     let text = |value: std::ffi::OsString| value.to_string_lossy().into_owned();
     Called {
+        pid: std::process::id(),
         arguments: std::env::args_os().skip(1).map(text).collect(),
         environment: std::env::vars_os()
             .map(|(name, value)| (text(name), text(value)))
@@ -76,22 +72,18 @@ enum Event {
     Released(String),
     Noted,
     TestGone,
-    #[cfg_attr(windows, allow(dead_code, reason = "Ctrl+Break comes with WPLG-07"))]
     Signal(Signal),
 }
 
 /// Starts the threads that turn what the test and the system say into
 /// events.
 fn listen(mut from_test: BufReader<TcpStream>, happens: Sender<Event>) {
-    #[cfg(unix)]
-    {
-        let happens = happens.clone();
-        thread::spawn(move || {
-            crate::signals::each_of_all(|signal| {
-                let _ = happens.send(Event::Signal(signal));
-            })
-        });
-    }
+    let signals = happens.clone();
+    thread::spawn(move || {
+        crate::signals::each_of_all(|signal| {
+            let _ = signals.send(Event::Signal(signal));
+        })
+    });
     thread::spawn(move || {
         while let Some(message) = receive(&mut from_test) {
             let _ = happens.send(match message {
@@ -129,7 +121,6 @@ impl Player {
             self.noted();
             match end {
                 End::Exited(code) => std::process::exit(code.into()),
-                #[cfg(unix)]
                 End::Signalled(signal) => crate::signals::die_of(signal),
                 _ => std::process::exit(1),
             }
@@ -155,6 +146,7 @@ impl Player {
                 Step::Stdout(text) => written(io::stdout(), text)?,
                 Step::Stderr(text) => written(io::stderr(), text)?,
                 Step::Wait(name) => self.wait(name)?,
+                Step::Starts(word) => start_another(word),
             }
         }
         Ok(())
@@ -213,6 +205,23 @@ impl Player {
             Ok(Event::Noted | Event::TestGone) | Err(_)
         ) {}
     }
+}
+
+/// Starts this program once more, called with `word`. It holds none of this
+/// one's streams.
+#[expect(
+    clippy::zombie_processes,
+    reason = "what is under test is what becomes of a program nobody waits for"
+)]
+fn start_another(word: &str) {
+    let program = std::env::current_exe().expect("this program's file");
+    Command::new(program)
+        .arg(word)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the stand-in again");
 }
 
 fn written(mut to: impl Write, text: &str) -> Result<(), Stop> {

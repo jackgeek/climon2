@@ -195,3 +195,23 @@ fn nothing_plays_on_once_the_test_dropped_its_stand_in() {
     let output = { late }.output().unwrap();
     assert_eq!(output.status.code(), Some(125));
 }
+
+/// What a provider's program starts is a call of its own.
+#[test]
+fn a_program_can_start_another_which_outlives_it() {
+    let (_folder, provider) = tailscale();
+    let run = r#""run": [{ "starts": "helper" }, { "stdout": "up\n" }], "then": { "exit": 0 }"#;
+    provider.answer(&["serve"], script(run));
+    let helps = r#""run": [{ "wait": "more" }], "then": { "exit": 5 }"#;
+    provider.answer(&["helper"], script(helps));
+    let (mut child, mut stdout) = start(provider.path(), &["serve"]);
+    assert_eq!(line(&mut stdout), "up\n");
+    assert!(child.wait().unwrap().success());
+    let serve = provider.wait_for_call(&["serve"], 1);
+    assert_eq!(serve.pid(), child.id());
+    let helper = provider.wait_for_call(&["helper"], 1);
+    assert_ne!(helper.pid(), serve.pid());
+    assert_eq!(helper.end(), None);
+    helper.release("more");
+    assert_eq!(helper.wait_for_end(), End::Exited(5));
+}

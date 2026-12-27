@@ -1,7 +1,8 @@
 //! #2408 (spec #2370): the relay with a transport plugin, the plugin
 //! stand-in, as the relay executable runs it: TLK-12 and PLG-02 at the
 //! Relay layer. Expectations come from the spec's Link role, the interface
-//! resolution (#938, items 1, 5, 33 and 43) and ADR 0022.
+//! resolution (#938, items 1, 5, 33 and 43) and ADR 0022. PRM-03 is here
+//! too (#2409; #938, items 15, 17, 19 and 20).
 //!
 //! The relay's clock stands still, so no delay and no give-up time of the
 //! plugin's comes unless a scenario moves it.
@@ -9,7 +10,11 @@
 
 use climon2_plugin_stand_in::{Behaviour, PluginStandIn, Run, Stop};
 use climon2_test_term::{Isolation, Terminal, blanket, hook_clock::StillClock, invitation};
-use serde_json::json;
+use nix::{
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
+use serde_json::{Value, json};
 use std::{
     fs,
     net::{SocketAddr, TcpListener},
@@ -74,6 +79,16 @@ impl Relay {
     fn shows(&mut self, text: &str) {
         if self.0.wait_for_text(text).is_err() {
             panic!("{text:?} never shown:\n{}", self.0.screen());
+        }
+    }
+
+    fn hides(&mut self, text: &str) {
+        if self
+            .0
+            .wait_for_screen(|screen| !screen.contains(text))
+            .is_err()
+        {
+            panic!("{text:?} never went:\n{}", self.0.screen());
         }
     }
 
@@ -185,9 +200,8 @@ fn tlk_12_the_relays_transport_gets_its_port_and_shows_where_it_is_reached() {
 }
 
 /// TLK-12 (D43): each change of the plugin's state is told, in the seven
-/// words and the host's sentences, while the relay goes on listening. A
-/// plugin that asks is told `unsupported` until the dashboard can show the
-/// prompt (#2409). One that crashes is started again after its delay.
+/// words and the host's sentences, while the relay goes on listening. One
+/// that crashes is started again after its delay.
 #[test]
 fn tlk_12_whatever_becomes_of_the_transport_the_relay_listens_on() {
     let scenario = Scenario::configured("[relay]\ntransport = \"foo\"\n");
@@ -197,14 +211,6 @@ fn tlk_12_whatever_becomes_of_the_transport_the_relay_listens_on() {
     run.notify("state", &json!({"state": "sign-in-needed"}));
     relay.listening(waiting("sign-in needed"));
     relay.shows(" transport foo: sign-in needed");
-    run.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "ask",
-        "params": {"text": "Paste your authtoken", "hidden": true}}));
-    climon2_test_term::give_up::wait_for("the prompt to be answered", || {
-        let heard = run.heard();
-        heard.last()?.contains("\"unsupported\"").then_some(())
-    });
-    assert!(!relay.0.screen().contains("authtoken"));
-
     run.notify(
         "state",
         &json!({"state": "retrying", "code": "provider-error", "message": "service returned 503"}),
@@ -332,4 +338,230 @@ fn tlk_12_the_plugins_options_go_to_it_and_nowhere_else() {
     let places: [&Path; 1] = [&logs];
     scenario.stand_in.check(&places, &[screen], &[secret]);
     scenario.home.assert_clean();
+}
+
+/// Sends the prompt `method` with `params` from `run`, as the request `id`.
+fn prompt(run: &Run, id: u64, method: &str, params: &Value) {
+    run.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+}
+
+/// What the host answered the request `id` of `run`, waited for.
+fn answered(run: &Run, id: u64) -> Value {
+    climon2_test_term::give_up::wait_for("the prompt to be answered", || {
+        let heard = run.heard();
+        let mut lines = heard
+            .iter()
+            .filter_map(|line| serde_json::from_str(line).ok());
+        lines.find(|line: &Value| line["id"] == id && line.get("method").is_none())
+    })
+}
+
+/// The relay's transport `foo`, started and signed out.
+fn signed_out(scenario: &Scenario) -> (Relay, Run) {
+    let mut relay = scenario.start(&["--listen", ANY_PORT]);
+    let run = scenario.stand_in.wait_for_run(1);
+    run.wait_for_message("start");
+    run.notify("state", &json!({"state": "sign-in-needed"}));
+    relay.listening(waiting("sign-in needed"));
+    (relay, run)
+}
+
+const WAITS: &str = " transport foo: it asks for you: press i to sign in";
+const BAR: &str = " p Pair  f Forget  s Stop";
+const BAR_WAITING: &str = " p Pair  f Forget  i Sign in  s Stop";
+const HEADING: &str = "│ From the transport plugin foo, not from climon2:";
+
+/// PRM-03 (Relay): a prompt that comes while its user reads the screen is
+/// an event line and a key in the bar, and opens nothing. `i` opens the box,
+/// under climon2's own line, with the plugin's words as plain text. While it
+/// is open the relay goes on listening and showing its state. Enter
+/// dismisses it, and nothing of it is in the log or in a file.
+#[test]
+fn prm_03_a_prompt_waits_behind_its_key_and_opens_as_inert_text() {
+    let scenario = Scenario::configured("[relay]\ntransport = \"foo\"\n");
+    let (mut relay, run) = signed_out(&scenario);
+    assert_eq!(relay.0.row(23).trim_end(), BAR);
+    // With no prompt `i` does nothing: the next key opens its own box.
+    relay.0.send("if").unwrap();
+    relay.shows("┌ Forget a hub monitor ");
+    relay.0.send("\x1b").unwrap();
+    relay.hides("┌ Forget a hub monitor ");
+    let url = "https://login.example/a/1b2c3d4e5f";
+    let text = "Sign in\nto \u{1b}[31mthe \u{202e}provider.";
+    prompt(
+        &run,
+        7,
+        "show",
+        &json!({"text": text, "url": url, "code": "ABCD-1234"}),
+    );
+    relay.shows(WAITS);
+    relay.shows(BAR_WAITING);
+    let screen = relay.0.screen();
+    for unseen in ["transport foo ─", "From the", "provider", url, "ABCD"] {
+        assert!(
+            !screen.contains(unseen),
+            "{unseen:?} opened by itself:\n{screen}"
+        );
+    }
+
+    relay.0.send("i").unwrap();
+    relay.shows("┌ transport foo ─");
+    relay.shows(HEADING);
+    relay.shows("│ Sign in to [31mthe provider.");
+    relay.shows(&format!("│ Open  {url}"));
+    relay.shows("│ Code  ABCD-1234");
+    relay.shows("│ Enter Done  Esc Cancel");
+    // No room for climon2's line: nothing of the prompt either.
+    relay.0.resize(8, 120).unwrap();
+    relay.shows("│ Enlarge the terminal");
+    assert!(!relay.0.screen().contains("ABCD"));
+    relay.0.resize(24, 120).unwrap();
+    relay.shows(HEADING);
+    up(&run);
+    let address = relay.listening(|address| {
+        format!("{address} · foo relay.example:7222 · 0 hub monitors remembered")
+    });
+    assert!(std::net::TcpStream::connect(address).is_ok());
+
+    relay.0.send("\r").unwrap();
+    assert_eq!(answered(&run, 7)["result"], json!({}));
+    relay.hides("transport foo ─");
+    relay.hides("i Sign in");
+    relay.stop();
+    scenario.finish(&run.heard(), &[url, "ABCD-1234", "provider."]);
+}
+
+/// PRM-03 (Relay), PRM-06's promise on the dashboard: a hidden answer,
+/// typed and pasted, shows as one dot for each character and is nowhere in
+/// what the relay ever drew, its log or its home. It reaches the plugin
+/// whole. The letters in it do nothing else.
+#[test]
+fn prm_03_a_hidden_answer_goes_to_its_plugin_and_is_seen_nowhere() {
+    let scenario = Scenario::configured("[relay]\ntransport = \"foo\"\n");
+    let (mut relay, run) = signed_out(&scenario);
+    let ask = json!({"text": "Paste your authtoken", "hidden": true});
+    prompt(&run, 8, "ask", &ask);
+    relay.shows(BAR_WAITING);
+    relay.0.send("i").unwrap();
+    relay.shows("│ Paste your authtoken");
+    relay.shows("│ Answer  ▏");
+    // `Ж` stands in no text of the relay's, so one drawn cell gives it away.
+    let typed = "spcaf-Жi";
+    relay.0.send(format!("{typed}x\x7f")).unwrap();
+    relay.shows(&format!("│ Answer  {}▏", "•".repeat(8)));
+    let long = "Жauthtok-of-sam-".repeat(40);
+    relay.0.paste(format!("{long}\r\n")).unwrap();
+    let dots = "•".repeat(60);
+    relay.shows(&dots);
+    let open = relay.0.screen();
+    relay.0.send("\r").unwrap();
+    let answer = format!("{typed}{long}");
+    assert_eq!(answered(&run, 8)["result"], json!({"answer": answer}));
+    relay.hides("transport foo ─");
+    relay.hides("•");
+    let drawn = String::from_utf8_lossy(&relay.0.received()).into_owned();
+    assert!(!drawn.contains('Ж'), "a character of the answer was drawn");
+    assert!(scenario.stand_in.runs().len() == 1 && !run.gone());
+    let screen = relay.stop();
+    scenario.finish(&[open, drawn, screen], &[typed, "authtok-of-sam-", &answer]);
+}
+
+/// PRM-03 (Relay): a plain answer is seen as it is typed. Escape answers
+/// `cancelled`. A question its plugin withdraws under its user's fingers
+/// goes with what was typed, and the rest they type does nothing: neither
+/// on the dashboard nor in the plugin's next question.
+#[test]
+fn prm_03_escape_cancels_and_a_withdrawn_question_takes_no_answer() {
+    let scenario = Scenario::configured("[relay]\ntransport = \"foo\"\n");
+    let (mut relay, run) = signed_out(&scenario);
+    prompt(
+        &run,
+        1,
+        "ask",
+        &json!({"text": "Which account?", "hidden": false}),
+    );
+    relay.shows(BAR_WAITING);
+    relay.0.send("i").unwrap();
+    relay.shows("│ Which account?");
+    relay.0.send("sam").unwrap();
+    relay.shows("│ Answer  sam▏");
+    relay.0.send("\x1b").unwrap();
+    assert_eq!(answered(&run, 1)["error"]["data"]["code"], "cancelled");
+    relay.hides("transport foo ─");
+
+    prompt(
+        &run,
+        2,
+        "ask",
+        &json!({"text": "Second question", "hidden": false}),
+    );
+    relay.shows(BAR_WAITING);
+    // Typed ahead of the box, Enter answers nothing.
+    relay.0.send("i\r").unwrap();
+    relay.shows("│ Second question");
+    relay.0.send("half-an-account").unwrap();
+    relay.shows("│ Answer  half-an-account▏");
+    run.notify("prompt-done", &json!({}));
+    prompt(
+        &run,
+        3,
+        "ask",
+        &json!({"text": "Third question", "hidden": false}),
+    );
+    relay.shows("│ The plugin no longer asks this.");
+    relay.hides("half-an-account");
+    assert!(!relay.0.screen().contains("Third question"));
+    relay.0.send("s").unwrap();
+    relay.0.send("\r").unwrap();
+    relay.hides("no longer asks");
+    relay.0.send("i").unwrap();
+    relay.shows("│ Third question");
+    relay.shows("│ Answer  ▏");
+    // What comes with the Enter that sends it is no key of the dashboard's.
+    relay.0.send("yes\rf").unwrap();
+    assert_eq!(answered(&run, 3)["result"], json!({"answer": "yes"}));
+    relay.hides("transport foo ─");
+    assert!(!relay.0.screen().contains("Forget a hub monitor"));
+    relay.stop();
+    scenario.finish(&[], &["half-an-account"]);
+}
+
+/// PRM-03 (Relay): an open box holds nothing up. A plugin that crashes
+/// takes its question with it, and a signal stops the relay, with a box
+/// open as without one; its plugin gets no answer.
+#[test]
+fn prm_03_an_open_box_holds_up_neither_a_restart_nor_a_stop() {
+    let scenario = Scenario::configured("[relay]\ntransport = \"foo\"\n");
+    let (mut relay, run) = signed_out(&scenario);
+    prompt(&run, 1, "show", &json!({"text": "Open the page"}));
+    relay.shows(BAR_WAITING);
+    relay.0.send("i").unwrap();
+    relay.shows("│ Open the page");
+    run.crash();
+    relay.listening(waiting("restarting"));
+    relay.hides("transport foo ─");
+    relay.hides("i Sign in");
+    scenario.clock.set(60_000);
+    let again = scenario.stand_in.wait_for_run(2);
+    again.wait_for_message("start");
+    prompt(
+        &again,
+        1,
+        "ask",
+        &json!({"text": "Your token", "hidden": true}),
+    );
+    relay.shows(BAR_WAITING);
+    relay.0.send("i").unwrap();
+    relay.shows("│ Your token");
+    let relay_process = Pid::from_raw(relay.0.pid());
+    kill(relay_process, Signal::SIGTERM).unwrap();
+    assert_eq!(relay.0.wait_exit().unwrap(), 143);
+    assert!(again.gone());
+    let answers = again
+        .heard()
+        .iter()
+        .filter(|line| line.contains("\"id\":1,"))
+        .count();
+    assert_eq!(answers, 1, "its `hello` alone: {:?}", again.heard());
+    scenario.finish(&[], &[]);
 }

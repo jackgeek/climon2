@@ -1,6 +1,6 @@
 //! The blanket checks themselves: a scenario that leaves a process behind,
 //! or a secret where it can be read, fails.
-use crate::support::Scenario;
+use crate::{support::Scenario, system};
 use climon2_plugin_stand_in::Behaviour;
 use std::{
     fs,
@@ -9,7 +9,8 @@ use std::{
 
 /// A stand-in run by no host: nothing kills what it leaves behind.
 fn run_with_no_host(scenario: &Scenario) -> std::process::Child {
-    Command::new(scenario.install(climon2_plugin_stand_in::EVERYTHING))
+    let program = scenario.install(climon2_plugin_stand_in::EVERYTHING);
+    system::without_a_window(&mut Command::new(program))
         .arg("serve")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

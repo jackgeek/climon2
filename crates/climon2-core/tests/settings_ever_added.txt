@@ -154,6 +154,7 @@ tui.theme.status.idle: style
 tui.theme.status.link_disconnected: style
 tui.theme.status.link_lost: style
 tui.theme.status.needs_attention: style
+tui.theme.status.no_transport: style
 tui.theme.status.on_hold: style
 tui.theme.status.pair_again: style
 tui.theme.status.relay_full: style

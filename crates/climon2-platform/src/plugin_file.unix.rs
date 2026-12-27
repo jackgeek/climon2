@@ -44,6 +44,10 @@ impl Source for Real {
     }
 }
 
+/// macOS ignores case too, but a plugin's name is written one way on every
+/// Unix.
+pub(super) const IGNORES_CASE: bool = false;
+
 pub(super) fn check(executable: &Path, metadata: &Path) -> Result<Checked, Refusal> {
     super::unix_form(&Real, executable, metadata)
 }

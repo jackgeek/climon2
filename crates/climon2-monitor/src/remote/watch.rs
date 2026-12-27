@@ -805,7 +805,9 @@ mod tests {
         watcher.turn();
         assert_eq!(remote.stored(), [Stored::Added(key)]);
         assert!(!asked(), "what the watcher brought");
-        remote.edit(&key, Some("yak"), None).unwrap();
+        remote
+            .edit(&key, &crate::links::Edits::typed(Some("yak"), None))
+            .unwrap();
         assert!(asked(), "an edit");
         assert_eq!(remote.name(&key), "denizen", "before the look");
         watcher.turn();

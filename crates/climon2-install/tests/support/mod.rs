@@ -5,16 +5,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 /// Every executable a release places in its version folder.
-pub const COMPANIONS: [&str; 6] = [
+pub const COMPANIONS: [&str; 7] = [
     "climon2-cli",
     "climon2-daemon",
     "climon2-client",
     "climon2-monitor",
     "climon2-relay",
     "climon2-transport-tailscale",
+    "climon2-transport-devtunnel",
 ];
 /// The metadata file of each transport plugin among them.
-pub const METADATA: [&str; 1] = ["climon2-transport-tailscale.toml"];
+pub const METADATA: [&str; 2] = [
+    "climon2-transport-tailscale.toml",
+    "climon2-transport-devtunnel.toml",
+];
 /// The client library every version folder holds beside its executables.
 #[cfg(target_os = "macos")]
 pub const LIBRARY: &str = "libclimon2_client.dylib";

@@ -98,7 +98,7 @@ Three things stand outside this rule:
 - The first-party transport plugins may use no crate of climon2 but
   `climon2-plugin-base` (FP-09, ADR 0028), so that crate keeps the platform
   files they need, in the same form as `climon2-platform`'s. It has one so
-  far, `process`, which ends a provider's program
+  far, `process`, which starts and ends a provider's program
   ([#2417](https://github.com/jackgeek/climon2/issues/2417)).
 
 ### The seams
@@ -130,7 +130,7 @@ no amendment.
 | `patience` | Waiting out another program that has a file open |
 | `peer` | Authenticating a connection before any hello byte is read |
 | `plugin_file` | Whether a transport plugin's two files and their folder are ones no other user could have replaced |
-| `plugin_process` | Starting a transport plugin's program with three pipes that never block and nothing else of its host, and ending its whole process group (#2396). Windows has no start yet (#2441) |
+| `plugin_process` | Starting a transport plugin's program with three pipes that never block and nothing else of its host, and ending everything it started: its process group, or its job on Windows (#2396, #2441) |
 | `presentation` | How `list` shows a time and how wide its table may be, and what the host's keyboard calls its keys |
 | `private` | Private files and folders, never opened through a link |
 | `process` | PID liveness and identity, process start time, and exact exit statuses |

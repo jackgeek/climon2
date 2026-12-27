@@ -320,21 +320,17 @@ fn a_plugin_that_is_not_loaded_is_checked_again_when_another_relay_wants_it() {
     let (first, second) = (TestRelay::new(), TestRelay::new());
     let (waits, _) = through(&first, "buildbox", TRANSPORT_ADDRESS, "foo");
     let (stored, own) = offered(&second, "desk", "foo");
-    let stored = Relay {
-        disconnected: true,
-        ..stored
-    };
     let plugins = saying(&["foo"], &Says::Stored);
-    let mut hub = Hub::prepared(&[waits, stored], &[], plugins, |_| {});
-    hub.lost(&first, SECOND);
+    let mut hub = Hub::prepared(std::slice::from_ref(&waits), &[], plugins, |_| {});
+    hub.needs_transport(&first, MINUTE);
     assert_eq!(hub.logged("transport plugin not loaded").len(), 1);
     Plugins::install(&hub.root, "foo");
     let served = second.serve(own);
-    hub.act(&second, Change::Reconnect);
+    remember(&hub.root, &[waits, stored]);
     hub.until(&second, LinkState::Linked);
     assert_eq!(hub.plugins.starts("foo"), 1);
     assert_eq!(hub.logged("transport plugin not loaded").len(), 1);
-    hub.clock.advance(SECOND);
+    hub.clock.advance(MINUTE);
     let asked = hub.sent("foo", "resolve", 2);
     assert_eq!(asked[1]["address"], TRANSPORT_ADDRESS);
     assert_eq!(hub.plugins.starts("foo"), 1);

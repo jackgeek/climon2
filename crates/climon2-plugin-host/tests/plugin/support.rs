@@ -1,20 +1,22 @@
 //! The Plugin layer's harness: a climon2 home and a version folder of the
 //! test's own, the plugin stand-in installed in them as a real program,
 //! and the test's clock. When a scenario ends, however it was about, the
-//! blanket checks are made: nothing of it is left running, and no secret
-//! of it is in a file of the home or in what the host logged.
+//! blanket checks are made: nothing of it is left running, no window of it
+//! was shown, and no secret of it is in a file of the home or in what the
+//! host logged.
+use crate::system::{self, mode};
 use climon2_core::{layout::HomeLayout, plugin::PluginName};
 use climon2_plugin_host::{
     Event, Places, Plugin, Programs, Report, Serving, Snapshot, Standing, State,
 };
 use climon2_plugin_stand_in::{EVERYTHING, PluginStandIn, Run, wait_for};
-use climon2_provider_stand_in::{Program, ProviderStandIn};
+use climon2_provider_stand_in::{Call, Program, ProviderStandIn};
 use std::{
     cell::RefCell,
-    env, fs,
-    os::unix::fs::PermissionsExt,
+    env,
+    env::consts::EXE_SUFFIX,
+    fs,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -33,6 +35,9 @@ pub struct Scenario {
     pub now: Duration,
     /// Every line a plugin's standard error gave the host's log.
     log: RefCell<Vec<String>>,
+    /// Every window of a program of the scenario's that was on the desktop
+    /// at one of the host's turns.
+    windows: RefCell<Vec<String>>,
     secrets: Vec<&'static str>,
 }
 
@@ -49,6 +54,7 @@ impl Scenario {
             stand_in: PluginStandIn::new(),
             now: Duration::from_millis(259_200_789),
             log: RefCell::default(),
+            windows: RefCell::default(),
             secrets: Vec::new(),
         }
     }
@@ -133,17 +139,15 @@ impl Scenario {
     pub fn package(&self, name: &str) -> PathBuf {
         let name = format!("climon2-transport-{name}");
         let test = env::current_exe().unwrap();
-        let built = test.ancestors().nth(2).unwrap().join(&name);
+        let program = format!("{name}{EXE_SUFFIX}");
+        let built = test.ancestors().nth(2).unwrap().join(&program);
         assert!(
             built.is_file(),
             "missing {}; build it with `cargo test -p {name} --no-run`",
             built.display()
         );
-        let installed = self.version().join(&name);
-        // Only `cp` holds the copy open for writing, never a process that
-        // another test's thread may fork.
-        let copied = Command::new("cp").arg(&built).arg(&installed).status();
-        assert!(copied.unwrap().success());
+        let installed = self.version().join(&program);
+        system::copy_program(&built, &installed);
         mode(&installed, 0o755);
         let file = format!("{name}.toml");
         let packages = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -160,16 +164,15 @@ impl Scenario {
     }
 
     /// What of this scenario runs now: every process started from a file of
-    /// its folders, as `ps` words it.
+    /// its folders, as [`system::processes`] words it.
     pub fn processes(&self) -> Vec<String> {
-        let output = Command::new("ps").args(["-A", "-o", "args="]).output();
-        let output = output.unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let root = self.root();
-        let root = root.to_str().unwrap();
-        let processes = String::from_utf8_lossy(&output.stdout);
-        let ours = processes.lines().filter(|line| line.starts_with(root));
-        ours.map(str::to_owned).collect()
+        system::processes(&self.root())
+    }
+
+    /// Notes each window of the scenario's that is on the desktop now.
+    pub fn look_for_windows(&self) {
+        let shown = system::windows(&self.root());
+        self.windows.borrow_mut().extend(shown);
     }
 
     /// `foo` started for the web role and taken through the first
@@ -213,12 +216,55 @@ impl Scenario {
     /// The host takes one turn at the clock's time.
     pub fn turn(&self, plugin: &mut Kept) -> Vec<Event> {
         let events = plugin.turn(self.now);
+        self.look_for_windows();
         let mut log = self.log.borrow_mut();
         log.extend(events.iter().filter_map(|event| match event {
             Event::Diagnostic(line) => Some(line.clone()),
             _ => None,
         }));
         events
+    }
+
+    /// Takes turns until the sentence the user reads of the packaged plugin
+    /// `name` begins with `begins`, and gives it whole. A packaged plugin
+    /// runs on the system's clock: on a slow machine it may first say that
+    /// its provider's program did not answer in time, and asks it again.
+    pub fn says(&self, plugin: &mut Kept, name: &str, begins: &str) -> String {
+        let name = PluginName::parse(name).unwrap();
+        let mut says = None;
+        self.until(
+            plugin,
+            &format!("the plugin to say {begins:?}"),
+            |plugin, _| {
+                let Standing::Running(report) = plugin.standing() else {
+                    panic!("the plugin is {:?}", plugin.standing());
+                };
+                says = report.why(&name).filter(|why| why.starts_with(begins));
+                says.is_some()
+            },
+        );
+        says.unwrap()
+    }
+
+    /// Takes turns until a plugin at the hub end has said that candidates
+    /// are ready and is up: between the two it may have missed an answer.
+    pub fn ready(&self, plugin: &mut Kept) {
+        self.until(plugin, "the plugin to be ready", |plugin, events| {
+            let up = matches!(plugin.standing(), Standing::Running(Report::Up(_)));
+            up && events.contains(&Event::Ready)
+        });
+    }
+
+    /// Waits until the packaged plugin at `executable` runs, once, as its
+    /// host starts it. A process it is just starting still has its name, and
+    /// its provider's program may run beside it.
+    pub fn runs_once(&self, executable: &Path) {
+        let serves = system::as_a_plugin(executable);
+        wait_for("the plugin to run once", || {
+            let mut processes = self.processes();
+            processes.retain(|process| *process == serves);
+            (processes.len() == 1).then_some(())
+        });
     }
 
     /// Moves the clock on by `time` with no turn taken.
@@ -245,6 +291,22 @@ impl Scenario {
     }
 }
 
+/// The calls of `provider` that begin with `words` and still play, waited
+/// for until there are `count`. A test finds a call this way and not by its
+/// number: a packaged plugin whose provider's program answered late may have
+/// ended an earlier one and begun again.
+pub fn playing(provider: &ProviderStandIn, words: &[&str], count: usize) -> Vec<Call> {
+    wait_for(&format!("{count} calls of {words:?} to play"), || {
+        let mut calls = provider.calls();
+        calls.retain(|call| call.end().is_none() && call.arguments().starts_with(&owned(words)));
+        (calls.len() == count).then_some(calls)
+    })
+}
+
+fn owned(words: &[&str]) -> Vec<String> {
+    words.iter().map(|&word| word.to_owned()).collect()
+}
+
 /// The blanket checks, after every scenario that did not already fail. A
 /// test drops its plugins before its scenario, and a dropped plugin is
 /// killed, so a process found here is one the host's kill did not end.
@@ -256,6 +318,8 @@ impl Drop for Scenario {
         let home = self.home();
         let log = self.log.borrow();
         self.stand_in.check(&[&home], &log, &self.secrets);
+        let windows = self.windows.borrow();
+        assert!(windows.is_empty(), "a window was shown: {windows:?}");
         // A packaged plugin and a provider stand-in are found by their
         // files. A process is gone a moment after its kill.
         wait_for("everything of the scenario to be gone", || {
@@ -267,11 +331,6 @@ impl Drop for Scenario {
 fn folder_at(folder: &Path) {
     fs::create_dir_all(folder).unwrap();
     mode(folder, 0o755);
-}
-
-/// Makes `path` hold `mode` exactly.
-pub fn mode(path: &Path, mode: u32) {
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
 /// The host's sentence for a plugin it did not load.

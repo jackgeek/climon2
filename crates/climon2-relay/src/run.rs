@@ -8,8 +8,10 @@ use crate::{
     dashboard::{self, Act, Change, Context, Invite, Over},
     desk::Desk,
     host::{Ending, Event, Host},
-    keys::{self, Key},
-    links, screen, start,
+    keys::{Key, Stroke, Typing},
+    links,
+    prompt::Opened,
+    screen, start,
     transport::Transport,
     upgrade::{Restart, Upgrade},
 };
@@ -17,6 +19,7 @@ use climon2_core::{
     cli::{Usage, UsageError},
     diagnostics::{Dated, subscriber_dated},
     pairing::HubMonitor,
+    protocol::TerminalSize,
     relay::RelayArgs,
 };
 use climon2_link::{PublicKey, Revisions};
@@ -97,6 +100,9 @@ fn serve(startup: start::Startup, capped: &dyn Fn() -> bool) -> io::Result<Endin
         desk: Desk::new(serving.links.invitations().clone()),
         links: &serving.links,
         transport: &mut serving.transport,
+        opened: None,
+        typing: Typing::default(),
+        size,
         over: Over::Nothing,
         upgrade: Upgrade::watching(serving.executables.as_ref()),
         log: Log::new(capped),
@@ -183,6 +189,13 @@ struct Relay<'a> {
     links: &'a dyn Control,
     /// The plugin that makes the relay reachable from elsewhere (#2408).
     transport: &'a mut Transport,
+    /// The box of the plugin's prompt, once its user has opened it (#2409).
+    /// While it is open it takes every key.
+    opened: Option<Opened>,
+    /// What the terminal's reads make of the user's typing.
+    typing: Typing,
+    /// The terminal's size, which the prompt's box is laid out for.
+    size: TerminalSize,
     /// The box open over the panes, besides the pair box.
     over: Over,
     upgrade: Upgrade,
@@ -269,6 +282,7 @@ impl Relay<'_> {
             links: self.links.shown(),
             remembered: self.links.remembered(),
             transport: self.transport.shown(),
+            prompt: self.opened.as_ref().map(|open| open.shown(self.size)),
             over: self.over.clone(),
             wall: crate::wire::wall().as_secs(),
             upgrade: self.upgrade.shown(),
@@ -284,6 +298,16 @@ impl Relay<'_> {
     fn turn_transport(&mut self, now: Duration) {
         if let Some(line) = self.transport.turn(now) {
             self.links.note(&line);
+        }
+        self.settle();
+    }
+
+    /// Closes the prompt's box, or empties it, when its plugin no longer
+    /// has that prompt open.
+    fn settle(&mut self) {
+        if let Some(open) = self.opened.take() {
+            let waiting = self.transport.prompt().map(|prompt| prompt.number());
+            self.opened = open.still(waiting);
         }
     }
 
@@ -334,7 +358,10 @@ fn act(
 ) -> io::Result<Option<Ending>> {
     match event {
         Event::End(ending) => Ok(Some(ending)),
-        Event::Resize(size) => screen.redraw(size, shown).map(|()| None),
+        Event::Resize(size) => {
+            relay.size = size;
+            screen.redraw(size, shown).map(|()| None)
+        }
         Event::Input(input) => Ok(typed(input, relay)),
         Event::Idle => Ok(None),
     }
@@ -342,10 +369,34 @@ fn act(
 
 /// Acts on every key in `input`, one read from the terminal, in turn, each
 /// against what the ones before it left, until one ends the relay (#1825).
+/// One that opens the box of the plugin's prompt, or closes it, is the last
+/// of its read to act: what was typed before the box could be read is no
+/// answer to it, and what was meant for it is no key of the dashboard's.
 fn typed(input: &[u8], relay: &mut Relay) -> Option<Ending> {
-    keys::actions(input)
-        .into_iter()
-        .find_map(|key| pressed(key, relay))
+    let strokes = relay.typing.read(input);
+    let open = relay.opened.is_some();
+    for stroke in &strokes {
+        let ending = struck(stroke, relay);
+        if ending.is_some() || relay.opened.is_some() != open {
+            return ending;
+        }
+    }
+    None
+}
+
+/// What one stroke does: it is the open prompt's, or a key of the
+/// dashboard's.
+fn struck(stroke: &Stroke, relay: &mut Relay) -> Option<Ending> {
+    let Some(open) = &mut relay.opened else {
+        return pressed(stroke.key()?, relay);
+    };
+    if let Some(replied) = open.take(stroke, relay.size) {
+        relay.opened = None;
+        if let Some((prompt, reply)) = replied {
+            relay.transport.answer(prompt, reply);
+        }
+    }
+    None
 }
 
 /// What a key does on the dashboard, as [`dashboard::press`] decides it
@@ -378,9 +429,16 @@ impl Relay<'_> {
             Act::Invitation(invite) => self.invite(invite),
             Act::Links(change) => self.change(change),
             Act::Stop => return Some(Ending::Stopped),
-            Act::Nothing => {}
+            act => self.open(&act),
         }
         None
+    }
+
+    /// Opens the prompt that waits, if one does and `act` asks for it.
+    fn open(&mut self, act: &Act) {
+        if *act == Act::SignIn {
+            self.opened = self.transport.prompt().map(Opened::new);
+        }
     }
 
     /// Mints an invitation, which no attempt has failed yet, or cancels it.
@@ -486,6 +544,9 @@ mod tests {
             desk: Desk::new(Invitations::new(introduction)),
             links,
             transport: Box::leak(Box::new(Transport::None)),
+            opened: None,
+            typing: Typing::default(),
+            size: TerminalSize { cols: 80, rows: 24 },
             over: Over::Nothing,
             upgrade: Upgrade::watching(None),
             log: Log::new(&|| false),

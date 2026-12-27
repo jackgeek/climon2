@@ -12,6 +12,7 @@ impl Signal {
             Self::SigHup => signal::SIGHUP,
             Self::SigInt => signal::SIGINT,
             Self::SigTerm => signal::SIGTERM,
+            Self::CtrlBreak => unreachable!("only Windows has Ctrl+Break"),
         }
     }
 }

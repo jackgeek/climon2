@@ -1,0 +1,18 @@
+web = true
+link = ["hub", "relay"]
+
+[options.program]
+description = "The full path of the devtunnel program; found on PATH when absent"
+example = "/usr/local/bin/devtunnel"
+
+[options.account]
+description = "The kind of account you sign in with: microsoft or github"
+default = "microsoft"
+
+[options.allow_anonymous]
+description = "true lets anyone who knows the web monitor's address reach it; false keeps it to the account you signed in with; a relay's tunnel is always kept to that account"
+default = false
+
+[options.label]
+description = "A name that takes this machine's place in the labels its tunnels are found by: up to 39 letters, digits, hyphens and underscores; this machine's name when absent"
+example = "work-laptop"

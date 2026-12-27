@@ -204,11 +204,11 @@ fn lnk_08_each_loss_raises_one_toast_and_nothing_else_does() {
     monitor.send("p").unwrap();
     shows(&mut monitor, LINKS, &["Pair with a relay"]);
     let (address, pin) = (fresh.address(), fresh.pin());
-    monitor.send(format!("{address}\t{pin}\r")).unwrap();
+    monitor.send(format!("{address}\t\t{pin}\r")).unwrap();
     shows(
         &mut monitor,
         LINKS,
-        &["Name the relay", "Name    [ stand-in"],
+        &["Name the relay", "Name       [ stand-in"],
     );
     monitor.send("\r").unwrap();
     row(&mut monitor, &["stand-in", "Linked"]);

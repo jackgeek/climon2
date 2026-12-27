@@ -1,6 +1,6 @@
 # ready
 
-**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2395). A hub monitor starts the plugin a relay's record names (#2399), but nothing acts on `ready` yet.**
+**Status: agreed in [#2370](https://github.com/jackgeek/climon2/issues/2370). The host's code reads it (#2395). `c2 monitor pair` asks a plugin again once it is ready (#2402), and a hub monitor acts on it for the relays whose records name the plugin (#2400).**
 
 A [transport plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) at
 the hub end says that candidates are ready, so that asking again is worth it.
@@ -33,11 +33,32 @@ None. `ready` names no relay and offers no address. The host ignores any
 `ready` is a hint, not an answer. It ends no open `resolve`: the plugin still
 answers each one. It promises the plugin no `resolve` in return.
 
-The agreed effect is that a relay which uses this plugin, and is waiting to be
-dialled again after an ordinary failure, is dialled at once. It skips that one
-wait and does not shorten the waits after it. The
-[hub monitor](../../../../GLOSSARY.md#monitor-links) does this with
-[#2400](https://github.com/jackgeek/climon2/issues/2400).
+Its one effect is on when the
+[hub monitor](../../../../GLOSSARY.md#monitor-links) dials. A relay which uses
+this plugin, and is waiting to be dialled again after an ordinary failure, is
+dialled at once: the plugin is asked again, and what it answers is dialled as
+always. This skips that one wait. The waits after it are as long as they would
+have been.
+
+A `ready` sent while the relay is being dialled is kept: if that attempt fails,
+the wait after it is the one skipped. So a sign-in that completes while the
+monitor tries the stored address is not missed. It is kept from the moment the
+monitor asks its `resolve` for that attempt; an earlier one asks for what that
+`resolve` already does. If the attempt links, it is dropped.
+
+`ready` does nothing:
+
+- for a relay that uses another plugin, or none;
+- while the relay is linked;
+- while the relay is dialled only once a minute, because it answered that it
+  is busy, on hold or otherwise refuses this monitor;
+- until the moment a wait it skipped would have ended. So a plugin cannot
+  have a relay dialled without end: however often it sends `ready`, the
+  monitor makes at most one attempt more for each such wait.
+
+Send `ready` once, when `resolve` would now be answered. One that did nothing
+costs the relay no more than the wait it is already in, which its user's
+settings bound.
 
 ## Related
 
@@ -45,4 +66,4 @@ wait and does not shorten the waits after it. The
 - The [shared rules](README.md) cover the lines, the envelope, the order of
   messages and how the contract grows.
 - The [acceptance criteria](../../behaviour/transport-plugin/acceptance.md)
-  name the evidence: scenarios WIRE-08 and HOST-05.
+  name the evidence: scenarios WIRE-08, TLK-06, HOST-04 and HOST-05.

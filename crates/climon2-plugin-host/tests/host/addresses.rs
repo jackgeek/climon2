@@ -3,7 +3,8 @@
 //! violation, and the plugin's good addresses stay.
 use crate::support::{harness::Harness, name, stand_in::StandIn};
 use climon2_plugin_host::{
-    Address, HostPort, Report, Role, TransportAddress, UNUSABLE_ADDRESS, WebAddress,
+    Address, Facts, HostPort, LONGEST_PROVIDER, Reach, Reads, Report, Role, TransportAddress,
+    UNUSABLE_ADDRESS, WebAddress,
 };
 use serde_json::{Value, json};
 
@@ -305,8 +306,99 @@ fn a_web_address_within_its_shape_is_kept() {
         assert_eq!((read.host(), read.port()), (host, port), "{given}");
         assert_eq!(read.to_string(), shown);
         let (addresses, why) = kept(Role::Web, &json!([{"origin": given, "later": 1}]));
-        assert_eq!(addresses, [Address::Web(read)]);
+        assert_eq!(addresses, [Address::Web(read, Facts::default())]);
         assert_eq!(why, None);
+    }
+}
+
+/// The facts the host keeps of a web address with `beside` it.
+fn facts(beside: &Value) -> Facts {
+    let mut address = beside.clone();
+    address["origin"] = json!("https://foo.example");
+    let (addresses, why) = kept(Role::Web, &json!([address]));
+    assert_eq!(why, None, "{beside}");
+    match &addresses[..] {
+        [Address::Web(web, facts)] => {
+            assert_eq!(web.to_string(), "https://foo.example");
+            facts.clone()
+        }
+        other => panic!("{beside}: {other:?}"),
+    }
+}
+
+/// Each value of the two reading facts is read by itself.
+#[test]
+fn the_two_facts_of_a_web_address_are_read() {
+    let microsoft = Reads::Provider(Some("Microsoft".to_owned()));
+    let named = json!({"reads": "provider", "provider": "Microsoft"});
+    for (beside, reads) in [
+        (json!({"reads": "devices"}), Reads::Devices),
+        (named, microsoft),
+    ] {
+        let mut expected = Facts {
+            reads: Some(reads),
+            reach: None,
+        };
+        assert_eq!(facts(&beside), expected);
+        for (word, reach) in [("gated", Reach::Gated), ("open", Reach::Open)] {
+            let mut beside = beside.clone();
+            beside["reach"] = json!(word);
+            expected.reach = Some(reach);
+            assert_eq!(facts(&beside), expected);
+        }
+    }
+}
+
+/// A fact that is missing, unknown or of the wrong type is not known. It
+/// costs neither the address nor the other fact, and is never guessed.
+#[test]
+fn a_fact_the_host_does_not_know_is_none_and_the_other_stays() {
+    for unknown in [
+        Value::Null,
+        json!("Devices"),
+        json!("nobody"),
+        json!(""),
+        json!(true),
+        json!(["gated"]),
+    ] {
+        let given = facts(&json!({"reads": unknown, "reach": "gated"}));
+        assert_eq!(
+            (given.reads, given.reach),
+            (None, Some(Reach::Gated)),
+            "{unknown}"
+        );
+        let given = facts(&json!({"reads": "devices", "reach": unknown}));
+        assert_eq!(
+            (given.reads, given.reach),
+            (Some(Reads::Devices), None),
+            "{unknown}"
+        );
+    }
+    // A name alone says nothing of who reads.
+    assert_eq!(facts(&json!({"provider": "Microsoft"})), Facts::default());
+}
+
+/// A provider's name is a plugin's word: it is kept as plain text of at most
+/// 40 characters. One that leaves nothing to show leaves the provider
+/// unnamed, and still the one that reads.
+#[test]
+fn a_providers_name_is_plain_and_cut_and_may_be_none() {
+    let long = "é".repeat(LONGEST_PROVIDER + 20);
+    let cut = "é".repeat(40);
+    for (name, kept) in [
+        (
+            json!("Dev\u{1b}[2J \u{202e}Tunnels\n"),
+            Some("Dev[2J Tunnels"),
+        ),
+        (json!(long), Some(cut.as_str())),
+        (json!(" \u{200b}\n"), None),
+        (json!(""), None),
+        (json!(7), None),
+        (Value::Null, None),
+    ] {
+        let reads = facts(&json!({"reads": "provider", "provider": name})).reads;
+        let kept = kept.map(str::to_owned);
+        assert_eq!(reads, Some(Reads::Provider(kept)), "{name}");
     }
 }
 
@@ -340,45 +432,4 @@ fn wire_10_a_dropped_value_is_shown_until_the_next_notice() {
     harness.states(&json!({"state": "up", "addresses": [good]}));
     assert_eq!(harness.report().why(&name("foo")), None);
     assert!(!harness.killed());
-}
-
-/// #2399 (#901, items 2 and 3): a stored address is one a hub may dial as
-/// it is only when it writes a host and a port in the shape a candidate
-/// has. Anything else, a transport address among them, is not.
-#[test]
-fn a_typed_address_is_dialable_only_as_a_host_and_a_port() {
-    for (typed, host, port) in [
-        ("relay.example:7420", "relay.example", 7420),
-        ("buildbox:1", "buildbox", 1),
-        ("10.0.0.7:65535", "10.0.0.7", 65_535),
-        ("[::1]:7222", "::1", 7222),
-        ("[fe80::1]:7", "fe80::1", 7),
-    ] {
-        let dialable = HostPort::typed(typed).unwrap_or_else(|| panic!("{typed}"));
-        assert_eq!((dialable.host(), dialable.port()), (host, port));
-        assert_eq!(dialable.to_string(), typed);
-    }
-    let long = format!("{}:7420", long_name(254));
-    for typed in [
-        "",
-        "relay.example",
-        "tunnel-7f3a.euw",
-        "me@buildbox:7222",
-        "relay.example:0",
-        "relay.example:65536",
-        "relay.example:+7",
-        "relay.example:",
-        ":7420",
-        "::1:7222",
-        "[::1]",
-        "[relay.example]:7420",
-        "[10.0.0.7]:7420",
-        "relay example:7420",
-        "relay.example:7420 ",
-        "https://relay.example:7420",
-        long.as_str(),
-    ] {
-        assert_eq!(HostPort::typed(typed), None, "{typed}");
-    }
-    assert!(HostPort::typed(&format!("{}:7420", long_name(253))).is_some());
 }

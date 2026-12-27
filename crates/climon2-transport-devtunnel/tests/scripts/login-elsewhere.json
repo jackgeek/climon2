@@ -1,0 +1,17 @@
+{
+  "program": "devtunnel",
+  "source": {
+    "by-hand": "The sentence of `login-microsoft` with an address that is no sign-in page of Microsoft's, which no `devtunnel` was seen to print: what the plugin must refuse to show"
+  },
+  "run": [
+    {
+      "stdout": "To sign in, use a web browser to open the page https://microsoft.com.example.net/devicelogin and enter the code ABCD12345 to authenticate.\n"
+    },
+    {
+      "wait": "never"
+    }
+  ],
+  "then": {
+    "exit": 0
+  }
+}

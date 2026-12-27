@@ -5,38 +5,36 @@
 //! with full control (inherited by a folder's children). The owner is set
 //! explicitly because an elevated process's objects are otherwise owned by
 //! `BUILTIN\Administrators`.
+use crate::windows::{
+    check,
+    security::{Local, OWNER_AND_DACL, open_itself, security_of, user_sid},
+};
 use std::{
-    ffi::c_void,
     fs::{File, OpenOptions},
     io,
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::FromRawHandle,
     },
     path::Path,
     ptr,
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_SUCCESS, FALSE, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree},
+    Foundation::{FALSE, GENERIC_WRITE, INVALID_HANDLE_VALUE},
     Security::{
         Authorization::{
-            ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
-            ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
-            SE_FILE_OBJECT,
+            ConvertSecurityDescriptorToStringSecurityDescriptorW,
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
         },
-        DACL_SECURITY_INFORMATION, GetTokenInformation, OWNER_SECURITY_INFORMATION,
-        SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        SECURITY_ATTRIBUTES,
     },
     Storage::FileSystem::{
         CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY,
-        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, READ_CONTROL,
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     },
-    System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
-use windows_sys::core::BOOL;
 
 /// A new file only this user can open, created with the private descriptor
 /// and never through a link or over any existing name: every file climon2
@@ -131,14 +129,6 @@ fn check_directory(path: &Path) -> io::Result<()> {
     require_private(&folder, path)
 }
 
-/// The name itself, never a link's target, so both checks read one object.
-fn open_itself(path: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-        .open(path)
-}
-
 /// A directory that is not a reparse point of any tag.
 fn require_plain_directory(folder: &File, path: &Path) -> io::Result<()> {
     let kind = folder.metadata()?.file_attributes()
@@ -186,28 +176,6 @@ fn private_folder_sddl() -> io::Result<String> {
     sddl(&Descriptor::private(FOLDER)?.0)
 }
 
-/// The owner and DACL `file` has.
-fn security_of(file: &File) -> io::Result<Local> {
-    let mut descriptor = ptr::null_mut();
-    // The handle is open; the descriptor is allocated for this call to free.
-    let status = unsafe {
-        GetSecurityInfo(
-            file.as_raw_handle(),
-            SE_FILE_OBJECT,
-            OWNER_AND_DACL,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if status != ERROR_SUCCESS {
-        return Err(io::Error::from_raw_os_error(status as i32));
-    }
-    Ok(Local(descriptor))
-}
-
 /// The owner and DACL of `descriptor` in SDDL.
 fn sddl(descriptor: &Local) -> io::Result<String> {
     let mut text = ptr::null_mut();
@@ -228,42 +196,11 @@ fn sddl(descriptor: &Local) -> io::Result<String> {
 const FILE: &str = "";
 /// A folder's ACE is inherited by the files and folders created in it.
 const FOLDER: &str = "OICI";
-/// The parts of a descriptor the private descriptor sets and the check reads.
-const OWNER_AND_DACL: u32 = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
 
 /// The private descriptor in SDDL; `inheritance` is the ACE's flags.
 fn private_sddl(inheritance: &str) -> io::Result<String> {
     let user = user_sid()?;
     Ok(format!("O:{user}D:P(A;{inheritance};FA;;;{user})"))
-}
-
-/// The process token's user SID, in SDDL.
-fn user_sid() -> io::Result<String> {
-    let mut token: HANDLE = ptr::null_mut();
-    // The current-process pseudo-handle needs no closing; the token does.
-    check(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) })?;
-    // OpenProcessToken returned a new handle this call owns.
-    let token = unsafe { OwnedHandle::from_raw_handle(token) };
-    // A TOKEN_USER and the largest SID fit, aligned for the structure.
-    let mut buffer = [0u64; 16];
-    // Written by the call; its starting value is never read.
-    let mut length = 0u32;
-    // The buffer is writable for its whole stated size.
-    check(unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            TokenUser,
-            buffer.as_mut_ptr().cast(),
-            size_of_val(&buffer) as u32,
-            &mut length,
-        )
-    })?;
-    // GetTokenInformation filled the buffer with a TOKEN_USER.
-    let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
-    let mut text = ptr::null_mut();
-    // The SID points into the buffer; the text is allocated for this call to free.
-    check(unsafe { ConvertSidToStringSidW(sid, &mut text) })?;
-    Ok(Local(text.cast()).text())
 }
 
 /// The private descriptor, built from SDDL, for one creation.
@@ -294,27 +231,6 @@ impl Descriptor {
     }
 }
 
-/// Memory the system allocated for the caller to release with `LocalFree`.
-struct Local(*mut c_void);
-
-impl Local {
-    /// The NUL-terminated UTF-16 text this memory holds.
-    fn text(&self) -> String {
-        let start = self.0.cast::<u16>();
-        // The system wrote a NUL-terminated string here.
-        let length = (0..).take_while(|&i| unsafe { *start.add(i) } != 0).count();
-        // Those `length` units are initialised and stay allocated while `self` lives.
-        String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(start, length) })
-    }
-}
-
-impl Drop for Local {
-    fn drop(&mut self) {
-        // The pointer came from a system allocation not yet freed.
-        unsafe { LocalFree(self.0) };
-    }
-}
-
 /// `name` NUL-terminated in UTF-16; a NUL inside it is refused.
 fn wide(name: &std::ffi::OsStr) -> io::Result<Vec<u16>> {
     let units: Vec<u16> = name.encode_wide().collect();
@@ -325,12 +241,4 @@ fn wide(name: &std::ffi::OsStr) -> io::Result<Vec<u16>> {
         ));
     }
     Ok(units.into_iter().chain([0]).collect())
-}
-
-/// A BOOL result: zero is failure, read from the thread's last error.
-fn check(result: BOOL) -> io::Result<()> {
-    if result == FALSE {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
 }

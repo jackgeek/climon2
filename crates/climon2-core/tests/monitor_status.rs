@@ -6,8 +6,12 @@
 //! unknown, and extra fields are tolerated.
 
 use climon2_core::{
-    monitor_status::{self, Behind, Cause, Header, Read, RelayReport, Report, Retry, Status},
+    monitor_status::{
+        self, Behind, Cause, Header, Read, RelayReport, Report, Retry, Status, Through,
+        TransportReport,
+    },
     pairing::PublicKey,
+    plugin::{Condition, PluginName},
 };
 use std::io;
 
@@ -46,6 +50,7 @@ fn every_report() -> Status {
                 3,
                 Report::Linked {
                     release: "1.2.3".to_owned(),
+                    through: None,
                 },
             ),
             report(
@@ -65,6 +70,7 @@ fn every_report() -> Status {
                 },
             ),
         ],
+        transports: Vec::new(),
     }
 }
 
@@ -123,6 +129,7 @@ fn every_cause_has_its_own_code() {
         (Cause::Disconnected, "disconnected"),
         (Cause::Forgotten, "forgotten"),
         (Cause::Stopped, "stopped"),
+        (Cause::NoTransport, "no_transport"),
     ];
     for retry in [
         (Retry::Backoff, "backoff"),
@@ -140,6 +147,7 @@ fn every_cause_has_its_own_code() {
                         behind: Some(Behind::Relay),
                     },
                 )],
+                transports: Vec::new(),
             };
             let written = String::from_utf8(monitor_status::encode(&status)).unwrap();
             let entry = format!(
@@ -180,6 +188,7 @@ fn an_unknown_cause_reads_as_unknown_and_extra_fields_are_tolerated() {
                 behind: None,
             },
         )],
+        transports: Vec::new(),
     };
     assert_eq!(read, Read::Current(expected));
 }
@@ -253,4 +262,61 @@ fn a_monitors_files_are_named_by_its_instance() {
     ] {
         assert_eq!(monitor_status::owner(&file), INSTANCE, "{file}");
     }
+}
+
+/// #2404: a status file gives each transport plugin its monitor needs with
+/// its state and why, and what a link made through one goes through. A
+/// state another release wrote reads as none.
+#[test]
+fn a_status_file_holds_the_transport_plugins_and_what_a_link_goes_through() {
+    let linked = |through| Report::Linked {
+        release: "1.2.3".to_owned(),
+        through: Some(through),
+    };
+    let transport = |name, state, why: Option<&str>| TransportReport {
+        name: PluginName::parse(name).unwrap(),
+        state,
+        why: why.map(str::to_owned),
+    };
+    let mut status = Status {
+        header: header(),
+        relays: vec![
+            report(1, linked(Through::Stored)),
+            report(2, linked(Through::Candidate("127.0.0.1:49152".to_owned()))),
+        ],
+        transports: vec![
+            transport("foo", Some(Condition::SignInNeeded), None),
+            transport("bar", Some(Condition::NotLoaded), Some("not installed")),
+        ],
+    };
+    let text = format!(
+        concat!(
+            r#"{{"version":1,"process":4242,"instance":"{instance}","relays":["#,
+            r#"{{"relay_public_key":"{k1}","link":"linked","release":"1.2.3","through":"stored"}},"#,
+            r#"{{"relay_public_key":"{k2}","link":"linked","release":"1.2.3","#,
+            r#""through":{{"candidate":"127.0.0.1:49152"}}}}"#,
+            r#"],"transports":[{{"name":"foo","state":"sign_in_needed"}},"#,
+            r#"{{"name":"bar","state":"not_loaded","why":"not installed"}}]}}"#,
+            "\n"
+        ),
+        instance = INSTANCE,
+        k1 = hex(1),
+        k2 = hex(2),
+    );
+    let written = String::from_utf8(monitor_status::encode(&status)).unwrap();
+    assert_eq!(written, text);
+    let read = |text: &str| monitor_status::decode(text.as_bytes()).unwrap();
+    assert_eq!(read(&text), Read::Current(status.clone()));
+
+    status.transports[0].state = None;
+    let newer = text.replace("sign_in_needed", "on_holiday");
+    assert_eq!(read(&newer), Read::Current(status));
+}
+
+/// #2404: what a link goes through, as it follows `linked through`.
+#[test]
+fn what_a_link_goes_through_is_worded() {
+    assert_eq!(Through::Stored.to_string(), "the stored address");
+    let candidate = Through::Candidate("[::1]:7".to_owned());
+    assert_eq!(candidate.to_string(), "[::1]:7");
 }

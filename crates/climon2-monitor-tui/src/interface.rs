@@ -209,7 +209,7 @@ impl Interface {
         let items = config.tui().status_bar.clone();
         let version_folder = startup.executable.path().join(startup.version.as_str());
         let monitor = Monitor::start(Inputs {
-            transports: library::Transports::installed(&version_folder, &startup.home),
+            transports: library::Transports::installed(&version_folder, &startup.home).prompting(),
             load: library::load::loader(startup.executable),
             config: startup.config,
             home: startup.home,
@@ -356,6 +356,7 @@ impl Interface {
         let events = self.monitor.step(&System, &self.device);
         self.deliver(events);
         self.collected();
+        self.follow_prompt();
         self.outlive();
         self.link_toasts();
         self.retarget();
@@ -573,6 +574,7 @@ impl Interface {
         let edited = self.edited(&rows);
         let waiting = self.waiting();
         self.follow(&rows);
+        self.follow_plugins();
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip
