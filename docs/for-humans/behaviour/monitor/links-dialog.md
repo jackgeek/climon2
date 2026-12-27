@@ -127,7 +127,7 @@ colour. Its form is
 `Transport <name> · <state>: <reason> · <ending>`:
 
 ```text
-Transport devtunnel · Up · linked through 127.0.0.1:49152
+Transport tailscale · Up · linked through 100.101.102.103:7222
 Transport tailscale · Retrying: the program it drives is missing or too old
 Transport mytunnel · Not loaded: its metadata file is missing · dialling the stored address
 ```

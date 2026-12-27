@@ -1,8 +1,8 @@
 //! #2416 (FP-02): climon2's own transport plugins, as a release installs
 //! them: `c2 plugin list` finds each in the version folder and can use it,
 //! and `c2 plugin options` prints what its metadata file says. Neither
-//! starts a plugin. What a started one does is tested where the host's code
-//! is, in `climon2-plugin-host/tests/plugin/first_party.rs` and
+//! starts a plugin. `c2 plugin check` does, and each passes it (#2435). What
+//! else a started one does is tested where the host's code is, in `climon2-plugin-host/tests/plugin/first_party.rs` and
 //! `devtunnel.rs` beside it.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -81,5 +81,26 @@ fn fp_02_the_options_command_prints_every_option_of_devtunnel() {
             "# program = \"/usr/local/bin/devtunnel\"",
         ]
     );
+    package.assert_clean();
+}
+
+/// #2435: climon2's own plugins keep the rules `c2 plugin check` holds every
+/// plugin to. It never starts a transport, so no provider's program runs.
+/// Nothing here judges how fast they answer.
+#[test]
+fn each_installed_plugin_passes_climon2s_own_check() {
+    let package = Package::new();
+    for name in INSTALLED {
+        let check = ["plugin", "check", "transport", name, "--no-deadlines"];
+        let report = printed(&package, &check);
+        assert!(
+            report.contains("ok       run by hand (rule 23)"),
+            "{report}"
+        );
+        assert!(!report.contains("FAILED"), "{report}");
+        let mut skipped = report.lines().filter(|line| line.starts_with("skipped"));
+        let untimed = |line: &str| line.ends_with("the time is not checked with --no-deadlines");
+        assert!(skipped.all(untimed), "{report}");
+    }
     package.assert_clean();
 }

@@ -48,8 +48,10 @@ flowchart TB
         monitor -->|"monitor pair: pairing and the first monitor link over TCP/IP"| relay
         monitor -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
         monitor -->|"hub monitor: session streams over monitor links, one per remote session's client"| relay
-        monitor -->|"hub monitor: starts the plugin a relay's record names; standard input and output"| tailscale
-        monitor -->|"hub monitor: starts the plugin a relay's record names; standard input and output"| devtunnel
+        monitor -->|"hub monitor: starts the plugin a relay's record names; monitor pair: the one its user names; standard input and output"| tailscale
+        cli -->|"plugin check: starts the plugin to test it; standard input and output"| tailscale
+        monitor -->|"hub monitor: starts the plugin a relay's record names; monitor pair: the one its user names; standard input and output"| devtunnel
+        cli -->|"plugin check: starts the plugin to test it; standard input and output"| devtunnel
         relay -->|"starts the plugin its user names; standard input and output"| tailscale
         relay -->|"starts the plugin its user names; standard input and output"| devtunnel
         web -.->|"hub monitor: monitor link over TCP/IP; planned"| relay

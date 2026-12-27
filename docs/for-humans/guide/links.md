@@ -232,7 +232,7 @@ the way to it. Name the plugin as you pair, and give the address the relay
 shows for it, which only the plugin may understand:
 
 ```sh
-c2 monitor pair buildbox.tailnet.example --transport tailscale
+c2 monitor pair my-pc.tail1234.ts.net:7222 --transport tailscale
 ```
 
 `-t` is short for `--transport`. The command asks for the PIN first. Then it
@@ -372,7 +372,7 @@ then has a line with the plugin's name, how it is doing and, while the relay
 is linked, what the link goes through:
 
 ```text
-Transport devtunnel · Up · linked through 127.0.0.1:49152
+Transport tailscale · Up · linked through 100.101.102.103:7222
 Transport tailscale · Retrying: the program it drives is missing or too old
 Transport mytunnel · Not loaded: its metadata file is missing · dialling the stored address
 ```
