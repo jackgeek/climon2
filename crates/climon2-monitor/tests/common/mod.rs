@@ -1184,6 +1184,7 @@ pub fn labels(state: SessionState, label: &str) -> bool {
         (SessionState::Removing, "Removing"),
         (SessionState::RelayFull, "Relay full"),
         (SessionState::PairAgain, "Pair again"),
+        (SessionState::NoTransport, "No transport"),
     ];
     match state {
         SessionState::FailedExit => numbered("Failed (exit "),

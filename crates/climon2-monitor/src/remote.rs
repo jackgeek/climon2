@@ -36,6 +36,7 @@ use crate::{
     monitor::Clock,
     redial::Ending,
     relayed::Relays,
+    transport_line,
     transports::{Asking, Standings, Transports},
 };
 use climon2_core::{
@@ -48,6 +49,7 @@ use climon2_core::{
 use climon2_embed::admission::Amount;
 use climon2_link::{Advertisement, PublicKey};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     io,
     sync::{
@@ -440,8 +442,19 @@ impl Remote {
             Standing::Dialling => return Some(crate::down::dialling(&self.name(relay))),
             Standing::Linked => return None,
         };
-        let now = self.clock.now();
-        Some(crate::down::explained(&self.name(relay), ending, next, now))
+        let (why, now) = (self.why(relay, ending), self.clock.now());
+        let ended = (ending, &*why);
+        Some(crate::down::explained(&self.name(relay), ended, next, now))
+    }
+
+    /// Why the link to `relay` is down after `ending`, as its rows and the
+    /// strip say it.
+    pub(crate) fn why(&self, relay: &PublicKey, ending: Ending) -> Cow<'static, str> {
+        let known = self.known(relay);
+        let stands = self.standings.latest();
+        known.map_or(Cow::Borrowed(ending.why), |known| {
+            transport_line::known_down(known, ending, &stands)
+        })
     }
 
     /// The strip's state mark for every remembered relay.
@@ -625,7 +638,7 @@ fn named(relay: &Relay) -> (PublicKey, String) {
 }
 
 mod hold;
-pub(crate) use hold::dialled;
+pub(crate) use hold::{dialled, for_a_plugin};
 
 #[cfg(test)]
 mod tests {

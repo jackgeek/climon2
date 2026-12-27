@@ -4,13 +4,17 @@
 //! draws it as one line, `Transport <name> · <state>: <why> · <ending>`,
 //! and any other surface shows the same words. Pure.
 use crate::{
+    redial::{self, Ending},
     registry::truncate,
     remote::{Known, Standing},
-    transports::Stands,
+    transports::{Stands, Stood},
 };
-use climon2_core::{monitor_status::Through, plugin::Condition};
-use climon2_plugin_host::HostPort;
-use std::fmt;
+use climon2_core::{
+    monitor_status::Through,
+    plugin::{Condition, PluginName},
+};
+use climon2_platform::link_socket;
+use std::{borrow::Cow, fmt};
 use unicode_width::UnicodeWidthStr;
 
 /// The transport of a remembered relay whose record names one.
@@ -43,8 +47,32 @@ pub(crate) fn view(known: &Known, standing: Standing, stands: &Stands) -> Option
         state,
         why: stood.and_then(|stood| stood.why.clone()),
         linked_through: known.linked_through().filter(|_| linked).cloned(),
-        dials_stored: not_loaded && dialled(standing) && HostPort::typed(&known.address).is_some(),
+        dials_stored: not_loaded && dialled(standing) && link_socket::dialable(&known.address),
     })
+}
+
+/// Why a relay's link is down after `ending`, as every surface says it. One
+/// that nothing but its plugin `named` could reach needs that transport,
+/// for `why` that plugin is not loaded if that is known (#938, item 25).
+/// Every other ending says it itself.
+pub(crate) fn down(
+    ending: Ending,
+    named: Option<&PluginName>,
+    why: Option<&str>,
+) -> Cow<'static, str> {
+    let Some(name) = named.filter(|_| ending == redial::NO_TRANSPORT) else {
+        return Cow::Borrowed(ending.why);
+    };
+    let why = why.map(|why| format!(": {why}")).unwrap_or_default();
+    Cow::Owned(format!("needs transport {name}{why}"))
+}
+
+/// [`down`] for the link of `known`, the monitor's plugins standing as
+/// `stands` says.
+pub(crate) fn known_down(known: &Known, ending: Ending, stands: &Stands) -> Cow<'static, str> {
+    let named = known.transport.as_ref();
+    let stood = named.and_then(|name| stands.get(name));
+    down(ending, named, stood.and_then(Stood::unloaded))
 }
 
 /// Whether a relay whose link stands as `standing` is being dialled, or
@@ -95,8 +123,7 @@ impl fmt::Display for TransportView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{redial, remote::Reached, transports::Stood};
-    use climon2_core::plugin::PluginName;
+    use crate::remote::Reached;
     use climon2_link::PublicKey;
     use std::time::Instant;
 

@@ -89,6 +89,7 @@ mod tests {
             SessionState::RelayFull,
             SessionState::Upgrade,
             SessionState::PairAgain,
+            SessionState::NoTransport,
         ] {
             let mut watch = Watch::default();
             watch.heard(&linked, None);

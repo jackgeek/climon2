@@ -14,7 +14,7 @@ use crate::{
     redial::{self, Ending, Redial, Skips, Tried},
     relayed::Relayed,
     supervisor::backoff,
-    transports::{Asking, Ready},
+    transports::{Asking, Ready, Whereabouts},
 };
 use climon2_core::{
     config::Backoff,
@@ -47,7 +47,7 @@ mod ended;
 mod link;
 mod marks;
 mod pass;
-pub(crate) use pass::dialled;
+pub(crate) use pass::{dialled, for_a_plugin};
 mod rest;
 mod wire;
 
@@ -114,6 +114,7 @@ fn start(
         failed: Cell::new(false),
         told: Cell::new(None),
         woke: Cell::default(),
+        asked: Cell::default(),
         contradicted: Cell::default(),
         transports: shared.transports.clone(),
         path: RefCell::default(),
@@ -173,6 +174,9 @@ struct Linking {
     /// Whether a reconnect ended its last wait: the monitor hears that it
     /// dials.
     woke: Cell<bool>,
+    /// Whether a reconnect ended the wait before the pass under way, which
+    /// then has a plugin that is not loaded looked at again (#2403).
+    asked: Cell<bool>,
     /// Whether the link under way was told the record contradicts it:
     /// the relay forgot the home, by the record, while it is linked
     /// (#782). Logged once for each link.
@@ -269,8 +273,7 @@ impl Linking {
         self.paired_again(relay);
         // A dial or a link the store withdrew is told by the next turn,
         // which reads the record that withdrew it.
-        let candidates = self.candidates(relay);
-        let Some((ending, up)) = candidates.and_then(|found| self.pass(relay, found)) else {
+        let Some((ending, up)) = self.passed(relay) else {
             return;
         };
         self.used_up();
@@ -476,6 +479,7 @@ mod tests {
             reconnects: Cell::new(0),
             told: Cell::new(None),
             woke: Cell::default(),
+            asked: Cell::default(),
             contradicted: Cell::default(),
             transports: Asking::nowhere(),
             path: RefCell::default(),

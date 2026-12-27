@@ -37,6 +37,14 @@ impl Stood {
     }
 }
 
+impl Stood {
+    /// Why the plugin is not loaded, while it is not.
+    pub(crate) fn unloaded(&self) -> Option<&str> {
+        let why = self.why.as_deref();
+        why.filter(|_| self.condition == Condition::NotLoaded)
+    }
+}
+
 /// Each plugin of a monitor that something needs, by its name.
 pub(crate) type Stands = BTreeMap<PluginName, Stood>;
 

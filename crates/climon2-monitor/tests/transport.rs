@@ -21,6 +21,9 @@ mod prompts;
 mod redial;
 #[path = "transport/shown.rs"]
 mod shown;
+/// #2403: a relay only its plugin can reach, while that is not loaded.
+#[path = "transport/unloaded.rs"]
+mod unloaded;
 
 use climon2_core::{pairing::Relay, plugin::PluginName};
 use climon2_link::{Ended, Link, Opening, PublicKey, RelayClose, Revisions};
@@ -36,6 +39,8 @@ const STEADY: &str =
 /// The wait for a plugin's answer, as the links' clock hears it kept.
 const RESOLVE: &str = "resolve wait";
 const SECOND: Duration = Duration::from_secs(1);
+/// How long until a relay that needs its transport has it looked at again.
+const MINUTE: Duration = Duration::from_secs(60);
 const MILLISECOND: Duration = Duration::from_millis(1);
 /// A stored address that only a plugin can turn into somewhere to dial.
 const TRANSPORT_ADDRESS: &str = "tunnel-7f3a.euw";
@@ -110,6 +115,14 @@ impl Hub {
             clock,
             plugins,
         }
+    }
+
+    /// Steps the monitor until a pass over `relay` ended with no plugin to
+    /// ask, `wait` before the next.
+    fn needs_transport(&mut self, relay: &TestRelay, wait: Duration) {
+        let next = climon2_monitor::Clock::now(&self.clock) + wait;
+        let why = "no transport";
+        self.until(relay, LinkState::Redialling { why, next });
     }
 
     /// Steps the monitor until its link to `relay` is `state`.
@@ -314,13 +327,17 @@ fn tlk_02_with_nothing_contributed_the_hub_dials_a_dialable_stored_address() {
 
 /// TLK-02 (R3): a transport address is never dialled directly. With
 /// nothing contributed the pass makes no dial at all, and is one failed
-/// dial on the relay's backoff.
+/// dial on the relay's backoff, or, when the plugin is not loaded, waits
+/// the slow pace (#2403).
 #[test]
 fn tlk_02_a_transport_address_is_never_dialled_directly() {
     for nothing in NOTHING {
         let relay = TestRelay::new();
         let (mut hub, _own) = contributing(&relay, TRANSPORT_ADDRESS, nothing);
-        hub.lost(&relay, SECOND);
+        match nothing {
+            Nothing::NotLoaded => hub.needs_transport(&relay, MINUTE),
+            _ => hub.lost(&relay, SECOND),
+        }
         assert_eq!(hub.logged("relay dial failed"), [""; 0], "{nothing:?}");
         assert!(!relay.dialled_yet(), "{nothing:?}");
         hub.leave();
@@ -328,14 +345,15 @@ fn tlk_02_a_transport_address_is_never_dialled_directly() {
 }
 
 /// TLK-02: a plugin that cannot be loaded is a warning in the log, with
-/// the host's sentence for the reason, once.
+/// the host's sentence for the reason, once however often its files are
+/// looked at again.
 #[test]
 fn tlk_02_a_plugin_that_is_not_loaded_is_a_warning_in_the_log() {
     let relay = TestRelay::new();
     let (mut hub, _own) = contributing(&relay, TRANSPORT_ADDRESS, Nothing::NotLoaded);
-    hub.lost(&relay, SECOND);
-    hub.clock.advance(SECOND);
-    hub.lost(&relay, 2 * SECOND);
+    hub.needs_transport(&relay, MINUTE);
+    hub.clock.advance(MINUTE);
+    hub.needs_transport(&relay, MINUTE);
     let warned = hub.logged("transport plugin not loaded");
     assert_eq!(warned.len(), 1, "{warned:?}");
     assert!(warned[0].contains(" WARN "), "{warned:?}");

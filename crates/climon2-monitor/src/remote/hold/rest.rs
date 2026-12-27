@@ -119,6 +119,7 @@ impl Linking {
         let seen = self.current().map_or(taken, |current| current.reconnects);
         let woken = self.reconnects.replace(seen) != seen;
         self.woke.set(self.woke.get() | woken);
+        self.asked.set(self.asked.get() | woken);
         woken
     }
 

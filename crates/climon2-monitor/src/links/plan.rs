@@ -112,13 +112,15 @@ pub fn pair_at(
 }
 
 impl Planned {
-    /// The transport plugin to ask where the relay can be dialled.
+    /// The transport plugin to ask where the relay can be dialled: none for
+    /// an address of no form a plugin is handed.
     pub fn plugin(&self) -> Option<&PluginName> {
-        match &self.chosen {
+        let named = match &self.chosen {
             Some(TransportChoice::Plugin(name)) => Some(name),
             Some(_) => None,
             None => self.target.again.as_ref()?.transport.as_ref(),
-        }
+        };
+        named.filter(|_| remote::for_a_plugin(self.address()))
     }
 
     /// The warning for a chosen word that can name no plugin (#938, item

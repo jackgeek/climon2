@@ -12,12 +12,12 @@ use support::{
 
 impl Paired {
     /// [`Paired::monitor`] with chrome, so that its dialog has a frame.
-    fn framed(&self) -> Terminal {
+    pub(super) fn framed(&self) -> Terminal {
         framed_monitor_in(&self.hub, json!({}), &self.still.monitor())
     }
 
     /// What `c2 monitor list` prints with `flags`.
-    fn list(&self, flags: &[&str]) -> String {
+    pub(super) fn list(&self, flags: &[&str]) -> String {
         let args = [&["monitor", "list"], flags].concat();
         let output = piped(&self.hub, &args, "", &[]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -32,7 +32,7 @@ impl Paired {
 
     /// Waits until the hub's one running monitor gives `fields` in
     /// `c2 monitor list --json`.
-    fn gives(&self, fields: &Value) {
+    pub(super) fn gives(&self, fields: &Value) {
         let wanted = fields.as_object().unwrap();
         give_up::wait_for(&format!("{fields} in the list"), || {
             let relay = self.json();
@@ -44,7 +44,7 @@ impl Paired {
 
     /// The links' clock moves past the second between two writes of a
     /// plugin's state; in a release archive real time does.
-    fn a_second_passes(&self) {
+    pub(super) fn a_second_passes(&self) {
         if let Some(clock) = self.still.monitor_clock() {
             clock.set(1_000);
         }
