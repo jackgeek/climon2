@@ -184,6 +184,17 @@ golden."],
         title: "Release",
         commands: &[
             Command {
+                name: "build-web-demo",
+                forms: &[(
+                    "build-web-demo --inspect --product-ref <ref>",
+                    "Inspect a pinned product checkout for the demo",
+                )],
+                details: &["\
+Resolve a local branch, tag or commit once. Check the page sources and pins in a temporary
+linked worktree and print their SHA-256 hashes and both commit IDs as JSON. This source
+inspection does not build or publish a demo, or establish UI or native conformance."],
+            },
+            Command {
                 name: "dist",
                 forms: &[("dist", "Build verified release artifacts in target/dist")],
                 details: &["\

@@ -43,6 +43,29 @@ fn help_reports_local_and_distribution_gate_scope() {
 }
 
 #[test]
+fn demo_inspection_requires_an_explicit_product_and_cannot_publish() {
+    let help = page(&["help", "build-web-demo"]);
+    assert!(help.contains("--inspect --product-ref <ref>"));
+    assert!(help.contains("does not build or publish"));
+    for args in [
+        vec!["build-web-demo", "--inspect"],
+        vec!["build-web-demo", "--inspect", "--product-ref", ""],
+        vec!["build-web-demo", "--product-ref", "HEAD"],
+        vec![
+            "build-web-demo",
+            "--inspect",
+            "--product-ref",
+            "HEAD",
+            "--publish",
+        ],
+    ] {
+        let output = xtask(&args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
 fn help_on_an_unknown_command_fails_with_the_overview() {
     let output = xtask(&["help", "unknown"]);
     assert_eq!(output.status.code(), Some(2));
