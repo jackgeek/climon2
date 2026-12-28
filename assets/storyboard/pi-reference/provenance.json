@@ -1,0 +1,17 @@
+{
+  "purpose": "Visual reference for the Show me storyboard, not final demo media.",
+  "piVersion": "1.12.0",
+  "upstream": "https://github.com/earendil-works/pi/tree/v1.12.0",
+  "upstreamCommit": "145f6b3a1f9239e82e587ad60a17290227ae1b55",
+  "renderer": "Unmodified Pi interactive terminal UI, resumed JSONL sessions.",
+  "content": "Staged dialogue, commands and results; no model inference or real verification.",
+  "model": "Render-only open-source-model placeholder; no particular model selected.",
+  "network": "Offline startup; no model requests, user credentials or repository context.",
+  "terminal": "tmux-256color, Pi dark theme; 120x34 and 46x38.",
+  "files": {
+    "*.jsonl": "Staged Pi-format input; replace cwd before resuming elsewhere.",
+    "*.txt": "Actual Pi terminal frames as plain text.",
+    "*.ansi": "Actual Pi terminal frames retaining ANSI color escapes."
+  },
+  "validation": "Each Pi process rendered its expected final response and model footer; no model-loading errors. All temporary terminal processes stopped."
+}

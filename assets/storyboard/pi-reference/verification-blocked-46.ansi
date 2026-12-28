@@ -1,0 +1,38 @@
+[48;5;23m
+ [38;5;254mFinish the search feature and run
+[39m [38;5;254mverification for the afternoon demo.[39m
+
+
+[48;5;52m
+ [1m[38;5;254m$ npm run verify[0m[48;5;52m
+
+ [38;5;145m... (1 earlier lines,[39m [38;5;102mctrl+o[38;5;145m to expand)[39m
+ [38;5;145m> npm run build && npm test[39m
+
+ [38;5;145mError: ENOSPC: no space left on device,
+[39m [38;5;145mwrite[39m
+ [38;5;145mVerification failed.[39m
+
+
+[49m Verification is blocked: the dev box has no
+ free disk space. Please inspect it before
+ removing anything, then ask me to retry.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;66m──────────────────────────────────────────────
+[7m[39m [0m
+[38;5;66m──────────────────────────────────────────────
+[38;5;102m~/search-project[39m
+[38;5;102m0.3%/33k (auto)              open-source-model
