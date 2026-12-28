@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Show me - scroll storyboard comparison</title>
+<link rel="stylesheet" href="sketch.css">
+<script src="monitor-reference.js" defer></script>
+<script src="pi-reference.js" defer></script>
+<script src="sketch.js" defer></script>
+</head>
+<body data-variant="A">
+<!-- Three throwaway desk-to-phone compositions on one route, selected by ?variant=A|B|C. -->
+<header class="masthead">
+  <a href="../index.html" aria-label="climon2 home">climon2</a>
+  <span>Show me / rough storyboard</span>
+  <label><input id="reduced" type="checkbox"> Less motion</label>
+</header>
+<main id="journey">
+  <section class="stage" aria-label="Desk-to-phone storyboard">
+    <div class="timebar">
+      <span>A day with climon2</span>
+      <time id="clock">10:40</time>
+      <span id="interaction" role="status">Story</span>
+    </div>
+    <div class="composition">
+      <aside class="story" aria-label="Story captions">
+        <p class="eyebrow" id="chapter">At your desk</p>
+        <h1 id="caption">Leave the desk.<br>Not the work.</h1>
+        <p id="detail">Search is underway on your dev box.</p>
+        <ol id="rail" aria-label="Transition beats"></ol>
+      </aside>
+      <div class="devices">
+        <div class="device desk" id="desk-device">
+          <div class="browser-bar"><span></span><span></span><span></span><b>climon2 / web monitor</b></div>
+          <div class="desktop-viewport"><iframe id="desk-frame" title="Wide web monitor layout sketch"></iframe></div>
+          <div class="desk-foot" aria-hidden="true"></div>
+        </div>
+        <div class="device phone" id="phone-device" hidden>
+          <div class="phone-top" aria-hidden="true"><span id="phone-time">11:35</span><i></i><span>100%</span></div>
+          <iframe id="phone-frame" title="Phone web monitor layout sketch"></iframe>
+          <div id="notification" class="notification" hidden>
+            <div class="lock-clock" aria-hidden="true">11:35</div>
+            <div class="notification-card"><b>climon2 <small>now</small></b><strong>Search agent</strong><span>Verification needs your attention.</span></div>
+          </div>
+          <div class="phone-bottom" aria-hidden="true"></div>
+        </div>
+        <div id="illustration" aria-hidden="true" class="illustration"><b>Illustrated action</b><span id="gesture">Pointer selects Search agent</span></div>
+      </div>
+    </div>
+    <div class="story-help">
+      <strong>Try it. Scroll to return to the story.</strong>
+      <span id="routing">Scroll outside the monitor for story time.</span>
+    </div>
+  </section>
+</main>
+<nav class="story-navigation" aria-label="Story navigation">
+  <button id="previous-beat" aria-label="Previous story beat">Previous</button>
+  <label>Story <input id="position" type="range" min="0" max="100" step="1" value="0" aria-label="Story position"></label>
+  <button id="next-beat" aria-label="Next story beat">Next</button>
+</nav>
+<aside class="prototype-tools" aria-label="Prototype comparison">
+  <div class="variant-switcher">
+    <button id="previous-variant" aria-label="Previous variant">&larr;</button>
+    <strong id="variant-label">A / One stage</strong>
+    <button id="next-variant" aria-label="Next variant">&rarr;</button>
+  </div>
+  <details id="inspector">
+    <summary>Sketch state &amp; limits</summary>
+    <p>Throwaway comparison, not the player. Sample times and words are not scene decisions. Silent throughout.</p>
+    <p>Real web-monitor markup and styles; only session selection, terminal history and a bounded transcript are wired. Dashed notes and terminal-entry controls are sketch affordances, not product controls.</p>
+    <p>Pi's blocked output uses the captured reference, with long blank runs compressed. Its commands and dialogue are staged, not a real model run.</p>
+    <pre id="state"></pre>
+  </details>
+</aside>
+</body>
+</html>
