@@ -22,8 +22,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// No jitter and a first delay of 1 second, so every wait is exact.
@@ -76,16 +75,11 @@ fn written(root: &Path) -> Option<Status> {
 /// Steps `monitor` until the one status file in `root` holds `reports`,
 /// and gives the file.
 fn written_until(monitor: &mut Monitor, root: &Path, reports: &[RelayReport]) -> Status {
-    let deadline = Instant::now() + GENEROUS;
-    loop {
+    let found = give_up::poll_for(|| {
         monitor.step(&Clock, &Fake);
-        let status = written(root);
-        if let Some(status) = status.as_ref().filter(|status| status.relays == reports) {
-            return status.clone();
-        }
-        assert!(Instant::now() < deadline, "written {status:?}");
-        thread::sleep(Duration::from_millis(5));
-    }
+        written(root).filter(|status| status.relays == reports)
+    });
+    found.unwrap_or_else(|| panic!("written {:?}", written(root)))
 }
 
 fn reported(relay: &TestRelay, report: Report) -> Vec<RelayReport> {
@@ -215,12 +209,14 @@ fn a_starting_monitor_deletes_a_killed_monitors_files_and_no_running_ones() {
     let mut monitor = started(&root);
     let served = relay.serve_release("9.8.7", own.public());
     let instance = served.instance().hex();
-    let deadline = Instant::now() + GENEROUS;
-    while !names(&root).contains(&format!("{instance}.json")) {
-        assert!(Instant::now() < deadline, "{:?}", names(&root));
+    let reached = give_up::poll_for(|| {
+        if names(&root).contains(&format!("{instance}.json")) {
+            return Some(());
+        }
         monitor.step(&Clock, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{:?}", names(&root));
     let mut expected = vec![
         format!("{instance}.json"),
         format!("{instance}.lock"),
@@ -243,12 +239,14 @@ fn a_starting_monitor_deletes_a_killed_monitors_files_and_no_running_ones() {
 fn beat_heard(monitor: &mut Monitor, clock: &Manual, served: &Served, last: u8) {
     clock.advance(BEAT);
     served.say(session(last, "vim"));
-    let deadline = Instant::now() + GENEROUS;
-    while monitor.rows().len() < usize::from(last) {
-        assert!(Instant::now() < deadline, "{} rows", monitor.rows().len());
+    let reached = give_up::poll_for(|| {
+        if monitor.rows().len() >= usize::from(last) {
+            return Some(());
+        }
         monitor.step(&Clock, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{} rows", monitor.rows().len());
 }
 
 /// #792: a monitor whose status folder can't be written runs and links as

@@ -5,8 +5,8 @@
 #   claim-id.sh adr '#1050'     prints the next ADR number, such as 0022
 #   claim-id.sh CFG '#1052' 2   prints the next two CFG scenario IDs
 #
-# A number counts as taken when origin/main or a merge base has it, when an
-# open pull request adds an ADR with it, or when the ledger
+# A number counts as taken when main or a feature/* branch on origin has it,
+# when an open pull request adds an ADR with it, or when the ledger
 # ($COORD_DIR/identifiers.tsv: series, identifier, claimed for, date) has it.
 # One claim at a time: a lock in $COORD_DIR orders them.
 set -euo pipefail
@@ -56,8 +56,10 @@ in_ledger() {
 }
 
 git -C "$root" fetch --quiet origin
+# Not merge-bases.txt: a branch the merge loop does not serve holds IDs too.
+features=$(git -C "$root" for-each-ref --format='%(refname)' refs/remotes/origin/feature/)
 taken=$(
-  for base in main $(merge_bases); do on_branch "origin/$base"; done
+  for branch in refs/remotes/origin/main $features; do on_branch "$branch"; done
   in_pull_requests
   in_ledger
 )

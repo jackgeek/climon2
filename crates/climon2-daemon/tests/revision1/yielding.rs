@@ -55,7 +55,7 @@ fn offers(session: &Session, family: Family) -> bool {
 }
 
 /// A passive monitor connection whose Open selected `yield-v1`.
-fn yielding(session: &Session) -> Attached {
+pub(super) fn yielding(session: &Session) -> Attached {
     let (stream, selected) = opened(session, YIELD, &[]);
     assert_eq!(selected, YIELD);
     Attached::passive(stream)
@@ -70,14 +70,14 @@ fn yields(monitor: &mut Attached) -> Outcome {
 
 /// An accepted Yield by an attachment. It is then a passive monitor
 /// connection: any later Display fails the test.
-fn yielded(monitor: &mut Attached) {
+pub(super) fn yielded(monitor: &mut Attached) {
     let changed = Success::Yielded { changed: true };
     assert_eq!(yields(monitor), Outcome::Ok(changed));
     monitor.controlling = false;
 }
 
 /// A Yield that changes nothing: its Response is the next record.
-fn yields_nothing(monitor: &mut Attached) {
+pub(super) fn yields_nothing(monitor: &mut Attached) {
     let unchanged = Success::Yielded { changed: false };
     assert_eq!(yields(monitor), Outcome::Ok(unchanged));
 }
@@ -322,6 +322,7 @@ fn committed_termination_refuses_a_yield_and_a_retake() {
     rejected(retakes(&mut passive, 1), "session_terminating");
     rejected(yields(&mut passive), "session_terminating");
     let killed = signalled(9);
+    session.pass_grace();
     shown.ended(&killed);
     assert_eq!(passive.next_after_display(), super::command_final(&killed));
     passive.closed();

@@ -8,6 +8,8 @@
 //! installing with `install.ps1` is the Windows Archive job's (#329).
 /// The large sessions drawer as a host shows it (#858).
 pub mod drawer;
+/// The files a test hands to a session program (#2156).
+pub mod handed;
 /// A hub monitor paired with link peer stand-ins (#549).
 pub mod hub;
 /// A packaged relay in a home of its own, for the Pair layer (#550).
@@ -20,14 +22,18 @@ pub mod release;
 pub mod remote;
 /// HOS-01's check that the host was asked nothing, naming any sender (#814).
 pub mod requests;
+/// The links' clocks of a hub monitor that faces a link peer stand-in.
+pub mod still;
 
 use climon2_core::metadata::SessionMetadata;
 use climon2_platform::process;
-use climon2_test_term::{ConPty, Terminal, end_process, local_app_data};
+use climon2_test_term::{ConPty, Terminal, end_process, give_up, local_app_data};
 use portable_pty::CommandBuilder;
 use std::{
     cell::RefCell,
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -240,6 +246,37 @@ impl Home {
             .collect()
     }
 
+    /// Starts a kept session with `c2 exec --detached`, run by the product
+    /// `c2` names: `pwsh` running `script` with `arguments`. Its id.
+    ///
+    /// In a test build the start has as long as it needs: every limit on it
+    /// runs on a clock standing still ([`give_up::session_limits`]). A
+    /// release archive reads no such clock, so there the product's five real
+    /// seconds hold (#2113). It logs its start's steps only when asked, so
+    /// it is asked, as a test build logs them unasked: the logs of a start
+    /// that failed then say which step it had reached, and when.
+    pub fn detached(&self, c2: &Path, pwsh: &Path, script: &Path, arguments: &[&OsStr]) -> String {
+        let output = climon2_test_term::process_outside_any_session(&mut Command::new(c2))
+            .args(["exec", "--detached"])
+            .arg(pwsh)
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(script)
+            .args(arguments)
+            .env("CLIMON2_HOME", self.home())
+            .env("LOCALAPPDATA", self.local())
+            .env("CLIMON2_LOG", "trace")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}\n{}", self.logs());
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
     /// `pwsh` with the shell profile's start-up, prompt `prompt`, no line
     /// predictions and no saved history, with the package on `PATH`.
     pub fn pwsh(&self, package: &Package, pwsh: &Path, prompt: &str) -> CommandBuilder {
@@ -290,6 +327,9 @@ impl Drop for Home {
             // failure: a hosted runner keeps nothing else of it (#1116).
             eprintln!("{}", failed_logs(&home));
         }
+        if std::thread::panicking() {
+            eprint!("{}", handed::refused(&self.0.path().join("work")));
+        }
         for session in self.sessions() {
             if process::is_same_daemon(&session).unwrap_or(false) {
                 end_process(session.daemon_pid);
@@ -325,7 +365,7 @@ pub fn quoted(text: &str) -> String {
 /// end of every log of every home alive on this thread, so a hub
 /// monitor's failed exit shows its relay's side too.
 pub fn wait(terminal: &mut Terminal, home: &Home, text: &str) {
-    if let Err(error) = terminal.wait_for_text(text, TIMEOUT) {
+    if let Err(error) = terminal.wait_for_text(text) {
         panic!(
             "{error}\nLOGS:\n{}\nEVERY HOME:\n{}",
             home.logs(),
@@ -339,13 +379,31 @@ pub fn wait(terminal: &mut Terminal, home: &Home, text: &str) {
 /// read could show a later redraw, half painted on a slow machine (#1170).
 pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> std::io::Result<T> {
     let found = RefCell::new(None);
-    terminal.wait_for_screen(TIMEOUT, |screen| {
+    terminal.wait_for_screen(|screen| {
         found.replace(find(screen));
         found.borrow().is_some()
     })?;
     Ok(found
         .into_inner()
         .expect("the wait ends on a screen with something found"))
+}
+
+/// The process of the relay that holds `home`'s lock, and the addresses it
+/// listens on, as its own note on the lock says.
+pub fn relay_note(home: &Home) -> (u32, String) {
+    let lock = home.home().join(r"links\relay.lock");
+    noted_relay(|| fs::read_to_string(&lock).unwrap())
+}
+
+/// The process and the addresses of the first whole note `read` gives. A
+/// relay that takes the lock over empties the file, then writes its own
+/// note, so a read in between finds none, or its start (#1867).
+pub fn noted_relay(mut read: impl FnMut() -> String) -> (u32, String) {
+    give_up::wait_for("the lock's note to name a relay", || {
+        let note = read();
+        let (pid, addresses) = note.strip_prefix("pid ")?.split_once(", listening on ")?;
+        Some((pid.parse().ok()?, addresses.to_owned()))
+    })
 }
 
 /// Types `line` and Enter.

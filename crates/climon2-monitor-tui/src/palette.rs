@@ -3,6 +3,7 @@
 //! for a palette index, OSC 10 for the default foreground and OSC 11 for
 //! the default background. Pure: the input router hands each reply over,
 //! whenever it arrives. A colour no reply gave stays unknown.
+use crate::mix::{contrast, mix};
 
 /// A colour as 8-bit red, green and blue.
 pub(crate) type Rgb = [u8; 3];
@@ -26,11 +27,11 @@ pub(crate) struct Reply {
 /// Bright black's palette index.
 const BRIGHT_BLACK: usize = 8;
 
-/// WCAG's least contrast ratio for normal text.
-const READABLE: f64 = 4.5;
+/// The contrast ratios WCAG allows normal text.
+const READABLE: std::ops::RangeFrom<f64> = 4.5..;
 
 /// The colours the host has reported so far.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Palette {
     indexes: [Option<Rgb>; 16],
     foreground: Option<Rgb>,
@@ -57,12 +58,20 @@ impl Palette {
     /// either colour is unknown.
     pub(crate) fn bright_black_unreadable(&self) -> bool {
         let known = self.indexes[BRIGHT_BLACK].zip(self.background);
-        known.is_some_and(|(muted, background)| contrast(muted, background) < READABLE)
+        known.is_some_and(|(muted, background)| !READABLE.contains(&contrast(muted, background)))
     }
 }
 
 /// How far the drawer tint blends the background toward the foreground.
 const TINT: f64 = 0.08;
+
+/// How much of a filled label's colour its quiet fill mixes into the
+/// background (docs/tui/colours.md, "Fill and brighten").
+const FILL: f64 = 0.3;
+
+/// How far the highlight moves what is behind its text toward the
+/// foreground (docs/tui/colours.md, "Fill and brighten").
+const BRIGHTEN: f64 = 0.22;
 
 impl Palette {
     /// The drawer tint (chrome.md, "Chrome on and off"): the background
@@ -70,26 +79,43 @@ impl Palette {
     /// either is unknown.
     pub(crate) fn tint(&self) -> Option<Rgb> {
         let (foreground, background) = self.foreground.zip(self.background)?;
-        let blend = |at: usize| {
-            let (to, from) = (f64::from(foreground[at]), f64::from(background[at]));
-            (from + (to - from) * TINT).round() as u8
-        };
-        Some([blend(0), blend(1), blend(2)])
+        Some(mix(background, foreground, TINT))
     }
 }
 
 impl Palette {
+    /// The quiet fill behind text in `colour`: the background moved 30%
+    /// toward that colour, each channel rounded; none while either RGB
+    /// value is unknown.
+    pub(crate) fn fill(&self, colour: ratatui::style::Color) -> Option<Rgb> {
+        let (ink, background) = self.rgb(colour, Ground::Fore).zip(self.background)?;
+        Some(mix(background, ink, FILL))
+    }
+
+    /// `colour`, drawn as `ground`, moved 22% toward the foreground, each
+    /// channel rounded: the brightened fill, of the default background. None
+    /// while either RGB value is unknown.
+    pub(crate) fn brightened(&self, colour: ratatui::style::Color, ground: Ground) -> Option<Rgb> {
+        let (behind, foreground) = self.rgb(colour, ground).zip(self.foreground)?;
+        Some(mix(behind, foreground, BRIGHTEN))
+    }
+
+    /// The band behind a heading on `tint`, the drawer tint: halfway from
+    /// there to the highlight, each channel rounded (keys.md, "Key bindings
+    /// screen"). None while any of the RGB values is unknown.
+    pub(crate) fn band(&self, tint: ratatui::style::Color) -> Option<Rgb> {
+        let highlight = self.brightened(ratatui::style::Color::Reset, Ground::Back)?;
+        let tint = self.rgb(tint, Ground::Back)?;
+        Some(mix(tint, highlight, 0.5))
+    }
+
     /// `colour`, an ANSI colour or RGB, `share` (0 to 1) of the way to the
     /// background, each channel rounded: a toast's fade (toasts.md,
     /// "Border colour"). None while either RGB value is unknown, when the
     /// fade is one step.
     pub(crate) fn faded(&self, colour: ratatui::style::Color, share: f64) -> Option<Rgb> {
         let (from, to) = self.rgb(colour, Ground::Fore).zip(self.background)?;
-        let blend = |at: usize| {
-            let (to, from) = (f64::from(to[at]), f64::from(from[at]));
-            (from + (to - from) * share).round() as u8
-        };
-        Some([blend(0), blend(1), blend(2)])
+        Some(mix(from, to, share))
     }
 
     /// Whether both default colours are known, so any cell drawn in them or
@@ -178,28 +204,6 @@ fn channel(hex: &str) -> Option<u8> {
     u8::try_from((value * 255 + most / 2) / most).ok()
 }
 
-/// WCAG's contrast ratio of two colours: the lighter's relative luminance
-/// plus 0.05 over the darker's plus 0.05.
-fn contrast(one: Rgb, other: Rgb) -> f64 {
-    let (one, other) = (luminance(one), luminance(other));
-    (one.max(other) + 0.05) / (one.min(other) + 0.05)
-}
-
-/// WCAG's relative luminance of an sRGB colour.
-fn luminance(rgb: Rgb) -> f64 {
-    // A channel of 10 is 0.0392 and one of 11 is 0.0431, either side of
-    // WCAG's 0.04045.
-    let linear = |channel: u8| {
-        let scaled = f64::from(channel) / 255.0;
-        if channel <= 10 {
-            scaled / 12.92
-        } else {
-            ((scaled + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,6 +261,57 @@ mod tests {
         assert_eq!(reply(b"11;rgb:\xff/0/0"), None);
     }
 
+    /// STA-09 (pure supplement, #1473): the quiet fill is the background
+    /// moved 30% toward the label's colour, each channel rounded; the
+    /// default foreground is the host's; none until both RGB values are
+    /// known.
+    #[test]
+    fn the_fill_mixes_30_percent_of_the_colour_into_the_background() {
+        use ratatui::style::Color;
+        let mut palette = Palette::default();
+        palette.keep(index(2, [0, 200, 100]));
+        assert_eq!(palette.fill(Color::Green), None, "no background yet");
+        palette.keep(Reply {
+            slot: Slot::Background,
+            rgb: [10, 20, 30],
+        });
+        assert_eq!(palette.fill(Color::Green), Some([7, 74, 51]));
+        assert_eq!(palette.fill(Color::Rgb(250, 250, 250)), Some([82, 89, 96]));
+        assert_eq!(palette.fill(Color::Red), None, "red unknown");
+        assert_eq!(palette.fill(Color::Reset), None, "no foreground yet");
+        palette.keep(Reply {
+            slot: Slot::Foreground,
+            rgb: [110, 120, 130],
+        });
+        assert_eq!(palette.fill(Color::Reset), Some([40, 50, 60]));
+    }
+
+    /// DRW-02 and SET-01 (pure supplement, #1477): the brightened fill is
+    /// the background moved 22% toward the foreground, each channel rounded,
+    /// lighter on a dark theme and darker on a light one; a label's fill
+    /// moves as far from its own colour; none until both RGB values are
+    /// known.
+    #[test]
+    fn the_brightened_fill_moves_22_percent_toward_the_foreground() {
+        use ratatui::style::Color;
+        let set = |slot, rgb| Reply { slot, rgb };
+        let mut palette = Palette::default();
+        let behind = |palette: &Palette| palette.brightened(Color::Reset, Ground::Back);
+        palette.keep(set(Slot::Background, [10, 20, 30]));
+        assert_eq!(behind(&palette), None, "no foreground yet");
+        palette.keep(set(Slot::Foreground, [110, 120, 0]));
+        assert_eq!(behind(&palette), Some([32, 42, 23]));
+        let label = palette.brightened(Color::Rgb(0, 60, 200), Ground::Back);
+        assert_eq!(label, Some([24, 73, 156]));
+        assert_eq!(palette.brightened(Color::Yellow, Ground::Fore), None);
+        palette.keep(index(3, [210, 20, 100]));
+        let solid = palette.brightened(Color::Yellow, Ground::Fore);
+        assert_eq!(solid, Some([188, 42, 78]));
+        palette.keep(set(Slot::Background, [255; 3]));
+        palette.keep(set(Slot::Foreground, [0; 3]));
+        assert_eq!(behind(&palette), Some([199; 3]), "a light theme");
+    }
+
     /// CHR-09 (pure supplement): bright black is unreadable only once the
     /// host reported it and the background and their contrast is below
     /// 4.5:1; another index changes nothing.
@@ -304,27 +359,5 @@ mod tests {
         let mut light = Palette::default();
         light.keep(reply(Slot::Foreground, [0, 0, 0]));
         assert_eq!(light.tint(), None, "no background");
-    }
-
-    /// WCAG's ratio: 21 for black on white, 1 for a colour on itself, and
-    /// the threshold between #767676 (4.54) and #777777 (4.48) on white.
-    #[test]
-    fn the_contrast_ratio_is_wcags() {
-        let ratio = |one, other| (contrast(one, other) * 100.0).round() / 100.0;
-        assert_eq!(ratio([0, 0, 0], [0xff; 3]), 21.0);
-        assert_eq!(ratio([0xff; 3], [0, 0, 0]), 21.0);
-        assert_eq!(ratio([0x12, 0x34, 0x56], [0x12, 0x34, 0x56]), 1.0);
-        assert_eq!(ratio([0x76; 3], [0xff; 3]), 4.54);
-        assert_eq!(ratio([0x77; 3], [0xff; 3]), 4.48);
-        assert_eq!(ratio([0xff, 0, 0], [0xff; 3]), 4.0);
-        assert_eq!(ratio([0, 0xff, 0], [0, 0, 0]), 15.3);
-        assert_eq!(ratio([0, 0, 0xff], [0, 0, 0]), 2.44);
-        assert_eq!(ratio([0x0a; 3], [0, 0, 0]), 1.06);
-        let near = |rgb, expected: f64| (luminance(rgb) - expected).abs() < 1e-12;
-        assert!(near([10; 3], 10.0 / 255.0 / 12.92));
-        assert!(near(
-            [11; 3],
-            ((11.0 / 255.0 + 0.055) / 1.055_f64).powf(2.4)
-        ));
     }
 }

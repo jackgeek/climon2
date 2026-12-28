@@ -5,6 +5,11 @@ worker would: in a copy of the gate's warm build, `target/mutation-tests`, as a 
 starts from, so that nothing the gate has built is built again. On Windows it is a kept
 build of its own, `target/mutation-kept/check`, reached through a junction as a worker's
 is (tools/test-mutation.py), so that only what changed since the last gate is built.
+
+Where `CLIMON2_MUTATION_WARM` names the workers that will run and the sources they will
+mutate, as a JSON object `{"workers": 8, "sources": [...]}`, each of those workers' kept
+builds is then made in the same overlay. No limit is running yet, so a build that starts
+from nothing cannot use up the mutator's (#2168). `cargo xtask` sets it on Windows.
 """
 
 import importlib.util
@@ -80,8 +85,14 @@ def main():
         if result.returncode:
             print(log.read_text(errors="replace"), file=sys.stderr)
             return result.returncode
-        print("Verified unmutated workspace in a real mutation overlay.")
-        return 0
+        print("Verified unmutated workspace in a real mutation overlay.", flush=True)
+        warm = os.environ.get("CLIMON2_MUTATION_WARM")
+        if warm is None:
+            return 0
+        asked = json.loads(warm)
+        return runner().warm_workers(
+            cargo, root, worker, workers.worker_count(asked["workers"], None), asked["sources"],
+        )
     finally:
         workers.delete_tree(run)
 

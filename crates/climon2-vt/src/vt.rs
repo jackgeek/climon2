@@ -8,8 +8,8 @@ use crate::{
     presentation::{Mode, Presentation},
     render::characters,
     restore::{
-        ALTERNATE, Chunk, PROLOGUE, Restoration, Snapshot, canonical_lead, direct_modes, lead,
-        modes, painted,
+        Chunk, PROLOGUE, Restoration, Snapshot, canonical_lead, enter_alternate, lead, modes,
+        painted,
     },
     sync::Latch,
     title,
@@ -215,8 +215,8 @@ impl Vt {
     /// Returns what the host needs before further live output: nothing
     /// between Direct sizes, otherwise a full derived repaint, preceded by
     /// the prologue's baseline when entering Derived presentation and
-    /// followed by the Direct-only modes when leaving it. Never call while
-    /// [`Vt::sync_pending`].
+    /// followed by the state later output relies on when leaving it. Never
+    /// call while [`Vt::sync_pending`].
     pub fn present(&mut self, presentation: &mut Presentation, cols: u16, rows: u16) -> Vec<u8> {
         let from = presentation.mode;
         presentation.cols = cols;
@@ -246,7 +246,7 @@ impl Vt {
 
     fn leave_derived(&mut self, presentation: &mut Presentation) -> Vec<u8> {
         let mut out = self.repaint(presentation);
-        self.direct_modes(&mut out);
+        self.engine.onward().establish(&mut out);
         out
     }
 
@@ -345,6 +345,8 @@ impl Vt {
         let title = self.engine.title().map(str::to_owned);
         let reporting = self.focus_reporting();
         self.execute(engine_input(token), policy.clear, &mut fed.replies);
+        self.engine
+            .follow(token.kind, live(token, &policy), &policy);
         fed.focus_enabled |= !reporting && self.focus_reporting();
         self.latch.observe(policy.sync, now);
         fed.live.extend_from_slice(live(token, &policy));
@@ -386,29 +388,22 @@ impl Vt {
     /// Phases C2 to C6, captured at the snapshot point.
     fn suffix(&mut self, direct: bool) -> Snapshot {
         let mut out = Vec::new();
-        self.engine.normal(|grid| painted(grid, direct, &mut out));
+        let sets = self.engine.normal(|grid| {
+            painted(grid, direct, &mut out);
+            grid.cursor.charsets
+        });
         if self.engine.alternate() {
-            out.extend_from_slice(ALTERNATE);
+            enter_alternate(sets, direct, &mut out);
             painted(self.engine.active(), direct, &mut out);
         }
         let style = cursor_style(self.engine.cursor_style());
-        modes(
-            self.engine.mode(),
-            &style,
-            self.engine.active(),
-            direct,
-            &mut out,
-        );
+        modes(&style, &self.engine.onward(), direct, &mut out);
         out.extend(self.title());
         Snapshot {
             bytes: out,
             alternate: self.engine.alternate(),
             normal_cursor: self.engine.normal_cursor(),
         }
-    }
-
-    fn direct_modes(&self, out: &mut Vec<u8>) {
-        direct_modes(self.engine.mode(), self.engine.active(), out);
     }
 
     fn title(&self) -> Vec<u8> {

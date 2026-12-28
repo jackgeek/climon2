@@ -36,7 +36,6 @@ use std::{
     os::windows::ffi::OsStringExt,
     path::PathBuf,
     process::{Command, Stdio},
-    time::Duration,
 };
 use support::pair::{RelayHome, outside};
 
@@ -143,6 +142,10 @@ while (-not (Test-Path 'finish')) { Start-Sleep -Milliseconds 20 }
             drive: |recording| {
                 recording.go();
                 recording.shows(b"second");
+                recording.until(
+                    "the second title",
+                    |data| matches!(data, Data::Title(title) if title.value.ends_with(b"-two")),
+                );
                 recording.close();
             },
         },
@@ -220,6 +223,7 @@ while (-not (Test-Path 'finish')) { Start-Sleep -Milliseconds 20 }
             drive: |recording| {
                 recording.go();
                 recording.shows(b"copied");
+                recording.until("the copy", |data| matches!(data, Data::Clipboard(_)));
                 recording.close();
             },
         },
@@ -465,10 +469,10 @@ impl Recording {
         });
     }
 
-    /// Closes the stream and waits for its end.
+    /// Closes the stream and waits for its end. Each script's drive first
+    /// waits for the last thing its session says, so nothing it says is
+    /// left out of the recording.
     fn close(&self) {
-        // Let the last output settle into the recording first.
-        std::thread::sleep(Duration::from_millis(200));
         self.send(HubStream::Close);
         self.ended();
         fs::write(self.directory.join("finish"), "").unwrap();

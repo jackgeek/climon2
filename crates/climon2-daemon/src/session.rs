@@ -3,6 +3,7 @@
 
 mod command;
 mod delivery;
+mod final_flush;
 mod paste;
 mod pending;
 mod wire;
@@ -20,7 +21,7 @@ use crate::{
 };
 use climon2_core::{
     hello::{SessionState, advertise_revision1},
-    protocol::{Frame, HANGUP_GRACE, HelloReply, PROTOCOL_VERSION, PTY_DRAIN_CAP, TerminalSize},
+    protocol::{Frame, HANGUP_GRACE, HelloReply, PROTOCOL_VERSION, TerminalSize},
     title::default_title,
     wire::{
         Annotations, CommandResult, Counter, GrantReason, Notification, Progress, RevocationReason,
@@ -31,10 +32,12 @@ use climon2_platform::{
     peer,
     runtime::{SocketFreshness, SocketListener, SocketStream},
     terminal::Signals,
+    waiting::{Interest, Watch},
 };
 use climon2_vt::{Geometry, Signal, Vt, VtConfig};
 use command::{Command, Read, classify};
 use delivery::{DISPLAY_CHUNK, Delivery, Out};
+use final_flush::FinalFlush;
 use paste::PasteTracker;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -82,7 +85,8 @@ struct Session<'a, C> {
     /// The initial attach window's end, on the turn clock (`moment`), so a
     /// `test-hooks` controllable clock moves it.
     initial_deadline: Duration,
-    finish_deadline: Option<Instant>,
+    /// Once the session finished.
+    final_flush: Option<FinalFlush>,
     socket_freshness: SocketFreshness,
     /// The turn clock, read once at the start of each turn: the status
     /// detector and the initial attach window go by it.
@@ -102,16 +106,43 @@ struct Session<'a, C> {
     copies: wire::Copies,
 }
 
+/// The turn clock and its first reading, which opens the session's initial
+/// attach window, and when that window closes, on its own clock (`limits`).
+pub(crate) struct Opening {
+    clock: Box<dyn Clock>,
+    moment: Now,
+    initial_deadline: Duration,
+}
+
+impl Opening {
+    /// Read before the daemon reports itself ready, so the attach window is
+    /// open by the time a CLI can attach, and a clock moved once the CLI has
+    /// heard of the session moves it (#1577).
+    pub(crate) fn now() -> Self {
+        let mut clock = status::daemon_clock();
+        let moment = clock.now();
+        let initial_deadline = crate::limits::attach_now(moment.monotonic) + INITIAL_TIMEOUT;
+        Self {
+            clock,
+            moment,
+            initial_deadline,
+        }
+    }
+}
+
 pub(crate) fn serve(
     options: &Options,
     listener: &SocketListener,
     pty: &mut Pty,
     signals: &Signals,
+    Opening {
+        clock,
+        moment,
+        initial_deadline,
+    }: Opening,
     cleanup: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
     let vt = session_vt(options)?;
-    let mut clock = status::daemon_clock();
-    let moment = clock.now();
     let status = Detector::new(&moment, sample(&vt), status::first_episode(), SystemRandom);
     let result = Session {
         options,
@@ -133,9 +164,9 @@ pub(crate) fn serve(
         pty_writes: PtyWrites::default(),
         paste: PasteTracker::default(),
         command: Command::Running,
-        initial_deadline: moment.monotonic + initial_timeout(),
-        finish_deadline: None,
-        socket_freshness: SocketFreshness::new(&options.socket, Instant::now()),
+        initial_deadline,
+        final_flush: None,
+        socket_freshness: SocketFreshness::new(&options.socket, crate::timers::now()),
         clock,
         moment,
         status,
@@ -146,19 +177,6 @@ pub(crate) fn serve(
     }
     .run();
     end_pty(pty, result)
-}
-
-/// [`INITIAL_TIMEOUT`], or the time its test hook gives
-/// (`climon2_platform::daemon::ATTACH_MS`).
-fn initial_timeout() -> Duration {
-    #[cfg(feature = "test-hooks")]
-    {
-        use climon2_platform::daemon::{ATTACH_MS, hooked_timeout};
-        if let Some(timeout) = hooked_timeout(std::env::var_os(ATTACH_MS).as_deref()) {
-            return timeout;
-        }
-    }
-    INITIAL_TIMEOUT
 }
 
 /// The `CLIMON2_DAEMON_ISSUED` test hook brings the counters near exhaustion.
@@ -184,13 +202,30 @@ fn copy_bytes(options: &Options) -> usize {
     usize::try_from(options.clipboard.bytes()).expect("at most 64 MiB")
 }
 
-/// How long the loop waits for output before its next turn starts anyway.
-fn tick() -> Duration {
-    #[cfg(feature = "test-hooks")]
+/// How long the loop waits before its next turn starts anyway while work is
+/// under way that nothing it waits on announces.
+const TICK: Duration = Duration::from_millis(2);
+
+/// How long a polled loop ([`crate::startup::polled`]) waits for output or a
+/// signal, while the terminal is open, before its next turn starts anyway: a
+/// [`TICK`], or an hour while the test hook holds ticks. A closed terminal
+/// waits a [`TICK`] all the same, so a hang-up reaches its grace with ticks
+/// held (#1837).
+#[cfg(feature = "test-hooks")]
+fn open_tick() -> Duration {
     if crate::startup::ticks_held() {
         return Duration::from_secs(3_600);
     }
-    Duration::from_millis(2)
+    TICK
+}
+
+/// How far from `now` the turn clock's earliest deadline in `due` is:
+/// nothing once it passed, and for ever when there is none.
+fn earliest(due: [Option<Duration>; 2], now: Duration) -> Duration {
+    due.into_iter()
+        .flatten()
+        .min()
+        .map_or(Duration::MAX, |due| due.saturating_sub(now))
 }
 
 /// What a status sample reads: the active viewport's characters and size,
@@ -282,10 +317,82 @@ fn end_pty(pty: &mut Pty, result: io::Result<()>) -> io::Result<()> {
 
 impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn run(&mut self) -> io::Result<()> {
-        while !self.tick(Instant::now())? {
-            self.pty.wait_readable(tick());
+        loop {
+            let now = crate::timers::now();
+            if self.tick(now)? {
+                return Ok(());
+            }
+            self.wait(now);
         }
-        Ok(())
+    }
+
+    /// Sleeps until the next turn has work (#1461): the command has output,
+    /// a client connects, a connection has a frame or room for queued
+    /// output, a termination signal or the command's exit was heard since
+    /// the turn began, or the session's next deadline came. A session whose
+    /// command prints nothing so sleeps until its next job look or status
+    /// sample, not a tick at a time.
+    fn wait(&mut self, now: Instant) {
+        #[cfg(feature = "test-hooks")]
+        if crate::startup::polled() {
+            let signals = self.signals.watch();
+            return self.pty.wait_readable(signals, open_tick(), TICK);
+        }
+        let rest = self.rest(now);
+        let mut watches = vec![
+            Watch::new(self.listener, Interest::Read),
+            self.signals.watch(),
+        ];
+        watches.extend(self.clock.wake());
+        watches.extend(self.connections.values().filter_map(Connection::watch));
+        self.pty.wait(watches, rest);
+    }
+
+    /// How long the loop may sleep after the turn at `now`: a tick while
+    /// work is under way, otherwise until the earliest deadline of a
+    /// session at rest, never less than a tick: the status detector's next
+    /// work, the end of the wait for a first client, and the next job look.
+    fn rest(&mut self, now: Instant) -> Duration {
+        if self.busy(now) {
+            return TICK;
+        }
+        let first_client = self.unattached().then_some(self.initial_deadline);
+        let due = [self.status.next_due(), first_client];
+        let rest = self.clock.rest(earliest(due, self.moment.monotonic));
+        let look = crate::timers::left(self.pty.next_look());
+        rest.min(look).max(TICK)
+    }
+
+    /// Work the loop looks at every tick: the command's end and the
+    /// session's, a synchronized update, what is on its way to the command
+    /// or a connection, and a wait for a first client on a clock of its
+    /// own.
+    fn busy(&self, now: Instant) -> bool {
+        self.ending()
+            || self.vt.sync_pending(now)
+            || self.delivering()
+            || (self.unattached() && crate::limits::attach_watched())
+    }
+
+    /// The command is no longer running, or the session is finishing.
+    fn ending(&self) -> bool {
+        !self.running() || self.final_flush.is_some()
+    }
+
+    /// Input on its way to the command; a restoration, a resize or a
+    /// clipboard copy on its way to a connection; or a connection with
+    /// output queued, still without its hello, or closing.
+    fn delivering(&self) -> bool {
+        !self.pty_writes.idle()
+            || !self.pending_restorations.is_empty()
+            || self.deliveries.values().any(Delivery::timed)
+            || self.opened.values().any(wire::Opened::pulling)
+            || self.connections.values().any(Connection::timed)
+    }
+
+    /// Whether the session still waits for its first client.
+    fn unattached(&self) -> bool {
+        self.control.snapshot().lifecycle == Lifecycle::Starting
     }
 
     /// One turn: the status clock is read once at its start, so the turn's
@@ -298,8 +405,11 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     }
 
     /// Waits while a test-hooks turn barrier holds the daemon, then reads
-    /// the status clock for the whole turn.
+    /// the status clock for the whole turn. The signals' wakes are taken
+    /// before the turn looks at what they announce, so one heard after its
+    /// look ends the wait that follows, whenever that begins (#1461).
     fn start_turn(&mut self) -> io::Result<()> {
+        self.signals.take_wakes();
         self.clock.turn_starting()?;
         self.moment = self.clock.now();
         Ok(())
@@ -311,7 +421,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.socket_freshness.refresh(now)?;
         self.incoming()?;
         self.pump(now)?;
-        self.outgoing(now)
+        self.outgoing()
     }
 
     fn pump(&mut self, now: Instant) -> io::Result<()> {
@@ -432,7 +542,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn close_if_done(&mut self, id: u64) {
         if self
             .connections
-            .get(&id)
+            .get_mut(&id)
             .is_some_and(Connection::should_close)
         {
             self.remove_connection(id);
@@ -454,6 +564,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// A hang-up the daemon cannot confirm keeps only what it already knew.
     fn end_hangup(&mut self, now: Instant) -> io::Result<()> {
         if !self.command.hung_up(now) {
+            if matches!(self.command, Command::HangingUp { .. }) {
+                crate::timers::kept("hang-up grace", now);
+            }
             return Ok(());
         }
         let end = match self.pty.end_hangup() {
@@ -508,8 +621,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         Ok(())
     }
 
+    /// A running command's session that still waits for its first client
+    /// ends once that wait is over, on its clock (`limits`).
     fn initial_deadline(&mut self) -> io::Result<()> {
-        if self.running() && self.moment.monotonic >= self.initial_deadline {
+        if self.running() && self.unattached() && self.first_client_overdue() {
             return self.react(|control| control.initial_deadline());
         }
         Ok(())
@@ -526,6 +641,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.read_pty(now)?;
         self.observe_status();
         self.end_sync(now);
+        self.redraw()?;
         self.start_restorations(now);
         self.deliver(now);
         self.deliver_copies();
@@ -596,14 +712,27 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let Some(delivery) = self.deliveries.get_mut(&id) else {
             return;
         };
-        match delivery.live(&self.vt, live, queued) {
-            Ok(bytes) => self.commit_live(id, bytes),
-            Err(delivery::Overflow) => self.mark_lost(id),
-        }
+        let bytes = delivery.live(&self.vt, live, queued);
+        self.send_output(id, &bytes);
+    }
+
+    /// A controller that fell behind the command's output and has caught
+    /// up is restored again within its control period (ADR 0027).
+    fn redraw(&mut self) -> io::Result<()> {
+        let caught_up = self.controller.filter(|id| {
+            let delivery = self.deliveries.get(id);
+            delivery.is_some_and(|delivery| delivery.caught_up(self.queued(*id)))
+        });
+        caught_up.map_or(Ok(()), |id| {
+            self.react(|control| control.redraw(ConnectionId(id)))
+        })
     }
 
     fn end_sync(&mut self, now: Instant) {
         if !self.vt.tick(now) {
+            if self.vt.sync_pending(now) {
+                crate::timers::kept("synchronized update", now);
+            }
             return;
         }
         let Some(id) = self.controller else {
@@ -620,16 +749,17 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             return;
         }
         for (id, (authority, host)) in std::mem::take(&mut self.pending_restorations) {
-            self.snapshot(id, authority, host, now);
+            self.snapshot(id, authority, host);
         }
     }
 
-    /// The snapshot for a restoration, of a grant or a replacement.
-    fn snapshot(&mut self, id: u64, authority: Authority, host: TerminalSize, now: Instant) {
+    /// The snapshot for a restoration, of a grant or a replacement; its
+    /// deadline runs on the turn clock.
+    fn snapshot(&mut self, id: u64, authority: Authority, host: TerminalSize) {
         let Some(delivery) = self.deliveries.get_mut(&id) else {
             return;
         };
-        let lead = delivery.restore(&mut self.vt, authority, host, now);
+        let lead = delivery.restore(&mut self.vt, authority, host, self.moment.monotonic);
         self.controller = Some(id);
         self.send_output(id, &lead);
     }
@@ -654,8 +784,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     fn commit(&mut self, id: u64, out: Out) {
         match out {
-            Out::Prefix(bytes) => self.send_output(id, &bytes),
-            Out::Live(bytes) => self.commit_live(id, bytes),
+            Out::Prefix(bytes) | Out::Live(bytes) => self.send_output(id, &bytes),
             Out::RestoreEnd(authority) => self.restored(id, authority),
         }
     }
@@ -663,14 +792,6 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn restored(&mut self, id: u64, authority: Authority) {
         self.report_restored(id, authority);
         self.control.restored(ConnectionId(id), authority);
-    }
-
-    /// Committed live bytes beyond the live queue limit lose the attachment.
-    fn commit_live(&mut self, id: u64, bytes: Vec<u8>) {
-        if delivery::within_limit(self.queued(id) + bytes.len()).is_err() {
-            return self.mark_lost(id);
-        }
-        self.send_output(id, &bytes);
     }
 
     /// Queued output; a connection lost earlier in this tick has none and accepts nothing,
@@ -702,10 +823,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     // Outgoing frames and deadlines.
 
-    fn outgoing(&mut self, now: Instant) -> io::Result<()> {
+    fn outgoing(&mut self) -> io::Result<()> {
         self.flush_connections()?;
         self.lose_marked()?;
-        self.deadlines(now)
+        self.deadlines()
     }
 
     fn flush_connections(&mut self) -> io::Result<()> {
@@ -731,9 +852,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.effects(Vec::new())
     }
 
-    fn deadlines(&mut self, now: Instant) -> io::Result<()> {
+    fn deadlines(&mut self) -> io::Result<()> {
         self.stalled()?;
-        self.restore_deadlines(now)
+        self.restore_deadlines()
     }
 
     /// A reader that took no queued bytes for the no-progress period, on
@@ -751,7 +872,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         Ok(())
     }
 
-    fn restore_deadlines(&mut self, now: Instant) -> io::Result<()> {
+    /// A grant whose restoration deadline passed on the turn clock without
+    /// `Ready` is lost.
+    fn restore_deadlines(&mut self) -> io::Result<()> {
+        let now = self.moment.monotonic;
         let expired: Vec<_> = self
             .deliveries
             .iter()
@@ -784,17 +908,31 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     /// The command's result, once its output drained and nothing it
     /// produced is still held back from a connection: no restoration is in
-    /// progress, with the live output behind it, and no synchronized update
+    /// progress, with the live output behind it, no connection that fell
+    /// behind is still to be restored, and no synchronized update
     /// holds a derived update or a grant's snapshot. Run after this pass's
     /// restorations started, so a grant still waiting is held by an update.
     /// Each hold ends within its own bounds: a restoration completes or its
     /// stalled reader is lost, and the update's latch expires.
     fn delivered(&self, now: Instant) -> Option<CommandResult> {
-        let held = self.vt.sync_pending(now) || self.deliveries.values().any(Delivery::restoring);
-        if held {
+        if self.vt.sync_pending(now) || self.withheld() {
             return None;
         }
-        self.command.drained(now)
+        let drained = self.command.drained(now);
+        if drained.is_none() && matches!(self.command, Command::Draining { .. }) {
+            crate::timers::kept("final drain", now);
+        }
+        drained
+    }
+
+    /// Whether output is still held back from a connection. Once the
+    /// session's termination is committed nothing restores one that fell
+    /// behind.
+    fn withheld(&self) -> bool {
+        let redraws = !self.control.terminating();
+        self.deliveries
+            .values()
+            .any(|delivery| delivery.restoring() || (redraws && delivery.behind()))
     }
 
     fn awaiting(&self) -> bool {
@@ -805,11 +943,15 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// termination signal ends (#1253).
     fn starting(&self) -> bool {
         self.signals.termination_signal().is_none()
-            && holds_exit(
-                self.control.snapshot().lifecycle,
-                self.initial_deadline,
-                self.moment.monotonic,
-            )
+            && holds_exit(self.control.snapshot().lifecycle, || {
+                self.first_client_overdue()
+            })
+    }
+
+    /// Whether the session's wait for its first client is over, read on
+    /// that wait's clock (`limits`).
+    fn first_client_overdue(&self) -> bool {
+        crate::limits::attach_over(self.initial_deadline, self.moment.monotonic)
     }
 
     fn awaiting_ready(&self) -> bool {
@@ -817,10 +959,31 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             .is_some_and(|id| !self.control.admits_input(ConnectionId(id)))
     }
 
-    fn finished(&self, now: Instant) -> bool {
-        finished_at(self.finish_deadline, now, || {
-            self.connections.values().all(Connection::available)
-        })
+    /// Whether the session finished and its [`FinalFlush`] is over.
+    fn finished(&mut self, now: Instant) -> bool {
+        let Some(mut flush) = self.final_flush.take() else {
+            return false;
+        };
+        let over = flush.over(now, self.unsent(), self.close_drained());
+        self.final_flush = Some(flush);
+        if !over {
+            crate::timers::kept("final flush", now);
+        }
+        over
+    }
+
+    /// The bytes queued for every connection and not written yet.
+    fn unsent(&self) -> usize {
+        self.connections.values().map(Connection::unsent).sum()
+    }
+
+    /// Closes each connection that has all it was sent and can be closed
+    /// with nothing of it lost (#2224), however far behind another still is
+    /// (#2136): whether none is left.
+    fn close_drained(&mut self) -> bool {
+        self.connections
+            .retain(|_, connection| !(connection.available() && connection.may_close()));
+        self.connections.is_empty()
     }
 
     // Effects of the control state machine, dispatched a few at a time.
@@ -958,7 +1121,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// A command that already exited drains its output first, so a
     /// termination never cuts that output short.
     fn begin_shutdown(&mut self) -> io::Result<()> {
-        let now = Instant::now();
+        let now = crate::timers::now();
         self.observe_command(now)?;
         if self.command.hang_up_when_drained() {
             return Ok(());
@@ -997,8 +1160,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     }
 
     fn finish(&mut self) {
-        self.finish_deadline
-            .get_or_insert_with(|| flush_deadline(Instant::now()));
+        let unsent = self.unsent();
+        self.final_flush
+            .get_or_insert_with(|| FinalFlush::new(crate::timers::now(), unsent));
     }
 
     fn admit(&mut self, id: u64) {
@@ -1135,72 +1299,54 @@ fn accepted(result: io::Result<SocketStream>) -> io::Result<Option<SocketStream>
     })
 }
 
-/// An ending session finishes at its drain deadline, with output still queued for a client
-/// that stopped reading, or sooner once every connection has drained.
-fn finished_at(deadline: Option<Instant>, now: Instant, drained: impl FnOnce() -> bool) -> bool {
-    deadline.is_some_and(|deadline| super::passed(deadline, now) || drained())
-}
-
-/// Final flushing after the session finishes at `finishing` is bounded to one
-/// further second.
-fn flush_deadline(finishing: Instant) -> Instant {
-    finishing + PTY_DRAIN_CAP
-}
-
 /// Only a session still awaiting its initial attachment keeps an early command exit for
-/// that attachment, and only until its initial deadline. A kept session is never
+/// that attachment, and only until its initial deadline, which `overdue` tells has
+/// passed: asked only of a session still `Starting`. A kept session is never
 /// `Starting`, so it never holds one.
-fn holds_exit(lifecycle: Lifecycle, initial_deadline: Duration, now: Duration) -> bool {
-    lifecycle == Lifecycle::Starting && now < initial_deadline
+fn holds_exit(lifecycle: Lifecycle, overdue: impl FnOnce() -> bool) -> bool {
+    lifecycle == Lifecycle::Starting && !overdue()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{finished_at, flush_deadline, holds_exit};
+    use super::{earliest, holds_exit};
     use crate::control::Control;
     use climon2_core::{lifetime::Lifetime, protocol::TerminalSize};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     /// HDL-01 (pure decision): an ordinary session keeps an
     /// early command exit for its first attachment until its initial attach
     /// window closes; a kept session, `detached` from startup, never holds it.
     #[test]
     fn only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline() {
-        let now = Duration::from_secs(1);
-        let later = now + Duration::from_secs(5);
         let unattached = |lifetime| {
             Control::new(TerminalSize { cols: 80, rows: 24 }, lifetime)
                 .snapshot()
                 .lifecycle
         };
-        assert!(holds_exit(unattached(Lifetime::Ordinary), later, now));
+        assert!(holds_exit(unattached(Lifetime::Ordinary), || false));
         assert!(
-            !holds_exit(unattached(Lifetime::Ordinary), now, now),
+            !holds_exit(unattached(Lifetime::Ordinary), || true),
             "window closed"
         );
-        assert!(!holds_exit(unattached(Lifetime::Kept), later, now), "kept");
+        let asked = std::cell::Cell::new(false);
+        let overdue = || {
+            asked.set(true);
+            false
+        };
+        assert!(!holds_exit(unattached(Lifetime::Kept), overdue), "kept");
+        assert!(!asked.get(), "a kept session's deadline was read");
     }
 
+    /// A session at rest sleeps until its earliest deadline, not at all past
+    /// one, and without a limit when it has none.
     #[test]
-    fn an_ending_session_finishes_at_its_deadline_or_once_drained() {
-        let now = Instant::now();
-        let later = now + Duration::from_secs(1);
-        assert!(!finished_at(None, now, || true), "not ending");
-        assert!(!finished_at(Some(later), now, || false), "draining");
-        assert!(finished_at(Some(later), now, || true), "drained early");
-        assert!(finished_at(Some(now), now, || false), "deadline reached");
-    }
-
-    /// Final flushing is bounded to one further second after the session
-    /// finishes: a connection that has not drained keeps it up until then,
-    /// and no longer.
-    #[test]
-    fn final_flushing_lasts_one_further_second() {
-        let finishing = Instant::now();
-        let deadline = Some(flush_deadline(finishing));
-        let almost = finishing + Duration::from_millis(999);
-        assert!(!finished_at(deadline, almost, || false), "still flushing");
-        let second = finishing + Duration::from_secs(1);
-        assert!(finished_at(deadline, second, || false), "bound reached");
+    fn a_resting_session_sleeps_until_its_earliest_deadline() {
+        let seconds = Duration::from_secs;
+        assert_eq!(earliest([None, None], seconds(5)), Duration::MAX);
+        assert_eq!(earliest([Some(seconds(7)), None], seconds(5)), seconds(2));
+        let both = [Some(seconds(9)), Some(seconds(6))];
+        assert_eq!(earliest(both, seconds(5)), seconds(1));
+        assert_eq!(earliest(both, seconds(8)), Duration::ZERO, "past");
     }
 }

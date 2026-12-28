@@ -6,8 +6,8 @@
 mod sources;
 
 use sources::{
-    module_base, module_files, normal, path_attribute, path_attributes, repository, test_only,
-    tests_path,
+    module_base, module_files, normal, path_attribute, path_attributes, platform_tests_path,
+    repository, test_only, tests_path,
 };
 use std::{
     path::{Path, PathBuf},
@@ -85,18 +85,62 @@ fn profraw_guard_names_a_tracked_profile_and_a_missing_ignore_rule() {
     );
 }
 
-/// Every Rust file under each crate's `src/`, in a stable order.
-fn crate_sources() -> Vec<PathBuf> {
-    fn walk(directory: &Path, sources: &mut Vec<PathBuf>) {
-        for entry in std::fs::read_dir(directory).expect("read source directory") {
-            let path = entry.expect("source entry").path();
-            if path.is_dir() {
-                walk(&path, sources);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                sources.push(path);
-            }
+/// The end-to-end test files under `tests` that make a client library's
+/// loader of their own. `support/library.rs` alone makes one: its loader
+/// asserts that the process holds the library's clock still, so no test
+/// loads a library whose limits run on real time (#2461).
+fn own_loaders(tests: &Path) -> Vec<PathBuf> {
+    let shared = tests.join("support").join("library.rs");
+    let mut sources = Vec::new();
+    walk(tests, &mut sources);
+    sources.retain(|path| {
+        let source = std::fs::read_to_string(path).expect("read test source");
+        *path != shared && (source.contains("load::loader") || source.contains("Loader::new"))
+    });
+    sources.sort();
+    sources
+}
+
+#[test]
+fn every_end_to_end_test_loads_a_client_library_on_a_held_clock() {
+    let tests = repository().join("crates/climon2-e2e/tests");
+    let shared = std::fs::read_to_string(tests.join("support/library.rs")).unwrap();
+    assert!(shared.contains("load::loader"), "the shared loader moved");
+    assert_eq!(own_loaders(&tests), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn the_loader_guard_names_each_test_file_with_a_loader_of_its_own() {
+    let sample = tempfile::tempdir().unwrap();
+    let support = sample.path().join("support");
+    std::fs::create_dir(&support).unwrap();
+    let write = |path: PathBuf, source: &str| {
+        std::fs::write(&path, source).unwrap();
+        path
+    };
+    write(support.join("library.rs"), "load::loader(home)");
+    write(sample.path().join("shared.rs"), "library::loader(home)");
+    let own = [
+        write(sample.path().join("own.rs"), "load: load::loader(home),"),
+        write(support.join("platform.rs"), "Loader::new(home)"),
+    ];
+    assert_eq!(own_loaders(sample.path()), own);
+}
+
+/// Adds every Rust file under `directory` to `sources`.
+fn walk(directory: &Path, sources: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).expect("read source directory") {
+        let path = entry.expect("source entry").path();
+        if path.is_dir() {
+            walk(&path, sources);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            sources.push(path);
         }
     }
+}
+
+/// Every Rust file under each crate's `src/`, in a stable order.
+fn crate_sources() -> Vec<PathBuf> {
     let mut sources = Vec::new();
     for entry in std::fs::read_dir(repository().join("crates")).expect("read crates") {
         let source = entry.expect("crate entry").path().join("src");
@@ -164,11 +208,30 @@ fn declared(
 }
 
 /// The out-of-line test module files the inline-test convention allows,
-/// each with why. Only a fixture replay qualifies: a module that replays
+/// each with why. A fixture replay qualifies: a module that replays
 /// fixtures another crate's tests own, loaded by `#[path]`, so it cannot
 /// be written inline, and kept in a `tests/` folder beside the file whose
-/// inline `mod tests` declares it.
+/// inline `mod tests` declares it. So does a crate's give-up code, shared
+/// by its unit and integration tests: the timing check lets only a file
+/// named `give_up.rs` read the real clock, so it cannot be written inline.
+/// So does a shared test helper that several crates' tests load by
+/// `#[path]`, since one copy keeps their owner-only checks the same.
+/// Besides these, a test that needs one platform lives in
+/// `<source>.<os>.tests.rs` (#1586 point 11), whose shape the platform
+/// file rules check (`platform_files.rs`).
 const FIXTURE_REPLAYS: &[(&str, &str)] = &[
+    (
+        "crates/climon2-platform/tests/support/key_files.rs",
+        "#1656: owner-only key files, shared by the relay's unit tests and the platform, monitor and TUI suites",
+    ),
+    (
+        "crates/climon2-monitor/tests/common/give_up.rs",
+        "#1685: the monitor's give-up code, which its unit tests' waits share",
+    ),
+    (
+        "crates/climon2-monitor-tui/tests/support/give_up.rs",
+        "#1799: the TUI's give-up code, which its unit tests' waits share",
+    ),
     (
         "crates/climon2-relay/src/records/tests/content.rs",
         "#518: replays every climon2-link content fixture through the relay's reader",
@@ -176,6 +239,10 @@ const FIXTURE_REPLAYS: &[(&str, &str)] = &[
     (
         "crates/climon2-link/tests/content/mod.rs",
         "#518: the content fixtures themselves, which the replay above loads",
+    ),
+    (
+        "crates/climon2-monitor-tui/src/router/tests/cases.rs",
+        "#1321: replays every routing case climon2-monitor's tests generate through the router",
     ),
 ];
 
@@ -194,10 +261,12 @@ fn unit_tests_are_inline_except_for_fixture_replays() {
     let broken: Vec<&String> = found
         .iter()
         .filter(|module| !allowed.contains(&module.as_str()))
+        .filter(|module| !platform_tests_path(Path::new(module)))
         .collect();
     assert!(
         broken.is_empty(),
-        "unit tests belong in an inline `mod tests {{ ... }}`: {broken:#?}"
+        "unit tests belong in an inline `mod tests {{ ... }}`, or in \
+         `<source>.<os>.tests.rs` when they need one platform: {broken:#?}"
     );
     // An allowance nothing uses any more is taken out.
     for path in allowed {
@@ -210,7 +279,9 @@ fn unit_tests_are_inline_except_for_fixture_replays() {
 
 /// The `#[cfg(test)]` modules `source` declares that the mutator mutates
 /// as shipped code, by their path in the file. It skips only a module
-/// named `tests` and what is inside one, so another test module's helpers
+/// named `tests` and what is inside one, and a module whose file is in a
+/// `tests` folder or is a `<source>.<os>.tests.rs`, so another test
+/// module's helpers
 /// have their literals and operators mutated, and those mutants survive
 /// (the second catch-up gate on #488's branch found five so).
 fn misnamed_test_modules(source: &str) -> Vec<String> {
@@ -228,7 +299,9 @@ fn misnamed(items: &[syn::Item], within: &str, found: &mut Vec<String>) {
             continue;
         };
         let name = module.ident.to_string();
-        if name == "tests" {
+        // A module loaded from a `tests` folder is skipped by its file.
+        let loaded = path_attributes(&module.attrs);
+        if name == "tests" || loaded.iter().any(|path| tests_path(Path::new(path))) {
             continue;
         }
         let path = format!("{within}{name}");
@@ -246,7 +319,8 @@ fn test_modules_are_named_tests_or_inside_one() {
     let repository = repository();
     let mut found = Vec::new();
     for file in crate_sources() {
-        // The mutator skips a file in a `tests` folder, or named tests.rs.
+        // The mutator skips a file in a `tests` folder, named tests.rs, or
+        // named `<source>.<os>.tests.rs`.
         if tests_path(&file) {
             continue;
         }
@@ -277,6 +351,9 @@ fn test_module_name_guard_names_each_module_the_mutator_mutates() {
         }
         #[cfg(all(test, unix))]
         mod replay;
+        #[cfg(all(test, unix))]
+        #[path = "source.unix.tests.rs"]
+        mod unix_tests;
         #[cfg(any(test, feature = "test-hooks"))]
         mod hooks {}
         #[cfg(not(test))]
@@ -344,4 +421,22 @@ fn inline_test_guard_names_each_out_of_line_test_module() {
     );
     let root = out_of_line_tests(Path::new("crates/a/src/lib.rs"), "mod tests;");
     assert_eq!(root, [PathBuf::from("crates/a/src/tests.rs")]);
+}
+
+#[test]
+fn a_one_platform_test_file_is_test_code_by_its_name() {
+    for (path, tests) in [
+        ("crates/a/src/running.unix.tests.rs", true),
+        ("crates/a/src/listing/running.windows.tests.rs", true),
+        ("crates/a/src/preferences.linux.tests.rs", true),
+        ("crates/a/src/pty.macos.tests.rs", true),
+        ("crates/a/src/running.tests.rs", false),
+        ("crates/a/src/running.unix.rs", false),
+        ("crates/a/src/.unix.tests.rs", false),
+        ("crates/a/src/running.solaris.tests.rs", false),
+        ("crates/a/src/running.unix.tests.txt", false),
+    ] {
+        assert_eq!(platform_tests_path(Path::new(path)), tests, "{path}");
+        assert_eq!(tests_path(Path::new(path)), tests, "{path}");
+    }
 }

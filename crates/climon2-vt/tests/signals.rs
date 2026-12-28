@@ -1,7 +1,7 @@
 mod support;
 
+use climon2_platform::clock::epoch;
 use climon2_vt::{Fed, Signal};
-use std::time::Instant;
 use support::*;
 
 /// One observed signal, owned, with what the terminal showed just after it.
@@ -40,7 +40,7 @@ fn observed(vt: &mut climon2_vt::Vt, reads: &[&[u8]], answer: &[u8]) -> (Vec<See
     let feds = reads
         .iter()
         .map(|bytes| {
-            vt.feed_observed(bytes, Instant::now(), |vt, signal, replies| {
+            vt.feed_observed(bytes, epoch(), |vt, signal, replies| {
                 let signal = match signal {
                     Signal::Osc { body, length } => osc(body, length),
                     Signal::FullReset => Observed::FullReset,

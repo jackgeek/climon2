@@ -7,8 +7,11 @@
 //!
 //! The Unix suites' harness is `climon2-e2e`'s `support/pair.rs`; the two
 //! share the link peers (`climon2-link-peers`), not this file.
-use super::{Home, Package, TIMEOUT, enter, hub::Hub, wait};
-use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh};
+use super::{Home, Package, enter, hub::Hub, relay_note, wait};
+use climon2_link_peers::stand_in::LinkClock;
+use climon2_test_term::{
+    HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh, give_up,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,8 +20,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     process::Command,
-    thread,
-    time::{Duration, Instant},
+    sync::atomic::{AtomicBool, Ordering},
 };
 use windows_sys::Win32::System::Console::{
     AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler,
@@ -41,15 +43,12 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 /// The title of the session every relay home starts with.
 pub const RELAYED: &str = "RELAYED";
 
-/// How long one whole Pair test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
-
 /// Runs `body` as the calling test outside every job, through the relay its
 /// binary declares with `climon2_test_term::outside_relay!`: cargo and the
 /// CI runner run tests in a job that refuses breakaway, and a daemon must
 /// leave every job, as it does under a real host.
 pub fn outside(body: impl FnOnce()) {
-    if !climon2_test_term::rerun_outside(OUTSIDE) {
+    if !climon2_test_term::rerun_outside() {
         body();
     }
 }
@@ -108,6 +107,17 @@ impl RelayHome {
             "127.0.0.1:0",
             Vec::new(),
         )
+    }
+
+    /// As [`RelayHome::start`], with `env` set for the relay, such as a
+    /// test hook it reads. Like [`RelayHome::start`] it writes no
+    /// `config.toml`: only `c2 config set` makes one.
+    pub fn start_hooked(model: HostModel, env: &[(&str, &str)]) -> Option<Self> {
+        let env = env
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        Self::started(model, Home::new(), "c2 relay", "127.0.0.1:0", env)
     }
 
     /// As [`RelayHome::start`], with `config` as the relay home's
@@ -184,6 +194,13 @@ impl RelayHome {
         self.listen
     }
 
+    /// The clock of a stand-in hub monitor that links with this relay: the
+    /// relay's own ([`LinkClock::of_relay`]), so the relay runs on one that
+    /// stands still.
+    pub fn link_clock(&self) -> LinkClock {
+        LinkClock::of_relay(&self.env)
+    }
+
     /// Starts the relay again on the address it listened on, once it has
     /// stopped: its hub monitors redial.
     pub fn start_again(&mut self) {
@@ -212,7 +229,7 @@ impl RelayHome {
     /// listen address as a hint: a new one, as minting again revokes the PIN
     /// shown before. The PIN is registered for the blanket checks.
     pub fn mint(&mut self) -> String {
-        let minted = climon2_test_term::invitation::mint(&mut self.terminal, TIMEOUT);
+        let minted = climon2_test_term::invitation::mint(&mut self.terminal);
         let pin = minted.unwrap_or_else(|error| panic!("no new PIN shown: {error}"));
         self.wait_for(&format!("│ Address {} (a hint)", self.listen));
         climon2_test_term::blanket::pin(&pin);
@@ -226,7 +243,7 @@ impl RelayHome {
 
     /// Waits until `done` holds of the relay's whole screen.
     pub fn wait_for_screen(&mut self, done: impl Fn(&str) -> bool) {
-        if self.terminal.wait_for_screen(TIMEOUT, done).is_err() {
+        if self.terminal.wait_for_screen(done).is_err() {
             panic!("the relay's screen is {:?}", self.screen());
         }
     }
@@ -269,28 +286,40 @@ impl RelayHome {
     /// down to it, chooses it, moves to Forget and confirms.
     pub fn forget(&mut self, print: &str) {
         self.press("f");
-        self.wait_for("┌ Forget a hub monitor ");
+        // The box's key line is its last: the box is whole once it shows.
+        self.wait_for("│ ↑/↓ Choose  Enter Forget  Esc Cancel");
         let highlighted = |screen: &str| {
             let lines: Vec<_> = screen.lines().collect();
             lines
                 .windows(2)
                 .any(|pair| pair[0].contains("│ > ") && pair[1].contains(print))
         };
-        let deadline = Instant::now() + TIMEOUT;
+        // Each Down is pressed once the box shows where the one before it
+        // moved the highlight, so none is pressed past the hub monitor.
+        let chosen = |screen: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains("│ > "))
+                .map(str::to_owned)
+        };
         while !highlighted(&self.screen()) {
-            assert!(Instant::now() < deadline, "{}", self.screen());
+            let before = chosen(&self.screen());
             self.press("\x1b[B");
-            thread::sleep(Duration::from_millis(300));
+            let moved = give_up::poll_for(|| {
+                let screen = self.screen();
+                (highlighted(&screen) || chosen(&screen) != before).then_some(())
+            });
+            if moved.is_none() {
+                panic!("the highlight never moved:\n{}", self.screen());
+            }
         }
         self.press("\r");
         self.wait_for("│ Are you sure you want to forget ");
         self.press("\x1b[C");
         self.wait_for("│   Cancel     [ Forget ]");
         self.press("\r");
-        let deadline = Instant::now() + TIMEOUT;
-        while self.screen().contains("Are you sure") {
-            assert!(Instant::now() < deadline, "{}", self.screen());
-            thread::sleep(Duration::from_millis(20));
+        if give_up::poll_for(|| (!self.screen().contains("Are you sure")).then_some(())).is_none() {
+            panic!("{}", self.screen());
         }
     }
 
@@ -311,23 +340,21 @@ impl RelayHome {
     /// does while a hub monitor is linked (RT13).
     pub fn press_stop(&mut self) {
         self.terminal.send("s").unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
+        let asked = give_up::poll_for(|| {
             let screen = self.screen();
             if screen.contains("┌ Stop the relay? ") {
+                return Some(true);
+            }
+            screen.contains("OUTER-STATUS=").then_some(false)
+        });
+        match asked {
+            Some(true) => {
                 self.terminal.send("\x1b[C").unwrap();
                 self.wait_for("│   Cancel     [ Stop ]");
                 self.terminal.send("\r").unwrap();
-                return;
             }
-            if screen.contains("OUTER-STATUS=") {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the relay neither stopped nor asked:\n{screen}"
-            );
-            thread::sleep(Duration::from_millis(10));
+            Some(false) => {}
+            None => panic!("the relay neither stopped nor asked:\n{}", self.screen()),
         }
     }
 
@@ -340,12 +367,11 @@ impl RelayHome {
         self.wait_for_screen(|screen| screen.replace('\n', "").contains(&text));
     }
 
-    /// The relay's process, by the note on its home's lock.
+    /// The relay's process, by the note on its home's lock. While a relay
+    /// restarts into a new version this is the old one until the new one has
+    /// noted its own: a test that means the new one waits until it is.
     pub fn pid(&self) -> u32 {
-        let note = fs::read_to_string(self.home.home().join(r"links\relay.lock")).unwrap();
-        let pid = note.trim_start_matches("pid ").split(',').next().unwrap();
-        pid.parse()
-            .unwrap_or_else(|_| panic!("the lock's note names no pid: {note:?}"))
+        relay_note(&self.home).0
     }
 
     /// Sends the relay's console `event` (`CTRL_C_EVENT` or
@@ -353,7 +379,7 @@ impl RelayHome {
     /// `climon2_interrupter` test must call [`interrupter`].
     pub fn interrupt(&self, event: u32) {
         let status = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "climon2_interrupter", "--nocapture"])
+            .args(climon2_test_term::fixture_args("climon2_interrupter"))
             .env(INTERRUPTER, format!("{} {event}", self.pid()))
             .status()
             .unwrap();
@@ -376,11 +402,9 @@ impl RelayHome {
     /// Ends the home's session, once the relay has ended.
     pub fn finish(self) {
         fs::write(work(&self.home).join("finish"), b"").unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        while !self.home.sessions().is_empty() {
-            assert!(Instant::now() < deadline, "the relayed session never ended");
-            thread::sleep(Duration::from_millis(100));
-        }
+        give_up::wait_for("the relayed session to end", || {
+            self.home.sessions().is_empty().then_some(())
+        });
     }
 }
 
@@ -423,16 +447,20 @@ impl Launch<'_> {
             shown.set(address.filter(|_| drawn));
             shown.get().is_some()
         };
-        if let Err(error) = terminal.wait_for_screen(TIMEOUT, whole) {
+        if let Err(error) = terminal.wait_for_screen(whole) {
             panic!("{error}\nLOGS:\n{}", self.home.logs());
         }
         (terminal, shown.get().expect("the matched screen showed it"))
     }
 }
 
-/// The listen address a relay's detail row starts with.
+/// The listen address a relay's detail row starts with, once the row has
+/// all arrived: it ends with the count of hub monitors remembered. A row
+/// cut in the middle of its port still starts with an address (#2185).
 pub fn listen_address(detail: &str) -> Option<SocketAddr> {
-    detail.trim().split(" · ").next()?.parse().ok()
+    let detail = detail.trim();
+    let whole = detail.ends_with(" remembered");
+    detail.split(" · ").next().filter(|_| whole)?.parse().ok()
 }
 
 /// Where the relayed session's program keeps its files.
@@ -448,30 +476,8 @@ fn kept(package: &Package, home: &Home, pwsh: &Path, script: &str) -> String {
     let count = fs::read_dir(work(home)).unwrap().count();
     let file = work(home).join(format!("session-{count}.ps1"));
     fs::write(&file, script).unwrap();
-    let mut command = Command::new(package.launcher());
-    let output = climon2_test_term::process_outside_any_session(&mut command)
-        .args(["exec", "--detached"])
-        .arg(pwsh)
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
-        .arg(&file)
-        .arg(work(home))
-        .env("CLIMON2_HOME", home.home())
-        .env("LOCALAPPDATA", home.local())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{output:?}
-{}",
-        home.logs()
-    );
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    let work = work(home);
+    home.detached(&package.launcher(), pwsh, &file, &[work.as_os_str()])
 }
 
 /// `c2 m p <address>` run by an outer `pwsh` under `model` in `hub`'s home,
@@ -514,13 +520,19 @@ pub fn interrupter() {
         SetConsoleCtrlHandler(Some(ignored), 1);
         assert_ne!(GenerateConsoleCtrlEvent(event, 0), 0);
     }
-    // The event reaches this process too, on a thread of its own.
-    thread::sleep(Duration::from_millis(500));
+    // The event reaches this process too, on a thread of its own, once it
+    // has been sent to every process on the console.
+    let heard = climon2_test_term::give_up::poll_for(|| HEARD.load(Ordering::SeqCst).then_some(()));
+    assert!(heard.is_some(), "the event never came back");
 }
 
-/// Handles every console event by ignoring it: the null handler ignores
-/// only Ctrl+C.
+/// Whether [`ignored`] has handled an event.
+static HEARD: AtomicBool = AtomicBool::new(false);
+
+/// Handles every console event by ignoring it, and notes that it came: the
+/// null handler ignores only Ctrl+C.
 unsafe extern "system" fn ignored(_event: u32) -> i32 {
+    HEARD.store(true, Ordering::SeqCst);
     1
 }
 
@@ -549,15 +561,12 @@ pub fn times(home: &Home, role: &str, text: &str) -> usize {
 
 /// Waits until `home`'s `role` logs say `text` `count` times.
 pub fn says(home: &Home, role: &str, text: &str, count: usize) {
-    let deadline = Instant::now() + TIMEOUT;
-    while times(home, role, text) < count {
-        assert!(
-            Instant::now() < deadline,
+    if give_up::poll_for(|| (times(home, role, text) >= count).then_some(())).is_none() {
+        panic!(
             "{text:?} logged {} times, not {count}:\n{}",
             times(home, role, text),
             logged(home, role)
         );
-        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -586,6 +595,16 @@ pub fn fingerprint(hex: &str) -> String {
         .map(|group| std::str::from_utf8(group).unwrap())
         .collect();
     groups.join(":")
+}
+
+/// `name` as the sessions list's machine chip shows it (#1474): whole in
+/// up to 14 cells, otherwise its first 13 and `…`. For a name of one cell
+/// to a character, as a host name is.
+pub fn chip(name: &str) -> String {
+    if name.chars().count() <= 14 {
+        return name.to_owned();
+    }
+    name.chars().take(13).chain(['…']).collect()
 }
 
 /// This machine's DNS host name, which both sides suggest as their name.

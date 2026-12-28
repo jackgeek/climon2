@@ -139,6 +139,7 @@ flowchart TB
     subgraph development["Development and test-only crates"]
         test_term["climon2-test-term"]
         test_net["climon2-test-net"]
+        test_home["climon2-test-home"]
         link_peers["climon2-link-peers"]
         e2e["climon2-e2e"]
         fixtures["climon2-fixtures"]
@@ -155,6 +156,7 @@ flowchart TB
         install["climon2-install"]
         tui["climon2-monitor-tui"]
         monitor["climon2-monitor"]
+        vt["climon2-vt"]
         embed["climon2-embed"]
         relay["climon2-relay"]
         link["climon2-link"]
@@ -176,7 +178,15 @@ flowchart TB
     test_term --> relay
     relay -.->|"dev, Unix"| test_term
     test_term --> test_net
+    test_term --> test_home
+    test_home --> core
+    test_home --> platform
+    monitor -.->|"dev"| test_home
+    relay -.->|"dev"| test_home
     monitor -.->|"dev"| test_net
+    relay -.->|"dev"| test_net
+    platform -.->|"dev"| test_net
+    cli -.->|"dev, Windows"| test_net
     tui -.->|"dev"| test_net
     link_peers --> core
     link_peers --> embed
@@ -191,10 +201,12 @@ flowchart TB
     e2e -.->|"dev"| install
     e2e -.->|"dev"| link
     e2e -.->|"dev"| test_term
+    e2e -.->|"dev: the library's restoration on demand"| monitor
+    e2e -.->|"dev"| vt
     fixtures --> core
     fixtures --> platform
     fixtures -.->|"dev"| test_term
-    platform -.->|"dev, Unix"| fixtures
+    platform -.->|"dev"| fixtures
     platform -.->|"dev, Windows"| test_term
     client -.->|"dev, Unix"| fixtures
     embed -.->|"dev, Unix"| fixtures
@@ -209,6 +221,7 @@ flowchart TB
     e2e -.->|"dev"| second
     second --> core
     second --> daemon
+    second --> install
     second --> platform
     measure --> core
     measure --> platform
@@ -218,11 +231,12 @@ flowchart TB
 | Crate | Purpose |
 | --- | --- |
 | `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. |
-| `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
+| `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it, and a port of a test's own, on which to check that a listener has closed. It also holds the readers that find the monitor's header, small sessions drawer and toasts in a screen's text, which the interface's own tests, the packaged suites and the measurement harness share. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
+| `climon2-test-home` | Temporary climon2 homes for tests, whose runtime directories, which the product keeps outside the home, are removed with them. `climon2-test-term` depends on the monitor and the relay, so their own tests use this crate directly. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
 | `climon2-fixtures` | Stand-in executables for tests: a terminal program, a full-screen TUI, a CLI, a session daemon, the library host and the client library stand-in; it also tells tests where Cargo leaves the second-release fixture. |
-| `climon2-second-release` | The test-only [second-release fixture](../../../GLOSSARY.md#testing): a client library and session daemon built as another release, for cross-release tests. |
+| `climon2-second-release` | The test-only [second-release fixture](../../../GLOSSARY.md#testing): a client library, session daemon and installer built as another release, for cross-release tests. |
 | `climon2-measure` | The PERF-01 measurement harness that `cargo xtask measure` runs against an installed candidate archive. |
 | `xtask` | Developer automation run as `cargo xtask`: the test and quality gates, mutation and coverage checks, release checks, distribution builds, local installs, the PERF-01 measurement run and release qualification. |
 
@@ -242,7 +256,11 @@ and daemon tests consume the harness, which consumes their libraries and other
 runtime libraries. It consumes `core` directly for the frozen framing of its
 raw-socket hello peer.
 Linux support adds platform files inside `climon2-platform` (ADR 0003), not another
-workspace crate or runtime dependency edge. The test harness consumes those
+workspace crate or runtime dependency edge. The third-party `portable-pty`,
+which opens the Unix terminal pair a session's command runs on, is a Unix-only
+dependency of `climon2-platform` alone (#1659): the daemon reaches the
+terminal only through that crate's `pty` seam. Test crates use it too, to
+open terminals of their own. The test harness consumes those
 same Unix seams on Linux and macOS; Linux's ownership exec adapter is a
 test-only executable of the existing harness crate. On Windows the harness
 builds with `core`, the CLI and `platform`, which names the console a test's
@@ -322,7 +340,8 @@ interface and the CLI reach the link code only through them. The test-only
 [link peer stand-in](../../../GLOSSARY.md#testing), which speaks the link's
 bytes itself. It also consumes `climon2-embed` as a dev-dependency, for the
 monitor Open families the content capture asks for as a hub monitor does
-(#518).
+(#518), and to run an instance that yields and retakes a real session
+(#1309).
 
 **Current (#75):** the [client library](../../../GLOSSARY.md#sessions)'s `cdylib`,
 `libclimon2_client.dylib` on macOS and `libclimon2_client.so` on Linux, is an
@@ -355,7 +374,10 @@ their install layout through `climon2-platform`'s `home` module.
 `climon2-client`'s library source as a package of its own version, so it
 consumes what that source consumes, `core` and `platform`, and not
 `climon2-client` itself. Its daemon binary runs the `climon2-daemon` library
-behind a thin main with that version compiled in. `climon2-e2e` and `xtask`
+behind a thin main with that version compiled in, and its installer binary,
+on Unix only, runs the `climon2-install` library behind a thin main that
+installs the release beside it as that version, or as the version its
+`--as` option names (#1580, #1594). `climon2-e2e` and `xtask`
 consume the package as dev-dependencies only so that Cargo builds its
 `cdylib`; no code links it. Their tests find both artifacts through
 `climon2-fixtures`' `second_release` module, a dev-dependency of each. The
@@ -488,7 +510,7 @@ browser. All current workspace crates above remain unchanged.
 
 The [agreed lifecycle](../behaviour/monitor/lifecycle.md) specifies
 concurrent per-instance shutdown/joins (implemented by #118) and exponential
-passive recovery (implemented by #116). Selector
+passive recovery (implemented by #116). The sessions drawer's
 Delete reuses Kill and dismisses a row/cache only after definitive termination
 and local cleanup (implemented by #117). Implemented kept-session creation changes only an explicitly
 kept session's zero-client lifetime. Its policy type lives in

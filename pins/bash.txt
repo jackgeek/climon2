@@ -1,0 +1,9 @@
+# GNU bash for the hosted Intel macOS CI legs (#1914): the official source
+# archive, bash-<version>.tar.gz from ftp.gnu.org. Homebrew has no ready-made
+# bash for Intel Macs, so `brew install bash` built readline, libunistring and
+# bash from source in every job there. .github/actions/controlled-bash
+# downloads the archive, checks it against its hash below, builds it once and
+# keeps the program in the Actions cache. The hash is SHA-256 in lowercase hex.
+# Apple silicon legs take Homebrew's ready-made bash; Linux uses /bin/bash.
+version 5.3
+source 0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba

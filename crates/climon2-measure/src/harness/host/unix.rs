@@ -3,6 +3,7 @@
 //! with `tar` and installed with its `install`, and users in `/tmp`, short
 //! enough for every Unix socket path.
 
+use crate::harness::within::Within;
 use climon2_test_term::Terminal;
 use std::{
     ffi::{OsStr, OsString},
@@ -222,7 +223,7 @@ pub(crate) fn input_ready(
     _title: &str,
     bound: Duration,
 ) -> io::Result<()> {
-    terminal.wait_for_input_ready(bound)
+    terminal.wait_for_input_ready_within(bound)
 }
 
 /// The process whose own descriptors and memory are the client's: the

@@ -12,7 +12,7 @@ use climon2_core::{
     native::{self, Bytes},
 };
 pub(super) use climon2_embed::instance::OPEN_ID;
-use climon2_embed::instance::{self, Retry, slice};
+use climon2_embed::instance::{self, Declined, Retry, slice};
 use climon2_vt::Geometry;
 use std::time::SystemTime;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -20,6 +20,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 const STATUS: &str = "status-v1";
 const FOCUS: &str = "focus-v1";
 const ANNOTATIONS: &str = "annotations-v1";
+const YIELD: &str = "yield-v1";
+/// Why a declined Retake brought no control (ADR 0019).
+const DECLINED: &str = "the session was controlled since it was yielded";
 
 /// Reads one record kind; the tag names the active member.
 type Reader = fn(&SessionId, &native::Record) -> Vec<ClientEvent>;
@@ -27,7 +30,7 @@ type Reader = fn(&SessionId, &native::Record) -> Vec<ClientEvent>;
 /// What the supervisor reads from each record kind; every other kind is
 /// ignored until a later ticket needs it.
 // SAFETY (every reader): the tag names the active member.
-const READERS: [(u32, Reader); 14] = [
+const READERS: [(u32, Reader); 15] = [
     (native::RESPONSE, |_, record| {
         response(unsafe { &record.data.response })
     }),
@@ -62,6 +65,10 @@ const READERS: [(u32, Reader); 14] = [
         let begun = unsafe { record.data.restoration };
         let authority = authority(record, begun.period, begun.restoration_id);
         presented(geometry(begun.geometry).map(|at| Presentation::Begin(authority, at)))
+    }),
+    (native::LAST_SCREEN_BEGIN, |_, record| {
+        let begun = unsafe { record.data.restoration };
+        presented(geometry(begun.geometry).map(Presentation::Last))
     }),
     (native::DISPLAY, |_, record| {
         let display = unsafe { record.data.display };
@@ -212,18 +219,39 @@ fn pulled(response: &native::Response) -> Option<ClientEvent> {
 }
 
 /// An answer: accepted, refused without effect, or failed or
-/// indeterminate, with the command's result when it carries one.
+/// indeterminate, with the command's result when it carries one. A
+/// declined Retake is a success of the library's that grants nothing
+/// (`CM1_RETAKE_DECLINED`, ADR 0019): it is refused without effect, never
+/// accepted.
 fn answer(response: &native::Response) -> Answer {
-    let why = || text(response.error.message);
-    let verdict = match response.outcome {
-        native::OK => Verdict::Accepted,
-        native::REJECTED => Verdict::Rejected(why().into()),
-        _ => Verdict::Uncertain(why()),
+    let verdict = match (response.outcome, response.result_tag) {
+        (native::OK, native::RETAKE_DECLINED) => {
+            Verdict::Rejected(Declined::rejected(DECLINED.to_owned()))
+        }
+        (native::OK, _) => Verdict::Accepted,
+        (native::REJECTED, _) => Verdict::Rejected(rejection(response)),
+        _ => Verdict::Uncertain(text(response.error.message)),
     };
     Answer {
         verdict,
         ended: carried(response),
     }
+}
+
+/// Why a rejected request had no effect: the daemon or the library refused
+/// it, or nobody did and it was [`cancelled`].
+fn rejection(response: &native::Response) -> Declined {
+    let why = text(response.error.message);
+    if cancelled(response) {
+        return why.into();
+    }
+    Declined::rejected(why)
+}
+
+/// Whether the request was still queued in the library as its stream ended:
+/// it never reached the daemon, so a typed key it carried is lost (#2114).
+fn cancelled(response: &native::Response) -> bool {
+    text(response.error.code) == "cancelled"
 }
 
 /// The command's result an answer carries: a Kill's termination result,
@@ -242,8 +270,9 @@ fn carried(response: &native::Response) -> Option<Outcome> {
 
 /// Open's success says whether `status-v1` was selected, after telling the
 /// session's terminal that `focus-v1` and `status-v1` were, so it knows
-/// before the monitor can show the session opened without them; then that
-/// `annotations-v1` was, when it was (#861).
+/// before the monitor can show the session opened without them, and that
+/// `yield-v1` was (ADR 0019); then that `annotations-v1` was, when it was
+/// (#861).
 fn opened(response: &native::Response) -> Vec<ClientEvent> {
     if (response.outcome, response.result_tag) != (native::OK, native::OPENED) {
         return vec![ClientEvent::Unavailable(text(response.error.message))];
@@ -260,7 +289,8 @@ fn opened(response: &native::Response) -> Vec<ClientEvent> {
     let focusable = selects(FOCUS).then_some(Presentation::Focusable);
     let status = selects(STATUS);
     let viewable = status.then_some(Presentation::Viewable);
-    let presented = focusable.into_iter().chain(viewable);
+    let yielding = selects(YIELD).then_some(Presentation::Yielding);
+    let presented = focusable.into_iter().chain(viewable).chain(yielding);
     let annotating = selects(ANNOTATIONS).then_some(Annotating::Selected(true));
     presented
         .map(ClientEvent::Presentation)
@@ -296,12 +326,6 @@ fn diagnostic(id: &SessionId, record: &native::Record) -> Vec<ClientEvent> {
 fn text(bytes: Bytes) -> String {
     // SAFETY: counted library bytes valid for this call.
     unsafe { instance::text(bytes) }
-}
-
-/// Whether `error` is the library's word that the session's metadata is
-/// gone (#985): the session is over. A relay passes it on as it came.
-pub(super) fn gone(error: &instance::Error) -> bool {
-    error.origin == native::ORIGIN_LIBRARY && error.code == native::METADATA_GONE
 }
 
 /// What the row learns of `retry` after `why`, if it is retried or
@@ -427,6 +451,34 @@ mod tests {
 
     fn final_event(outcome: Outcome, changed: Option<SystemTime>) -> ClientEvent {
         ClientEvent::Report(Report::Final(Final { outcome, changed }))
+    }
+
+    /// #1913: the beginning of a session's last screen is its own event,
+    /// with its geometry and no authority, never a restoration's beginning.
+    #[test]
+    fn a_last_screens_beginning_is_not_a_restorations() {
+        let restoration = native::Restoration {
+            period: 2,
+            restoration_id: 4,
+            geometry: native::Geometry { cols: 91, rows: 37 },
+        };
+        let data = native::RecordData { restoration };
+        let at = Geometry::for_host(91, 37).unwrap();
+        assert_eq!(
+            read_one(&record(native::LAST_SCREEN_BEGIN, data)),
+            [ClientEvent::Presentation(Presentation::Last(at))]
+        );
+        let authority = Authority {
+            generation: 1,
+            period: 2,
+            restoration: 4,
+        };
+        assert_eq!(
+            read_one(&record(native::RESTORATION_BEGIN, data)),
+            [ClientEvent::Presentation(Presentation::Begin(
+                authority, at
+            ))]
+        );
     }
 
     /// STA-07 and COM-06 (Monitor, pure supplement): the Initial metadata
@@ -562,6 +614,31 @@ mod tests {
         read_one(&record(native::RESPONSE, native::RecordData { response }))
     }
 
+    /// #2114 (pure): a request the daemon refused had no effect and may go
+    /// again; one still queued as the stream ended was refused by nobody, so
+    /// a key it carried is not settled.
+    #[test]
+    fn a_request_cancelled_as_its_stream_ended_was_not_refused() {
+        for (code, refused) in [(&b"stale_restoration"[..], true), (b"cancelled", false)] {
+            // SAFETY: an all-zero response is a valid plain value.
+            let mut response: native::Response = unsafe { std::mem::zeroed() };
+            response.outcome = native::REJECTED;
+            response.error.code = bytes(code);
+            let Verdict::Rejected(declined) = answer(&response).verdict else {
+                panic!("rejected");
+            };
+            assert_eq!(declined.rejected, refused, "{code:?}");
+            let held = crate::terminal::Authority {
+                generation: 1,
+                period: 1,
+                restoration: 1,
+            };
+            let key = crate::terminal::Request::Input(held, b"k".to_vec());
+            let answered = Presentation::Answered(key, Err(declined));
+            assert_eq!(crate::unconfirmed::unsettled(&answered), !refused);
+        }
+    }
+
     /// DEL-01 and DEL-02 (pure supplement, the header's `CM1_TERMINATION`
     /// and `CM1_KNOWN_FINAL`; #117): an answer says whether it was accepted,
     /// refused without effect, or failed or indeterminate, with why; a
@@ -614,11 +691,14 @@ mod tests {
         };
         assert_eq!(
             answered(native::REJECTED, b"ended", native::KNOWN_FINAL, known),
-            event(Verdict::Rejected("ended".into()), Some(Outcome::Exit(0)))
+            event(
+                Verdict::Rejected(Declined::rejected("ended".into())),
+                Some(Outcome::Exit(0))
+            )
         );
         assert_eq!(
             answered(native::REJECTED, b"stale", native::RESULT_NONE, none),
-            event(Verdict::Rejected("stale".into()), None)
+            event(Verdict::Rejected(Declined::rejected("stale".into())), None)
         );
         let flag = native::ResponseResult {
             flag: native::FlagResult {
@@ -631,6 +711,29 @@ mod tests {
         assert_eq!(
             answered(native::OK, b"", native::VIEWING_RESULT, flag),
             event(Verdict::Accepted, None)
+        );
+        // CTL-09 (ADR 0019): a granted Retake is accepted; a declined one
+        // is the library's success too, and is never taken for a grant.
+        let authority = native::ResponseResult {
+            authority: native::AuthorityResult {
+                changed: 1,
+                reserved: [0; 7],
+                period: 4,
+                restoration_id: 5,
+            },
+        };
+        assert_eq!(
+            answered(native::OK, b"", native::RETAKEN, authority),
+            event(Verdict::Accepted, None)
+        );
+        assert_eq!(
+            answered(native::OK, b"", native::RETAKE_DECLINED, none),
+            event(
+                Verdict::Rejected(Declined::rejected(
+                    "the session was controlled since it was yielded".to_owned()
+                )),
+                None
+            )
         );
         let answer = |verdict| {
             Answer {
@@ -686,11 +789,21 @@ mod tests {
             [focusable.clone(), viewable.clone(), opened(true)]
         );
         assert_eq!(open_response(&[focus]), [focusable, opened(false)]);
-        assert_eq!(open_response(&[title, status]), [viewable, opened(true)]);
+        assert_eq!(
+            open_response(&[title, status]),
+            [viewable.clone(), opened(true)]
+        );
         assert_eq!(open_response(&[]), [opened(false)]);
         let annotating = ClientEvent::Annotations(Annotating::Selected(true));
         let annotations = bytes(b"annotations-v1");
         assert_eq!(open_response(&[annotations]), [opened(false), annotating]);
+        // ADR 0019: that `yield-v1` was selected comes before the opening.
+        let yielding = ClientEvent::Presentation(Presentation::Yielding);
+        let family = bytes(b"yield-v1");
+        assert_eq!(
+            open_response(&[family, status]),
+            [viewable, yielding, opened(true)]
+        );
     }
 
     /// ANN-07 (Library supplement, the header's `CM1_ANNOTATIONS`; #861): an

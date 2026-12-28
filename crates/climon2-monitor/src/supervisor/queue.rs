@@ -297,7 +297,7 @@ mod tests {
         entries.sort_unstable();
         assert_eq!(entries, [2, 3]);
         let mut picked = queue.pick(|entry| entry.lane == Lane::First).unwrap();
-        picked.blocked = Some(("short".into(), Instant::now()));
+        picked.blocked = Some(("short".into(), climon2_platform::clock::epoch()));
         assert_eq!(index(&picked), 2);
         queue.put(picked);
         let taken = queue.take(|entry| entry.blocked.is_some());

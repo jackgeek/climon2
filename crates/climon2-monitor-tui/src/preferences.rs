@@ -10,6 +10,7 @@
 //! The fields are the preferences registry's ([`climon2_core::preferences`],
 //! #974); how a file is read and replaced, what is kept of one that cannot
 //! be used and the rule for `version` are [`climon2_monitor::saved`]'s.
+use crate::tips::{Showings, Tip};
 use climon2_core::{
     config::{edit, tui::KeyMode},
     layout::HomeLayout,
@@ -31,13 +32,17 @@ pub(crate) enum SessionsDrawer {
 /// A choice that is on or off.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Switch {
+    /// Whether the sessions drawer beside the session is collapsed, apart
+    /// from whether it is open.
+    DrawerCollapsed,
     Chrome,
     DrawersHidden,
     Bell,
     FirstRunHintShown,
 }
 
-const SWITCHES: [(&str, Switch); 4] = [
+const SWITCHES: [(&str, Switch); 5] = [
+    ("sessions_drawer_collapsed", Switch::DrawerCollapsed),
     ("chrome", Switch::Chrome),
     ("drawers_hidden", Switch::DrawersHidden),
     ("bell", Switch::Bell),
@@ -49,9 +54,26 @@ const SWITCHES: [(&str, Switch); 4] = [
 pub(crate) enum Choice {
     KeyMode(KeyMode),
     SessionsDrawer(SessionsDrawer),
-    /// The small sessions drawer's width in cells, 8 to 65535.
-    SmallWidth(u16),
     Switch(Switch, bool),
+    Number(Number, u16),
+}
+
+/// What a choice that is a whole number is of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Number {
+    /// The small sessions drawer's width in cells, 8 to 65535.
+    SmallWidth,
+    /// How often this tip has shown (#2082).
+    Tip(Tip),
+}
+
+impl Number {
+    fn field(self) -> &'static str {
+        match self {
+            Self::SmallWidth => "small_width",
+            Self::Tip(tip) => tip.field(),
+        }
+    }
 }
 
 /// Every choice as this monitor knows it; `None` where the file holds none
@@ -60,11 +82,14 @@ pub(crate) enum Choice {
 pub(crate) struct Choices {
     pub(crate) key_mode: Option<KeyMode>,
     pub(crate) sessions_drawer: SessionsDrawer,
+    pub(crate) sessions_drawer_collapsed: bool,
     pub(crate) small_width: Option<u16>,
     pub(crate) chrome: bool,
     pub(crate) drawers_hidden: bool,
     pub(crate) bell: bool,
     pub(crate) first_run_hint_shown: bool,
+    /// How often each tip has shown.
+    pub(crate) tips: Showings,
 }
 
 impl Default for Choices {
@@ -72,11 +97,13 @@ impl Default for Choices {
         Self {
             key_mode: None,
             sessions_drawer: SessionsDrawer::Hidden,
+            sessions_drawer_collapsed: false,
             small_width: None,
             chrome: true,
             drawers_hidden: false,
             bell: true,
             first_run_hint_shown: false,
+            tips: Showings::default(),
         }
     }
 }
@@ -86,32 +113,47 @@ impl Choices {
         match choice {
             Choice::KeyMode(mode) => self.key_mode = Some(mode),
             Choice::SessionsDrawer(drawer) => self.sessions_drawer = drawer,
-            Choice::SmallWidth(cells) => self.small_width = Some(cells),
-            Choice::Switch(switch, on) => *self.switch(switch) = on,
+            Choice::Switch(switch, on) => self.set(switch, on),
+            Choice::Number(of, number) => self.number(of, number),
         }
         self
     }
 
-    fn switch(&mut self, switch: Switch) -> &mut bool {
-        match switch {
-            Switch::Chrome => &mut self.chrome,
-            Switch::DrawersHidden => &mut self.drawers_hidden,
-            Switch::Bell => &mut self.bell,
-            Switch::FirstRunHintShown => &mut self.first_run_hint_shown,
+    fn number(&mut self, of: Number, number: u16) {
+        match of {
+            Number::SmallWidth => self.small_width = Some(number),
+            Number::Tip(tip) => self.tips[tip as usize] = number,
         }
+    }
+
+    fn set(&mut self, switch: Switch, on: bool) {
+        // In the order [`Switch`] declares them.
+        let switches = [
+            &mut self.sessions_drawer_collapsed,
+            &mut self.chrome,
+            &mut self.drawers_hidden,
+            &mut self.bell,
+            &mut self.first_run_hint_shown,
+        ];
+        *switches[switch as usize] = on;
     }
 
     /// Every choice this monitor knows, for a new file.
     fn all(self) -> Vec<Choice> {
         let mut all = vec![
             Choice::SessionsDrawer(self.sessions_drawer),
+            Choice::Switch(Switch::DrawerCollapsed, self.sessions_drawer_collapsed),
             Choice::Switch(Switch::Chrome, self.chrome),
             Choice::Switch(Switch::DrawersHidden, self.drawers_hidden),
             Choice::Switch(Switch::Bell, self.bell),
             Choice::Switch(Switch::FirstRunHintShown, self.first_run_hint_shown),
         ];
         all.extend(self.key_mode.map(Choice::KeyMode));
-        all.extend(self.small_width.map(Choice::SmallWidth));
+        all.extend(
+            self.small_width
+                .map(|cells| Choice::Number(Number::SmallWidth, cells)),
+        );
+        all.extend(Tip::all().map(|tip| Choice::Number(Number::Tip(tip), self.tips[tip as usize])));
         all
     }
 }
@@ -137,15 +179,15 @@ impl Choice {
     fn field(self) -> &'static str {
         match self {
             Self::KeyMode(_) | Self::SessionsDrawer(_) => self.text().0,
-            Self::SmallWidth(_) => "small_width",
             Self::Switch(switch, _) => switch.field(),
+            Self::Number(of, _) => of.field(),
         }
     }
 
     fn value(self) -> Value {
         match self {
             Self::KeyMode(_) | Self::SessionsDrawer(_) => self.text().1.into(),
-            Self::SmallWidth(cells) => i64::from(cells).into(),
+            Self::Number(_, number) => i64::from(number).into(),
             Self::Switch(_, on) => on.into(),
         }
     }
@@ -255,15 +297,20 @@ fn read(saved: &Saved, fields: &[Field]) -> (Choices, Option<String>) {
 fn chosen(field: &Field, value: &Value) -> Option<Choice> {
     match field.kind {
         Kind::Choice(_) => value.as_str().and_then(|text| named(field.name, text)),
-        Kind::Integer { min, max } => value.as_integer().and_then(|n| width(min..=max, n)),
+        Kind::Integer { min, max } => value
+            .as_integer()
+            .and_then(|number| numbered(field.name, min..=max, number)),
         Kind::Boolean => value.as_bool().and_then(|on| switched(field.name, on)),
     }
 }
 
-/// The choice of a width of `cells`, if it is in `range`.
-fn width(range: RangeInclusive<i64>, cells: i64) -> Option<Choice> {
-    let cells = range.contains(&cells).then_some(cells)?;
-    u16::try_from(cells).ok().map(Choice::SmallWidth)
+/// The choice `number` is for the field `name`, if it is in `range`: a
+/// tip's count, or the small drawer's width.
+fn numbered(name: &str, range: RangeInclusive<i64>, number: i64) -> Option<Choice> {
+    let number = range.contains(&number).then_some(number)?;
+    let of = Tip::counted_by(name).map_or(Number::SmallWidth, Number::Tip);
+    let number = u16::try_from(number).ok()?;
+    Some(Choice::Number(of, number))
 }
 
 /// The choice `text` is for the field `name`.
@@ -305,11 +352,18 @@ fn changed(text: &str, choice: Choice) -> Option<String> {
     })
 }
 
+#[cfg(all(test, unix))]
+#[path = "preferences.unix.tests.rs"]
+mod unix_tests;
+#[cfg(all(test, windows))]
+#[path = "preferences.windows.tests.rs"]
+mod windows_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use climon2_core::{layout::MONITOR_PREFERENCES, preferences::FieldDefault};
-    use std::{ffi::OsString, fs};
+    use std::{ffi::OsString, fs, path::Path};
 
     include!("../../climon2-platform/tests/support/unreadable.rs");
 
@@ -341,24 +395,29 @@ mod tests {
         }
     }
 
-    const EVERY_CHOICE: [Choice; 7] = [
+    const EVERY_CHOICE: [Choice; 10] = [
         Choice::KeyMode(KeyMode::Prefixed),
         Choice::SessionsDrawer(SessionsDrawer::Small),
-        Choice::SmallWidth(40),
+        Choice::Switch(Switch::DrawerCollapsed, true),
+        Choice::Number(Number::SmallWidth, 40),
         Choice::Switch(Switch::Chrome, false),
         Choice::Switch(Switch::DrawersHidden, true),
         Choice::Switch(Switch::Bell, false),
         Choice::Switch(Switch::FirstRunHintShown, true),
+        Choice::Number(Number::Tip(Tip::AttentionJump), 1),
+        Choice::Number(Number::Tip(Tip::VsCodeTitle), 2),
     ];
 
     const CHANGED: Choices = Choices {
         key_mode: Some(KeyMode::Prefixed),
         sessions_drawer: SessionsDrawer::Small,
+        sessions_drawer_collapsed: true,
         small_width: Some(40),
         chrome: false,
         drawers_hidden: true,
         bell: false,
         first_run_hint_shown: true,
+        tips: [1, 0, 0, 0, 2],
     };
 
     /// SET-06: a missing file means nothing is saved: every default, no
@@ -388,11 +447,14 @@ mod tests {
         for choice in [
             Choice::KeyMode(KeyMode::Direct),
             Choice::SessionsDrawer(SessionsDrawer::Hidden),
-            Choice::SmallWidth(8),
+            Choice::Switch(Switch::DrawerCollapsed, false),
+            Choice::Number(Number::SmallWidth, 8),
             Choice::Switch(Switch::Chrome, true),
             Choice::Switch(Switch::DrawersHidden, false),
             Choice::Switch(Switch::Bell, true),
             Choice::Switch(Switch::FirstRunHintShown, false),
+            Choice::Number(Number::Tip(Tip::AttentionJump), 0),
+            Choice::Number(Number::Tip(Tip::VsCodeTitle), 0),
         ] {
             back.choose(choice);
         }
@@ -412,7 +474,8 @@ mod tests {
         preferences.choose(Choice::Switch(Switch::Bell, false));
         assert_eq!(
             home.text(),
-            "version = 1\nsessions_drawer = \"hidden\"\nchrome = true\ndrawers_hidden = false\nbell = false\nfirst_run_hint_shown = false\n"
+            "version = 1\nsessions_drawer = \"hidden\"\nsessions_drawer_collapsed = false\nchrome = true\ndrawers_hidden = false\nbell = false\nfirst_run_hint_shown = false\n\
+             tip_attention_jump_shown = 0\ntip_name_and_colour_shown = 0\ntip_snapshot_mode_shown = 0\ntip_machine_links_shown = 0\ntip_vscode_title_shown = 0\n"
         );
     }
 
@@ -470,6 +533,11 @@ mod tests {
                 "sessions_drawer must be \"hidden\" or \"small\"",
             ),
             (
+                "sessions_drawer_collapsed",
+                "\"yes\"",
+                "sessions_drawer_collapsed must be true or false",
+            ),
+            (
                 "small_width",
                 "7",
                 "small_width must be a whole number from 8 to 65535",
@@ -496,9 +564,19 @@ mod tests {
                 "{}",
                 "first_run_hint_shown must be true or false",
             ),
+            (
+                "tip_attention_jump_shown",
+                "-1",
+                "tip_attention_jump_shown must be a whole number from 0 to 65535",
+            ),
+            (
+                "tip_attention_jump_shown",
+                "true",
+                "tip_attention_jump_shown must be a whole number from 0 to 65535",
+            ),
         ] {
             let home = home();
-            let others = "version = 1\nkey_mode = \"prefixed\"\nsessions_drawer = \"small\"\nsmall_width = 40\nchrome = false\ndrawers_hidden = true\nbell = false\nfirst_run_hint_shown = true\n";
+            let others = "version = 1\nkey_mode = \"prefixed\"\nsessions_drawer = \"small\"\nsessions_drawer_collapsed = true\nsmall_width = 40\nchrome = false\ndrawers_hidden = true\nbell = false\nfirst_run_hint_shown = true\ntip_attention_jump_shown = 1\ntip_vscode_title_shown = 2\n";
             let text = others
                 .lines()
                 .map(|line| match line.split_once(" = ") {
@@ -518,6 +596,10 @@ mod tests {
                     sessions_drawer: SessionsDrawer::Hidden,
                     ..CHANGED
                 },
+                "sessions_drawer_collapsed" => Choices {
+                    sessions_drawer_collapsed: false,
+                    ..CHANGED
+                },
                 "small_width" => Choices {
                     small_width: None,
                     ..CHANGED
@@ -534,8 +616,12 @@ mod tests {
                     bell: true,
                     ..CHANGED
                 },
-                _ => Choices {
+                "first_run_hint_shown" => Choices {
                     first_run_hint_shown: false,
+                    ..CHANGED
+                },
+                _ => Choices {
+                    tips: [0, 0, 0, 0, 2],
                     ..CHANGED
                 },
             };
@@ -698,7 +784,7 @@ mod tests {
         preferences.choose(Choice::Switch(Switch::Chrome, false));
         assert_eq!(preferences.problem(), Some(NOT_SAVED));
         drop(unreadable);
-        preferences.choose(Choice::SmallWidth(40));
+        preferences.choose(Choice::Number(Number::SmallWidth, 40));
         assert_eq!(preferences.problem(), Some(NOT_SAVED));
         let chosen = Choices {
             chrome: false,
@@ -763,14 +849,18 @@ mod tests {
         let Choices {
             key_mode,
             sessions_drawer,
+            sessions_drawer_collapsed,
             small_width,
             chrome,
             drawers_hidden,
             bell,
             first_run_hint_shown,
+            tips,
         } = choices;
         let value = |choice: Choice| choice.value().to_string();
-        vec![
+        let shown = |(tip, shown): (Tip, u16)| (tip.field(), Some(shown.to_string()));
+        let tips = Tip::all().zip(tips).map(shown);
+        let mut flat = vec![
             (
                 "key_mode",
                 key_mode.map(|mode| value(Choice::KeyMode(mode))),
@@ -780,8 +870,12 @@ mod tests {
                 Some(value(Choice::SessionsDrawer(sessions_drawer))),
             ),
             (
+                "sessions_drawer_collapsed",
+                Some(sessions_drawer_collapsed.to_string()),
+            ),
+            (
                 "small_width",
-                small_width.map(|cells| value(Choice::SmallWidth(cells))),
+                small_width.map(|cells| value(Choice::Number(Number::SmallWidth, cells))),
             ),
             ("chrome", Some(chrome.to_string())),
             ("drawers_hidden", Some(drawers_hidden.to_string())),
@@ -790,7 +884,9 @@ mod tests {
                 "first_run_hint_shown",
                 Some(first_run_hint_shown.to_string()),
             ),
-        ]
+        ];
+        flat.extend(tips);
+        flat
     }
 
     /// #974: the fields the reader fills and their defaults are the
@@ -803,6 +899,7 @@ mod tests {
                 let default = match field.default {
                     FieldDefault::Text(text) => Some(format!("\"{text}\"")),
                     FieldDefault::Boolean(on) => Some(on.to_string()),
+                    FieldDefault::Integer(number) => Some(number.to_string()),
                     FieldDefault::Setting(_) => None,
                 };
                 (field.name, default)
@@ -892,6 +989,21 @@ mod tests {
         }
     }
 
+    /// TST-10 (Monitor supplement, #2082): counting a tip keeps the count of
+    /// a tip this release does not know, and the others', byte for byte.
+    #[test]
+    fn tst_10_a_count_changes_alone_and_an_unknown_tips_is_kept() {
+        let home = home();
+        home.write("version = 1\ntip_later_shown = 1 # new\ntip_snapshot_mode_shown = 1\n");
+        home.read()
+            .choose(Choice::Number(Number::Tip(Tip::SnapshotMode), 2));
+        assert_eq!(
+            home.text(),
+            "version = 1\ntip_later_shown = 1 # new\ntip_snapshot_mode_shown = 2\n"
+        );
+        assert_eq!(home.read().choices().tips, [0, 0, 2, 0, 0]);
+    }
+
     /// SET-07: a choice written as a table, which no release does, is
     /// replaced by the choice; what else the file holds stays.
     #[test]
@@ -923,23 +1035,17 @@ mod tests {
         assert_eq!((saved.bell, saved.chrome), (false, false));
     }
 
-    /// SET-07: the file is user-only and replaced by rename, leaving no
-    /// temporary file; a failed write keeps the choice for the run with its
-    /// notice.
-    #[test]
-    fn set07_files_are_private_and_a_failed_write_keeps_the_choice() {
+    /// SET-07: the file is user-only, as `user_only` checks the saved file
+    /// at its path, and replaced by rename, leaving no temporary file; a
+    /// failed write keeps the choice for the run with its notice. Each
+    /// platform's tests run it (`preferences.<os>.tests.rs`).
+    pub(super) fn set07_files_are_private_and_a_failed_write_keeps_the_choice(
+        user_only: impl FnOnce(&Path),
+    ) {
         let home = home();
         let mut preferences = home.read();
         preferences.choose(Choice::Switch(Switch::Bell, false));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(home.layout.monitor_preferences())
-                .unwrap()
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
+        user_only(&home.layout.monitor_preferences());
         let names: Vec<_> = fs::read_dir(home.layout.root())
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
@@ -982,20 +1088,15 @@ mod tests {
 
     /// Leftovers of interrupted saves by ended processes, and this
     /// process's own, are removed; those of running processes, which may
-    /// still be saving, and other files stay.
-    #[test]
-    fn interrupted_saves_are_cleaned_up() {
+    /// still be saving, and other files stay. `running` is a process that
+    /// runs as long as the test does; each platform's tests name one
+    /// (`preferences.<os>.tests.rs`).
+    pub(super) fn interrupted_saves_are_cleaned_up(running: u32) {
         let home = home();
         let root = home.layout.root();
         let ended = root.join(format!("{MONITOR_PREFERENCES}.{}.tmp", i32::MAX));
         let own = root.join(format!("{MONITOR_PREFERENCES}.{}.tmp", std::process::id()));
         let other = root.join(format!("{MONITOR_PREFERENCES}.saved.tmp"));
-        // The test runner's parent, which runs as long as this test does;
-        // on Windows the System process, which always runs.
-        #[cfg(unix)]
-        let running = std::os::unix::process::parent_id();
-        #[cfg(not(unix))]
-        let running = 4;
         let saving = root.join(format!("{MONITOR_PREFERENCES}.{running}.tmp"));
         for path in [&ended, &own, &other, &saving] {
             fs::write(path, "x").unwrap();

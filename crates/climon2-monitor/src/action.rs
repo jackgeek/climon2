@@ -3,7 +3,7 @@
 //! keeps the rules that belong to no device. The set has no wildcard
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
-use crate::{annotations::Change as Annotation, machine::SessionAt, toast::Kind};
+use crate::{SessionState, annotations::Change as Annotation, machine::SessionAt, toast::Kind};
 use climon2_link::{Pin, PublicKey};
 
 /// One action, by what it acts on: which row is chosen, what drives the
@@ -25,15 +25,34 @@ pub enum Action {
 /// What its consumer asks of the toast queue (#859).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Toasting {
-    /// Dismisses the shown toast.
+    /// Dismisses the shown toast, in every view it is for. It acknowledges
+    /// nothing. An announcement other views have yet to show goes from
+    /// this one, and is shown again in those.
     Dismiss,
     /// A toast of this kind about no session, saying the text: a notice,
     /// the first-run toast or `Bell on`. One the same as a toast queued or
-    /// shown is dropped.
+    /// shown is dropped. It is for the view that asks alone.
     Notice(Kind, String),
+    /// A notice about the relay named first, saying the label of the state
+    /// its link is now in: a link toast (#1474). Its consumer shows the
+    /// relay apart from the label, and the border in the label's colour
+    /// (#1492).
+    Link(String, SessionState),
+    /// Keys typed into this session, or text pasted, may not have arrived
+    /// (#2114): what a consumer asks for when it hears
+    /// [`Event::Unconfirmed`](crate::Event::Unconfirmed). One the same as a
+    /// toast queued or shown is dropped, and so is one about a session
+    /// without a row. It is for the view that asks alone.
+    Unconfirmed(SessionAt),
     /// A layout change left the shown toast no room or no clear spot: it
-    /// is erased, and shows again in full later without a second bell.
+    /// is erased, and shows again in full later without a second bell. With
+    /// several views it goes once none of them has room.
     Requeue,
+    /// An announcement saying the text, as who was paired or revoked, for
+    /// these views (#1137): it interrupts any other toast, which shows
+    /// again in full later without a second bell, and it is over only once
+    /// each of the views still there has shown it.
+    Announce(Vec<crate::HolderId>, String),
 }
 
 /// Which row is chosen, or removed.
@@ -42,12 +61,19 @@ pub enum Choice {
     /// Enter on a row (spec #73, "Enter"): selects it, and takes control
     /// of a connected one.
     Select(SessionAt),
+    /// The session is shown again without its user choosing it, as after a
+    /// view's connection came back (ADR 0019): it is selected, and taken
+    /// back only if this monitor held it while it was shown and nobody has
+    /// controlled it since. Otherwise it shows the take control screen. The
+    /// terminal interface never asks for this: it takes control of every
+    /// session it comes to show.
+    Return(SessionAt),
     /// The attention jump (spec #73, "Attention jump target").
     Jump,
     /// A confirmed Delete (#117): kills the session first while its row
     /// offers that, then removes it.
     Delete(SessionAt),
-    /// Prefix+c (#476): the active session's held clipboard copy goes to
+    /// Ctrl+Y (#476): the active session's held clipboard copy goes to
     /// the user's clipboard, as an [`Event::Clipboard`](crate::Event::Clipboard).
     /// The active session is the row its consumer's session list highlights
     /// while the list is open, else the selected one. With none held,
@@ -60,11 +86,21 @@ pub enum Choice {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Drive {
     /// Takes control of the selected session while it shows the
-    /// non-controller placeholder.
+    /// take control screen.
     TakeControl,
     /// Application input for the current target, as opaque bytes. It is
     /// refused without control.
+    ///
+    /// Keys typed while a resize restores the session again are kept until
+    /// it takes them, while [`crate::Monitor::typing`] says so.
     Input(Vec<u8>),
+    /// A mouse report for the target taking input now. It is dropped if
+    /// the target takes none, and never sent again.
+    Pointer(Vec<u8>),
+    /// Ctrl+Break for the target taking input now, which has no byte
+    /// (#2295). It is dropped if the target takes none, does nothing where
+    /// the session's console has no Ctrl+Break, and is never sent again.
+    Break,
     /// One part of a paste, for the target that took input when it began.
     Paste(Paste),
     /// The size its consumer can show changed: the selected controller is

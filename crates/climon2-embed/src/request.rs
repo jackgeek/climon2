@@ -30,6 +30,9 @@ pub enum Request {
     /// Application input for the ready controller, at most `chunk_bytes`
     /// once submitted. Refused, it carries the bytes that were not sent.
     Input(Authority, Vec<u8>),
+    /// A mouse report for the ready controller, submitted as input. Unlike
+    /// keys it is never sent again: its cell is the restoration's.
+    Pointer(Authority, Vec<u8>),
     /// Part of a paste for the ready controller, submitted as input; once
     /// refused, the rest of its paste is discarded.
     Paste(Authority, Paste),
@@ -42,12 +45,22 @@ pub enum Request {
     /// Acknowledges pending attention, after an explicit action, once the
     /// session is viewed (`status-v1`; #114).
     Acknowledge(Authority),
+    /// Gives the command's console Ctrl+Break (`break-v1`; #326), for the
+    /// ready controller: a key with no byte, so never input.
+    Break(Authority),
     /// Sets the fields `Change` names of the session's annotations
     /// (`annotations-v1`; #861): any monitor may, controlling or not.
     Annotate(Change),
     /// Asks for the session's clipboard copy (`clipboard-v1`; ADR 0023):
     /// any monitor may, controlling or not.
     PullClipboard,
+    /// Gives up control of a session the monitor stops showing, staying
+    /// connected as a passive monitor connection (`yield-v1`; ADR 0019).
+    Yield,
+    /// Takes back control yielded in this control period, unless another
+    /// period has started since (`yield-v1`; ADR 0019). Its answer says
+    /// whether it was granted or declined.
+    Retake(u64),
 }
 
 /// Part of a paste, as the application receives it.

@@ -74,17 +74,26 @@ fn raw_bridge(
 }
 
 /// How long the bridge holds a lone Escape (`terminal::LONE_ESCAPE`); with
-/// `test-hooks`, `CLIMON2_CLIENT_LONE_ESCAPE_MS` sets it, so the Unix suites
-/// test the timed release Windows uses.
+/// `test-hooks`, `CLIMON2_CLIENT_LONE_ESCAPE=released` makes it hold one as
+/// long as Windows does, on the client's clock, so the Unix suites test the
+/// timed release Windows uses by moving that clock.
 fn lone_escape() -> Option<std::time::Duration> {
     #[cfg(feature = "test-hooks")]
-    if let Some(milliseconds) = std::env::var("CLIMON2_CLIENT_LONE_ESCAPE_MS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-    {
-        return Some(std::time::Duration::from_millis(milliseconds));
+    if escape_released() {
+        return Some(WINDOWS_LONE_ESCAPE);
     }
     terminal::LONE_ESCAPE
+}
+
+/// Windows' `terminal::LONE_ESCAPE`, which the Unix suites borrow.
+#[cfg(feature = "test-hooks")]
+const WINDOWS_LONE_ESCAPE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Whether the `CLIMON2_CLIENT_LONE_ESCAPE` hook asks for Windows' release.
+#[cfg(feature = "test-hooks")]
+fn escape_released() -> bool {
+    std::env::var_os("CLIMON2_CLIENT_LONE_ESCAPE").as_deref()
+        == Some(std::ffi::OsStr::new("released"))
 }
 
 #[cfg(feature = "test-hooks")]

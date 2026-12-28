@@ -4,7 +4,13 @@
 //! already holds is a start failure. Loopback only: a test that listened on
 //! another address would raise the firewall's prompt on a desktop. #545
 //! measured the wildcard address and a second account.
+//!
+//! Windows has no limit on unsent bytes (#548): its short writes alone keep
+//! what a limited stream takes short.
 #![cfg(windows)]
+
+#[path = "support/unread_peer.rs"]
+mod unread_peer;
 
 use climon2_platform::link_socket;
 use socket2::{Domain, Socket, Type};
@@ -75,4 +81,20 @@ fn wlnk03_a_port_another_socket_holds_is_a_start_failure() {
     let error = link_socket::listen(address).expect_err("the port is taken");
 
     assert_eq!(error.kind(), io::ErrorKind::AddrInUse, "{error}");
+}
+
+/// A stream whose unsent bytes are limited takes little, though Windows
+/// would buffer megabytes for it: Windows has no `TCP_NOTSENT_LOWAT`
+/// (#548), so its short writes alone keep what it takes short, and it is
+/// the whole that is bounded.
+#[test]
+fn a_stream_with_a_limit_on_unsent_bytes_takes_little() {
+    let (mut limited, peer) = unread_peer::pair_with_a_plain_peer();
+    limited
+        .limit_unsent(16_384)
+        .expect("the system limits unsent bytes");
+    let taken = unread_peer::taken_unread(&mut limited);
+    assert!(taken > 0);
+    drop(peer);
+    assert!(taken < 1 << 20, "took {taken} bytes");
 }

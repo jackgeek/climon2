@@ -13,13 +13,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    thread,
-    time::{Duration, Instant},
 };
-
-/// How long a write of the file is tried again: a scanner that holds the
-/// file open a moment makes a rename fail on Windows.
-const WRITE_WAIT: Duration = Duration::from_secs(60);
 
 /// A hook clock's file, saying that the clock stands still.
 pub struct StillClock {
@@ -43,16 +37,24 @@ impl StillClock {
 
     /// From now on the clock reads `millis` milliseconds past its origin.
     /// The file holds that all at once: no reading finds it half written.
+    /// A write that fails, as a rename does on Windows while a scanner holds
+    /// the file open a moment, is tried again as give-up code polls.
     pub fn set(&self, millis: u64) {
         let written = self.file.with_extension("new");
         let write = || {
             fs::write(&written, format!("={millis}"))?;
             fs::rename(&written, &self.file)
         };
-        let deadline = Instant::now() + WRITE_WAIT;
-        while let Err(error) = write() {
-            assert!(Instant::now() < deadline, "hook clock not written: {error}");
-            thread::sleep(Duration::from_millis(10));
+        let mut failed = None;
+        let written = crate::give_up::poll_for(|| match write() {
+            Ok(()) => Some(()),
+            Err(error) => {
+                failed = Some(error);
+                None
+            }
+        });
+        if written.is_none() {
+            panic!("hook clock not written: {failed:?}");
         }
     }
 

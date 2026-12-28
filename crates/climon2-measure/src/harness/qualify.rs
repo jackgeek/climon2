@@ -3,6 +3,7 @@
 
 use super::{Bench, Fleet, SETUP, connected, monitor::exit};
 use super::{candidate::User, host, sampler::Baseline};
+use crate::harness::within::Within;
 use crate::{evaluate::Requirement, matrix::Case, report::Qualification, sample};
 use climon2_platform::library::Loader;
 use std::{
@@ -24,7 +25,7 @@ fn unseen(measure: &Path, user: User) -> io::Result<Baseline> {
         let session = fleet.user.start(measure, title, 0, false, false)?;
         fleet.sessions.push(session);
     }
-    let mode = Baseline::of(&fleet.daemons()).mode;
+    let mode = Baseline::settled(&fleet.daemons(), SETUP)?.mode;
     Ok(Baseline::from_counts(&[(0, mode)], false))
 }
 
@@ -36,7 +37,7 @@ impl Bench {
         let baseline = unseen(&self.measure, User::new(&self.candidate, None)?)?;
         let mut fleet = Fleet::of(User::new(&self.candidate, None)?, baseline);
         let mut terminal = self.spawn(case, &fleet, &["monitor"])?;
-        terminal.wait_for_text("No sessions to show.", SETUP)?;
+        terminal.wait_for_text_within("No sessions to show.", SETUP)?;
         let mut counts = Vec::new();
         for target in [0, 1, 11] {
             while fleet.sessions.len() < target {

@@ -18,22 +18,12 @@ fn completed_install_releases_its_lock_despite_concurrent_forks() {
     let stop = AtomicBool::new(false);
     std::thread::scope(|scope| {
         scope.spawn(|| {
+            let mut held = None;
             while !stop.load(Ordering::Relaxed) {
-                // The child only sleeps and exits: both are async-signal-safe.
-                let pid = unsafe { libc::fork() };
-                if pid == 0 {
-                    let delay = libc::timespec {
-                        tv_sec: 0,
-                        tv_nsec: 20_000_000,
-                    };
-                    unsafe {
-                        libc::nanosleep(&delay, std::ptr::null_mut());
-                        libc::_exit(0);
-                    }
-                }
-                assert!(pid > 0, "fork: {}", std::io::Error::last_os_error());
-                let mut status = 0;
-                unsafe { libc::waitpid(pid, &mut status, 0) };
+                let next = Holder::fork();
+                // Each child holds what it inherited until the next is forked,
+                // so some child always shares the lock descriptor.
+                drop(held.replace(next));
             }
         });
         let result =
@@ -41,4 +31,44 @@ fn completed_install_releases_its_lock_despite_concurrent_forks() {
         stop.store(true, Ordering::Relaxed);
         result.unwrap();
     });
+}
+
+/// A forked child that holds every descriptor it inherited until it is
+/// dropped: it waits for a byte on a pipe of its own, then exits.
+struct Holder {
+    pid: libc::pid_t,
+    release: libc::c_int,
+}
+
+impl Holder {
+    fn fork() -> Self {
+        let mut pipe = [0; 2];
+        assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0, "pipe");
+        let [wait, release] = pipe;
+        climon2_platform::process::unix::before_fork();
+        // The child only reads a byte and exits: both are async-signal-safe.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            unsafe {
+                libc::read(wait, [0u8].as_mut_ptr().cast(), 1);
+                libc::_exit(0);
+            }
+        }
+        assert!(pid > 0, "fork: {}", std::io::Error::last_os_error());
+        unsafe { libc::close(wait) };
+        Self { pid, release }
+    }
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        // A later child holds a copy of this pipe too, so a byte ends the
+        // wait where closing would not.
+        unsafe {
+            libc::write(self.release, [1u8].as_ptr().cast(), 1);
+            libc::close(self.release);
+            let mut status = 0;
+            libc::waitpid(self.pid, &mut status, 0);
+        }
+    }
 }

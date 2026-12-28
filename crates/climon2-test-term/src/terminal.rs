@@ -5,7 +5,7 @@
 
 use crate::{
     cell::{Cell, Cursor},
-    input::{Host, Mouse},
+    input::{Click, Host, Mouse, MouseButton, MouseModifiers},
     signals::{HostSignal, Signals},
 };
 use alacritty_terminal::{
@@ -19,13 +19,26 @@ use alacritty_terminal::{
 use std::{
     io::{self, Read, Write},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, MutexGuard,
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
 
+/// What a timed wait of a [`Terminal`] passes time on. This crate reads no
+/// clock: a tool that measures real time, such as `climon2-measure`, gives
+/// one that reads the real clock, and a test waits with the waits that
+/// take none, which give up only as [`crate::give_up`] does.
+pub trait Timer {
+    /// Whether the wait's time is up.
+    fn expired(&mut self) -> bool;
+    /// Waits on `changed` a moment, or until it is notified, and gives the
+    /// lock back.
+    fn pause<'a, T>(&mut self, changed: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T>;
+}
+
+#[cfg(unix)]
+mod give_up;
 #[cfg(unix)]
 mod unix;
 
@@ -91,6 +104,9 @@ pub struct Options {
     /// Whether the host reports Alt-sends-Escape (mode 1036) reset, as
     /// xterm does in a UTF-8 locale, where it reports the mode unknown.
     pub alt_sends_escape_reset: bool,
+    /// Whether the host keeps a title stack: without one, it ignores
+    /// `CSI 22 t` and `CSI 23 t`, as some real terminals do.
+    pub title_stack: bool,
     /// Native scrollback rows kept by the host.
     pub history: usize,
     /// How many of the latest output bytes the terminal keeps for
@@ -106,6 +122,7 @@ impl Default for Options {
             colours: &[],
             kitty: false,
             alt_sends_escape_reset: false,
+            title_stack: true,
             history: 10_000,
             recent: RECENT_BYTES,
         }
@@ -179,6 +196,7 @@ pub(crate) struct Screen {
     replies: bool,
     colours: &'static [(usize, [u8; 3])],
     alt_reset: bool,
+    title_stack: bool,
     title: Option<String>,
     /// Queries and clipboard operations the host was asked to perform.
     requests: Vec<String>,
@@ -190,9 +208,11 @@ pub(crate) struct Screen {
     /// The reader takes nothing more until this is false again
     /// ([`Terminal::stop_reading`]).
     paused: bool,
+    /// The reader saw `paused` and takes nothing more. Until then it may
+    /// be in a read, or about to start one, that still takes output,
+    /// however long after `paused` was set (#2017).
+    parked: bool,
     error: Option<io::Error>,
-    #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) last_output: Instant,
 }
 
 impl Screen {
@@ -216,6 +236,15 @@ impl Screen {
         (0..grid.columns())
             .map(|col| Cell::of(&grid[Line(line)][Column(col)]))
             .collect()
+    }
+
+    /// The window title: the emulator's, which keeps a title stack, or the
+    /// last one set for a host without a stack.
+    fn title(&self) -> Option<String> {
+        if self.title_stack {
+            return self.title.clone();
+        }
+        self.signals.last_title()
     }
 
     /// Native scrollback rows, oldest first, without trailing blanks.
@@ -344,6 +373,7 @@ pub(crate) fn new_screen(
             replies: options.replies,
             colours: options.colours,
             alt_reset: options.alt_sends_escape_reset,
+            title_stack: options.title_stack,
             title: None,
             requests: Vec::new(),
             signals: Signals::default(),
@@ -351,8 +381,8 @@ pub(crate) fn new_screen(
             total: 0,
             eof: false,
             paused: false,
+            parked: false,
             error: None,
-            last_output: Instant::now(),
         }),
         Condvar::new(),
     ));
@@ -392,7 +422,10 @@ pub(crate) fn spawn_reader(
         loop {
             drop(
                 changed
-                    .wait_while(screen.lock().expect("screen lock"), |state| state.paused)
+                    .wait_while(screen.lock().expect("screen lock"), |state| {
+                        state.parked = state.paused;
+                        state.paused
+                    })
                     .expect("screen wait"),
             );
             let result = input.read(&mut buffer);
@@ -405,7 +438,6 @@ pub(crate) fn spawn_reader(
                     state.signals.push(&buffer[..count]);
                     state.recent.extend_from_slice(&buffer[..count]);
                     state.total += count as u64;
-                    state.last_output = Instant::now();
                     let excess = state.recent.len().saturating_sub(recent);
                     state.recent.drain(..excess);
                     while let Ok(event) = events.try_recv() {
@@ -446,7 +478,35 @@ impl Terminal {
     /// real terminal does only with SGR encoding (`CSI ? 1006 h`) and a
     /// tracking mode that reports the action on.
     pub fn mouse(&mut self, action: Mouse, row: usize, column: usize) -> io::Result<()> {
-        self.inject(|host| host.mouse(action, row, column))
+        self.mouse_with(action, MouseModifiers::NONE, row, column)
+    }
+
+    /// [`Terminal::mouse`] with `modifiers` held, which add to the report's
+    /// `Cb` (Shift 4, Alt 8).
+    pub fn mouse_with(
+        &mut self,
+        action: Mouse,
+        modifiers: MouseModifiers,
+        row: usize,
+        column: usize,
+    ) -> io::Result<()> {
+        self.inject(|host| host.mouse(action, modifiers, row, column))
+    }
+
+    /// Clicks `button` once, twice or three times at the visible-screen cell
+    /// (`row`, `column`) with `modifiers` held, sending every press and
+    /// release report of the click in one write: the program reads a double
+    /// or triple click whole, so what it makes of one never depends on real
+    /// time between presses. Refused as [`Terminal::mouse`] refuses a press.
+    pub fn click(
+        &mut self,
+        button: MouseButton,
+        click: Click,
+        modifiers: MouseModifiers,
+        row: usize,
+        column: usize,
+    ) -> io::Result<()> {
+        self.inject(|host| host.click(button, click, modifiers, row, column))
     }
 
     /// Pastes `text` unchanged between `CSI 200 ~` and `CSI 201 ~`, as a real
@@ -482,9 +542,17 @@ impl Terminal {
 
     /// Stops reading what the programs on the terminal write, as a host
     /// that stops reading does: once the terminal's buffer is full, their
-    /// writes wait. What the reader already took is still parsed.
+    /// writes wait. What the reader already took is still parsed, and a
+    /// read under way takes what comes next: only once the reader is parked
+    /// does a full buffer stay full.
     pub fn stop_reading(&self) {
         self.screen.0.lock().expect("screen lock").paused = true;
+    }
+
+    /// Whether the reader stopped for [`Terminal::stop_reading`], so that
+    /// nothing more is read until [`Terminal::resume_reading`].
+    pub(crate) fn parked(&self) -> bool {
+        self.screen.0.lock().expect("screen lock").parked
     }
 
     /// Reads what the programs write again, from where reading stopped.
@@ -509,8 +577,10 @@ impl Terminal {
     }
 
     /// The host's window title; `None` before any title or after a reset.
+    /// A host without a title stack ([`Options::title_stack`]) knows only
+    /// OSC 2 titles, and keeps the last.
     pub fn title(&self) -> Option<String> {
-        self.screen.0.lock().expect("screen lock").title.clone()
+        self.screen.0.lock().expect("screen lock").title()
     }
 
     pub fn modes(&self) -> Modes {
@@ -527,8 +597,8 @@ impl Terminal {
         self.screen.0.lock().expect("screen lock").requests.clone()
     }
 
-    /// Every OSC 7501 report and bell the host received, in the order its parser
-    /// acted on them.
+    /// Every OSC 7501 report, OSC 2 title, title-stack push and pop, and bell
+    /// the host received, in the order its parser acted on them.
     pub fn host_signals(&self) -> Vec<HostSignal> {
         self.screen
             .0
@@ -558,87 +628,164 @@ impl Terminal {
         tail(&state.recent, bytes).to_vec()
     }
 
-    pub fn wait_for_text(&mut self, text: &str, timeout: Duration) -> io::Result<()> {
-        self.wait(timeout, |screen| screen.text().contains(text))
+    /// Waits until `text` shows on the visible screen. Like every wait of a
+    /// terminal without `_timed`, it gives up only as [`give_up`] does,
+    /// after minutes, so a loaded machine never fails it.
+    pub fn wait_for_text(&mut self, text: &str) -> io::Result<()> {
+        self.wait(|screen| screen.text().contains(text))
+    }
+
+    /// [`Terminal::wait_for_text`] that fails once `timer` expires, for a
+    /// tool that measures time; a test calls the other.
+    pub fn wait_for_text_timed(&mut self, timer: &mut impl Timer, text: &str) -> io::Result<()> {
+        self.wait_timed(timer, |screen| screen.text().contains(text))
     }
 
     /// Waits until `condition` holds for the visible screen text and the
     /// cells of row `row`, asked again whenever the screen changes.
     pub fn wait_for_screen_and_row(
         &mut self,
-        timeout: Duration,
         row: usize,
         condition: impl Fn(&str, &[Cell]) -> bool,
     ) -> io::Result<()> {
-        self.wait(timeout, |screen| {
+        self.wait(|screen| condition(&screen.text(), &screen.cells(row as i32)))
+    }
+
+    /// [`Terminal::wait_for_screen_and_row`] that fails once `timer`
+    /// expires, as [`Terminal::wait_for_text_timed`] does.
+    pub fn wait_for_screen_and_row_timed(
+        &mut self,
+        timer: &mut impl Timer,
+        row: usize,
+        condition: impl Fn(&str, &[Cell]) -> bool,
+    ) -> io::Result<()> {
+        self.wait_timed(timer, |screen| {
             condition(&screen.text(), &screen.cells(row as i32))
         })
     }
 
     /// Waits until `condition` holds for the visible screen text.
-    pub fn wait_for_screen(
+    pub fn wait_for_screen(&mut self, condition: impl Fn(&str) -> bool) -> io::Result<()> {
+        self.wait(|screen| condition(&screen.text()))
+    }
+
+    /// [`Terminal::wait_for_screen`] that fails once `timer` expires, as
+    /// [`Terminal::wait_for_text_timed`] does.
+    pub fn wait_for_screen_timed(
         &mut self,
-        timeout: Duration,
+        timer: &mut impl Timer,
         condition: impl Fn(&str) -> bool,
     ) -> io::Result<()> {
-        self.wait(timeout, |screen| condition(&screen.text()))
+        self.wait_timed(timer, |screen| condition(&screen.text()))
+    }
+
+    /// [`Terminal::wait_for_screen_timed`] that asks only of a screen whose
+    /// cursor shows. The monitor hides the cursor before a frame's first
+    /// cell and shows it, where the frame has one, after its last, so such
+    /// a screen is one whole frame, never the top of one over the rest of
+    /// the frame before (#1228). A frame without a cursor is never asked of.
+    pub fn wait_for_frame_timed(
+        &mut self,
+        timer: &mut impl Timer,
+        condition: impl Fn(&str) -> bool,
+    ) -> io::Result<()> {
+        self.wait_timed(timer, |screen| {
+            screen.term.mode().contains(TermMode::SHOW_CURSOR) && condition(&screen.text())
+        })
     }
 
     /// Waits until `bytes` arrive among those received after the first
     /// `mark` ([`Terminal::received_total`] earlier), searching only those
     /// that are still kept.
-    pub fn wait_for_bytes_since(
-        &self,
-        mark: u64,
-        bytes: &[u8],
-        timeout: Duration,
-    ) -> io::Result<()> {
-        self.wait(timeout, |screen| {
-            let since = usize::try_from(screen.total.saturating_sub(mark)).unwrap_or(usize::MAX);
-            let kept = &screen.recent[screen.recent.len().saturating_sub(since)..];
-            bytes.is_empty() || kept.windows(bytes.len()).any(|window| window == bytes)
-        })
+    pub fn wait_for_bytes_since(&self, mark: u64, bytes: &[u8]) -> io::Result<()> {
+        self.wait(|screen| received_since(screen, mark, bytes))
     }
 
-    pub fn wait_for_bytes(&mut self, bytes: &[u8], timeout: Duration) -> io::Result<()> {
-        self.wait(timeout, |screen| {
-            bytes.is_empty()
-                || screen
-                    .recent
-                    .windows(bytes.len())
-                    .any(|window| window == bytes)
-        })
+    /// [`Terminal::wait_for_bytes_since`] that fails once `timer`
+    /// expires, as [`Terminal::wait_for_text_timed`] does.
+    pub fn wait_for_bytes_since_timed(
+        &self,
+        timer: &mut impl Timer,
+        mark: u64,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        self.wait_timed(timer, |screen| received_since(screen, mark, bytes))
+    }
+
+    pub fn wait_for_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.wait(|screen| received_since(screen, 0, bytes))
+    }
+
+    /// [`Terminal::wait_for_bytes`] that fails once `timer` expires, as
+    /// [`Terminal::wait_for_text_timed`] does.
+    pub fn wait_for_bytes_timed(&mut self, timer: &mut impl Timer, bytes: &[u8]) -> io::Result<()> {
+        self.wait_timed(timer, |screen| received_since(screen, 0, bytes))
     }
 
     /// Waits until `condition` holds for every host signal received so far.
     pub fn wait_for_host_signals(
         &mut self,
-        timeout: Duration,
         condition: impl Fn(&[HostSignal]) -> bool,
     ) -> io::Result<()> {
-        self.wait(timeout, |screen| condition(screen.signals.recorded()))
+        self.wait(|screen| condition(screen.signals.recorded()))
     }
 
-    fn wait(&self, timeout: Duration, condition: impl Fn(&Screen) -> bool) -> io::Result<()> {
-        let deadline = Instant::now() + timeout;
+    /// Asks `condition` of the screen now and again each time the reader
+    /// changes it, so even a screen that lasts a moment is seen; fails at
+    /// once on a reader error or the end of output, and as hung once
+    /// [`give_up`] gives up.
+    fn wait(&self, condition: impl Fn(&Screen) -> bool) -> io::Result<()> {
+        let (screen, changed) = &*self.screen;
+        crate::give_up::notified_for(screen, changed, |state| settled(state, &condition))
+            .unwrap_or_else(|| Err(not_met(&screen.lock().expect("screen lock"))))
+    }
+
+    /// [`Terminal::wait`] that fails once `timer` expires.
+    fn wait_timed(
+        &self,
+        timer: &mut impl Timer,
+        condition: impl Fn(&Screen) -> bool,
+    ) -> io::Result<()> {
         let (screen, changed) = &*self.screen;
         let mut state = screen.lock().expect("screen lock");
         loop {
-            state.check()?;
-            if condition(&state) {
-                return Ok(());
+            if let Some(result) = settled(&state, &condition) {
+                return result;
             }
-            if Instant::now() >= deadline || state.eof {
-                return Err(state.failure(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "terminal expectation not met",
-                )));
+            if timer.expired() {
+                return Err(not_met(&state));
             }
-            (state, _) = changed
-                .wait_timeout(state, deadline.saturating_duration_since(Instant::now()))
-                .expect("screen wait");
+            state = timer.pause(changed, state);
         }
     }
+}
+
+/// Whether `bytes` arrived among those received after the first `mark`,
+/// searching only those still kept; empty `bytes` always did.
+fn received_since(screen: &Screen, mark: u64, bytes: &[u8]) -> bool {
+    let since = usize::try_from(screen.total.saturating_sub(mark)).unwrap_or(usize::MAX);
+    let kept = &screen.recent[screen.recent.len().saturating_sub(since)..];
+    bytes.is_empty() || kept.windows(bytes.len()).any(|window| window == bytes)
+}
+
+/// How a wait on `state` ends now, if it does: met, failed by the reader,
+/// or never to be met once output ended.
+fn settled(state: &Screen, condition: impl Fn(&Screen) -> bool) -> Option<io::Result<()>> {
+    if let Err(error) = state.check() {
+        return Some(Err(error));
+    }
+    if condition(state) {
+        return Some(Ok(()));
+    }
+    state.eof.then(|| Err(not_met(state)))
+}
+
+/// The error of a wait whose condition was not met, showing the screen.
+fn not_met(state: &Screen) -> io::Error {
+    state.failure(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "terminal expectation not met",
+    ))
 }
 
 pub(crate) fn write(writer: &Writer, bytes: &[u8]) -> io::Result<()> {
@@ -655,4 +802,66 @@ pub(crate) fn check_size(rows: u16, cols: u16) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::give_up;
+
+    /// Output that says when a read of it starts, and gives each read the
+    /// next chunk the test sends.
+    struct Chunks {
+        reading: Sender<()>,
+        chunks: Receiver<&'static [u8]>,
+    }
+
+    impl Read for Chunks {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            // The test may be over.
+            let _ = self.reading.send(());
+            let chunk = self.chunks.recv().unwrap_or_default();
+            buffer[..chunk.len()].copy_from_slice(chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    /// #2017: a reader told to stop while it is in a read is not parked
+    /// before that read has taken its output; parked, it starts no other
+    /// read until it is told to read again.
+    #[test]
+    fn a_reader_is_parked_only_once_its_last_read_is_over() {
+        let (screen, events) = new_screen(24, 80, Options::default());
+        let (reading, started) = mpsc::channel();
+        let (send, chunks) = mpsc::channel();
+        let reader = spawn_reader(
+            Feed {
+                input: Box::new(Chunks { reading, chunks }),
+                screen: screen.clone(),
+                writer: Arc::new(Mutex::new(Box::new(io::sink()))),
+                events,
+                recent: RECENT_BYTES,
+                hang_up: |_| false,
+            },
+            |_| (),
+        );
+        let (state, changed) = &*screen;
+        give_up::received("the first read", &started);
+        state.lock().unwrap().paused = true;
+        changed.notify_all();
+        assert!(!state.lock().unwrap().parked, "parked in a read");
+        send.send(b"late").unwrap();
+        give_up::wait_for("the reader to park", || {
+            state.lock().unwrap().parked.then_some(())
+        });
+        assert_eq!(state.lock().unwrap().recent, b"late");
+        assert!(started.try_recv().is_err(), "read while parked");
+        state.lock().unwrap().paused = false;
+        changed.notify_all();
+        give_up::received("the next read", &started);
+        assert!(!state.lock().unwrap().parked, "parked while reading");
+        drop(send);
+        reader.join().unwrap();
+        assert!(state.lock().unwrap().eof);
+    }
 }

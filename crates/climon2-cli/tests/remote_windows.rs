@@ -10,14 +10,17 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
+use climon2_link_peers::{
+    Advertisement, Session,
+    stand_in::{StandInRelay, archive},
+};
 use climon2_test_term::HostModel;
-use std::{thread, time::Duration};
 use support::{
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, outside},
     processes,
     remote::kill_session,
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
@@ -49,8 +52,8 @@ fn paired(hub: &Hub, relay: &mut RelayHome, name: &str) {
 /// ADV-01, ADV-03 and SEL-04 at the Pair layer: two relays, one of them
 /// running inside a session of its own, advertise every live session in
 /// their homes but that one. The hub monitor lists them in one list beside
-/// its local session, with a machine column: `local`, or the name it knows
-/// each relay by. A session started on a relay's machine after the link
+/// its local session, with a machine column: blank, or the name it knows
+/// each relay by as a chip (#1474). A session started on a relay's machine after the link
 /// appears, and one ended there stays with its outcome. Searching a
 /// relay's name lists only its sessions.
 #[test]
@@ -68,7 +71,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
         let mut monitor = hub.monitor(MODEL);
         lists(
             &mut monitor,
-            &[&["local", "Here"], &["zebra", RELAYED], &["yak", RELAYED]],
+            &[&["Here"], &["zebra", RELAYED], &["yak", RELAYED]],
         );
         assert!(!monitor.screen().contains("--listen"), "its own session");
 
@@ -76,7 +79,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
         lists(
             &mut monitor,
             &[
-                &["local", "Here"],
+                &["Here"],
                 &["zebra", RELAYED],
                 &["yak", RELAYED],
                 &["yak", "Later"],
@@ -86,7 +89,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
         lists(
             &mut monitor,
             &[
-                &["local", "Here"],
+                &["Here"],
                 &["zebra", RELAYED],
                 &["yak", RELAYED],
                 &["Failed", "yak", "Later"],
@@ -109,7 +112,8 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
 }
 
 /// ADV-04 at the Pair layer: a session whose daemon stops answering, its
-/// threads suspended, is not withdrawn; once it ends its row, which was
+/// threads suspended, is not withdrawn by a discovery pass that probed
+/// it while suspended; once it ends its row, which was
 /// connected through its session stream, stays with its outcome. After
 /// the relay restarts, the hub monitor redials and takes its fresh
 /// snapshot: a session ended while the link was down is not advertised
@@ -136,14 +140,19 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
             .expect("the stopped session's metadata")
             .daemon_pid;
         processes::suspend(daemon);
-        thread::sleep(Duration::from_secs(6));
-        lists(&mut monitor, &all);
+        // A session started now is advertised only once a discovery pass
+        // that listed it, after the suspension, has probed its batch:
+        // every session in it, the suspended one among them, has had its
+        // probe answered or run out. The suspended one is still listed.
+        relay.kept(&titled("Later"));
+        let later: &[&str] = &["yak", "Later"];
+        lists(&mut monitor, &[all[0], all[1], all[2], later]);
         processes::resume(daemon);
         kill_session(&relay, &stopped);
         let failed: &[&str] = &["Failed", "yak", "Stopped"];
         lists(
             &mut monitor,
-            &[&["yak", RELAYED], failed, &["yak", "Ended"]],
+            &[&["yak", RELAYED], failed, &["yak", "Ended"], later],
         );
 
         relay.press_stop();
@@ -152,7 +161,12 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
         relay.start_again();
         lists(
             &mut monitor,
-            &[&["yak", RELAYED], failed, &["Disconnected", "yak", "Ended"]],
+            &[
+                &["yak", RELAYED],
+                failed,
+                &["Disconnected", "yak", "Ended"],
+                later,
+            ],
         );
 
         hub.leave(monitor);
@@ -191,14 +205,11 @@ fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
             hub.pair(&stand_in.address().to_string(), stand_in.pin());
             hub.ran(&["monitor", "edit", "stand-in", "--name", name]);
         }
-        let mut monitor = hub.monitor(MODEL);
+        let still = StillLinks::new(archive());
+        let mut monitor = hub.monitor_with(MODEL, &still.monitor());
         lists(
             &mut monitor,
-            &[
-                &["local", "Here"],
-                &["alpha", "alpha-copy"],
-                &["beta", "beta-copy"],
-            ],
+            &[&["Here"], &["alpha", "alpha-copy"], &["beta", "beta-copy"]],
         );
         hub.leave(monitor);
         alpha.finish();

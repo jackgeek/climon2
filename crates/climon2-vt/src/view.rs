@@ -13,7 +13,10 @@ pub(crate) use cursor::UNSET;
 pub use cursor::{Cursor, CursorShape};
 pub use modes::{Modes, MouseEncoding, MouseReporting};
 
-use crate::{engine::Core, render::cells};
+use crate::{
+    engine::Core,
+    render::{cells, wrapped},
+};
 use alacritty_terminal::{
     Grid, event::VoidListener, grid::Dimensions, term::cell::Cell as EngineCell,
 };
@@ -84,6 +87,22 @@ impl<'a> View<'a> {
             return 0;
         }
         self.scrolled
+    }
+
+    /// The same view with the normal screen scrolled `rows` back instead,
+    /// for a reader with a position of its own: no further than the oldest
+    /// row, or the truncation notice above it when older rows were
+    /// discarded, as [`crate::Model::scroll`] stops. The alternate screen
+    /// is never scrolled. The model's own position stays as it is.
+    pub fn scrolled_to(self, rows: usize) -> Self {
+        let Screen::Normal { history, .. } = self.screen() else {
+            return self;
+        };
+        let oldest = history.rows.len() + usize::from(history.truncated);
+        Self {
+            scrolled: rows.min(oldest),
+            ..self
+        }
     }
 
     /// The active screen, top row first; the normal screen comes with its
@@ -224,9 +243,9 @@ impl<'a> Row<'a> {
         self.cells.iter().map(Cell::of)
     }
 
-    /// The row as text: each character with its combining marks, a wide
-    /// character's spacer skipped, trailing blanks trimmed.
-    fn text(&self) -> String {
+    /// The row as plain text: each character with its combining marks, a
+    /// wide character's spacer skipped, trailing blanks trimmed.
+    pub fn text(&self) -> String {
         let mut text = String::new();
         for cell in self.cells() {
             if let Content::Narrow(glyph) | Content::Wide(glyph) = cell.content {
@@ -236,5 +255,11 @@ impl<'a> Row<'a> {
         }
         text.truncate(text.trim_end().len());
         text
+    }
+
+    /// Whether the row wraps: the text printed on it went on past its last
+    /// column onto the next row, which then continues it.
+    pub fn wraps(&self) -> bool {
+        wrapped(self.cells)
     }
 }

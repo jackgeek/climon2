@@ -7,7 +7,7 @@ use climon2_core::{
         edit::{self, Change},
         view::{self, Form, Shown},
     },
-    layout::SOCKET_PATH_MAX,
+    layout::RUNTIME_DIRECTORY_MAX,
 };
 use std::path::{Path, PathBuf};
 
@@ -80,36 +80,30 @@ fn the_folder_is_named_without_a_trailing_separator_or_dot() {
     }
 }
 
-/// The longest folder holds a session's socket in exactly the platform's
-/// limit, and one byte more is refused.
+/// The longest folder holds a session's socket in exactly the smallest
+/// system limit, 103 bytes, and one byte more is refused.
 #[test]
 fn a_folder_too_long_for_a_sessions_socket_is_refused() {
-    let most = SOCKET_PATH_MAX - "/550e8400-e29b-41d4-a716-446655440000.sock".len();
     let of = |length: usize| absolute(&"d".repeat(length - absolute("").len()));
-    let read = reads(&file(&of(most)))[0].clone().unwrap();
+    let read = reads(&file(&of(61)))[0].clone().unwrap();
     let id = "550e8400-e29b-41d4-a716-446655440000".parse().unwrap();
-    let socket = read
-        .directory
-        .unwrap()
-        .socket_path(&id, SOCKET_PATH_MAX)
-        .unwrap();
-    assert_eq!(socket.as_os_str().as_encoded_bytes().len(), SOCKET_PATH_MAX);
+    let socket = read.directory.unwrap().socket_path(&id, 103).unwrap();
+    assert_eq!(socket.as_os_str().as_encoded_bytes().len(), 103);
     // A trailing separator is no part of the folder's name.
-    chosen(&format!("{}/", of(most)));
+    chosen(&format!("{}/", of(61)));
     assert_eq!(
-        refusal(&file(&of(most + 1))),
-        format!(
-            "config.toml is invalid: runtime.directory must be at most {most} bytes, \
-             so that a session's socket fits the system's limit"
-        )
+        refusal(&file(&of(62))),
+        "config.toml is invalid: runtime.directory must be at most 61 bytes, \
+         so that a session's socket fits the system's limit"
     );
 }
 
-/// The system's limits: 103 bytes on Linux and macOS, 107 on Windows
+/// 103 bytes, the smallest system limit (Linux and macOS), less a
+/// separator, a session ID and `.sock`: one number on every platform
 /// (ADR 0003).
 #[test]
-fn the_socket_path_limit_is_the_platforms_own() {
-    assert_eq!(SOCKET_PATH_MAX, if cfg!(windows) { 107 } else { 103 });
+fn the_folder_limit_is_61_bytes() {
+    assert_eq!(RUNTIME_DIRECTORY_MAX, 61);
 }
 
 #[test]
@@ -155,6 +149,7 @@ fn attach_never_reads_the_setting() {
 
 /// The view of the setting in the file `text`, as `form`.
 fn viewed(text: &str, form: Form) -> view::View {
+    let folder = absolute("c2-run");
     let request = view::Request {
         version: "1.2.3",
         file: "/home/me/config.toml",
@@ -162,6 +157,7 @@ fn viewed(text: &str, form: Form) -> view::View {
         shown: Shown::Every,
         form,
         held: Ok,
+        folder: &folder,
     };
     view::render(&request, Some(text.as_bytes())).unwrap()
 }
@@ -181,8 +177,11 @@ fn c2_config_shows_the_folder_and_what_leaving_it_out_does() {
     assert_eq!(header, "[runtime]");
     assert!(description.starts_with("# The folder "), "{description}");
     assert!(meaning.starts_with("# Unset: ") && meaning.ends_with(" Example:"));
-    // The example, uncommented, is a folder every read accepts.
+    // The example is the folder the request names, which every read
+    // accepts uncommented.
     let example = example.strip_prefix("# directory = ").unwrap();
+    let folder = toml::Value::String(absolute("c2-run"));
+    assert_eq!(example, folder.to_string());
     assert!(reads(&format!("runtime.directory = {example}"))[0].is_ok());
 
     let path = absolute("c2-run");
@@ -215,11 +214,7 @@ fn c2_config_marks_a_wrong_folder_and_names_the_commands_that_refuse_it() {
     assert_eq!(setting["value"], "run");
     assert_eq!(setting["default"], serde_json::Value::Null);
     assert_eq!(setting["error"], "must be an absolute path");
-    let most = SOCKET_PATH_MAX - 42;
-    assert_eq!(
-        setting["allowed"],
-        format!("An absolute path of at most {most} bytes.")
-    );
+    assert_eq!(setting["allowed"], "An absolute path of at most 61 bytes.");
 }
 
 /// `change` made to the file `text`.

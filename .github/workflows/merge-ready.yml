@@ -4,7 +4,7 @@ name: Merge readiness
 # the exact PR head instead. Only the trusted script on main gets write access.
 on:
   workflow_run:
-    workflows: [Checks, Docs, Quality]
+    workflows: [Checks, Dependencies, Docs, Pages, Quality]
     types: [requested, in_progress, completed]
 
 permissions:
@@ -40,10 +40,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           OWN_RUNNERS: ${{ vars.CLIMON2_OWN_RUNNERS }}
-          MACOS_TESTS: ${{ vars.CLIMON2_MACOS_TESTS }}
-          WINDOWS_TESTS: ${{ vars.CLIMON2_WINDOWS_TESTS }}
           WINDOWS_QUALITY: ${{ vars.CLIMON2_WINDOWS_QUALITY }}
         run: |
           python3 tools/merge-ready.py publish --repo "$GITHUB_REPOSITORY" \
             --head "$HEAD_SHA" --run-id "$GITHUB_RUN_ID" --own-runners "$OWN_RUNNERS" \
-            --macos-tests "$MACOS_TESTS" --windows-tests "$WINDOWS_TESTS" --windows-quality "$WINDOWS_QUALITY"
+            --windows-quality "$WINDOWS_QUALITY"

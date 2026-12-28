@@ -15,7 +15,6 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     thread,
-    time::{Duration, Instant},
 };
 use tempfile::TempDir;
 
@@ -144,15 +143,11 @@ impl Isolation {
     /// session left its metadata.
     pub fn assert_clean(&self) {
         // A process that has exited leaves its job's count a moment later.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !JobShape::emptied(&self.job).expect("the job's processes") {
-            assert!(
-                Instant::now() < deadline,
-                "live test processes in {}",
-                self.id
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
+        crate::give_up::wait_for(&format!("no live test processes in {}", self.id), || {
+            JobShape::emptied(&self.job)
+                .expect("the job's processes")
+                .then_some(())
+        });
         let sessions = self.climon2_home().join("sessions");
         if sessions.exists() {
             for entry in fs::read_dir(sessions).expect("scan session metadata") {

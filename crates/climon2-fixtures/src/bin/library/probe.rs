@@ -2,12 +2,7 @@
 //! library must never change, and the borrowed notification descriptor.
 
 use serde_json::{Value, json};
-use std::{
-    io,
-    mem::MaybeUninit,
-    os::unix::ffi::OsStrExt,
-    time::{Duration, Instant},
-};
+use std::{io, mem::MaybeUninit, os::unix::ffi::OsStrExt};
 
 /// Every signal disposition, the calling thread's signal mask, the
 /// environment, the working directory and the standard streams.
@@ -81,40 +76,19 @@ fn stream(descriptor: i32) -> Value {
 
 /// Whether the descriptor is readable now, without waiting.
 pub fn readable(descriptor: i32) -> bool {
-    poll(descriptor, 0)
-}
-
-fn poll(descriptor: i32, milliseconds: i32) -> bool {
     let mut entry = libc::pollfd {
         fd: descriptor,
         events: libc::POLLIN,
         revents: 0,
     };
     // SAFETY: one valid pollfd entry.
-    let ready = unsafe { libc::poll(&mut entry, 1, milliseconds) };
+    let ready = unsafe { libc::poll(&mut entry, 1, 0) };
     ready == 1 && entry.revents & libc::POLLIN != 0
 }
 
-/// Polls until readable or `deadline`; returns whether it became readable.
-pub fn wait_readable(descriptor: i32, deadline: Instant) -> bool {
-    while Instant::now() < deadline {
-        if poll(descriptor, 50) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Waits until `condition` holds, bounded; returns whether it held.
-pub fn until(condition: impl Fn() -> bool) -> bool {
-    let deadline = deadline();
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::yield_now();
-    }
-    true
+/// Whether the descriptor became readable, waiting as give-up code waits.
+pub fn wait_readable(descriptor: i32) -> bool {
+    climon2_fixtures::readable(descriptor)
 }
 
 /// The descriptor's open-file properties, as the library leaves them.
@@ -208,9 +182,4 @@ pub fn restore_descriptors(original: libc::rlimit) {
         unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &original) },
         0
     );
-}
-
-/// The calling thread's deadline for anything the host waits on.
-pub fn deadline() -> Instant {
-    Instant::now() + Duration::from_secs(10)
 }

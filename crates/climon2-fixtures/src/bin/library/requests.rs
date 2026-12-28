@@ -7,11 +7,12 @@
 //! A request is JSON: `tag` (a number or a name: `"open"`, `"leave"`,
 //! `"acquire"`, `"input"`, `"resize"`, `"ready"`, `"viewing"`,
 //! `"acknowledge"`, `"focus"`, `"break"`, `"set_annotations"`,
-//! `"pull_clipboard"` or `"kill"`),
+//! `"pull_clipboard"`, `"yield"`, `"retake"` or `"kill"`),
 //! `request_id`, optional `reserved`, `fill` (a byte written over the whole
 //! request first, so inactive storage holds it), and the active member:
 //! `open` (`mode`, `reserved`, `geometry` `[cols, rows]`, token lists
-//! `required` and `optional`), `generation` (Leave and Acquire), a Kill's
+//! `required` and `optional`), `generation` (Leave, Acquire, Yield and
+//! Retake), Retake's `period` (ADR 0019), a Kill's
 //! `required` token list (#96), or an
 //! `authority` (`[generation, period, restoration_id]`) with, for Input,
 //! `bytes` (a buffer, see `startup`), for Resize, `geometry`, and for Focus
@@ -44,6 +45,8 @@ fn tag(spec: &Value) -> u32 {
         Some("break") => native::BREAK,
         Some("set_annotations") => native::SET_ANNOTATIONS,
         Some("pull_clipboard") => native::PULL_CLIPBOARD,
+        Some("yield") => native::YIELD,
+        Some("retake") => native::RETAKE,
         Some("kill") => native::KILL,
         _ => number(spec, 0),
     }
@@ -122,8 +125,14 @@ pub fn build(arena: &mut Arena, spec: &Value) -> *const native::Request {
     request.request_id = number(&spec["request_id"], 0);
     match request.tag {
         native::OPEN => request.args.open = open(arena, &spec["open"]),
-        native::LEAVE | native::ACQUIRE => {
+        native::LEAVE | native::ACQUIRE | native::YIELD => {
             request.args.generation = number(&spec["generation"], 0);
+        }
+        native::RETAKE => {
+            request.args.retake = native::Retake {
+                generation: number(&spec["generation"], 0),
+                period: number(&spec["period"], 0),
+            };
         }
         native::KILL => request.args.required = tokens(arena, &spec["required"]),
         native::INPUT => {

@@ -47,3 +47,7 @@ See [wire Display](../daemon-client/event-display.md),
 [immutable ownership](README.md#function-calls-and-ownership).
 [#63](https://github.com/jackgeek/climon2/issues/63) owns terminal application;
 [#71](https://github.com/jackgeek/climon2/issues/71) owns native fields.
+
+Display also carries the bytes of a [last screen](event-last-screen.md),
+under that record's period and restoration ID, to a role that holds no
+control.

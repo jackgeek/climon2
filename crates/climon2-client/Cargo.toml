@@ -10,7 +10,9 @@ publish.workspace = true
 crate-type = ["lib", "cdylib"]
 
 [features]
-test-hooks = []
+test-hooks = ["test-clock"]
+# The hook clock alone, which the second-release fixture also has (#2167).
+test-clock = ["climon2-platform/test-hooks"]
 
 [dependencies]
 climon2-core = { path = "../climon2-core" }
@@ -37,3 +39,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_LibraryLoader",
 ] }
+# On Unix climon2-fixtures turns the hooks on. On Windows a test that holds a
+# restoration open needs the client's clock to stand still (#2213).
+climon2-client = { path = ".", features = ["test-hooks"] }

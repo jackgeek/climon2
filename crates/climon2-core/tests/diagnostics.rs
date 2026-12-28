@@ -1,4 +1,4 @@
-use climon2_core::diagnostics::{CappedWriter, LOG_LIMIT, subscriber};
+use climon2_core::diagnostics::{CappedWriter, Dated, LOG_LIMIT, subscriber, subscriber_dated};
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
@@ -77,6 +77,39 @@ fn diagnostic_filter_controls_events_without_ansi() {
     assert!(!text.contains("hidden event"));
     assert!(!text.contains('\x1b'));
     assert!(subscriber(CappedWriter::new(io::sink()), Some("[")).is_err());
+}
+
+/// The wall clock the dated records below are written at: 2026-11-28 at
+/// 10:00:00.25 UTC.
+fn wall() -> std::time::Duration {
+    std::time::Duration::from_millis(1_795_860_000_250)
+}
+
+/// A dated log stamps each record in UTC at the time its wall clock gives,
+/// as an undated one stamps it at the system's, and honours its filter as
+/// that one does, or the build's default filter without one.
+#[test]
+fn a_dated_log_stamps_its_records_at_its_wall_clock_in_utc() {
+    let capture = Capture::default();
+    let dated = |filter| subscriber_dated(CappedWriter::new(capture.clone()), filter, Dated(wall));
+    tracing::dispatcher::with_default(&dated(Some("warn")).unwrap(), || {
+        tracing::info!("hidden event");
+        tracing::warn!("visible event");
+    });
+    tracing::dispatcher::with_default(&dated(None).unwrap(), || tracing::info!("default"));
+    let bytes = capture.0.lock().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    let at = "2026-11-28T10:00:00.25Z";
+    assert_eq!(
+        lines,
+        [
+            format!("{at}  WARN diagnostics: visible event"),
+            format!("{at}  INFO diagnostics: default"),
+        ],
+        "{text}"
+    );
+    assert!(dated(Some("[")).is_err());
 }
 
 /// #25: a failed sink is a real error, not success-shaped log output.

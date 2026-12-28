@@ -10,11 +10,12 @@ use crate::{
 };
 
 /// The engine's scroll region, which it keeps private, mirrored from the
-/// sequences that set it: whether it starts at the top row, which alone
-/// scrolls rows into history, and the row below its bottom, counted from 0.
+/// sequences that set it: its top row and the row below its bottom, counted
+/// from 0. Only a region that starts at the top row scrolls rows into
+/// history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Region {
-    top: bool,
+    top: usize,
     end: usize,
 }
 
@@ -29,10 +30,7 @@ pub(crate) struct Cursor {
 impl Region {
     /// The whole screen, as a new or fully reset engine has it.
     pub(crate) fn full(rows: usize) -> Self {
-        Self {
-            top: true,
-            end: rows,
-        }
+        Self { top: 0, end: rows }
     }
 
     /// DECSTBM as the engine applies it: ignored unless the 1-based `top`
@@ -44,7 +42,7 @@ impl Region {
             return self;
         }
         Self {
-            top: top == 1,
+            top: (top - 1).min(rows),
             end: bottom.min(rows),
         }
     }
@@ -52,14 +50,28 @@ impl Region {
     /// Whether the region starts at the top row: only such a region scrolls
     /// rows into history.
     pub(crate) fn at_top(self) -> bool {
+        self.top == 0
+    }
+
+    /// The top row, counted from 0.
+    pub(crate) fn top(self) -> usize {
         self.top
+    }
+
+    /// The rows DECSTBM names to set this region on a screen of `rows` rows;
+    /// none for the whole screen. It must name a bottom row below the top
+    /// one, so a region of the last row alone, or past it, names rows beyond
+    /// the screen, as the program did.
+    pub(crate) fn margins(self, rows: usize) -> Option<(usize, usize)> {
+        let top = self.top + 1;
+        (self != Self::full(rows)).then(|| (top, self.end.max(top + 1)))
     }
 
     /// Whether line feeds and wraps from `line` can push rows into history:
     /// only a region that starts at the top row pushes them, and only from
     /// within it.
     fn within(self, line: usize) -> bool {
-        self.top && line < self.end
+        self.at_top() && line < self.end
     }
 
     /// Whether `moves` rows down from `line` could scroll rows into history,
@@ -83,7 +95,7 @@ impl Region {
     fn scrolls_wherever_reached(self, line: usize, scrolling: Scrolling) -> bool {
         match scrolling {
             Scrolling::ClearScreen => true,
-            Scrolling::Up => self.top,
+            Scrolling::Up => self.at_top(),
             Scrolling::DeleteLines => self.on_top_row(line),
             _ => false,
         }
@@ -91,7 +103,7 @@ impl Region {
 
     /// Whether the region starts at the top row and `line` is that row.
     fn on_top_row(self, line: usize) -> bool {
-        self.top && line == 0
+        self.at_top() && line == 0
     }
 
     /// Whether text could push rows into history at `cursor`, on a screen

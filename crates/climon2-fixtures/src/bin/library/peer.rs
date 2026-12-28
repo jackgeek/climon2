@@ -11,8 +11,8 @@
 //!   of the metadata's fields;
 //! - `hello`: the reply (`{"json": ...}` merged over a valid revision-1
 //!   reply, less the members `without` names, or `{"frame": action}`, sent
-//!   once the file `after` names exists, if it names one), or `"close"` or
-//!   `"hold"`;
+//!   once the file `after` names exists, if it names one), or `"close"`,
+//!   `"hold"` or `{"hold_past": n}`;
 //! - `open` and `leave`: the actions after the library's Open, and after
 //!   each Leave; `leaves`, a list of action lists, overrides `leave` for the
 //!   first Leaves in turn, as `<kind>_each` does for any other request
@@ -20,7 +20,8 @@
 //!   `focus`: the actions after each of those requests (#94); `viewing` and
 //!   `acknowledge` after Set viewing and Acknowledge (#95); `break` after a
 //!   Break (#326); `set_annotations` after a Set annotations (#607);
-//!   `pull_clipboard` after a Pull clipboard (#1273);
+//!   `pull_clipboard` after a Pull clipboard (#1273); `yield` and `retake`
+//!   after a Yield and a Retake (ADR 0019);
 //!   `kill`: the actions after a Kill (#96);
 //! - `auxiliary`: a script of its own (its `hello` and actions) for a
 //!   second connection, accepted once the first one is and served beside
@@ -34,22 +35,33 @@
 //! body is followed by `count` copies of that byte, for bodies too long to
 //! spell in an argument), `{"raw": hex}` (bytes as they are),
 //! `{"together": [action, ...]}` (several actions' bytes in one write),
-//! `{"bytewise": action}` (an action's bytes one at a time),
 //! `{"wait": "<path>"}` (until that file exists, bounded; an expired wait is
-//! recorded as `wait_expired`), `{"pause_ms": n}` (let `n` milliseconds
-//! pass, for the library's deadlines to measure, #99),
+//! recorded as `wait_expired`), `{"pause": {"until_ms": n, "after": path,
+//! "hold": mark}}` (once the file `after` names exists, if it names one,
+//! let the library's time pass until `n` milliseconds past its clock's
+//! origin, for its deadlines to measure, #99: in a test build, whose host
+//! names the library's clock in `CLIMON2_CLIENT_CLOCK`, the clock is set
+//! to stand still there; a release archive's library has no hook clock,
+//! so there the release-timing suite holds `mark` for real time instead,
+//! as `xtask/src/release_timing/bounds.rs` says, #1798, and in any other
+//! archive run no time passes, but the daemon still goes on only once the
+//! host has drained what came before),
 //! `"close"` (recorded as `closed` once the connection is dropped),
 //! `"reset"` (a close once bytes the library sent wait unread, so the
 //! library's read meets a reset, as a daemon closing on a request it never
 //! read gives it, #292; recorded as `reset_expired` if none arrive), or
 //! `"hold"` (stop answering; keep the connection until the library closes
-//! it).
+//! it), or `{"hold_past": n}` (the same, and let `n` milliseconds pass on the
+//! library's clock, so that a limit of `n` the library set before it sent
+//! what it now waits on runs out, #2167; a release archive's library has no
+//! hook clock, and waits that long itself).
 
-use super::{abi::hex, probe};
+use super::{abi::hex, clock};
 use climon2_core::{
     protocol::{self, HelloRequest},
     wire::{FrameLimit, read_frame},
 };
+use climon2_test_net::release_timing;
 use serde_json::{Map, Value, json};
 use std::{
     fs,
@@ -61,7 +73,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
 
 const DEFAULT_SESSION: &str = "0123456789abcdef0123456789abcdef";
@@ -151,11 +162,7 @@ impl Peer {
 
     /// Waits until the library has sent `count` frames, bounded.
     pub fn await_frames(&self, count: usize) -> bool {
-        let deadline = probe::deadline();
-        while self.frames() < count && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(5));
-        }
-        self.frames() >= count
+        climon2_fixtures::poll_for(|| (self.frames() >= count).then_some(())).is_some()
     }
 
     /// Everything the connection carried, once the library closed it,
@@ -173,12 +180,10 @@ impl Peer {
     }
 }
 
-/// A serving thread's report, once it ends within the probe deadline.
+/// A serving thread's report, once it ends, waited for as give-up code
+/// waits.
 fn joined(thread: JoinHandle<Value>) -> Option<Value> {
-    let deadline = probe::deadline();
-    while !thread.is_finished() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(5));
-    }
+    climon2_fixtures::poll_for(|| thread.is_finished().then_some(()));
     thread
         .is_finished()
         .then(|| thread.join().expect("the fake daemon ends"))
@@ -296,6 +301,7 @@ impl Serving {
         match &reply {
             Value::String(word) if word == "close" => Next::Close,
             Value::String(word) if word == "hold" => Next::Hold,
+            Value::Object(held) if held.contains_key("hold_past") => hold_past(&reply),
             Value::Object(reply) if reply.contains_key("frame") => {
                 self.act(stream, &reply["frame"])
             }
@@ -318,7 +324,7 @@ impl Serving {
                         .expect("an object")
                         .remove(member.as_str().expect("a member name"));
                 }
-                self.write(stream, &frame(1, body.to_string().as_bytes()), false)
+                self.write(stream, &frame(1, body.to_string().as_bytes()))
             }
         }
     }
@@ -346,6 +352,8 @@ impl Serving {
                 0x39 => "focus",
                 0x3a => "break",
                 0x3b => "set_annotations",
+                0x3c => "yield",
+                0x3d => "retake",
                 0x3e => "pull_clipboard",
                 _ => "other",
             };
@@ -407,14 +415,15 @@ impl Serving {
                     self.wait(path);
                     return Next::Continue;
                 }
-                if let Some(pause) = action["pause_ms"].as_u64() {
-                    thread::sleep(Duration::from_millis(pause));
+                if let Some(pause) = action.get("pause") {
+                    self.pause(pause);
                     return Next::Continue;
                 }
-                let bytewise = action.get("bytewise").is_some();
-                let action = action.get("bytewise").unwrap_or(action);
+                if action.get("hold_past").is_some() {
+                    return hold_past(action);
+                }
                 let bytes = self.bytes(action);
-                self.write(stream, &bytes, bytewise)
+                self.write(stream, &bytes)
             }
         }
     }
@@ -462,20 +471,25 @@ impl Serving {
         }
     }
 
-    fn write(&self, stream: &mut UnixStream, bytes: &[u8], bytewise: bool) -> Next {
-        let written = if bytewise {
-            bytes.chunks(1).try_for_each(|byte| {
-                stream.write_all(byte)?;
-                stream.flush()?;
-                thread::sleep(Duration::from_millis(2));
-                Ok::<(), std::io::Error>(())
-            })
-        } else {
-            stream.write_all(bytes)
-        };
-        match written {
+    fn write(&self, stream: &mut UnixStream, bytes: &[u8]) -> Next {
+        match stream.write_all(bytes) {
             Ok(()) => Next::Continue,
             Err(_) => Next::Close,
+        }
+    }
+
+    /// Once the file `after` names exists, lets the library's time pass to
+    /// `pause`'s `until_ms`: on the hook clock a test build's host names,
+    /// or, against a release archive, as long as the release-timing suite
+    /// holds `hold`. The wait for `after` holds in every build, so the
+    /// host drains each record before the next is sent.
+    fn pause(&self, pause: &Value) {
+        if let Some(path) = pause["after"].as_str() {
+            self.wait(path);
+        }
+        clock::set(pause["until_ms"].as_u64().expect("a time"));
+        if let Some(mark) = pause["hold"].as_str() {
+            release_timing::hold(mark);
         }
     }
 }
@@ -505,18 +519,15 @@ fn from_hex(text: &str) -> Vec<u8> {
 /// ends without one.
 fn accept(listener: &UnixListener, over: &AtomicBool) -> Option<UnixStream> {
     listener.set_nonblocking(true).ok()?;
-    let deadline = probe::deadline();
-    while Instant::now() < deadline && !over.load(Ordering::SeqCst) {
-        if let Ok((stream, _)) = listener.accept() {
-            stream.set_nonblocking(false).ok()?;
-            stream
-                .set_read_timeout(Some(Duration::from_secs(15)))
-                .ok()?;
-            return Some(stream);
+    let stream = climon2_fixtures::poll_for(|| {
+        if over.load(Ordering::SeqCst) {
+            return Some(None);
         }
-        thread::sleep(Duration::from_millis(5));
-    }
-    None
+        listener.accept().ok().map(|(stream, _)| Some(stream))
+    })??;
+    stream.set_nonblocking(false).ok()?;
+    climon2_fixtures::limit_reads(&stream);
+    Some(stream)
 }
 
 /// Answers nothing more and keeps the connection until the library closes
@@ -539,19 +550,18 @@ fn hold(stream: &mut UnixStream, received: &Mutex<Vec<Value>>) -> bool {
 /// Waits, bounded, until bytes the library sent wait unread: whether they
 /// do.
 fn unread(stream: &UnixStream) -> bool {
-    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-    use std::os::fd::AsFd;
-    let mut ready = [PollFd::new(stream.as_fd(), PollFlags::POLLIN)];
-    let timeout = PollTimeout::try_from(probe::deadline() - Instant::now())
-        .expect("the probe deadline fits a poll");
-    poll(&mut ready, timeout).is_ok_and(|count| count == 1)
+    use std::os::fd::AsRawFd;
+    climon2_fixtures::readable(stream.as_raw_fd())
+}
+
+/// Lets the library's time pass a limit of `hold_past` milliseconds, and
+/// answers nothing more.
+fn hold_past(held: &Value) -> Next {
+    clock::pass(held["hold_past"].as_u64().expect("milliseconds"));
+    Next::Hold
 }
 
 /// Waits, bounded, for `path` to exist: whether it does.
 fn wait_file(path: &Path) -> bool {
-    let deadline = probe::deadline();
-    while !path.exists() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(5));
-    }
-    path.exists()
+    climon2_fixtures::poll_for(|| path.exists().then_some(())).is_some()
 }

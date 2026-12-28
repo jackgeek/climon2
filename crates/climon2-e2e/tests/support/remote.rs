@@ -3,16 +3,13 @@
 //! and the hub monitor and local clients that drive them.
 
 use super::{
-    Package, TIMEOUT,
+    Package,
     library::archive,
     pair::{RelayHome, links, links_file, lists, pair, rename},
 };
 use climon2_test_term::Terminal;
 use serde_json::Value;
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path};
 
 /// The kept session every relay home starts with.
 pub const RELAYED: &str = "/bin/bash -c until";
@@ -59,22 +56,29 @@ fn watching(title: &str) -> String {
 /// would end if a client that was its last participant went without
 /// leaving. Its ID.
 pub fn ordinary(package: &Package, title: &str) -> String {
+    ordinary_running(package, title, &watching(title), "SIZE 24 80")
+}
+
+/// [`ordinary`], running `script` in bash, which shows `started` once it
+/// runs, and what `$HOME/<title>.say` holds, as [`watched`] does.
+pub fn ordinary_running(package: &Package, title: &str, script: &str, started: &str) -> String {
     let before: Vec<_> = package.list().iter().map(id_of).collect();
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
     let mut command = package.command("c2");
-    command.args(["exec", "/bin/bash", "-c", &watching(title)]);
+    command.args(["exec", "/bin/bash", "-c", script]);
     if !archive() {
         command.env("CLIMON2_DAEMON_CLOCK", &clock);
     }
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal.wait_for_text("SIZE 24 80", TIMEOUT).unwrap();
+    terminal.wait_for_text(started).unwrap();
     let id = package
         .list()
         .iter()
         .map(id_of)
         .find(|id| !before.contains(id))
         .expect("the new session is listed");
+    past_restoration(package, &mut terminal, title, "LIVE-ordinary");
     super::detach(&mut terminal, &id);
     id
 }
@@ -92,16 +96,40 @@ pub fn listed(package: &Package) -> Vec<String> {
 /// its daemon reading a turn clock nothing advances ([`T0`]): its status
 /// never times out, and it never loses a reader for taking no progress.
 pub fn kept(package: &Package, script: &str) -> String {
+    kept_with(package, &[], script)
+}
+
+/// [`kept`], started with `options` of `c2 exec`.
+pub fn kept_with(package: &Package, options: &[&str], script: &str) -> String {
+    kept_hooked(package, options, script, &[])
+}
+
+/// As [`watched`], by a session daemon that does not offer the capability
+/// family `family` (its test hook; a test build only): a daemon from
+/// before that family.
+pub fn watched_without(package: &Package, title: &str, family: &Path) -> String {
+    let withheld = [("CLIMON2_DAEMON_WITHHOLD", family)];
+    kept_hooked(package, &[], &watching(title), &withheld)
+}
+
+/// [`kept_with`], its daemon given `more` test hooks too.
+pub fn kept_hooked(
+    package: &Package,
+    options: &[&str],
+    script: &str,
+    more: &[(&str, &Path)],
+) -> String {
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
-    let mut hooks = Vec::new();
+    let mut hooks = more.to_vec();
     if !archive() {
         hooks.push(("CLIMON2_DAEMON_CLOCK", clock.as_path()));
     }
+    let command = ["--detached", "/bin/bash", "-c", script];
     let output = super::scripted_with(
         package,
         "c2",
-        &["exec", "--detached", "/bin/bash", "-c", script],
+        &[&["exec"], options, &command].concat(),
         std::process::Stdio::piped(),
         &hooks,
     );
@@ -134,15 +162,41 @@ pub fn past_restoration(package: &Package, terminal: &mut Terminal, title: &str,
 /// `expected`.
 pub fn received_by(package: &Package, title: &str, expected: &[u8]) {
     let path = package.isolation.home().join(format!("{title}.got"));
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let got = fs::read(&path).unwrap_or_default();
         if got == expected {
-            return;
+            return Some(());
         }
-        assert!(Instant::now() < deadline, "received {got:?}");
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "received {got:?}");
+        None
+    })
+}
+
+/// Waits until the daemon of the [`watched`] session `title` has served
+/// everything `monitor`, which shows the session at its own `size`, asked
+/// of it, before another client takes control: types `key`, and waits
+/// until the session has received exactly `all`, which ends with it.
+///
+/// Enter on a session takes control of it. Where the monitor controls the
+/// session already, as after its initial selection chose it, the daemon
+/// answers with no grant and no restoration, so nothing on the screen says
+/// whether that request has arrived; one that arrives after another client
+/// took control takes it back (#2379). A client's requests are served in
+/// the order they were made, so the key arrives only after it.
+pub fn settled(
+    package: &Package,
+    monitor: &mut Terminal,
+    (title, size): (&str, &str),
+    (key, all): (&str, &[u8]),
+) {
+    // Keys typed before the restoration is ready are discarded.
+    let ready = monitor.wait_for_screen(|screen| {
+        let top = screen.lines().next().unwrap_or_default();
+        super::names(top, title) && top.contains("   Controlling") && screen.contains(size)
+    });
+    assert!(ready.is_ok(), "{title} not ready:\n{}", monitor.screen());
+    monitor.send(key).unwrap();
+    received_by(package, title, all);
 }
 
 /// Ends every [`watched`] session on `package`'s machine. Stopping a
@@ -167,34 +221,52 @@ pub fn sessions(package: &Package) -> Vec<String> {
 
 /// Waits until `done` holds of `package`'s session metadata.
 pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done(&sessions(package)) {
-        assert!(Instant::now() < deadline, "{:?}", sessions(package));
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (done(&sessions(package))).then_some(()));
+    assert!(reached.is_some(), "{:?}", sessions(package));
 }
 
 /// Opens the large sessions drawer, searches for `text` and selects its
-/// one row once
-/// it is Running: Enter acquires only a row whose client is connected,
-/// and a row shows its status only then. A title can come before.
+/// one row once it is Running: Enter acquires only a row whose client is
+/// connected, and a row shows its status only then. A title can come before.
+pub fn enter(monitor: &mut Terminal, text: &str) {
+    monitor.send("\x07").unwrap();
+    let open = |screen: &str| super::drawer::large(screen).is_some();
+    monitor.wait_for_screen(open).unwrap();
+    highlights(monitor, "Running", text);
+    monitor.send("\r").unwrap();
+    // The centred drawer leaves the session's text in sight, so only its
+    // going says the Enter was taken.
+    super::drawer::wait_closed(monitor);
+}
+
+/// Searches the open large sessions drawer for `text`, and waits until its
+/// one row has the status `status` and is highlighted: a key that acts on
+/// the highlighted row then acts on that session, whatever rows come.
 ///
 /// A row with no title yet is labelled by its command, which can match the
 /// search by its letters: the highlight can then stay on a row whose title
-/// stops it matching, and is cleared until the user moves it (#663, #1018).
-/// So once the row is the one match, Down highlights it, or keeps it
-/// there, and Enter waits until the screen shows it highlighted: an Enter
-/// with no row highlighted would do nothing, and nothing would show it.
-pub fn enter(monitor: &mut Terminal, text: &str) {
-    monitor.send("\x1dg").unwrap();
-    let open = |screen: &str| super::drawer::large(screen).is_some();
-    monitor.wait_for_screen(TIMEOUT, open).unwrap();
+/// stops it matching, and is cleared until the user moves it or changes the
+/// search (#663, #1018). So while the row is not highlighted, the search's
+/// last letter is typed again: that highlights the first match, and leaves
+/// the highlight on a row that has it. Down would not: with a row that came
+/// to match since the screen was read, it moves on to that one (#2495).
+pub fn highlights(monitor: &mut Terminal, status: &str, text: &str) {
     monitor.send(text).unwrap();
-    lists(monitor, &[&["Running", text]]);
-    monitor.send("\x1b[B").unwrap();
-    let what = format!("{text} highlighted");
-    climon2_test_term::give_up::wait_for(&what, || highlighted(monitor, text).then_some(()));
-    monitor.send("\r").unwrap();
+    lists(monitor, &[&[status, text]]);
+    let last = text.chars().next_back().expect("a search");
+    let mut read = None;
+    climon2_test_term::give_up::until(|gave_up| {
+        // Counted before the screen is read, so what comes since is news.
+        let received = monitor.received_total();
+        if highlighted(monitor, text) {
+            return Some(());
+        }
+        assert!(!gave_up, "{text} not highlighted:\n{}", monitor.screen());
+        if read.replace(received) != Some(received) {
+            monitor.send(format!("\x7f{last}")).unwrap();
+        }
+        None
+    });
 }
 
 /// Whether the open large drawer's row naming `text` is highlighted: it
@@ -209,7 +281,7 @@ fn highlighted(monitor: &Terminal, text: &str) -> bool {
 
 /// Waits until `terminal` shows `text`.
 pub fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!("{text:?} never shown:\n{}", terminal.screen());
     }
 }
@@ -263,7 +335,11 @@ pub fn local_monitor(package: &Package) -> Terminal {
     let home = package.isolation.climon2_home();
     let suppressed = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
     fs::write(home.join("monitor-preferences.toml"), suppressed).unwrap();
-    fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
+    fs::write(
+        home.join("config.toml"),
+        "tui = { show_key_hints = false, show_tips = false }\n",
+    )
+    .unwrap();
     let mut command = package.command("c2");
     command.arg("monitor");
     Terminal::spawn(command, 28, 110).unwrap()

@@ -6,26 +6,34 @@
 //! own name and sessions. A broken connection builds its own bytes after
 //! the handshake, so that it can send what the link code never would.
 //! Neither ships.
+//!
+//! It sets no time limit of its own on the hub monitor (#1707). It waits for
+//! each connection until the test finishes, and a held connection lost
+//! before its link is established does not use up its plan: the hub
+//! monitor's redial is served with it. On a loaded machine either can
+//! happen with nothing wrong, and then a relay that gave up, or moved on to
+//! the next plan, would leave the hub monitor dialling a closed port.
 
 use crate::handshake::{self, Transport};
-use crate::stand_in::{Seeded, run};
+use crate::stand_in::{LinkClock, MINTED, Seeded, run};
 use climon2_link::{
     Advertisement, Carrier, Hello, HubRecord, Introduction, Invitation, Invitations, Link, Next,
     PublicKey, Randomness, RelayEnd, RelayRecord, RelayStream, Revisions, StaticKey, Time, drive,
 };
+use climon2_platform::link_socket::LinkStream;
+use climon2_test_term::give_up;
 use std::{
-    io::{self, ErrorKind, Read, Write},
-    net::{SocketAddr, TcpListener, TcpStream},
+    io::{self, Read, Write},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-const WAIT: Duration = Duration::from_secs(20);
 /// How long one wait for bytes lasts on a held connection, so that the
 /// test's word to move on is noticed.
 const TICK: Duration = Duration::from_millis(10);
@@ -70,35 +78,40 @@ pub struct HostileRelay {
     address: SocketAddr,
     pin: String,
     moving_on: Arc<AtomicBool>,
+    finishing: Arc<AtomicBool>,
     heard: Receiver<Heard>,
     served: Option<JoinHandle<()>>,
+    /// The clock its links run on.
+    clock: LinkClock,
 }
 
 impl HostileRelay {
     /// Starts a relay that suggests `name`, in pairing and in its Hello.
     pub fn start(name: &str, plans: Vec<Plan>) -> Self {
-        let mut randomness = Seeded::now();
+        let mut randomness = Seeded::fresh();
         let mut private = [0; 32];
         randomness.fill(&mut private);
         let identity = StaticKey::from_private(private);
         let introduction = Introduction::new(*identity.public().as_bytes(), name).unwrap();
         let invitations = Invitations::new(introduction);
-        let started = Instant::now();
-        let pin = invitations.mint(Time::since_start(started.elapsed()), &mut randomness);
+        let pin = invitations.mint(MINTED, &mut randomness);
         climon2_test_term::blanket::pin(&pin.to_string());
         climon2_test_term::blanket::key(&private);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let moving_on = Arc::new(AtomicBool::new(false));
+        let finishing = Arc::new(AtomicBool::new(false));
         let (tell, heard) = mpsc::channel();
+        let clock = LinkClock::default();
         let server = Server {
             listener,
             invitations,
             identity,
             private,
             name: name.to_owned(),
-            started,
+            clock: clock.clone(),
             moving_on: Arc::clone(&moving_on),
+            finishing: Arc::clone(&finishing),
             tell,
         };
         let served = thread::spawn(move || server.serve(plans, &mut randomness));
@@ -106,9 +119,17 @@ impl HostileRelay {
             address,
             pin: pin.to_string(),
             moving_on,
+            finishing,
             heard,
             served: Some(served),
+            clock,
         }
+    }
+
+    /// The clock its links run on, which stands still until its test has
+    /// it follow a hook clock's file.
+    pub fn clock(&self) -> &LinkClock {
+        &self.clock
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -128,12 +149,16 @@ impl HostileRelay {
 
     /// What the next planned connection heard, once it is over.
     pub fn heard(&self) -> Heard {
-        self.heard.recv_timeout(WAIT * 2).unwrap()
+        give_up::wait_for("a planned connection over", || self.heard.try_recv().ok())
     }
 
-    /// Waits until every plan is served; the listener closes with it.
+    /// Ends the held connection and serves no other; the listener closes.
     pub fn finish(mut self) {
+        self.finishing.store(true, Ordering::Relaxed);
         self.move_on();
+        // Wakes a wait for the next connection, which then sees the finish.
+        // The listener may be closed already, when every plan is served.
+        let _ = TcpStream::connect(self.address);
         self.served.take().unwrap().join().unwrap();
     }
 }
@@ -147,71 +172,79 @@ struct Server {
     /// needs.
     private: [u8; 32],
     name: String,
-    started: Instant,
+    clock: LinkClock,
     moving_on: Arc<AtomicBool>,
+    finishing: Arc<AtomicBool>,
     tell: Sender<Heard>,
 }
 
 impl Server {
     fn serve(&self, plans: Vec<Plan>, randomness: &mut Seeded) {
         let mut pairing = RelayEnd::new(Revisions::published(), self.invitations.clone());
-        run(&mut pairing, &self.listener, self.started, randomness);
-        let now = Time::since_start(self.started.elapsed());
-        let Invitation::Paired(hub) = self.invitations.invitation(now) else {
+        run(&mut pairing, &self.listener, &self.clock, randomness);
+        let Invitation::Paired(hub) = self.invitations.invitation(MINTED) else {
             return;
         };
         let hub = PublicKey::from_bytes(*hub.key());
         // `c2 monitor pair` reports a pairing only once its first link
         // succeeds, and ends that link itself.
-        let Some(stream) = self.accept() else {
-            return;
+        let pairing_link = Plan::Held {
+            advertised: Vec::new(),
+            answer: Box::new(|_| Vec::new()),
         };
-        self.held(
-            stream,
-            hub,
-            Vec::new(),
-            Box::new(|_| Vec::new()),
-            randomness,
-        );
+        if self.played(pairing_link, hub, randomness).is_none() {
+            return;
+        }
         for plan in plans {
-            let Some(stream) = self.accept() else {
+            let Some(heard) = self.played(plan, hub, randomness) else {
                 return;
-            };
-            let heard = match plan {
-                Plan::Held { advertised, answer } => {
-                    Heard::Held(self.held(stream, hub, advertised, answer, randomness))
-                }
-                Plan::Broken(units) => Heard::Broken(self.broken(stream, &units, randomness)),
             };
             let _ = self.tell.send(heard);
         }
     }
 
-    /// The next link connection, unless none comes in time.
-    fn accept(&self) -> Option<TcpStream> {
-        self.listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + WAIT;
-        while Instant::now() < deadline {
-            if let Ok((stream, _)) = self.listener.accept() {
-                stream.set_nonblocking(false).unwrap();
-                self.moving_on.store(false, Ordering::Relaxed);
-                return Some(stream);
+    /// What `plan` heard on the connection it was played to its end on.
+    /// A held plan is played again on the next connection while none
+    /// establishes its link. Nothing once the test finishes.
+    fn played(&self, mut plan: Plan, hub: PublicKey, randomness: &mut Seeded) -> Option<Heard> {
+        loop {
+            let stream = self.accept()?;
+            match &mut plan {
+                Plan::Held { advertised, answer } => {
+                    if let Some(heard) = self.held(stream, hub, advertised, answer, randomness) {
+                        return Some(Heard::Held(heard));
+                    }
+                }
+                Plan::Broken(units) => {
+                    return Some(Heard::Broken(self.broken(stream, units, randomness)));
+                }
             }
-            thread::sleep(TICK);
         }
-        None
+    }
+
+    /// The next link connection, however long it takes, unless the test
+    /// finishes first.
+    fn accept(&self) -> Option<TcpStream> {
+        let (stream, _) = self.listener.accept().ok()?;
+        if self.finishing.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.moving_on.store(false, Ordering::Relaxed);
+        Some(stream)
     }
 
     /// Holds one link connection with the link code until the test moves
-    /// on or the hub monitor ends it; every session-stream record it heard.
+    /// on or the hub monitor ends it; every session-stream record it heard,
+    /// unless the connection ended before its link was established with
+    /// the test not moving on.
     fn held(
         &self,
         stream: TcpStream,
         hub: PublicKey,
-        advertised: Vec<Advertisement>,
-        mut answer: Answer,
+        advertised: &[Advertisement],
+        answer: &mut Answer,
         randomness: &mut Seeded,
-    ) -> Vec<HubRecord> {
+    ) -> Option<Vec<HubRecord>> {
         let hello = Hello::new(RELEASE, &self.name, 1_048_576).unwrap();
         let mut link = RelayEnd::new(Revisions::published(), self.invitations.clone()).linking(
             self.identity.clone(),
@@ -220,6 +253,7 @@ impl Server {
         );
         let mut unsaid = Some(advertised);
         let mut heard = Vec::new();
+        let mut established = false;
         let between = |end: &mut RelayEnd| {
             if self.moving_on.load(Ordering::Relaxed) {
                 return Ok(Next::Stop);
@@ -227,9 +261,11 @@ impl Server {
             if !matches!(end.link(), Link::Established(_)) {
                 return Ok(Next::Wait);
             }
+            established = true;
             let mut sent = false;
             for advertisement in unsaid.take().into_iter().flatten() {
-                sent |= end.send(&RelayRecord::Advertisement(advertisement)).is_ok();
+                let advertisement = RelayRecord::Advertisement(advertisement.clone());
+                sent |= end.send(&advertisement).is_ok();
             }
             for record in end.records() {
                 for answered in answer(&record) {
@@ -245,11 +281,12 @@ impl Server {
             Ok([Next::Wait, Next::Step][usize::from(sent)])
         };
         let mut wire = Quick {
-            stream,
-            started: self.started,
+            stream: stream.into(),
+            clock: self.clock.clone(),
         };
         let _ = drive(&mut link, &mut wire, randomness, between);
-        heard
+        let played = established || self.moving_on.load(Ordering::Relaxed);
+        played.then_some(heard)
     }
 
     /// Runs one link connection by hand: the opening exchange, the
@@ -261,7 +298,11 @@ impl Server {
         units: &[(u32, Vec<u8>)],
         randomness: &mut Seeded,
     ) -> Vec<Vec<u8>> {
-        stream.set_read_timeout(Some(WAIT)).unwrap();
+        // A hub monitor that never answers ends its test as hung.
+        let ending = stream.try_clone().unwrap();
+        let _watch = give_up::watch(move || {
+            let _ = ending.shutdown(Shutdown::Both);
+        });
         let mut request = [0; 26];
         stream.read_exact(&mut request).unwrap();
         stream.write_all(&REPLY).unwrap();
@@ -312,16 +353,17 @@ fn hello_record(release: &str, name: &str, largest: u32) -> Vec<u8> {
     record
 }
 
-/// One TCP connection whose waits are short, so that a word to move on is
-/// heard between them.
+/// One link connection whose waits are short, so that a word to move on is
+/// heard between them, read through the link socket as a relay reads its
+/// link.
 struct Quick {
-    stream: TcpStream,
-    started: Instant,
+    stream: LinkStream,
+    clock: LinkClock,
 }
 
 impl Carrier for Quick {
     fn now(&mut self) -> Time {
-        Time::since_start(self.started.elapsed())
+        self.clock.now()
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -330,13 +372,7 @@ impl Carrier for Quick {
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         let wait = wait.unwrap_or(TICK).clamp(Duration::from_millis(1), TICK);
-        self.stream.set_read_timeout(Some(wait))?;
-        self.stream
-            .read(buffer)
-            .map_err(|error| match error.kind() {
-                ErrorKind::WouldBlock => ErrorKind::TimedOut.into(),
-                _ => error,
-            })
+        self.stream.read(buffer, wait)
     }
 }
 

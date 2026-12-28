@@ -14,7 +14,7 @@ largest record it accepts and its
 |---|---|---|
 | Release | `text`, 1 to 64 [bytes](../TERMS.md#byte) | The sender's climon2 release version. |
 | Name | `text`, 0 to 64 bytes | The sender's suggested display name, its hostname by default. |
-| Capabilities | `tokens`, at most 64 of at most 64 bytes | The sender's link capability tokens. No release lists one yet. |
+| Capabilities | `tokens`, at most 64 of at most 64 bytes | The sender's link capability tokens. Every hub monitor and relay lists [`yield-v1`](README.md#capabilities). |
 | Largest record | `u32`, at least 16,384 | The longest record, tag included, that the sender accepts. |
 | Monitor instance | 16 bytes exactly, with no length prefix | The sender's monitor instance ID. |
 

@@ -1,18 +1,34 @@
 //! Paths as they cross the native client interface, `cm1_path` (native
-//! revision 1): native Unix bytes as `CM1_NATIVE_UNIX`, and on Windows
-//! UTF-16LE code units as `CM1_NATIVE_WINDOWS`. Each platform rejects every
-//! other encoding.
+//! revision 1). Each platform has one encoding and rejects every other.
+//!
+//! On Unix (`native_path.unix.rs`) a path crosses as its own bytes,
+//! `CM1_NATIVE_UNIX`: absolute, without NUL, shorter than `PATH_MAX`, with
+//! invalid UTF-8 kept. On Windows (`native_path.windows.rs`) it crosses as
+//! UTF-16LE code units, `CM1_NATIVE_WINDOWS` (#318): an even number of
+//! bytes naming an absolute drive-letter or UNC path, without NUL, at most
+//! 32767 code units, with unpaired surrogates kept.
 use climon2_core::native;
 use std::path::{Path, PathBuf};
 
-pub use native_encoding::{ENCODING, RULE, decode, encode};
+/// This platform's `cm1_path` encoding: `CM1_NATIVE_UNIX` on Unix,
+/// `CM1_NATIVE_WINDOWS` on Windows.
+pub const ENCODING: u32 = os::ENCODING;
 
-#[cfg(unix)]
-use unix as native_encoding;
+/// What [`decode`] requires, in words, as the library reports a refusal.
+/// Each platform words its own rule.
+pub const RULE: &str = os::RULE;
 
-#[cfg(windows)]
-#[path = "native_path/windows.rs"]
-mod native_encoding;
+/// `path` in this platform's [`ENCODING`]: its bytes exactly on Unix, its
+/// UTF-16 code units little-endian on Windows.
+pub fn encode(path: &Path) -> Vec<u8> {
+    os::encode(path)
+}
+
+/// The path `bytes` name in this platform's [`ENCODING`], if they keep its
+/// [`RULE`]: an absolute path without NUL, within the platform's longest.
+pub fn decode(bytes: &[u8]) -> Option<PathBuf> {
+    os::decode(bytes)
+}
 
 /// A path encoded for the native interface, owned while a `cm1_path`
 /// borrows it.
@@ -43,32 +59,12 @@ pub fn parse(encoding: u32, bytes: &[u8]) -> Option<PathBuf> {
 }
 
 #[cfg(unix)]
-mod unix {
-    use crate::runtime::PATH_MAX;
-    use climon2_core::native;
-    use std::{
-        ffi::OsString,
-        os::unix::ffi::{OsStrExt, OsStringExt},
-        path::{Path, PathBuf},
-    };
-
-    pub const ENCODING: u32 = native::NATIVE_UNIX;
-
-    /// What `decode` requires, as the library reports a refusal.
-    pub const RULE: &str =
-        "paths must be absolute native Unix paths without NUL, shorter than PATH_MAX";
-
-    /// The path's bytes, exactly.
-    pub fn encode(path: &Path) -> Vec<u8> {
-        path.as_os_str().as_bytes().to_vec()
-    }
-
-    /// Absolute native Unix bytes, copied byte for byte: invalid UTF-8 is
-    /// preserved; NUL and paths the system cannot open (`PATH_MAX` bytes or
-    /// more) are rejected.
-    pub fn decode(bytes: &[u8]) -> Option<PathBuf> {
-        let absolute =
-            bytes.len() < PATH_MAX && bytes.first() == Some(&b'/') && !bytes.contains(&0);
-        absolute.then(|| PathBuf::from(OsString::from_vec(bytes.to_vec())))
-    }
-}
+#[path = "native_path.unix.rs"]
+mod unix;
+#[cfg(unix)]
+use unix as os;
+#[cfg(windows)]
+#[path = "native_path.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;

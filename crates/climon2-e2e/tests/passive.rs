@@ -16,7 +16,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use support::{Package, TIMEOUT, library::INSTANCE_DESCRIPTORS, passive::*};
+use support::{Package, detach, library::INSTANCE_DESCRIPTORS, passive::*, type_until};
 
 /// A session daemon of the installed release: `c2 exec` of the generic
 /// fixture, which sets the title `first`, prints `TITLE-SET`, waits for
@@ -34,17 +34,25 @@ struct Session {
 
 impl Session {
     fn start(package: &Package, root: &Path) -> Self {
+        Self::running(package, root, &[])
+    }
+
+    /// [`Session::start`], with the fixture's actions `answering` between
+    /// `TITLE-SET` and its wait for `go`.
+    fn running(package: &Package, root: &Path, answering: &[&str]) -> Self {
         let (go, end) = (root.join("go"), root.join("end"));
         let mut command = package.command("c2");
         command.args(["exec", "climon2-fixture", "print", "\x1b]2;first\x07"]);
-        command.args(["print", "TITLE-SET", "await-file"]);
+        command.args(["print", "TITLE-SET"]);
+        command.args(answering);
+        command.arg("await-file");
         command.arg(&go);
         command.args(["print", "\x1b]2;\x07\x1b]2;café\x07\x1bc\x1b]0;last\x07"]);
         command.args(["print", "BURST-DONE", "await-file"]);
         command.arg(&end);
         let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
         // The title precedes this text through the daemon's terminal.
-        terminal.wait_for_text("TITLE-SET", TIMEOUT).unwrap();
+        terminal.wait_for_text("TITLE-SET").unwrap();
         let metadata = package.metadata();
         let id = metadata.session_id.to_string();
         Self {
@@ -61,17 +69,14 @@ impl Session {
         }
     }
 
-    /// The same session, detached by its client's escape prefix: its
-    /// command keeps running with no attachment.
+    /// The same session, detached by its client's escape prefix once its
+    /// fixture answered typed input, which shows that the client takes keys
+    /// (#2154): its command keeps running with no attachment.
     fn detached(package: &Package, root: &Path) -> Self {
-        let mut session = Self::start(package, root);
-        session.terminal.send(b"\x1dd").unwrap();
-        assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
-        let notice = format!("climon2: detached from session {}", session.id);
-        session
-            .terminal
-            .wait_for_bytes(notice.as_bytes(), TIMEOUT)
-            .unwrap();
+        let answering = ["raw", "await-input", "PROBE", "print", "TAKES-KEYS"];
+        let mut session = Self::running(package, root, &answering);
+        type_until(&mut session.terminal, "PROBE", "TAKES-KEYS");
+        detach(&mut session.terminal, &session.id);
         session
     }
 
@@ -256,12 +261,9 @@ fn installed_library_registers_passively_while_controlled_elsewhere_and_relays_t
     let report = script(&package, &root, passive_steps(&package, &session, 3));
     let attached = json!({ "lifecycle": "attached", "attachments": 1, "controlled": true });
     assert_passive(&report, 3, &attached);
-    session
-        .terminal
-        .wait_for_text("BURST-DONE", TIMEOUT)
-        .unwrap();
+    session.terminal.wait_for_text("BURST-DONE").unwrap();
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 
@@ -343,6 +345,8 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
     let daemon = package.metadata().daemon_pid;
     let mut startup = session.startup(&package, 8);
     startup["limits"] = json!({ "leave_ms": 300 });
+    let log = root.join("lost-leave.log");
+    startup["diagnostics"] = logged_to(&log);
     let steps = json!([
         { "do": "create", "startup": startup },
         { "do": "submit", "request": open(1, &REQUIRED, &["title-v1"]) },
@@ -350,11 +354,15 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
         { "do": "drain", "until": { "tag": INITIAL_METADATA } },
         { "do": "signal", "pid": daemon, "signal": "stop" },
         { "do": "shutdown" },
+        // The Leave's deadline is the only one left to keep.
+        kept_at(1, &log),
+        clock_at(301),
         { "do": "wait_run" },
         { "do": "finish" },
         { "do": "signal", "pid": daemon, "signal": "continue" },
     ]);
-    let report = script(&package, &root, steps);
+    let report = script(&package, &root, steps.clone());
+    assert_clock_moved(&report, &steps);
     assert_opened(
         step(&report, 3)["records"].as_array().unwrap(),
         1,
@@ -363,7 +371,7 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
     );
     assert_eq!(step(&report, 4), "signalled");
     assert_success(step(&report, 5));
-    let (records, terminal) = finished(step(&report, 7));
+    let (records, terminal) = finished(step(&report, 9));
     assert_eq!(records.len(), 1, "{records:#?}");
     assert_diagnostic(&records[0], 8, ORIGIN_LIBRARY, "timeout");
     assert_terminal(
@@ -372,7 +380,7 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
         (CLIENT_FAILED, RETRY_NONE, LEAVE_INDETERMINATE),
         Some((ORIGIN_LIBRARY, "timeout")),
     );
-    assert_eq!(step(&report, 8), "signalled");
+    assert_eq!(step(&report, 10), "signalled");
     assert_all_released(&report["ledger"]);
     session.end();
     package.assert_clean();
@@ -415,23 +423,16 @@ fn installed_library_rejects_a_daemon_whose_frames_exceed_wire_frame_bytes() {
     package.assert_clean();
 }
 
-/// How long a call the contract keeps free of daemon I/O and waiting may
-/// take on a loaded host: far less than the time the stalled daemon is
-/// stalled.
-const PROMPT_US: u64 = 1_000_000;
-
-fn assert_prompt(call: &Value) {
-    let elapsed = call["elapsed_us"].as_u64().unwrap();
-    assert!(elapsed < PROMPT_US, "{elapsed} µs: {call:#}");
-}
-
 /// LIB-05 Library and Fault (a stalled instance does not stop another, and
 /// `submit`, `drain` and `release_delivery` never perform daemon I/O or
 /// wait): instance `stalled` sends its Open to a fake daemon that does not
 /// answer; meanwhile instance `live` registers with a real session daemon,
 /// drains its Response and Initial metadata, and shuts down with its Leave
 /// confirmed. The stalled instance's `submit` of a Leave, `drain` and
-/// `snapshot`, and every `live` drain and release, return at once. Once the
+/// `snapshot`, and every `live` drain and release, return while the fake
+/// daemon is still stalled: it answers only once the scenario touches its
+/// file, after them. How long each took is a real-time bound, kept by the
+/// release-timing suite (#1820), not here. Once the
 /// fake daemon answers, the stalled instance's Open succeeds and its queued
 /// Leave departs, sent only after the Initial metadata.
 #[test]
@@ -468,22 +469,20 @@ fn installed_library_instance_stalled_by_its_daemon_never_stops_another() {
     let records = live["records"].as_array().unwrap();
     assert_opened(records, 1, 2, &SELECTED);
     for drain in live["drains"].as_array().unwrap() {
-        assert_prompt(drain);
+        assert_success(&drain["call"]);
         if drain.get("release").is_some() {
             for call in drain["release"]["calls"].as_array().unwrap() {
                 assert_success(call);
             }
-            assert_prompt(&drain["release"]);
         }
     }
     let submit = step(&report, 8);
     assert_success(submit);
-    assert_prompt(submit);
     let drain = &step(&report, 9)["drains"][0];
     assert_eq!(drain["drained"]["kind"], EMPTY, "{drain:#}");
-    assert_prompt(drain);
+    assert_success(&drain["call"]);
     let snapshot = step(&report, 10);
-    assert_prompt(snapshot);
+    assert_success(&snapshot["call"]);
     assert_eq!(snapshot["output"]["request_records"], 1, "{snapshot:#}");
     assert_eq!(snapshot["output"]["operations"], 2, "{snapshot:#}");
     let (rest, terminal) = finished(step(&report, 12));

@@ -1,4 +1,5 @@
-//! Bounded waits on child processes, so a wedged child fails its test instead of hanging it.
+//! Waits on child processes that give up as give-up code does, so a wedged child fails its
+//! test instead of hanging it or outliving it.
 use nix::{
     libc,
     sys::signal::{self, Signal},
@@ -8,8 +9,6 @@ use std::{
     io,
     os::unix::process::ExitStatusExt,
     process::{Child, ExitStatus},
-    thread,
-    time::{Duration, Instant},
 };
 
 /// A child of this process, which only this process can reap: a spawned `Child`, or the PID
@@ -30,20 +29,26 @@ impl ChildProcess for u32 {
     }
 }
 
-/// Reaps `child` once it exits, polling until `bound` passes. A child still running then is
-/// killed and reaped, and `None` is returned.
-pub fn exit_within(child: impl ChildProcess, bound: Duration) -> Option<ExitStatus> {
+/// Reaps `child` once it exits, polling as [`crate::give_up`] does. A child
+/// still running when that gives up is killed and reaped, and `None` is
+/// returned.
+pub fn exited(child: impl ChildProcess) -> Option<ExitStatus> {
+    exited_polled(child, |poll| crate::give_up::poll_for(poll))
+}
+
+/// [`exited`], polling with `poll_for`, which gives `None` once it gives up
+/// on the child: a test of the wedged case gives up at once.
+pub fn exited_polled(
+    child: impl ChildProcess,
+    poll_for: impl FnOnce(&mut dyn FnMut() -> Option<ExitStatus>) -> Option<ExitStatus>,
+) -> Option<ExitStatus> {
     let pid = child.pid();
-    let deadline = Instant::now() + bound;
-    while Instant::now() < deadline {
-        if let Some(status) = reap(pid, libc::WNOHANG) {
-            return Some(status);
-        }
-        thread::sleep(Duration::from_millis(5));
+    let status = poll_for(&mut || reap(pid, libc::WNOHANG));
+    if status.is_none() {
+        signal::kill(Pid::from_raw(pid as i32), Signal::SIGKILL).expect("kill a wedged child");
+        reap(pid, 0);
     }
-    signal::kill(Pid::from_raw(pid as i32), Signal::SIGKILL).expect("kill a wedged child");
-    reap(pid, 0);
-    None
+    status
 }
 
 /// The child's status once it has exited, or `None` while `WNOHANG` finds it running.

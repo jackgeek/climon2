@@ -57,3 +57,7 @@ output drained while a restoration was in progress,
 [Command final](event-command-final.md#implemented-behavior) waits for its
 Restoration complete and the live output behind it
 ([#203](https://github.com/jackgeek/climon2/issues/203)).
+
+A Restoration complete also ends a
+[last screen](event-restoration-begin.md#last-screen). No readiness follows
+that one: the connection holds no control.

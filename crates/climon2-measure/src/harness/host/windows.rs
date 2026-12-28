@@ -3,6 +3,7 @@
 //! named pipe, the zip unpacked with Windows' own `tar` and installed with
 //! its `install.exe`, and each user in a short `LOCALAPPDATA` of its own.
 
+use crate::harness::within::Within;
 use climon2_test_term::{LocalAppData, Terminal, local_app_data};
 use std::{
     ffi::{OsStr, OsString},
@@ -315,7 +316,16 @@ pub(crate) fn outside_every_job() -> io::Result<Option<bool>> {
     let finished = climon2_test_term::Outside::new(std::env::current_exe()?)
         .args(std::env::args_os().skip(1))
         .env(OUTSIDE, "1")
-        .run(std::time::Duration::from_secs(24 * 60 * 60))?;
+        .run_polled(|poll| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(24 * 60 * 60);
+            while std::time::Instant::now() < deadline {
+                if let Some(status) = poll() {
+                    return Some(status);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            None
+        })?;
     print!("{}", finished.stdout);
     eprint!("{}", finished.stderr);
     Ok(Some(finished.status == 0))
@@ -340,7 +350,7 @@ pub(crate) fn pid(terminal: &Terminal) -> i32 {
 /// start line: a pseudoconsole does not show whether the client reads its
 /// input raw yet, and the client draws only once it does.
 pub(crate) fn input_ready(terminal: &mut Terminal, title: &str, bound: Duration) -> io::Result<()> {
-    terminal.wait_for_text(&format!("started {title}"), bound)
+    terminal.wait_for_text_within(&format!("started {title}"), bound)
 }
 
 /// The process whose own handles and memory are the client's: the last of

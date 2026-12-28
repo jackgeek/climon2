@@ -1,27 +1,27 @@
 //! The registry's commands against the monitor's state (#851): which
 //! session a command acts on, whether it can run now, and the action a
 //! library command is.
-use super::Monitor;
+use super::{HolderId, Monitor};
 use crate::{
     action::{Action, Choice, Drive},
     command::{self, Command, Context, LibraryCommand, Situation, Unavailable},
     machine::SessionAt,
-    session::placeholder,
+    session::take_control_screen,
 };
 
 impl Monitor {
     /// The session a session command acts on (KEY-05): the highlighted row
     /// while the sessions drawer has focus, otherwise the selected session.
     pub fn acted_on(&self, context: &Context) -> Option<SessionAt> {
-        command::target(context, self.selected.as_ref()).cloned()
+        command::target(context, self.selected()).cloned()
     }
 
     /// Whether `command` can run now, and if not, why: under a modal
     /// element only exit, the jump and the element's own commands act, an
     /// element's commands only inside it, a session command only with a
-    /// target, and take control only on the placeholder.
+    /// target, and take control only on the take control screen.
     pub fn available(&self, command: Command, context: &Context) -> Result<(), Unavailable> {
-        self.situated(command, context, self.selected.as_ref())
+        self.situated(command, context, self.selected())
     }
 
     /// [`Monitor::available`] for a consumer that keeps its own session
@@ -58,36 +58,48 @@ impl Monitor {
         context: &Context,
         selected: Option<&SessionAt>,
     ) -> Result<(), Unavailable> {
-        let placeholder = |id: &SessionAt| {
+        let shows = |id: &SessionAt| {
             let kind = self.registry.kind(id);
-            kind.is_some_and(|kind| placeholder(kind, self.control(id)))
+            kind.is_some_and(|kind| take_control_screen(kind, self.control(id)))
         };
         let situation = Situation {
             selected,
-            placeholder: &placeholder,
+            take_control_screen: &shows,
         };
         command::availability(command, context, &situation)
     }
 
     /// The action `command` is now, while it is available: none when it
-    /// would change nothing, as the next session past the last row.
+    /// would change nothing, as the next session with the only one selected.
     pub fn command(&self, command: LibraryCommand, context: &Context) -> Option<Action> {
-        self.available(Command::Library(command), context).ok()?;
+        self.command_for(HolderId::SOLE, command, context)
+    }
+
+    /// [`Monitor::command`] for `holder`, whose selected session it is
+    /// about.
+    pub fn command_for(
+        &self,
+        holder: HolderId,
+        command: LibraryCommand,
+        context: &Context,
+    ) -> Option<Action> {
+        let selected = self.selected_for(holder);
+        self.situated(Command::Library(command), context, selected)
+            .ok()?;
         match command {
-            LibraryCommand::NextSession => self.neighbour(1),
-            LibraryCommand::PreviousSession => self.neighbour(-1),
+            LibraryCommand::NextSession => self.neighbour(holder, 1),
+            LibraryCommand::PreviousSession => self.neighbour(holder, -1),
             other => fixed(other),
         }
     }
 
     /// Selecting the row `step` rows from the selected one in the rows'
-    /// order, or the first or last row with none selected; nothing past
-    /// either end.
-    fn neighbour(&self, step: isize) -> Option<Action> {
+    /// order, going round at either end, or the first or last row with none
+    /// selected; nothing when the only row is selected.
+    fn neighbour(&self, holder: HolderId, step: isize) -> Option<Action> {
         let rows = self.rows();
         let at = self
-            .selected
-            .as_ref()
+            .selected_for(holder)
             .and_then(|id| rows.iter().position(|row| &row.id == id));
         let row = rows.get(stepped(at, step, rows.len())?)?;
         Some(Action::Choose(Choice::Select(row.id.clone())))
@@ -105,14 +117,17 @@ fn fixed(command: LibraryCommand) -> Option<Action> {
     }
 }
 
-/// The index `step` rows from `at` among `rows` rows, or the first or last
-/// with none; none past either end.
+/// The index `step` rows from `at` among `rows` rows, going round at either
+/// end, or the first or last with none; none when that is `at` itself.
 fn stepped(at: Option<usize>, step: isize, rows: usize) -> Option<usize> {
-    match at {
-        Some(at) => at.checked_add_signed(step),
-        None if step > 0 => Some(0),
-        None => rows.checked_sub(1),
-    }
+    let last = rows.saturating_sub(1);
+    // With none selected, as if from the row that leads round to the end
+    // wanted.
+    let from = at.unwrap_or(if step.is_positive() { last } else { 0 });
+    (from + rows)
+        .checked_add_signed(step)
+        .and_then(|to| to.checked_rem(rows))
+        .filter(|to| at != Some(*to))
 }
 
 #[cfg(test)]
@@ -139,13 +154,18 @@ mod tests {
         assert_eq!(fixed(LibraryCommand::PreviousSession), None);
     }
 
-    /// Next and previous step one row without wrapping; with none selected
-    /// next takes the first row and previous the last.
+    /// Next and previous step one row and go round at either end, but from
+    /// the only row nowhere; with none selected next takes the first row and
+    /// previous the last.
     #[test]
-    fn next_and_previous_step_without_wrapping() {
+    fn next_and_previous_step_and_go_round() {
         assert_eq!(stepped(Some(1), 1, 3), Some(2));
         assert_eq!(stepped(Some(1), -1, 3), Some(0));
-        assert_eq!(stepped(Some(0), -1, 3), None);
+        assert_eq!(stepped(Some(2), 1, 3), Some(0));
+        assert_eq!(stepped(Some(0), -1, 3), Some(2));
+        assert_eq!(stepped(Some(0), 1, 1), None);
+        assert_eq!(stepped(Some(0), -1, 1), None);
+        assert_eq!(stepped(None, 1, 0), None);
         assert_eq!(stepped(None, 1, 3), Some(0));
         assert_eq!(stepped(None, -1, 3), Some(2));
         assert_eq!(stepped(None, -1, 0), None);

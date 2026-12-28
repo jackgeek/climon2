@@ -89,23 +89,24 @@ fn unusable(path: &Path, error: &io::Error) -> Running {
     Running::Unusable
 }
 
+#[cfg(all(test, unix))]
+#[path = "running.unix.tests.rs"]
+mod unix_tests;
+#[cfg(all(test, windows))]
+#[path = "running.windows.tests.rs"]
+mod windows_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Makes the lock file at `path` one whose lock can't be tried: a link
-    /// on Unix, which is never followed, and a folder elsewhere.
-    fn untestable(path: &Path) {
-        #[cfg(unix)]
-        std::os::unix::fs::symlink("elsewhere", path).unwrap();
-        #[cfg(not(unix))]
-        fs::create_dir(path).unwrap();
-    }
-
-    /// A lock that can't be tried is taken for a running monitor's whose
-    /// file can't be used, and a temporary file is no monitor's.
-    #[test]
-    fn a_lock_that_cannot_be_tried_is_a_monitor_whose_file_is_not_used() {
+    /// A lock that can't be tried, as `untestable` makes the lock file at
+    /// its path, is taken for a running monitor's whose file can't be used,
+    /// and a temporary file is no monitor's. Each platform's tests run it
+    /// (`running.<os>.tests.rs`).
+    pub(super) fn a_lock_that_cannot_be_tried_is_a_monitor_whose_file_is_not_used(
+        untestable: impl FnOnce(&Path),
+    ) {
         let directory = tempfile::tempdir().unwrap();
         let links = directory.path().join("links");
         KeyStore::open(&links).unwrap();

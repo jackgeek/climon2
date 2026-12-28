@@ -10,19 +10,17 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
-use climon2_test_term::{HostModel, controlled_pwsh};
-use std::{
-    fs,
-    process::Command,
-    thread,
-    time::{Duration, Instant},
+use climon2_link_peers::{
+    Advertisement, Session,
+    stand_in::{StandInRelay, archive},
 };
+use climon2_test_term::{HostModel, controlled_pwsh};
+use std::fs;
 use support::{
-    TIMEOUT,
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, host_name, logged, outside},
     release::{SECOND, install_second_release},
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
@@ -75,7 +73,9 @@ fn rev_05_relays_of_other_releases_are_listed_alike() {
         for (from, to) in suggested.iter().zip(names) {
             hub.ran(&["monitor", "edit", from, "--name", to]);
         }
-        let mut monitor = hub.monitor(MODEL);
+        // Every relay links once however long the scenario takes (#1877).
+        let still = StillLinks::new(archive());
+        let mut monitor = hub.monitor_with(MODEL, &still.monitor());
         lists(
             &mut monitor,
             &[
@@ -117,38 +117,18 @@ while (-not (Test-Path "$Dir\finish")) {
     )
     .unwrap();
     let cli = relay.package.folder.join(SECOND).join("climon2-cli.exe");
-    let mut command = Command::new(cli);
-    let output = climon2_test_term::process_outside_any_session(&mut command)
-        .args(["exec", "--detached"])
-        .arg(controlled_pwsh().unwrap())
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
-        .arg(&script)
-        .arg(&work)
-        .env("CLIMON2_HOME", relay.home.home())
-        .env("LOCALAPPDATA", relay.home.local())
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}\n{}", relay.home.logs());
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    let pwsh = controlled_pwsh().unwrap();
+    relay
+        .home
+        .detached(&cli, &pwsh, &script, &[work.as_os_str()])
 }
 
 /// Waits until `hub`'s monitor log holds `text`.
 fn monitor_logged(hub: &Hub, text: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !logged(&hub.home, "monitor-").contains(text) {
-        assert!(
-            Instant::now() < deadline,
-            "{}",
-            logged(&hub.home, "monitor-")
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (logged(&hub.home, "monitor-").contains(text)).then_some(())
+    });
+    assert!(reached.is_some(), "{}", logged(&hub.home, "monitor-"));
 }
 
 /// REV-06-W at the Pair layer (V11-13): the relay's machine runs a session of

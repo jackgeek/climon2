@@ -5,15 +5,15 @@
 //! The daemon names the terminal it made in `CLIMON2_SESSION_TERMINAL`, and
 //! this asks the system whether that terminal is this process's own. What
 //! cannot be read is not proof, so the process then counts as outside.
+//!
+//! The daemon must still run: the same PID with the same start, in the unit
+//! the platform tells processes apart by. Then each platform asks in its own
+//! way. On Unix (`enclosing.unix.rs`) the named device is this process's
+//! controlling terminal or the one its standard output goes to. On Windows
+//! (`enclosing.windows.rs`) a child of the daemon is attached to this
+//! process's console, and a process with no console is on none.
 use climon2_core::enclosing::{Enclosing, SessionTerminal};
 use std::{ffi::OsString, io};
-
-#[cfg(unix)]
-#[path = "enclosing/unix.rs"]
-mod native;
-#[cfg(windows)]
-#[path = "enclosing/windows.rs"]
-mod native;
 
 /// The session this process runs inside, if any.
 pub fn current() -> Option<Enclosing> {
@@ -34,7 +34,7 @@ pub fn within(environment: &[(OsString, OsString)]) -> Option<Enclosing> {
 /// `device` is the terminal's on Unix, and 0 on Windows.
 pub fn terminal(device: u32) -> io::Result<SessionTerminal> {
     let daemon_pid = std::process::id();
-    let daemon_started = native::started(daemon_pid)?
+    let daemon_started = os::started(daemon_pid)?
         .ok_or_else(|| io::Error::other("daemon process identity unavailable"))?;
     Ok(SessionTerminal {
         daemon_pid,
@@ -47,9 +47,20 @@ pub fn terminal(device: u32) -> io::Result<SessionTerminal> {
 /// terminal that only took over its number or PID is told apart by the
 /// daemon being gone.
 fn is_own(terminal: &SessionTerminal) -> io::Result<bool> {
-    let running = native::started(terminal.daemon_pid)? == Some(terminal.daemon_started);
-    Ok(running && native::is_on(terminal)?)
+    let running = os::started(terminal.daemon_pid)? == Some(terminal.daemon_started);
+    Ok(running && os::is_on(terminal)?)
 }
+
+#[cfg(unix)]
+#[path = "enclosing.unix.rs"]
+mod unix;
+#[cfg(unix)]
+use unix as os;
+#[cfg(windows)]
+#[path = "enclosing.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;
 
 #[cfg(test)]
 mod tests {

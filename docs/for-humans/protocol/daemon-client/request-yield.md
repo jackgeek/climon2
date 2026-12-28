@@ -6,8 +6,9 @@ implemented by the session daemon
 ([#1308](https://github.com/jackgeek/climon2/issues/1308)) as an additive
 amendment to wire revision 1, like [Focus](request-focus.md) and
 [Break](request-break.md).** The
-[client library](../../../../GLOSSARY.md#sessions) does not send it yet
-([#1309](https://github.com/jackgeek/climon2/issues/1309)), and no
+[client library](../../../../GLOSSARY.md#sessions) sends it
+([#1309](https://github.com/jackgeek/climon2/issues/1309); see the
+[native interface](../monitor-client/README.md)), but no
 [monitor](../../../../GLOSSARY.md#sessions) uses it yet
 ([#1310](https://github.com/jackgeek/climon2/issues/1310)).
 A monitor [yields](../../../../GLOSSARY.md#attachment-and-control) a
@@ -134,3 +135,12 @@ time, before or after a yield. Who may connect is unchanged: the
 Related: [Retake](request-retake.md), [Acquire](request-acquire.md),
 [Leave](request-leave.md) and
 [membership and succession](README.md#membership-and-succession).
+
+## The last screen
+
+If the session ends while nobody has controlled it since this connection
+yielded its control, and the connection is still open, the session daemon
+sends it the session's
+[last screen](event-restoration-begin.md#last-screen) once, before its
+Command final. While the session runs, the yielded connection receives none
+of its output.

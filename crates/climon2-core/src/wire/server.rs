@@ -229,12 +229,15 @@ pub enum RevocationReason {
 }
 
 /// Restoration begin `0x48`: a new restoration at this geometry, which
-/// invalidates earlier readiness.
+/// invalidates earlier readiness. With `last_screen` it begins the last
+/// screen of a session that is ending instead (#1913): it follows no grant
+/// and comes with no control, for a connection that yielded the session.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(from = "RestorationBeginFields", into = "RestorationBeginFields")]
 pub struct RestorationBegin {
     pub authority: AuthorityIds,
     pub geometry: Geometry,
+    pub last_screen: bool,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -243,9 +246,16 @@ struct RestorationBeginFields {
     period: Counter,
     restoration_id: Counter,
     geometry: Geometry,
+    last_screen: bool,
 }
 
-flat_authority!(RestorationBegin, RestorationBeginFields { geometry });
+flat_authority!(
+    RestorationBegin,
+    RestorationBeginFields {
+        geometry,
+        last_screen
+    }
+);
 
 /// Restoration complete `0x4a`: every Display of the restoration was sent.
 /// Receiving it is not readiness; applying the restoration is.

@@ -2,9 +2,14 @@
 //! stops showing, staying connected as a passive monitor connection, and
 //! takes it back by the control period it held only if nobody has
 //! controlled the session since.
-use super::{Role, Session, ids};
-use crate::control::{ConnectionId, Period, Retaken};
-use climon2_core::wire::{Counter, Family, OperationalCode, Retake, Success};
+use super::{Role, Session, ids, wire_geometry};
+use crate::control::{Authority, ConnectionId, Period, Retaken};
+use crate::session::delivery::{DISPLAY_CHUNK, last_screen_fits};
+use climon2_core::wire::{
+    ControlRecord, Counter, Display, Family, OperationalCode, RestorationBegin,
+    RestorationComplete, Retake, Success,
+};
+use climon2_vt::Presentation;
 use std::io;
 
 const NOT_SELECTED: &str = "yield-v1 was not selected";
@@ -43,6 +48,65 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.effects(effects)?;
         self.answer(id, request.request_id, retaken.map(result));
         Ok(())
+    }
+
+    /// The session's last screen (#1913), as its command's result becomes
+    /// final and before any connection hears of it: the connection that
+    /// yielded control last, if nobody has controlled the session since and
+    /// it is still a passive monitor connection, receives the session as a
+    /// canonical restoration would show it, marked as the last screen. It
+    /// is queued whole and at once, so it waits for no reader and delays
+    /// nothing; one that would take the connection's queue past its limit
+    /// is not sent at all, nor is any while a synchronized update is
+    /// pending. It grants nothing: the connection stays passive.
+    pub(super) fn send_last_screen(&mut self) {
+        let settled = !self.vt.sync_pending(crate::timers::now());
+        let Some((ConnectionId(id), authority)) = self.control.last_screen(settled) else {
+            return;
+        };
+        if let Some(chunks) = self.last_screen(self.queued(id)) {
+            self.queue_last_screen(id, authority, chunks);
+        }
+    }
+
+    /// The session's screen and history as a canonical restoration's
+    /// Display payloads, unless with `queued` bytes they pass the queue's
+    /// limit: then production stops, and nothing of it is kept.
+    fn last_screen(&mut self, queued: usize) -> Option<Vec<Vec<u8>>> {
+        let size = self.control.session_size();
+        let mut presentation = Presentation::new(size.cols, size.rows);
+        let (lead, mut restoration) = self.vt.canonical(&mut presentation);
+        let mut total = queued + lead.len();
+        let mut chunks = vec![lead];
+        loop {
+            let chunk = self
+                .vt
+                .produce(&mut restoration, &mut presentation, DISPLAY_CHUNK);
+            total += chunk.bytes.len();
+            if !last_screen_fits(total) {
+                return None;
+            }
+            chunks.push(chunk.bytes);
+            if chunk.done {
+                return Some(chunks);
+            }
+        }
+    }
+
+    fn queue_last_screen(&mut self, id: u64, authority: Authority, chunks: Vec<Vec<u8>>) {
+        let authority = ids(authority);
+        let begin = RestorationBegin {
+            authority,
+            geometry: wire_geometry(self.control.session_size()),
+            last_screen: true,
+        };
+        self.send_wire(id, &begin.to_frame());
+        let payloads = chunks.iter().flat_map(|bytes| bytes.chunks(DISPLAY_CHUNK));
+        for payload in payloads {
+            let payload = payload.to_vec();
+            self.send_wire(id, &Display { authority, payload }.to_frame());
+        }
+        self.send_wire(id, &RestorationComplete { authority }.to_frame());
     }
 
     /// Whether the connection's Open selected `yield-v1`; otherwise the

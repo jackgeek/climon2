@@ -12,13 +12,13 @@ mod limits;
 mod shipped;
 
 use crate::sources::{test_only, tests_path};
-use helpers::{Call, Helpers};
+use helpers::{Call, Helpers, Receiver, value_type};
 use limits::{Class, Consts, GIVE_UP, Limit, Scope, UNKNOWN, tail};
 pub use shipped::CLOCKS;
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 use syn::{BinOp, Expr, spanned::Spanned, visit::Visit};
 
-/// One kind of fault; the baseline counts each kind for each file.
+/// One kind of fault; the check reports each kind for each file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
     /// Test code outside give-up code reads the real clock or sets a real
@@ -56,7 +56,7 @@ impl Rule {
         Rule::ShippedRealClock,
     ];
 
-    /// The rule's name in the baseline.
+    /// The rule's name in the check's report.
     pub fn name(self) -> &'static str {
         [
             "real-time",
@@ -127,6 +127,19 @@ pub enum Kind {
     Tool,
 }
 
+/// The exceptions to rule 1: test code that models the timing of a real
+/// host or peer, which the harness reproduces and no test waits on. VS
+/// Code's integrated terminal waits 250 ms as it closes a tab before it
+/// closes the pseudoconsole (docs/for-humans/windows/qualification.md,
+/// "Host models"). A link peer stand-in keeps a real relay's or hub
+/// monitor's time against a release archive, whose monitor keeps real time
+/// and drops a link it hears nothing on for 15 s (owner, Q15). Their pauses
+/// and readings are neither faults nor helpers that use real time.
+pub const HOST_TIMINGS: [&str; 2] = [
+    "crates/climon2-test-term/src/windows/host_timing.rs",
+    "crates/climon2-link-peers/src/peer_timing.rs",
+];
+
 /// A source file by its path in the repository, `/` between its parts.
 pub struct Source<'a> {
     pub path: &'a str,
@@ -153,6 +166,11 @@ impl Source<'_> {
             "crates" => parts.next().unwrap_or_default(),
             _ => top,
         }
+    }
+
+    /// Whether the file models a real host's own timing ([`HOST_TIMINGS`]).
+    pub fn models_host(&self) -> bool {
+        HOST_TIMINGS.contains(&self.path)
     }
 
     /// Whether the file is give-up code: a `give_up.rs` among test code.
@@ -185,7 +203,9 @@ pub fn violations(tree: &[Source]) -> Vec<Violation> {
 /// Each fault in one file, in order.
 fn file_violations(source: &Source, file: &syn::File, helpers: &Helpers) -> Vec<Violation> {
     let mut found = Vec::new();
-    if source.gives_up() {
+    if source.models_host() {
+        // Its pauses are the host's own, the one exception to rule 1.
+    } else if source.gives_up() {
         let mut walker = GiveUp {
             consts: &Consts::of(file),
             file: source.path,
@@ -252,6 +272,17 @@ const TIMERS: &[&str] = &[
 /// The `libc` calls that do.
 const LIBC_TIMERS: &[&str] = &["nanosleep", "alarm", "clock_gettime", "poll"];
 
+/// Whether a function call of `name` in `owner` with `args` is a
+/// `nix::poll::poll` with a timeout, by path or as a `use` brings it:
+/// `poll`, of `poll` or of no path, with the descriptors and a timeout
+/// that is not [`NO_TIMER`].
+fn nix_poll(owner: Option<&str>, name: &str, args: &[&Expr]) -> bool {
+    name == "poll"
+        && matches!(owner, None | Some("poll"))
+        && args.len() == 2
+        && !NO_TIMER.contains(&text(args[1]).as_str())
+}
+
 /// The calls whose last argument may say that there is no timer, and the
 /// ways it says so.
 const OPTIONAL: &[&str] = &[
@@ -260,7 +291,14 @@ const OPTIONAL: &[&str] = &[
     "poll",
     "WaitForSingleObject",
 ];
-const NO_TIMER: &[&str] = &["None", "0", "-1", "INFINITE"];
+const NO_TIMER: &[&str] = &[
+    "None",
+    "0",
+    "-1",
+    "INFINITE",
+    "PollTimeout::ZERO",
+    "PollTimeout::NONE",
+];
 
 /// Whether a call of `name` in `owner` with `args` uses real time.
 fn timed(owner: Option<&str>, name: &str, args: &[&Expr]) -> bool {
@@ -288,6 +326,9 @@ struct RealTime<'a> {
     found: &'a mut Vec<Violation>,
     /// Every call it passed.
     calls: Vec<Call>,
+    /// The type of each local and parameter of the function it is in, by
+    /// name, where the scan can see it.
+    types: BTreeMap<String, String>,
 }
 
 impl<'a> RealTime<'a> {
@@ -297,12 +338,89 @@ impl<'a> RealTime<'a> {
             helpers,
             found,
             calls: Vec::new(),
+            types: BTreeMap::new(),
+        }
+    }
+
+    /// Learns the type of each parameter of `sig` that names one.
+    pub fn bind_inputs(&mut self, sig: &syn::Signature) {
+        for input in &sig.inputs {
+            if let syn::FnArg::Typed(typed) = input {
+                self.bind(&typed.pat, value_type(&typed.ty));
+            }
+        }
+    }
+
+    /// Binds the name `pattern` gives to `ty`, or forgets it when the type
+    /// is unknown.
+    fn bind(&mut self, pattern: &syn::Pat, ty: Option<String>) {
+        let syn::Pat::Ident(ident) = pattern else {
+            return;
+        };
+        let name = ident.ident.to_string();
+        match ty {
+            Some(ty) => self.types.insert(name, ty),
+            None => self.types.remove(&name),
+        };
+    }
+
+    /// Walks a function with its own parameters bound.
+    fn function(&mut self, sig: &syn::Signature, walk: impl FnOnce(&mut Self)) {
+        let outer = std::mem::take(&mut self.types);
+        self.bind_inputs(sig);
+        walk(self);
+        self.types = outer;
+    }
+
+    /// The type of the value `expr` makes, when the source says: a call of
+    /// `Type::function(..)` or of a free function of test code that
+    /// returns the type, or a struct literal, unwrapped by `?`,
+    /// `.unwrap()` or `.expect(..)` or not.
+    fn made(&self, expr: &Expr) -> Option<String> {
+        match expr {
+            Expr::Call(call) => {
+                let Expr::Path(function) = &*call.func else {
+                    return None;
+                };
+                match tail(&function.path) {
+                    (Some(owner), _) if owner.starts_with(char::is_uppercase) => Some(owner),
+                    (_, name) => self.helpers.returned(&name),
+                }
+            }
+            Expr::Struct(literal) => {
+                let last = literal.path.segments.last()?;
+                Some(last.ident.to_string())
+            }
+            Expr::Try(tried) => self.made(&tried.expr),
+            Expr::MethodCall(call) if call.method == "unwrap" || call.method == "expect" => {
+                self.made(&call.receiver)
+            }
+            _ => None,
+        }
+    }
+
+    /// What `receiver`, a method is called on, is.
+    fn receiver(&self, receiver: &Expr) -> Receiver {
+        let Expr::Path(path) = receiver else {
+            return Receiver::Unknown;
+        };
+        match path.path.get_ident() {
+            Some(name) if name == "self" => Receiver::Itself,
+            Some(name) => match self.types.get(&name.to_string()) {
+                Some(ty) => Receiver::Typed(ty.clone()),
+                None => Receiver::Unknown,
+            },
+            None => Receiver::Unknown,
         }
     }
 
     fn called(&mut self, call: &Call, args: &[&Expr], line: usize) {
         let (owner, name) = call.parts();
-        if timed(owner, name, args) {
+        // A helper of test code named `poll` counts as a helper instead.
+        let polled = matches!(call, Call::Path(..))
+            && nix_poll(owner, name, args)
+            && self.helpers.find(self.file, call).is_none();
+        if timed(owner, name, args) || polled {
             self.report(Rule::RealTime, line, format!("`{name}` uses real time"));
         }
         self.helper(call, line);
@@ -327,9 +445,20 @@ impl<'a> RealTime<'a> {
     }
 }
 
+/// Whether `path` names a reading of the clock seam's real clock,
+/// `climon2_platform::clock::monotonic` or `wall`. Shipped code reads the
+/// time there; test code that does reads the real clock as surely as
+/// `Instant::now`. `clock::epoch` is a fixed instant and reads no time.
+fn reads_seam_clock(path: &syn::Path) -> bool {
+    matches!(
+        tail(path),
+        (Some(owner), name) if owner == "clock" && (name == "monotonic" || name == "wall")
+    )
+}
+
 impl<'ast> Visit<'ast> for RealTime<'_> {
     fn visit_path(&mut self, path: &'ast syn::Path) {
-        if reads_clock(path) {
+        if reads_clock(path) || reads_seam_clock(path) {
             let line = path.span().start().line;
             let detail = format!("`{}` reads the real clock", text(path));
             self.report(Rule::RealTime, line, detail);
@@ -350,10 +479,33 @@ impl<'ast> Visit<'ast> for RealTime<'_> {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         let args: Vec<&Expr> = call.args.iter().collect();
         let line = call.method.span().start().line;
-        let on_self = matches!(&*call.receiver, Expr::Path(path) if path.path.is_ident("self"));
+        let receiver = self.receiver(&call.receiver);
         let method = call.method.to_string();
-        self.called(&Call::Method(method, on_self), &args, line);
+        self.called(&Call::Method(method, receiver), &args, line);
         syn::visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if crate::os_clock::subject(self.file, &item.sig.ident.to_string()) {
+            // Its subject is the system's clock: its real time is no fault.
+            return;
+        }
+        self.function(&item.sig, |walker| syn::visit::visit_item_fn(walker, item));
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        self.function(&item.sig, |walker| {
+            syn::visit::visit_impl_item_fn(walker, item);
+        });
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        syn::visit::visit_local(self, local);
+        let init = local.init.as_ref().map(|init| &*init.expr);
+        match &local.pat {
+            syn::Pat::Type(typed) => self.bind(&typed.pat, value_type(&typed.ty)),
+            pattern => self.bind(pattern, init.and_then(|init| self.made(init))),
+        }
     }
 
     fn visit_macro(&mut self, call: &'ast syn::Macro) {

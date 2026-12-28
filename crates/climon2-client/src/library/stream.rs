@@ -28,6 +28,8 @@ use climon2_core::{
 use std::time::Instant;
 
 mod pull;
+mod yielding;
+use yielding::LastScreen;
 
 use pull::Pull;
 
@@ -213,10 +215,7 @@ impl Act {
                 result: pulled,
                 input: None,
             },
-            Self::Acquire => Expects {
-                result: acquired,
-                input: None,
-            },
+            Self::Switch(switch) => switch.expects(),
             Self::Held(_, held) => held.expects(),
             Self::Annotate(_) => Expects {
                 result: annotated,
@@ -228,7 +227,7 @@ impl Act {
     /// The family it needs selected, if any.
     fn family(&self) -> Option<Family> {
         match self {
-            Self::Acquire => None,
+            Self::Switch(switch) => switch.family(),
             Self::Held(_, held) => held.family(),
             Self::Annotate(_) => Some(Family::AnnotationsV1),
             Self::Pull => Some(Family::ClipboardV1),
@@ -238,7 +237,7 @@ impl Act {
     /// Its wire request, as `request_id`.
     fn frame(self, request_id: Counter) -> Frame {
         match self {
-            Self::Acquire => wire::Acquire { request_id }.to_frame(),
+            Self::Switch(switch) => switch.frame(request_id),
             Self::Held(authority, held) => held.frame(request_id, authority),
             Self::Annotate(change) => wire::SetAnnotations::new(request_id, &change).to_frame(),
             Self::Pull => wire::PullClipboard { request_id }.to_frame(),
@@ -506,6 +505,8 @@ pub(super) struct Stream {
     known: bool,
     /// What the role holds, from its grant until its revocation.
     held: Option<Holding>,
+    /// The session's last screen (#1913), which comes with no control.
+    last_screen: LastScreen,
     /// The pulled copy whose bytes are arriving, if one is (ADR 0023).
     pull: Pull,
 }
@@ -530,6 +531,7 @@ impl Stream {
             awaiting_annotations: false,
             known: false,
             held: None,
+            last_screen: LastScreen::None,
             pull: Pull::default(),
         }
     }
@@ -800,7 +802,7 @@ impl Stream {
     }
 
     fn grant(&mut self, granted: wire::ControlGranted) -> Result<Presentation, Fault> {
-        require(self.held.is_none(), UNHELD)?;
+        require(self.held.is_none() && !self.last_begun(), UNHELD)?;
         self.held = Some(Holding {
             authority: granted.authority,
             begun: false,
@@ -822,11 +824,9 @@ impl Stream {
     /// Display or a complete names the current restoration.
     fn screen(&mut self, message: ServerMessage) -> Result<Screen, Fault> {
         match message {
-            ServerMessage::RestorationBegin(begin) => self.begin(begin),
+            ServerMessage::RestorationBegin(begin) => self.begins(begin),
             ServerMessage::Display(display) => self.display(display),
-            ServerMessage::RestorationComplete(complete) => self
-                .holds(complete.authority)
-                .map(|()| Screen::Complete(complete.authority)),
+            ServerMessage::RestorationComplete(complete) => self.complete(complete.authority),
             _ => Err(UNEXPECTED),
         }
     }
@@ -848,10 +848,6 @@ impl Stream {
             display.authority,
             display.payload.into_boxed_slice(),
         ))
-    }
-
-    fn holds(&self, authority: AuthorityIds) -> Result<(), Fault> {
-        require(self.authority() == Some(authority), UNHELD)
     }
 
     /// The period and restoration held, if any.
@@ -899,10 +895,14 @@ impl Stream {
     }
 
     /// A command's answer, which begins a pull's bytes when it names a
-    /// copy.
+    /// copy, and ends the control the role held when it is a Yield's
+    /// success (ADR 0019): no revocation follows it.
     fn commanded(&mut self, id: u64, expects: Expects, verdict: Verdict) -> Result<Effect, Fault> {
         let effect = answered(id, expects, verdict)?;
         self.pull.answered(&effect)?;
+        if matches!(&effect, Effect::Answered(response) if response.yielded()) {
+            self.held = None;
+        }
         Ok(effect)
     }
 

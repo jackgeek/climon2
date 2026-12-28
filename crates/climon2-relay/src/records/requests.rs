@@ -43,7 +43,7 @@ pub(crate) fn submitted(request: &Request) -> Submitted<'_> {
 type Builder = fn(&Arguments, &mut [Vec<Bytes>; 2]) -> Option<(u32, native::RequestArgs)>;
 
 /// How each request kind becomes its native request.
-const BUILDERS: [Builder; 13] = [
+const BUILDERS: [Builder; 15] = [
     |arguments, tokens| {
         let Arguments::Open(open) = arguments else {
             return None;
@@ -159,6 +159,27 @@ const BUILDERS: [Builder; 13] = [
     |arguments, _| {
         let args = native::RequestArgs { generation: 0 };
         matches!(arguments, Arguments::PullClipboard).then_some((native::PULL_CLIPBOARD, args))
+    },
+    // Yield (ADR 0019) names its generation, as Take control does.
+    |arguments, _| {
+        let Arguments::Yield(generation) = arguments else {
+            return None;
+        };
+        let generation = *generation;
+        Some((native::YIELD, native::RequestArgs { generation }))
+    },
+    // Retake (ADR 0019): the generation and the control period last held,
+    // passed on as the hub monitor gave them. The library and the session
+    // daemon judge them.
+    |arguments, _| {
+        let Arguments::Retake(retake) = arguments else {
+            return None;
+        };
+        let retake = native::Retake {
+            generation: retake.generation,
+            period: retake.period,
+        };
+        Some((native::RETAKE, native::RequestArgs { retake }))
     },
 ];
 
@@ -415,6 +436,23 @@ mod tests {
         let native = *held.request();
         assert_eq!((native.tag, native.request_id), (native::PULL_CLIPBOARD, 9));
         assert_eq!(unsafe { native.args.generation }, 0);
+
+        // ADR 0019: Yield names its generation; Retake its generation and
+        // the control period last held.
+        let yielding = request(Arguments::Yield(14));
+        let held = submitted(&yielding);
+        let native = *held.request();
+        assert_eq!((native.tag, native.request_id), (native::YIELD, 9));
+        assert_eq!(unsafe { native.args.generation }, 14);
+        let retake = request(Arguments::Retake(climon2_link::client::Retake {
+            generation: 15,
+            period: 16,
+        }));
+        let held = submitted(&retake);
+        let native = *held.request();
+        assert_eq!((native.tag, native.request_id), (native::RETAKE, 9));
+        let retake = unsafe { native.args.retake };
+        assert_eq!((retake.generation, retake.period), (15, 16));
 
         let bare = request(Arguments::Kill(Vec::new()));
         let held = submitted(&bare);

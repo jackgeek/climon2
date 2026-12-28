@@ -412,6 +412,14 @@ synchronized-output mode (DEC private mode 2026) so the terminal shows it as
 one coherent frame: output inside the span is held until the application ends
 it.
 
+## Title stack
+
+A host terminal's stack of saved window and icon titles. `ESC [ 22 ; 0 t`
+pushes the current titles on it and `ESC [ 23 ; 0 t` pops them back; these
+are xterm's window-manipulation sequences, and a host without the stack
+ignores both. The monitor uses it to give the host its own
+[title](monitor-host/title.md) back at exit.
+
 ## Toast
 
 A brief on-screen notification. The monitor's

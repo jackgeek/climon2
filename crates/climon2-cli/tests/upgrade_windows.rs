@@ -15,16 +15,14 @@
 mod support;
 
 use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal};
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use std::fs;
 use support::{
-    TIMEOUT, VERSION,
+    VERSION,
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
-    processes,
+    processes, relay_note,
     release::{SECOND, install_second_release, make_current},
+    still::StillLinks,
     wait,
 };
 
@@ -43,11 +41,8 @@ fn restarting_line() -> String {
 
 /// Waits until `done` holds, saying `what` if it never does.
 fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (done()).then_some(()));
+    assert!(reached.is_some(), "{what}");
 }
 
 /// A relay of the release under test with the second-release fixture
@@ -113,11 +108,8 @@ fn rev_08_w_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() 
         restarted(&mut relay, RELINKED);
         lists(&mut monitor, &[&["yak", RELAYED]]);
         assert_eq!(
-            fs::read_to_string(relay.home.home().join(r"links\relay.lock"))
-                .unwrap()
-                .split(", listening on ")
-                .nth(1),
-            Some(address.to_string().as_str()),
+            relay_note(&relay.home).1,
+            address.to_string(),
             "the same port"
         );
         let linked =
@@ -201,18 +193,25 @@ fn rev_08_w_a_live_invitation_holds_the_restart_until_it_ends() {
         relay.wait_for(&format!(
             " Restarting into climon2 {SECOND} once the invitation ends"
         ));
-        thread::sleep(Duration::from_secs(1));
-        assert!(relays_of(&relay, SECOND).is_empty(), "restarted early");
-        assert!(relay.screen().contains(RELINKED));
+        let still_waits = |relay: &RelayHome| {
+            assert!(relays_of(relay, SECOND).is_empty(), "restarted early");
+            assert!(relay.screen().contains(RELINKED));
+        };
+        still_waits(&relay);
 
         let stranger = Hub::new(serde_json::json!({})).unwrap();
         let mut digits: Vec<u8> = pin.bytes().filter(u8::is_ascii_digit).collect();
         let last = digits.last_mut().unwrap();
         *last = b'0' + (*last - b'0' + 1) % 10;
         let wrong = format!("{}\n", String::from_utf8(digits).unwrap());
-        for _ in 0..3 {
+        for attempt in 1..=3 {
             let refused = stranger.c2(&["monitor", "pair", &relay.listen().to_string()], &wrong);
             assert_ne!(refused.status.code(), Some(0), "{refused:?}");
+            // Each refusal before the third, the old relay's answer while
+            // the invitation is still live, finds it still waiting.
+            if attempt < 3 {
+                still_waits(&relay);
+            }
         }
         restarted(&mut relay, RELINKED);
         lists(&mut monitor, &[&["yak", RELAYED]]);
@@ -343,6 +342,63 @@ fn rev_08_w_closing_the_console_ends_both_relays() {
     });
 }
 
+/// LOSS-02's upgrade restart of a relay whose hub monitor shows a session
+/// with a local attachment (ADR 0019, #1312). The hub monitor took the
+/// session from its attachment, and controls it at the restart: the relay
+/// yields it before it leaves it, and the attachment has it back, at its
+/// own size, for as long as the hub monitor has not linked again. The
+/// links' clocks stand still, so the hub monitor dials again only when the
+/// scenario lets it; then it takes the session it shows once more.
+#[test]
+fn loss_02_the_upgrade_restart_hands_the_session_shown_back_to_its_attachment() {
+    outside(|| {
+        use support::remote::*;
+        let archive = climon2_link_peers::stand_in::archive();
+        let still = StillLinks::new(archive);
+        let Some(mut relay) = still.relay(MODEL) else {
+            return;
+        };
+        install_second_release(&relay.package);
+        let hub = Hub::new(serde_json::json!({})).unwrap();
+        let pin = relay.mint();
+        hub.pair(&relay.listen().to_string(), &pin);
+        hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
+        let mut monitor = hub.monitor_with(MODEL, &still.monitor());
+        lists(&mut monitor, &[&["yak", RELAYED]]);
+        relay.wait_for(RELINKED);
+        let alpha = watched(&relay, "Alpha");
+        let mut attached = attach(&relay, &alpha);
+        shows(&mut attached, "SIZE 24 80");
+        monitor.send("\x07").unwrap();
+        lists(&mut monitor, &[&["yak", "Alpha"], &["yak", RELAYED]]);
+        support::hub::escape(&mut monitor);
+        enter(&mut monitor, "Alpha");
+        shows(&mut monitor, &support::hub::hub_size());
+        shows(&mut attached, VIEWED_ELSEWHERE);
+
+        make_current(&relay.package, SECOND);
+        // A release archive reads no clock, so its hub monitor links again
+        // by itself, and what the gap shows may be gone before it is
+        // looked at.
+        restarted(&mut relay, [" Listening", RELINKED][usize::from(archive)]);
+        if !archive {
+            shows(&mut attached, "SIZE 24 80");
+        }
+        let yielded = "session yielded as its link ended";
+        assert_eq!(support::pair::times(&relay.home, "relay-", yielded), 1);
+
+        still.redial(&hub, 1);
+        relay.wait_for(RELINKED);
+        shows(&mut attached, VIEWED_ELSEWHERE);
+        shows(&mut monitor, &support::hub::hub_size());
+
+        hub.leave(monitor);
+        shows(&mut attached, "SIZE 24 80");
+        drop(attached);
+        relay.stop();
+    });
+}
+
 /// LOSS-02's upgrade restart (L1-3), with AUTH-04's "restarting for an
 /// upgrade": the restart leaves every session the hub monitor held. A
 /// session with a local attachment goes back to it, and an ordinary session
@@ -358,17 +414,22 @@ fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
         let gamma = ordinary(&relay, "Gamma");
         let mut attached = attach(&relay, &alpha);
         shows(&mut attached, "SIZE 24 80");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         lists(
             &mut monitor,
             &[&["yak", "Alpha"], &["yak", "Gamma"], &["yak", RELAYED]],
         );
         support::hub::escape(&mut monitor);
-        for title in ["Alpha", "Gamma"] {
-            enter(&mut monitor, title);
-            shows(&mut monitor, &support::hub::hub_size());
-        }
+        // The hub monitor controls only the session it shows (ADR 0019,
+        // #1312): it takes Alpha from its attachment, then yields it as it
+        // comes to show Gamma, which hands Alpha back, so at the restart
+        // it controls Gamma.
+        enter(&mut monitor, "Alpha");
+        shows(&mut monitor, &support::hub::hub_size());
         shows(&mut attached, VIEWED_ELSEWHERE);
+        enter(&mut monitor, "Gamma");
+        shows(&mut monitor, &support::hub::hub_size());
+        shows(&mut attached, "SIZE 24 80");
 
         make_current(&relay.package, SECOND);
         restarted(&mut relay, RELINKED);

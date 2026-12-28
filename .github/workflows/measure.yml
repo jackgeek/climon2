@@ -58,8 +58,6 @@ jobs:
             rustup show active-toolchain
           elif [[ "$RUNNER_OS" == Linux ]]; then
             test "$(uname -m)" = x86_64
-            sudo apt-get update -qq
-            sudo apt-get install -y clang libclang-dev
             rustup target add x86_64-unknown-linux-gnu
           else
             test "$(uname -m)" = arm64
@@ -121,11 +119,6 @@ jobs:
           expected=arm64
           if [[ "$RUNNER_LABEL" != macos-15 ]]; then expected=x86_64; fi
           test "$(uname -m)" = "$expected"
-      - name: Install Linux build prerequisites
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y clang libclang-dev
       - name: Verify and name the exact downloaded artifact
         env:
           PLATFORM: ${{ matrix.platform }}

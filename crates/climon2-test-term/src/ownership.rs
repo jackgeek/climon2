@@ -16,7 +16,6 @@ use std::{
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, MutexGuard, Once},
     thread,
-    time::Duration,
 };
 #[cfg(target_os = "macos")]
 use std::{ffi::CStr, mem};
@@ -28,7 +27,6 @@ mod linux;
 use linux::{marker_of, pids, process};
 
 pub(crate) const MARKER: &str = "CLIMON2_TEST_ID";
-const SAMPLE_INTERVAL: Duration = Duration::from_millis(25);
 // <sys/proc_info.h>: PROC_UID_ONLY and PROC_PIDT_BSDINFOWITHUNIQID.
 #[cfg(target_os = "macos")]
 const USER_ONLY: u32 = 4;
@@ -230,15 +228,12 @@ pub(crate) fn register(marker: &str, directory: &Path) {
     tracker().tests.insert(marker.to_owned(), owned);
     SAMPLER.call_once(|| {
         thread::spawn(|| {
-            loop {
-                {
-                    let mut tracker = tracker();
-                    if !tracker.tests.is_empty() {
-                        tracker.scan();
-                    }
+            crate::give_up::sample_for_ever(|| {
+                let mut tracker = tracker();
+                if !tracker.tests.is_empty() {
+                    tracker.scan();
                 }
-                thread::sleep(SAMPLE_INTERVAL);
-            }
+            })
         });
     });
 }
@@ -520,10 +515,11 @@ mod tests {
                 let _ = adopted.send(());
             })
         };
-        let waited = done.recv_timeout(Duration::from_secs(5));
+        // An adoption that waited for the sample would never come: the
+        // test gives up on it as hung.
+        crate::give_up::received("the adoption, which waited for the sample", &done);
         drop(sample);
         adopter.join().expect("adopter");
-        assert!(waited.is_ok(), "the spawn waited for the sample");
         assert!(live(&marker).iter().any(|(pid, _)| *pid == root));
     }
 }

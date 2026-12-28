@@ -1,8 +1,8 @@
 //! Host-bound signals the emulated host acts on: OSC 7501 program-status
-//! reports and the bell, found by the host's own parser (vte) in the order it
-//! acts on them.
+//! reports, OSC 2 titles, the title stack's push and pop, and the bell, found
+//! by the host's own parser (vte) in the order it acts on them.
 
-use alacritty_terminal::vte::{Parser, Perform};
+use alacritty_terminal::vte::{Params, Parser, Perform};
 use std::{fmt, iter, mem};
 
 const BEL: u8 = 0x07;
@@ -10,6 +10,12 @@ const CAN: u8 = 0x18;
 const SUB: u8 = 0x1a;
 const ESC: u8 = 0x1b;
 const PROGRAM_STATUS: &[u8] = b"7501";
+const TITLE: &[u8] = b"2";
+const PUSH_TITLE: u16 = 22;
+const POP_TITLE: u16 = 23;
+
+/// Makes a signal of its exact bytes: one of [`HostSignal`]'s byte variants.
+type Signal = fn(Vec<u8>) -> HostSignal;
 
 /// One host-bound signal, recorded in the order the host's parser acted on it.
 #[derive(Clone, PartialEq, Eq)]
@@ -21,6 +27,19 @@ pub enum HostSignal {
     /// those escape sequences are kept; when another escape sequence
     /// interrupted the report, it has no terminator.
     Osc7501(Vec<u8>),
+    /// An OSC 2 title (`OSC 2 ; title`), with exact bytes as for
+    /// [`HostSignal::Osc7501`]. OSC 0, which also sets the icon name, is not
+    /// recorded.
+    Title(Vec<u8>),
+    /// A push onto the host's title stack: a CSI sequence with final byte `t`,
+    /// no intermediate or private-marker byte, and first parameter 22, such as
+    /// `CSI 22 ; 0 t`. Its exact bytes run from the ESC that began it through
+    /// the final byte, with any bytes the host executed or ignored inside it;
+    /// a BEL rung inside it is recorded before it.
+    TitlePush(Vec<u8>),
+    /// A pop from the host's title stack: as [`HostSignal::TitlePush`] with
+    /// first parameter 23, such as `CSI 23 ; 0 t`.
+    TitlePop(Vec<u8>),
     /// A BEL the host executed, ringing its bell. A BEL that ends an OSC
     /// string, or sits inside a DCS, SOS, PM or APC string, is not one.
     Bell,
@@ -28,18 +47,22 @@ pub enum HostSignal {
 
 impl fmt::Debug for HostSignal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Osc7501(bytes) => write!(formatter, "Osc7501(b\"{}\")", bytes.escape_ascii()),
-            Self::Bell => formatter.write_str("Bell"),
-        }
+        let (name, bytes) = match self {
+            Self::Osc7501(bytes) => ("Osc7501", bytes),
+            Self::Title(bytes) => ("Title", bytes),
+            Self::TitlePush(bytes) => ("TitlePush", bytes),
+            Self::TitlePop(bytes) => ("TitlePop", bytes),
+            Self::Bell => return formatter.write_str("Bell"),
+        };
+        write!(formatter, "{name}(b\"{}\")", bytes.escape_ascii())
     }
 }
 
 /// Feeds the host's parser so each signal keeps its exact bytes and its place
 /// in the stream however the host's reads split it. The parser rings the bell,
-/// ends an OSC string or changes a report's bytes only at BEL, CAN, SUB or ESC,
-/// or at a byte in its Escape state, so those bytes go one at a time and the
-/// runs between them go in one call.
+/// ends an OSC string or changes a signal's bytes only at BEL, CAN, SUB or ESC,
+/// or at a byte in its Escape state or a CSI sequence, so those bytes go one
+/// at a time and the runs between them go in one call.
 #[derive(Default)]
 pub(crate) struct Signals {
     parser: Parser,
@@ -62,6 +85,20 @@ impl Signals {
     pub(crate) fn recorded(&self) -> &[HostSignal] {
         &self.recorded
     }
+
+    /// The text of the last OSC 2 title, whatever the title stack did since.
+    pub(crate) fn last_title(&self) -> Option<String> {
+        self.recorded.iter().rev().find_map(|signal| match signal {
+            HostSignal::Title(bytes) => {
+                let text = bytes.strip_prefix(b"\x1b]2;")?;
+                let text = text
+                    .strip_suffix(b"\x07")
+                    .or_else(|| text.strip_suffix(b"\x1b\\"))?;
+                Some(String::from_utf8_lossy(text).into_owned())
+            }
+            _ => None,
+        })
+    }
 }
 
 /// What the parser did with one run.
@@ -71,6 +108,8 @@ struct Acts {
     bell: bool,
     /// Whether it ended an OSC string, and which.
     osc: OscEnd,
+    /// The title-stack signal of the CSI sequence it dispatched, if any.
+    csi: Option<Signal>,
 }
 
 /// Whether the parser ended an OSC string in a run, and which.
@@ -78,10 +117,10 @@ struct Acts {
 enum OscEnd {
     #[default]
     NotEnded,
-    /// An OSC string that is not an OSC 7501 report.
+    /// An OSC string that is not recorded.
     Other,
-    /// An OSC 7501 program-status report.
-    ProgramStatus,
+    /// An OSC string recorded as this signal.
+    Recorded(Signal),
 }
 
 impl Perform for Acts {
@@ -90,19 +129,36 @@ impl Perform for Acts {
     }
 
     fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
-        self.osc = if params.first() == Some(&PROGRAM_STATUS) {
-            OscEnd::ProgramStatus
-        } else {
-            OscEnd::Other
+        self.osc = match params.first() {
+            Some(&PROGRAM_STATUS) => OscEnd::Recorded(HostSignal::Osc7501),
+            Some(&TITLE) => OscEnd::Recorded(HostSignal::Title),
+            _ => OscEnd::Other,
         };
+    }
+
+    fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        if action == 't' && intermediates.is_empty() && !ignore {
+            self.csi = title_stack(params);
+        }
     }
 }
 
-/// Where the parser is, as far as a report's bytes depend on it. vte 0.15
+/// The title-stack signal of a `CSI … t` sequence with `params`, as the host
+/// acts on it: by its first parameter alone.
+fn title_stack(params: &Params) -> Option<Signal> {
+    match params.iter().next()? {
+        [PUSH_TITLE, ..] => Some(HostSignal::TitlePush),
+        [POP_TITLE, ..] => Some(HostSignal::TitlePop),
+        _ => None,
+    }
+}
+
+/// Where the parser is, as far as a signal's bytes depend on it. vte 0.15
 /// enters its Escape state at every ESC, from any state, and stays there
 /// through C0 controls other than CAN and SUB, ESC, DEL and bytes 0x80-0xFF.
 /// Only `]` in that state begins an OSC string, and only BEL, CAN, SUB or ESC
-/// ends one.
+/// ends one. Only `[` there begins a CSI sequence, which a final byte
+/// (0x40-0x7E), CAN, SUB or ESC ends.
 #[derive(Default)]
 enum Place {
     /// Neither in the Escape state nor in an OSC string.
@@ -115,11 +171,14 @@ enum Place {
     },
     /// In an OSC string, with its bytes from the ESC that began it.
     Osc(Vec<u8>),
+    /// In a CSI sequence, with its bytes from the ESC that began it.
+    Csi(Vec<u8>),
 }
 
-/// A report the parser ended at the ESC that entered its Escape state: that
-/// escape sequence decides whether the ESC begins its ST.
+/// An OSC string the parser ended at the ESC that entered its Escape state,
+/// to be recorded: that escape sequence decides whether the ESC begins its ST.
 struct Ended {
+    signal: Signal,
     report: Vec<u8>,
     /// Bells rung since, which the parser acted on after the report.
     bells: usize,
@@ -128,7 +187,7 @@ struct Ended {
 impl Place {
     /// The length of the next run to parse from `bytes`, which is not empty.
     fn run(&self, bytes: &[u8]) -> usize {
-        if matches!(self, Self::Escape { .. }) {
+        if matches!(self, Self::Escape { .. } | Self::Csi(_)) {
             return 1;
         }
         bytes
@@ -151,6 +210,7 @@ impl Place {
             Self::Escape { bytes, ended } => {
                 Self::escape(bytes, ended, run[0], acts.bell, recorded)
             }
+            Self::Csi(bytes) => Self::csi(bytes, run[0], acts, recorded),
         }
     }
 
@@ -161,20 +221,38 @@ impl Place {
         match end {
             OscEnd::NotEnded => Self::Osc(bytes),
             OscEnd::Other => Self::at(run[0]),
-            OscEnd::ProgramStatus if run[0] == ESC => {
+            OscEnd::Recorded(signal) if run[0] == ESC => {
                 bytes.pop();
                 Self::Escape {
                     bytes: vec![ESC],
                     ended: Some(Ended {
+                        signal,
                         report: bytes,
                         bells: 0,
                     }),
                 }
             }
-            OscEnd::ProgramStatus => {
-                recorded.push(HostSignal::Osc7501(bytes));
+            OscEnd::Recorded(signal) => {
+                recorded.push(signal(bytes));
                 Self::Other
             }
+        }
+    }
+
+    /// In a CSI sequence with `bytes` so far, after `byte`, on which the
+    /// parser did `acts`.
+    fn csi(mut bytes: Vec<u8>, byte: u8, acts: Acts, recorded: &mut Vec<HostSignal>) -> Self {
+        bytes.push(byte);
+        if acts.bell {
+            recorded.push(HostSignal::Bell);
+        }
+        match byte {
+            ESC => Self::at(ESC),
+            CAN | SUB | 0x40..=0x7e => {
+                recorded.extend(acts.csi.map(|signal| signal(bytes)));
+                Self::Other
+            }
+            _ => Self::Csi(bytes),
         }
     }
 
@@ -197,17 +275,22 @@ impl Place {
         if !matches!(byte, CAN | SUB | 0x20..=0x7e) {
             return Self::Escape { bytes, ended };
         }
-        if let Some(Ended { mut report, bells }) = ended {
+        if let Some(Ended {
+            signal,
+            mut report,
+            bells,
+        }) = ended
+        {
             if byte == b'\\' {
                 report.extend_from_slice(&bytes);
             }
-            recorded.push(HostSignal::Osc7501(report));
+            recorded.push(signal(report));
             recorded.extend(iter::repeat_n(HostSignal::Bell, bells));
         }
-        if byte == b']' {
-            Self::Osc(bytes)
-        } else {
-            Self::Other
+        match byte {
+            b']' => Self::Osc(bytes),
+            b'[' => Self::Csi(bytes),
+            _ => Self::Other,
         }
     }
 
@@ -231,6 +314,18 @@ mod tests {
 
     fn report(bytes: &[u8]) -> HostSignal {
         HostSignal::Osc7501(bytes.to_vec())
+    }
+
+    fn title(bytes: &[u8]) -> HostSignal {
+        HostSignal::Title(bytes.to_vec())
+    }
+
+    fn push(bytes: &[u8]) -> HostSignal {
+        HostSignal::TitlePush(bytes.to_vec())
+    }
+
+    fn pop(bytes: &[u8]) -> HostSignal {
+        HostSignal::TitlePop(bytes.to_vec())
     }
 
     /// Streams and the signals vte 0.15's transition table gives for them,
@@ -292,6 +387,57 @@ mod tests {
             (
                 b"\x1b]75010;x\x07\x1b]750;x\x1b\\\x1b]0;t\x07\x1bP1$r\x07\x1b\\\
                   \x1bXs\x07\x1b\\\x1b^p\x07\x1b\\\x1b_a\x07\x1b\\",
+                vec![],
+            ),
+            // OSC 2 titles keep their exact bytes, as reports do; OSC 0 and
+            // other numbers are not titles.
+            (
+                b"\x1b]2;climon2\x07\x1b]2;a;b\x1b\\\x1b]2\x18\x1b]0;t\x07\x1b]20;t\x07",
+                vec![
+                    title(b"\x1b]2;climon2\x07"),
+                    title(b"\x1b]2;a;b\x1b\\"),
+                    title(b"\x1b]2\x18"),
+                ],
+            ),
+            // A title interrupted by an escape sequence that rings a bell.
+            (
+                b"\x1b]2;t\x1b\x07[0m",
+                vec![title(b"\x1b]2;t"), HostSignal::Bell],
+            ),
+            // The title stack's push and pop, by their first parameter alone.
+            (
+                b"\x1b[22;0t\x1b[23;0t\x1b[22t\x1b[23;2t\x1b[22:1;0t",
+                vec![
+                    push(b"\x1b[22;0t"),
+                    pop(b"\x1b[23;0t"),
+                    push(b"\x1b[22t"),
+                    pop(b"\x1b[23;2t"),
+                    push(b"\x1b[22:1;0t"),
+                ],
+            ),
+            // Bytes executed or ignored inside the sequence are kept; a bell
+            // rung inside it is acted on first.
+            (
+                b"\x1b[2\x07\x7f2;\x800\x00t",
+                vec![HostSignal::Bell, push(b"\x1b[2\x07\x7f2;\x800\x00t")],
+            ),
+            // A title interrupted by a push; a push interrupted by a pop.
+            (
+                b"\x1b]2;t\x1b[22;0t\x1b[22\x1b[23;0t",
+                vec![title(b"\x1b]2;t"), push(b"\x1b[22;0t"), pop(b"\x1b[23;0t")],
+            ),
+            // CAN and SUB cancel the sequence, so what follows is printed; a
+            // later title still counts.
+            (
+                b"\x1b[22\x18;0t\x1b[23\x1a;0t\x1b[22\x1b]2;t\x07",
+                vec![title(b"\x1b]2;t\x07")],
+            ),
+            // Not the title stack: a private marker, an intermediate, another
+            // final byte or first parameter, or more parameters than the
+            // parser keeps.
+            (
+                b"\x1b[?22;0t\x1b[22 t\x1b[22;0m\x1b[t\x1b[0;22t\x1b[24;0t\
+                  \x1b[22;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0t",
                 vec![],
             ),
         ]

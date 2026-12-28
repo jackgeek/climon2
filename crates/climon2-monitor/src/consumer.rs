@@ -2,12 +2,21 @@
 //! the library cannot know. The library asks when it needs an answer, so
 //! none is ever stale; a consumer answers from its own state and never
 //! calls back into the library.
-use crate::{machine::SessionAt, registry::View, toast::Toast};
+use crate::{HolderId, machine::SessionAt, registry::View, toast::Toast};
 use climon2_core::protocol::TerminalSize;
 
 /// The program that steps a [`Monitor`](crate::Monitor) and shows it on
 /// its device: the terminal interface, the web monitor.
 pub trait Consumer {
+    /// The view `holder` shows its session in, which answers for that
+    /// holder alone, for a consumer with several
+    /// ([`Monitor::join`](crate::Monitor::join)); none while it answers
+    /// for `holder` itself, as a consumer with one view does.
+    fn view(&self, holder: HolderId) -> Option<&dyn Consumer> {
+        let _ = holder;
+        None
+    }
+
     /// How it presents the selected session now.
     fn presence(&self) -> Presence;
 
@@ -30,6 +39,11 @@ pub trait Consumer {
     /// session's canvas of `geometry` (columns, rows), or of all the room
     /// it has for a canvas before the session has a geometry.
     fn obscures(&self, toast: &Toast, geometry: Option<(u16, u16)>) -> bool;
+}
+
+/// Who answers for `holder`: its own view, or `consumer` itself.
+pub(crate) fn view(consumer: &dyn Consumer, holder: HolderId) -> &dyn Consumer {
+    consumer.view(holder).unwrap_or(consumer)
 }
 
 /// How a consumer presents the selected session (#618, #847): what it

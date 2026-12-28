@@ -7,21 +7,26 @@ use give_up::wait_for;
 use std::{
     collections::BTreeMap,
     fs,
-    os::unix::{fs::PermissionsExt, process::CommandExt},
+    io::Write,
+    os::unix::{
+        fs::{OpenOptionsExt, PermissionsExt},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    time::Instant,
 };
 
 /// A stand-in for Cargo: journals each call by stage, sleeps `MUTATION_RUNNER_SLEEP_<stage>`
 /// seconds in a test run (never in a `--no-run` build), fails `MUTATION_RUNNER_FAILURE` (a
-/// stage, or `build-<stage>` for its build) and
-/// hangs `MUTATION_RUNNER_HANG` after recording its process ID. As `parallel-tests.py`
+/// stage, or `build-<stage>` for its build),
+/// hangs `MUTATION_RUNNER_HANG` after recording its process ID and holds `MUTATION_RUNNER_HOLD`
+/// until a line comes through the pipe `MUTATION_RUNNER_RELEASE`. As `parallel-tests.py`
 /// does for real test programs, it notes `MUTATION_RUNNER_PROGRAM_TIMES` where it is asked
-/// for the programs' times, and journals, beside the calls, the program timeouts each call
-/// was given.
+/// for the programs' times, and journals, beside the calls, the program timeouts and the
+/// twins each call was given.
 const CARGO: &str = r#"#!/bin/sh
 printf '%s\n' "${CLIMON2_TEST_PROGRAM_TIMEOUTS-none}" >> "$MUTATION_RUNNER_JOURNAL.limits"
+printf '%s\n' "${CLIMON2_TEST_TWIN-none}" >> "$MUTATION_RUNNER_JOURNAL.twins"
 if [ -n "$CLIMON2_TEST_PROGRAM_TIMES" ] && [ -n "$MUTATION_RUNNER_PROGRAM_TIMES" ]; then
     printf '%s' "$MUTATION_RUNNER_PROGRAM_TIMES" > "$CLIMON2_TEST_PROGRAM_TIMES"
 fi
@@ -37,7 +42,10 @@ esac
 case " $* " in
     *" --no-run "*)
         printf 'build-%s %s\n' "$stage" "$*" >> "$MUTATION_RUNNER_JOURNAL"
-        if [ "build-$stage" = "$MUTATION_RUNNER_FAILURE" ]; then exit 1; fi
+        if [ "build-$stage" = "$MUTATION_RUNNER_FAILURE" ]; then
+            echo 'error: could not compile `example` (lib) due to 1 previous error'
+            exit 101
+        fi
         exit 0
         ;;
 esac
@@ -47,6 +55,9 @@ if [ "$stage" = "$MUTATION_RUNNER_HANG" ]; then
     printf '%s' $$ > "$MUTATION_RUNNER_JOURNAL.hung"
     exec sleep 600
 fi
+if [ "$stage" = "$MUTATION_RUNNER_HOLD" ]; then
+    read -r _ < "$MUTATION_RUNNER_RELEASE"
+fi
 eval "seconds=\${MUTATION_RUNNER_SLEEP_$stage:-0}"
 sleep "$seconds"
 if [ "$stage" = "$MUTATION_RUNNER_FAILURE" ]; then exit 1; fi
@@ -54,6 +65,9 @@ if [ "$stage" = "$MUTATION_RUNNER_FAILURE" ]; then exit 1; fi
 
 /// Where the mutator puts a worker overlay holding one private mutated source.
 const OVERLAY: &str = "target/mutation-workers/run-proof/worker-0";
+
+/// Where that worker's build is between two mutants' runs.
+const KEPT: &str = "target/mutation-workers/run-proof/kept-worker-0/build";
 
 /// The timeout of a stage that must end within it: minutes, which no machine is slow
 /// enough to use up (#1191).
@@ -200,12 +214,50 @@ impl Fixture {
         (run, timeouts)
     }
 
+    /// Holds the stage `stage` of every run until [`Fixture::run_releasing`] releases it.
+    fn holding(self, stage: &str) -> Self {
+        let release = self.release();
+        let made = Command::new("mkfifo").arg(&release).status().unwrap();
+        assert!(made.success());
+        let release = release.to_str().unwrap().to_owned();
+        self.with("MUTATION_RUNNER_HOLD", stage)
+            .with("MUTATION_RUNNER_RELEASE", &release)
+    }
+
+    /// The pipe through which a held stage is released.
+    fn release(&self) -> PathBuf {
+        self.root().join("release")
+    }
+
+    /// [`Fixture::run`], releasing the held stage once it waits: only after the runner
+    /// has started it and had every chance to end it.
+    fn run_releasing(&self, workspace: &Path) -> Run {
+        let release = self.release();
+        let command = self.command(&[], workspace);
+        self.finish_with(command, || {
+            // Opens only while the held stage waits on the pipe: never before, and never
+            // once the runner has ended it.
+            let waiting = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&release);
+            if let Ok(mut pipe) = waiting {
+                // The stage ended between the open and the write.
+                let _ = pipe.write_all(b"release\n");
+            }
+        })
+    }
+
     /// Runs `command` in a process group of its own, which is killed if the test gives up
     /// on it.
-    fn finish(&self, mut command: Command) -> Run {
+    fn finish(&self, command: Command) -> Run {
+        self.finish_with(command, || {})
+    }
+
+    /// [`Fixture::finish`], calling `meanwhile` each time it looks for the runner's end.
+    fn finish_with(&self, mut command: Command, mut meanwhile: impl FnMut()) -> Run {
         let output = self.root().join("output");
         let file = fs::File::create(&output).unwrap();
-        let started = Instant::now();
         let child = command
             .process_group(0)
             .stdout(Stdio::from(file.try_clone().unwrap()))
@@ -216,8 +268,10 @@ impl Fixture {
             child,
             output: &output,
         };
-        let status = wait_for("the runner's end", || runner.child.try_wait().unwrap());
-        let seconds = started.elapsed().as_secs_f64();
+        let status = wait_for("the runner's end", || {
+            meanwhile();
+            runner.child.try_wait().unwrap()
+        });
         let calls = fs::read_to_string(self.journal())
             .unwrap_or_default()
             .lines()
@@ -225,7 +279,6 @@ impl Fixture {
             .collect();
         Run {
             status,
-            seconds,
             output: fs::read_to_string(&output).unwrap(),
             calls,
         }
@@ -258,7 +311,6 @@ impl Drop for Runner<'_> {
 
 struct Run {
     status: ExitStatus,
-    seconds: f64,
     output: String,
     calls: Vec<String>,
 }
@@ -280,6 +332,18 @@ fn allow_minutes(timeouts: &Path) {
         serde_json::from_str(&fs::read_to_string(timeouts).unwrap()).unwrap();
     entries.values_mut().for_each(|timeout| *timeout = MINUTES);
     fs::write(timeouts, serde_json::to_string(&entries).unwrap()).unwrap();
+}
+
+/// The timeout, in seconds, at which the runner's report says it cut a stage.
+fn timeout_named(output: &str) -> f64 {
+    let (_, rest) = output
+        .split_once("` outlived its ")
+        .unwrap_or_else(|| panic!("no stage was cut: {output}"));
+    rest.split_once("s stage timeout")
+        .unwrap()
+        .0
+        .parse()
+        .unwrap()
 }
 
 fn process_exists(pid: &str) -> bool {
@@ -415,6 +479,51 @@ fn each_test_programs_timeout_is_measured_and_given_to_a_mutants_runs() {
     assert!(!programs.exists());
 }
 
+/// #1568: at the gate's load a stage outlived its timeout, measured unloaded, while Cargo
+/// waited for a lock, and test programs outlived theirs. Where each test program has a
+/// timeout of its own, a stage has none: the programs' timeouts bound it, and a program
+/// that outlives one is held to its unmutated twin's run, which a mutant's test runs are
+/// told where to find (the same folders in the gate's unchanged build) with the timeout
+/// factor. Only the run's deadline, the suite's timeout, still bounds the whole run.
+#[test]
+fn where_programs_have_timeouts_a_stage_has_none_and_its_programs_have_twins() {
+    let fixture = Fixture::new()
+        .with("CLIMON2_TEST_JOBS", "3")
+        .with("CLIMON2_MUTATION_TIMEOUT_FACTOR", "10")
+        // Outlives the library stage's timeout, which would kill it.
+        .with("MUTATION_RUNNER_SLEEP_unit", "3")
+        .timeouts(&[("--lib", 2.0), ("suite", MINUTES)]);
+    let programs = fixture.root().join("stage-timeouts.json.programs");
+    fs::write(&programs, r#"{"example unittests src/lib.rs": 600.0}"#).unwrap();
+    let workspace = fixture.workspace(OVERLAY);
+    let run = fixture.run(&workspace);
+    assert!(run.status.success(), "{}", run.output);
+    let twins = fs::read_to_string(fixture.journal().with_extension("twins")).unwrap();
+    let given: Vec<_> = twins.lines().filter(|twin| *twin != "none").collect();
+    assert_eq!(given.len(), 3, "{twins}");
+    for twin in given {
+        let twin: serde_json::Value = serde_json::from_str(twin).unwrap();
+        let expected = serde_json::json!({
+            "factor": 10.0,
+            "builds": [[real(&workspace), real(fixture.root())]],
+        });
+        assert_eq!(twin, expected);
+    }
+
+    // Without the programs' timeouts the stage keeps its own, and no twin is named.
+    fs::remove_file(&programs).unwrap();
+    fs::remove_file(fixture.journal().with_extension("twins")).unwrap();
+    let run = fixture.run(&workspace);
+    assert!(!run.status.success(), "{}", run.output);
+    assert!(
+        run.output.contains("outlived its 2.0s stage timeout"),
+        "{}",
+        run.output
+    );
+    let twins = fs::read_to_string(fixture.journal().with_extension("twins")).unwrap();
+    assert!(twins.lines().all(|twin| twin == "none"), "{twins}");
+}
+
 /// Where only part of the workspace builds, `CLIMON2_MUTATION_SUITE` names the suite's runs.
 /// A mutant runs those that name its own package first, so its own tests can kill it before
 /// any other crate's run; the rest keep the suite's order, and so does the unmutated root.
@@ -452,8 +561,53 @@ fn a_named_suite_runs_the_mutated_packages_tests_first() {
     assert_eq!(run.stages(), ["full", "unit", "integration", "full"]);
 }
 
+/// #1623: where `CLIMON2_MUTATION_RUNS` gives the mutated file runs of its own, its mutant
+/// runs those alone: no earlier stage and no other run of the suite, named or not. A
+/// mutant of a file it does not name keeps today's stages.
+#[test]
+fn a_mutant_of_a_suffixed_file_runs_the_platform_package_tests_and_no_other() {
+    const PLATFORM_FILE: &str = "crates/climon2-platform/src/host_name.linux.rs";
+    let runs = format!(r#"{{"{PLATFORM_FILE}":[["-p","climon2-platform"]]}}"#);
+    let platform_workspace = |fixture: &Fixture| {
+        let workspace = fixture.root().join(OVERLAY);
+        let package = workspace.join("crates/climon2-platform");
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::create_dir_all(package.join("tests")).unwrap();
+        fs::write(package.join("Cargo.toml"), "").unwrap();
+        fs::write(workspace.join(PLATFORM_FILE), "").unwrap();
+        fs::write(package.join("tests/host_name_linux.rs"), "").unwrap();
+        workspace
+    };
+    let only = ["full test -p climon2-platform --locked --target-dir target/mutation-tests"];
+    for suite in [
+        None,
+        Some(r#"[["-p","first"],["-p","climon2-platform","--lib"]]"#),
+    ] {
+        let mut fixture = Fixture::new().with("CLIMON2_MUTATION_RUNS", &runs);
+        if let Some(suite) = suite {
+            fixture = fixture.with("CLIMON2_MUTATION_SUITE", suite);
+        }
+        let run = fixture.run(&platform_workspace(&fixture));
+        assert!(run.status.success(), "{}", run.output);
+        assert_eq!(run.calls, only, "suite {suite:?}");
+    }
+
+    let fixture = Fixture::new()
+        .with("CLIMON2_MUTATION_RUNS", &runs)
+        .with("MUTATION_RUNNER_FAILURE", "full");
+    let run = fixture.run(&platform_workspace(&fixture));
+    assert_eq!(run.status.code(), Some(1), "{}", run.output);
+    assert_eq!(run.calls, only);
+
+    let fixture = Fixture::new().with("CLIMON2_MUTATION_RUNS", &runs);
+    let run = fixture.run(&fixture.workspace(OVERLAY));
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(run.stages(), ["unit", "integration", "full"]);
+}
+
 /// `CLIMON2_MUTATION_TIMINGS` names a file that gets a line for each stage's build and one for
-/// its tests, with the worker, the mutated source, the stage and its exit status.
+/// its tests, with the worker, the mutated source, the stage and its exit status, after one
+/// for the worker's copy of the warm build.
 #[test]
 fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
     let fixture = Fixture::new()
@@ -485,6 +639,7 @@ fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
     assert_eq!(
         without_seconds,
         [
+            line("warm build", "copy", "0"),
             line("--lib", "build", "0"),
             line("--lib", "test", "0"),
             line("--test terminal", "build", "0"),
@@ -492,6 +647,204 @@ fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
         ]
     );
     assert!(noted.iter().all(|fields| fields[4].parse::<f64>().is_ok()));
+}
+
+impl Fixture {
+    /// Runs a mutant whose second line differs from the original's, and returns the run and
+    /// the lines it recorded for the gate.
+    fn recorded(self) -> (Run, Vec<String>) {
+        self.recorded_keeping(|| {})
+    }
+
+    /// [`Fixture::recorded`], calling `look` before the fixture's folder goes.
+    fn recorded_keeping(self, look: impl FnOnce()) -> (Run, Vec<String>) {
+        let record = self.root().join("record");
+        fs::create_dir_all(&record).unwrap();
+        let fixture = self.with("CLIMON2_MUTATION_RECORD", record.to_str().unwrap());
+        fixture.add_crate(fixture.root(), "example");
+        let workspace = fixture.workspace(OVERLAY);
+        let source = "crates/example/src/lib.rs";
+        fs::write(fixture.root().join(source), "one\ntwo\n").unwrap();
+        fs::write(workspace.join(source), "one\nmutant\n").unwrap();
+        let run = fixture.finish(fixture.command(&[], &workspace));
+        let files: Vec<_> = fs::read_dir(&record)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "run"))
+            .collect();
+        assert_eq!(files.len(), 1, "{}", run.output);
+        let lines = fs::read_to_string(&files[0]).unwrap();
+        assert!(record.join("failed").exists() || !lines.contains("\nfailed "));
+        look();
+        (run, lines.lines().map(str::to_owned).collect())
+    }
+
+    /// Puts a program in the place of `cp`: `link`, a program there is.
+    fn with_cp(self, link: &Path) -> Self {
+        let tools = self.root().join("tools");
+        fs::create_dir(&tools).unwrap();
+        std::os::unix::fs::symlink(link, tools.join("cp")).unwrap();
+        let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+        self.with("PATH", &path)
+    }
+}
+
+/// #1886: the mutator takes any failure of the runner as a kill, so each mutant's run
+/// records how it ended, and only a stage's build or tests can kill it.
+#[test]
+fn a_mutants_run_records_the_stage_that_killed_it_or_that_none_did() {
+    let timed = [("--lib", MINUTES), ("--test terminal", MINUTES)];
+    for (failure, end) in [
+        ("none", "passed"),
+        ("build-unit", "killed build --lib exit 101"),
+        ("integration", "killed test --test terminal exit 1"),
+    ] {
+        let fixture = Fixture::new()
+            .with("MUTATION_RUNNER_FAILURE", failure)
+            .timeouts(&timed);
+        let (run, lines) = fixture.recorded();
+        assert_eq!(run.status.success(), failure == "none", "{}", run.output);
+        assert_eq!(lines[0], "crates/example/src/lib.rs:2");
+        assert_eq!(lines.last().unwrap(), end, "{lines:?}");
+    }
+}
+
+/// #1886: a failure before, between or in a stage that is no failed build or test is
+/// recorded with its reason, never as a kill.
+#[test]
+fn a_run_that_fails_outside_its_stages_records_the_reason() {
+    // Before the stages: the copy of the warm build.
+    let (run, lines) = Fixture::new().with_cp(false_program()).recorded();
+    assert!(!run.status.success(), "{}", run.output);
+    assert!(run.stages().is_empty(), "{}", run.output);
+    let end = lines.last().unwrap();
+    assert!(end.starts_with("failed ") && end.contains("'cp'"), "{end}");
+    // Between them: a stage's result cannot be noted.
+    let (run, lines) = Fixture::new()
+        .with("CLIMON2_MUTATION_TIMINGS", "/no/such/folder/timings")
+        .with("MUTATION_RUNNER_FAILURE", "unit")
+        .timeouts(&[("--lib", MINUTES)])
+        .recorded();
+    assert!(!run.status.success(), "{}", run.output);
+    let end = lines.last().unwrap();
+    assert!(end.starts_with("failed FileNotFoundError"), "{end}");
+    // In one: its Cargo cannot start.
+    let (run, lines) = Fixture::new()
+        .with("CLIMON2_MUTATION_CARGO", "/no/such/cargo")
+        .recorded();
+    assert!(!run.status.success(), "{}", run.output);
+    let end = lines.last().unwrap();
+    assert!(
+        end.starts_with("failed FileNotFoundError") && end.contains("/no/such/cargo"),
+        "{end}"
+    );
+}
+
+/// #1886: once a run has failed outside its stages the gate has failed, so later ones end
+/// at once, and record that they ran nothing.
+#[test]
+fn a_run_after_a_failed_one_runs_nothing() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.root().join("record")).unwrap();
+    fs::write(fixture.root().join("record/failed"), "").unwrap();
+    let (run, lines) = fixture.recorded();
+    assert!(!run.status.success(), "{}", run.output);
+    assert!(run.stages().is_empty(), "{}", run.output);
+    assert!(lines.last().unwrap().starts_with("skipped "), "{lines:?}");
+}
+
+/// A stand-in for `cp` that has every file of the warm build's `tmp` vanish, and another
+/// appear, while the real one copies. The real one's report of each copy fills a pipe that
+/// is read only once they are gone, so a copy that takes `tmp` has read its names by then
+/// and always finds files missing, however fast or slow the machine.
+const VANISHING: &str = r#"#!/usr/bin/env python3
+import os, shutil, subprocess, sys
+from pathlib import Path
+
+here = str(Path(sys.argv[0]).parent)
+path = [folder for folder in os.environ["PATH"].split(":") if folder != here]
+real = shutil.which("cp", path=":".join(path))
+copy = subprocess.Popen([real, "-v", *sys.argv[1:]], stdout=subprocess.PIPE)
+copy.stdout.read(1)
+scratch = Path(os.environ["VANISHING"])
+for file in list(scratch.iterdir()):
+    file.unlink()
+(scratch / "appeared").write_text("new")
+copy.stdout.read()
+sys.exit(copy.wait())
+"#;
+
+/// #1886: the twins of other mutants' test programs make and remove folders in the warm
+/// build's `tmp` while a worker copies it. `cp` fails on a file that vanishes under it, so
+/// the copy leaves `tmp` out; a worker's own is there, and empty.
+#[test]
+fn files_that_come_and_go_in_the_warm_builds_tmp_do_not_reach_the_copy() {
+    let fixture = Fixture::new();
+    let scratch = fixture.root().join("target/mutation-tests/tmp");
+    fs::create_dir(&scratch).unwrap();
+    for number in 0..400 {
+        // Long names, so that the report of them is more than a pipe holds.
+        fs::write(scratch.join(format!("{number:0200}")), "x").unwrap();
+    }
+    let stand_in = fixture.root().join("vanishing");
+    let staged = fixture.root().join("vanishing.staged");
+    fs::write(&staged, VANISHING).unwrap();
+    // As the stand-in Cargo, never opened for writing here (ETXTBSY).
+    let copied = Command::new("cp")
+        .args([&staged, &stand_in])
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
+    let root = fixture.root().to_owned();
+    let fixture = fixture
+        .with("VANISHING", scratch.to_str().unwrap())
+        .with_cp(&stand_in);
+    let (run, lines) = fixture.recorded_keeping(|| {
+        let copy = root.join(KEPT);
+        assert_eq!(
+            fs::read_to_string(copy.join("cache-proof")).unwrap(),
+            "unchanged baseline"
+        );
+        assert_eq!(fs::read_dir(copy.join("tmp")).unwrap().count(), 0);
+        // They did come and go while the copy ran.
+        assert_eq!(fs::read_dir(&scratch).unwrap().count(), 1);
+    });
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(lines.last().unwrap(), "passed");
+}
+
+/// A program that does nothing but fail.
+fn false_program() -> &'static Path {
+    ["/bin/false", "/usr/bin/false"]
+        .into_iter()
+        .map(Path::new)
+        .find(|path| path.exists())
+        .unwrap()
+}
+
+/// A copy of the warm build that fails ends the run before any stage, so the timings file
+/// notes its status (#1878).
+#[test]
+fn a_failed_copy_of_the_warm_build_is_noted_and_runs_no_stage() {
+    let fixture = Fixture::new().with_cp(false_program());
+    let timings = fixture.root().join("timings.tsv");
+    let fixture = fixture.with("CLIMON2_MUTATION_TIMINGS", timings.to_str().unwrap());
+    let run = fixture.finish(fixture.command(&[], &fixture.workspace(OVERLAY)));
+    assert!(!run.status.success(), "{}", run.output);
+    assert!(run.stages().is_empty(), "{}", run.output);
+    let noted = fs::read_to_string(timings).unwrap();
+    let fields: Vec<_> = noted.trim_end().split('\t').collect();
+    assert_eq!(
+        fields[1..5],
+        [
+            "worker-0",
+            "crates/example/src/lib.rs",
+            "warm build",
+            "copy"
+        ]
+    );
+    assert_eq!(fields[6], "1");
 }
 
 /// A worker with no warm build keeps the suite's order: a later run may need what an earlier
@@ -521,6 +874,44 @@ fn the_unmutated_baseline_still_runs_the_full_workspace() {
     assert_eq!(
         run.calls,
         ["full test --workspace --locked --target-dir target/mutation-tests"]
+    );
+}
+
+/// #1750: under the load of a shared machine, the mutator's baseline failed because an
+/// unchanged e2e program outlived its 10 s program timeout, measured unloaded. The
+/// baseline's code is unchanged, so it is slow at worst: where `parallel-tests.py` runs its
+/// programs, no stage timeout, run deadline or program timeout holds it, and only that
+/// script's limit of a hung program ends it. Here the suite's timeout is nothing at all, and the full workspace is held until
+/// the runner has had the chance to end it: the baseline still passes, and its programs
+/// are given no timeouts and no twins. A mutant's run, under the same timeouts, is ended.
+#[test]
+fn the_unmutated_baseline_is_held_to_no_timeout_however_slow() {
+    let fixture = Fixture::new()
+        .with("CLIMON2_TEST_JOBS", "3")
+        .with("CLIMON2_MUTATION_TIMEOUT_FACTOR", "10")
+        .timeouts(&[("--lib", 0.0), ("--test terminal", 0.0), ("suite", 0.0)])
+        .holding("full");
+    let programs = fixture.root().join("stage-timeouts.json.programs");
+    fs::write(&programs, r#"{"example tests/terminal.rs": 0.0}"#).unwrap();
+    let run = fixture.run_releasing(&fixture.workspace("workspace"));
+    assert!(run.status.success(), "{}", run.output);
+    // Its one call: no build of its own first, as a stage held to a timeout has.
+    assert_eq!(run.stages(), ["full"], "{}", run.output);
+    for given in ["limits", "twins"] {
+        let journal = fs::read_to_string(fixture.journal().with_extension(given)).unwrap();
+        assert!(
+            journal.lines().all(|line| line == "none"),
+            "{given}: {journal}"
+        );
+    }
+
+    // Never released, the full workspace ends only at the run's deadline.
+    let run = fixture.run(&fixture.workspace(OVERLAY));
+    assert_eq!(run.status.code(), Some(124), "{}", run.output);
+    assert!(
+        run.output.contains("outlived its 0.0s stage timeout"),
+        "{}",
+        run.output
     );
 }
 
@@ -597,16 +988,19 @@ fn a_hung_stage_is_killed_with_every_process_it_started_at_its_own_timeout() {
         });
         assert_eq!(run.status.code(), Some(124), "{hung}: {}", run.output);
         assert_eq!(run.stages(), stages, "{hung}");
-        // No upper bound on real time, which a loaded machine stretches: the stage
-        // timeout's report shows the runner cut the hung stage, which would otherwise
-        // sleep far past the test's give-up limit.
-        assert!(
-            run.seconds >= limit,
-            "{hung}: cut early at {}s",
-            run.seconds
-        );
+        // No bound on real time, which a loaded machine stretches: the stage timeout's
+        // report shows the runner cut the hung stage, which would otherwise sleep far past
+        // the test's give-up limit, and at which timeout. A stage with a timeout of its own
+        // is cut at that one; the suite's run at what is left of the suite's.
         let report = format!("Killed this run: `{selection}` outlived its ");
         assert!(run.output.contains(&report), "{hung}: {}", run.output);
+        let cut_at = timeout_named(&run.output);
+        if timed == "suite" {
+            assert!(cut_at <= limit, "{hung}: cut at {cut_at}s: {}", run.output);
+        } else {
+            let own = format!("{report}{limit:.1}s stage timeout");
+            assert!(run.output.contains(&own), "{hung}: {}", run.output);
+        }
         wait_for("the hung stage to be gone", || {
             (!process_exists(&pid)).then_some(())
         });
@@ -773,7 +1167,9 @@ fn the_suites_timeout_counts_from_the_start_of_the_run() {
         ]);
     let run = fixture.run(&fixture.workspace(OVERLAY));
     assert_eq!(run.status.code(), Some(124), "{}", run.output);
-    assert!(run.seconds >= 3.0, "cut early at {}s", run.seconds);
+    // Every earlier stage's own timeout is minutes long: one cut at less than the suite's
+    // three seconds was cut by the suite's timeout, counted from the start of the run.
+    assert!(timeout_named(&run.output) <= 3.0, "{}", run.output);
     assert!(!run.stages().contains(&"full"), "{}", run.output);
 }
 
@@ -796,6 +1192,12 @@ fn a_failed_stage_build_kills_the_mutant_without_running_tests() {
         .with("MUTATION_RUNNER_FAILURE", "build-unit")
         .timeouts(&[("--lib", MINUTES)]);
     let run = fixture.run(&fixture.workspace(OVERLAY));
-    assert_eq!(run.status.code(), Some(1), "{}", run.output);
+    assert_eq!(run.status.code(), Some(101), "{}", run.output);
     assert_eq!(run.stages(), ["build-unit"]);
+}
+
+/// A path as the runner sees it: macOS's `/tmp` is a link to `/private/tmp`, and
+/// the runner names folders by their real path.
+fn real(path: &std::path::Path) -> String {
+    fs::canonicalize(path).unwrap().to_str().unwrap().to_owned()
 }

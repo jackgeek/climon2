@@ -11,29 +11,29 @@ mod support;
 use climon2_link_peers::{
     Next, RelayClose, RelayEnd,
     proxy::{Chunk, Direction, Proxy},
-    stand_in::StandInRelay,
+    stand_in::{StandInRelay, archive},
 };
-use climon2_test_term::{HostModel, Terminal};
+use climon2_test_term::{HostModel, Terminal, give_up, release_timing};
 use serde_json::{Value, json};
 use std::{
+    env,
     sync::{Arc, Mutex},
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    TIMEOUT, drawer,
-    hub::{Hub, LINKS, escape, hub_size, in_box, lists, names},
+    drawer,
+    hub::{Hub, LINKS, escape, hub_size, in_box, lists, names, table_row},
     pair::{RELAYED, RelayHome, host_name, links_file, says, times},
     remote::*,
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
 
 const MODEL: HostModel = HostModel::WindowsTerminal;
 const RECONNECTING: &str = "Reconnecting...";
-/// The hub monitor's start of a non-controller placeholder: what a
+/// The hub monitor's start of a take control screen: what a
 /// selected session it does not control shows.
-const PLACEHOLDER: &str = "This session is ";
+const TAKE_CONTROL_SCREEN: &str = "This session is ";
 /// The release every packaged program of this build names.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
@@ -87,26 +87,23 @@ impl Cutting {
 /// is tried again from a freshly opened drawer, closed with Escape first.
 fn chosen(terminal: &mut Terminal, title: &str) {
     let open = |screen: &str| drawer::large(screen).is_some();
-    for _ in 0..5 {
-        if open(&terminal.screen()) {
-            escape(terminal);
-            drawer::wait_closed(terminal);
+    climon2_test_term::give_up::retrying(&format!("{title} chosen"), |again| {
+        if again {
+            if open(&terminal.screen()) {
+                escape(terminal);
+                drawer::wait_closed(terminal);
+            }
+            enter(terminal, title);
         }
-        enter(terminal, title);
-        let settled = terminal.wait_for_screen(Duration::from_secs(3), |screen| {
-            let top = screen.lines().next().unwrap_or_default();
-            names(top, title) && !open(screen)
-        });
-        if settled.is_ok() {
-            return;
-        }
-    }
-    panic!("{title} never chosen:\n{}", terminal.screen());
+        let screen = terminal.screen();
+        let top = screen.lines().next().unwrap_or_default();
+        (names(top, title) && !open(&screen)).then_some(())
+    });
 }
 
 /// Waits until `terminal` no longer shows `text`.
 fn hides(terminal: &mut Terminal, text: &str) {
-    let gone = terminal.wait_for_screen(TIMEOUT, |screen| !screen.contains(text));
+    let gone = terminal.wait_for_screen(|screen| !screen.contains(text));
     assert!(gone.is_ok(), "{text:?} still shown:\n{}", terminal.screen());
 }
 
@@ -139,10 +136,27 @@ fn gap(
     hides(monitor, RECONNECTING);
 }
 
-/// Waits two seconds, so whatever the hub monitor would do by itself after
-/// the reconnect has been done.
-fn settle() {
-    thread::sleep(Duration::from_secs(2));
+/// How many times `hub`'s monitor has settled whether to take control of
+/// the session `id` back, as a new client of it opened: its test build logs
+/// each (`hooks::take_back`).
+fn settles(hub: &Hub, id: &str) -> usize {
+    let line = format!("test hook: take-back settled session={id} ");
+    hub.general_logs().matches(&line).count()
+}
+
+/// Waits until `hub`'s monitor has settled whether to take control of the
+/// session `id` back more than `before` times ([`settles`]): it settles
+/// that once, as the session's new client opens after the reconnect, so
+/// the monitor does nothing more by itself after that. A release archive
+/// has no hook: there the release-timing suite holds `mark` for 2 seconds
+/// (`xtask/src/release_timing/bounds.rs`).
+fn settled(hub: &Hub, id: &str, before: usize, mark: &str) {
+    if env::var_os("CLIMON2_E2E_ARCHIVE").is_some() {
+        release_timing::hold(mark);
+        return;
+    }
+    let what = format!("the take-back of {id} settled");
+    give_up::wait_for(&what, || (settles(hub, id) > before).then_some(()));
 }
 
 fn rows() -> [&'static [&'static str]; 3] {
@@ -166,10 +180,12 @@ fn detach(relay: &RelayHome, terminal: &mut Terminal, title: &str, id: &str) {
 /// both, so neither has a controller. Once the link is back the hub monitor
 /// takes control of Alpha again by itself, and not of Beta, which was not
 /// selected. Then the link drops again and a local client takes control of
-/// Alpha during the gap: after the reconnect the hub monitor shows the
-/// placeholder, and the local client keeps control.
+/// Alpha during the gap: after the reconnect the hub monitor, which shows
+/// Alpha, takes control of it again all the same (owner decision,
+/// 2026-12-22), and the local client shows that the session is viewed
+/// elsewhere.
 #[test]
-fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
+fn loss_06_only_the_selected_session_is_taken_back_whoever_took_it() {
     support::pair::outside(|| {
         let Some((hub, mut relay)) = linked(gapped()) else {
             return;
@@ -191,17 +207,19 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
             shows(&mut monitor, &hub_size());
         }
         controlled_until(&relay, &alpha, true);
-        controlled_until(&relay, &beta, true);
+        // Beta was yielded when the hub monitor came to show Alpha (#1312).
+        controlled_until(&relay, &beta, false);
 
+        let before = settles(&hub, &beta);
         gap(&mut relay, &mut monitor, &cutting, 0, |relay| {
             controlled_until(relay, &alpha, false);
             assert!(!controlled(relay, &beta));
         });
         controlled_until(&relay, &alpha, true);
-        settle();
+        settled(&hub, &beta, before, "loss-06 beta settled");
         assert!(!controlled(&relay, &beta), "Beta was not selected");
         assert!(
-            !monitor.screen().contains(PLACEHOLDER),
+            !monitor.screen().contains(TAKE_CONTROL_SCREEN),
             "{}",
             monitor.screen()
         );
@@ -213,20 +231,17 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
             shows(&mut attached, "SIZE 24 80");
             local = Some(attached);
         });
-        let local = local.unwrap();
-        shows(&mut monitor, PLACEHOLDER);
-        settle();
+        let mut local = local.unwrap();
+        // The hub monitor takes Alpha back from the local client, as Alpha's
+        // new client opens.
+        shows(&mut local, VIEWED_ELSEWHERE);
+        shows(&mut monitor, &hub_size());
         assert!(
-            monitor.screen().contains(PLACEHOLDER),
+            !monitor.screen().contains(TAKE_CONTROL_SCREEN),
             "{}",
             monitor.screen()
         );
-        assert!(
-            !local.screen().contains(VIEWED_ELSEWHERE),
-            "{}",
-            local.screen()
-        );
-        assert!(controlled(&relay, &alpha), "the local client's");
+        assert!(controlled(&relay, &alpha), "the hub monitor's");
 
         hub.leave(monitor);
         drop(local);
@@ -238,7 +253,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
 /// LOSS-06 at the Pair and Fault layers: a local client takes control of
 /// Alpha from the hub monitor and holds it through the drop, then detaches
 /// during the gap, so nobody controls Alpha at the reconnect. The hub
-/// monitor, which was not its controller at the drop, shows the placeholder
+/// monitor, which was not its controller at the drop, shows the take control screen
 /// and takes nothing.
 #[test]
 fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
@@ -262,16 +277,17 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
         shows(&mut monitor, &hub_size());
         let mut local = attach(&relay, &alpha);
         shows(&mut local, "SIZE 24 80");
-        shows(&mut monitor, PLACEHOLDER);
+        shows(&mut monitor, TAKE_CONTROL_SCREEN);
 
+        let before = settles(&hub, &alpha);
         gap(&mut relay, &mut monitor, &cutting, 0, |relay| {
             detach(relay, &mut local, "Alpha", &alpha);
             controlled_until(relay, &alpha, false);
         });
-        shows(&mut monitor, PLACEHOLDER);
-        settle();
+        shows(&mut monitor, TAKE_CONTROL_SCREEN);
+        settled(&hub, &alpha, before, "loss-06 passive settled");
         assert!(
-            monitor.screen().contains(PLACEHOLDER),
+            monitor.screen().contains(TAKE_CONTROL_SCREEN),
             "{}",
             monitor.screen()
         );
@@ -319,19 +335,6 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
     });
 }
 
-/// The table row whose cells are `cells`, padded as the dialog pads them
-/// on a hub monitor's host 300 wide: the dialog takes 80% of it, and its
-/// ADDRESS column what the others leave.
-fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 171, 11];
-    let padded: Vec<_> = cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| format!("{cell:width$}"))
-        .collect();
-    padded.join("  ").trim_end().to_owned()
-}
-
 /// Waits until the links dialog's table row reads `cells`.
 fn row(monitor: &mut Terminal, cells: &[&str]) {
     in_box(monitor, LINKS, &[&table_row(cells)]);
@@ -342,13 +345,15 @@ fn row(monitor: &mut Terminal, cells: &[&str]) {
 /// address is edited to one that reaches it, and again when Reconnect is
 /// pressed after it comes back. A starting monitor dials every relay it was
 /// not told to disconnect at once, and a refusing one only once in the
-/// minute after.
+/// minute after. In a test build the links' clocks stand still
+/// ([`StillLinks`]), so that minute never runs out.
 #[test]
 fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     support::pair::outside(|| {
         let slow = json!({"limits": {"retry":
                 {"initial_ms": 60000, "cap_ms": 60000, "jitter_percent": 0}}});
-        let Some(mut relay) = RelayHome::start(MODEL) else {
+        let still = StillLinks::new(archive());
+        let Some(mut relay) = still.relay(MODEL) else {
             return;
         };
         let hub = Hub::new(slow).unwrap();
@@ -361,22 +366,19 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         });
         hub.pair(&held.address().to_string(), held.pin());
         hub.ran(&["monitor", "edit", "stand-in", "--name", "held"]);
-        let mut monitor = hub.framed(MODEL);
+        let mut monitor = hub.framed_with(MODEL, &still.monitor());
         // The links dialog does not open over the large sessions drawer
         // the monitor starts with (KEY-04, #851).
         escape(&mut monitor);
         drawer::wait_closed(&mut monitor);
-        monitor.send("\x1dl").unwrap();
-        in_box(&mut monitor, LINKS, &["P Pair"]);
+        monitor.send("\x0c").unwrap();
+        in_box(&mut monitor, LINKS, &["[ P Pair ]"]);
         let proxied = proxy.address().to_string();
         row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);
         row(&mut monitor, &["held", "On hold"]);
         // Its pairing's first link, then the starting monitor's dial.
-        let deadline = Instant::now() + TIMEOUT;
-        while held.dials() < 2 {
-            assert!(Instant::now() < deadline, "{}", held.dials());
-            thread::sleep(Duration::from_millis(20));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| (held.dials() >= 2).then_some(()));
+        assert!(reached.is_some(), "{}", held.dials());
 
         // The proxy takes no more dials, and the relay's link is lost;
         // the relay comes back where the proxy never reaches.
@@ -393,7 +395,7 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         in_box(
             &mut monitor,
             LINKS,
-            &["Edit the relay", &format!("Address {proxied}")],
+            &["Edit the relay", &format!("Address [ {proxied}")],
         );
         monitor.send("\x7f".repeat(proxied.len())).unwrap();
         let address = relay.listen().to_string();

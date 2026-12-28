@@ -5,7 +5,7 @@
 //! has waited. Nothing waits for the answers. The primary device
 //! attributes answer, which comes last, ends the wait; without it the wait
 //! ends after [`WAIT`]. An answer after the wait turns nothing on.
-use climon2_core::config::tui::{Background, TuiSettings};
+use climon2_core::config::tui::TuiSettings;
 use climon2_monitor::{self as library, Clock};
 use std::{
     ffi::OsStr,
@@ -53,13 +53,12 @@ pub(crate) fn queries(colours: bool) -> Vec<u8> {
     asked
 }
 
-/// Whether anything needs the host's RGB values, so the colour queries go:
-/// not in monochrome (`tui.color` `"never"` or `no_color`, `NO_COLOR`, set
-/// and not empty), and not with animations off and the drawer tint set to
-/// a colour rather than `"auto"`.
+/// Whether the colour queries go: whenever colour is on (#1455 decision
+/// 6), so not in monochrome (`tui.color` `"never"` or `no_color`,
+/// `NO_COLOR`, set and not empty). Animations, the drawer tint and the
+/// fills, lines and backdrop drawn at rest all need the host's RGB values.
 pub(crate) fn colours_wanted(tui: &TuiSettings, no_color: Option<&OsStr>) -> bool {
-    let tinted = tui.theme.drawer.background == Background::Auto;
-    tui.color.colours(no_color) && (tui.animations || tinted)
+    tui.color.colours(no_color)
 }
 
 /// What the answers so far turned on, and whether they may still arrive.
@@ -222,12 +221,12 @@ mod tests {
         assert_eq!(queries(false), b"\x1b[?u\x1b[?1036$p\x1b[c");
     }
 
-    /// TRM-02 (pure supplement): the colour queries go unless the monitor
-    /// draws no colour, or neither an animation nor the automatic drawer
-    /// tint needs RGB values.
+    /// TRM-02 and TRM-07 (pure supplement, #1469): the colour queries go
+    /// whenever colour is on, animations and the drawer tint on or off,
+    /// and never in monochrome.
     #[test]
-    fn colours_are_queried_only_when_something_needs_them() {
-        use climon2_core::config::tui::{Color, ColorSetting};
+    fn colours_are_queried_whenever_colour_is_on() {
+        use climon2_core::config::tui::{Background, Color, ColorSetting};
         let tui = |color, animations, background| {
             let mut tui = TuiSettings {
                 color,
@@ -245,9 +244,11 @@ mod tests {
             (tui(ColorSetting::Auto, true, auto), None, true),
             (tui(ColorSetting::Auto, true, red), None, true),
             (tui(ColorSetting::Auto, false, auto), None, true),
-            (tui(ColorSetting::Auto, false, red), None, false),
+            (tui(ColorSetting::Auto, false, red), None, true),
             (tui(ColorSetting::Never, true, auto), None, false),
+            (tui(ColorSetting::Never, false, red), None, false),
             (tui(ColorSetting::Auto, true, auto), set, false),
+            (tui(ColorSetting::Auto, false, red), set, false),
             (tui(ColorSetting::Auto, true, auto), empty, true),
         ] {
             assert_eq!(

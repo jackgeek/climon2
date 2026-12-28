@@ -24,9 +24,9 @@ use std::{
 
 /// Monitor Open's families: required, then requested as optional. A hub
 /// monitor asks for the same across a link (#503), `annotations-v1`
-/// included (#861, #862).
+/// included (#861, #862). Only a Windows daemon offers `break-v1` (#326).
 pub const REQUIRED: [&str; 2] = ["daemon-wire-v1", "monitor-v1"];
-pub const OPTIONAL: [&str; 7] = [
+pub const OPTIONAL: [&str; 8] = [
     "title-v1",
     "status-v1",
     "notification-v1",
@@ -34,7 +34,13 @@ pub const OPTIONAL: [&str; 7] = [
     "focus-v1",
     "clipboard-v1",
     "annotations-v1",
+    "break-v1",
 ];
+
+/// Yield and Retake (ADR 0019), which a local monitor Open also asks for.
+/// A hub monitor asks for it across a link only where the link's own
+/// `yield-v1` capability, which carries Yield and Retake, is in use (#1312).
+pub const YIELD: &str = "yield-v1";
 
 /// What an instance is for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -176,15 +182,16 @@ fn first<E>(client: &Local<E>, role: Role) -> Result<(), String> {
 }
 
 /// Submits monitor Open (request 1): `daemon-wire-v1` and `monitor-v1`
-/// required, the title, status, notification, progress, focus, clipboard
-/// and annotations families optional. Submit copies everything before it
-/// returns.
+/// required, the title, status, notification, progress, focus, clipboard,
+/// annotations and yield families optional. Submit copies everything
+/// before it returns.
 fn submit_open<E>(client: &Local<E>) -> Result<(), String> {
     let tokens = |names: &[&str]| -> Vec<Bytes> {
         names.iter().map(|name| bytes(name.as_bytes())).collect()
     };
     let required = tokens(&REQUIRED);
-    let optional = tokens(&OPTIONAL);
+    let mut optional = tokens(&OPTIONAL);
+    optional.push(bytes(YIELD.as_bytes()));
     let request = Request {
         tag: native::OPEN,
         reserved: 0,

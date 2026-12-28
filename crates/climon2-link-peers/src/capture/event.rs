@@ -58,8 +58,9 @@ fn data(data: &Data) -> (u32, &'static str, Value) {
                 "reason": revoked.reason,
             }),
         ),
-        Data::RestorationStart(restoration) => (
-            native::RESTORATION_BEGIN,
+        Data::RestorationStart(restoration) | Data::LastScreenStart(restoration) => (
+            [native::RESTORATION_BEGIN, native::LAST_SCREEN_BEGIN]
+                [usize::from(matches!(data, Data::LastScreenStart(_)))],
             "restoration",
             json!({
                 "period": restoration.period,
@@ -220,14 +221,13 @@ fn answer(answer: &Answer) -> (u32, Value) {
             (native::INPUT_ACCEPTED, json!({ "accepted_bytes": bytes }))
         }
         Answer::ResizeAccepted => (native::RESIZE_ACCEPTED, Value::Null),
+        Answer::Retaken(result) => (native::RETAKEN, authority(result)),
+        Answer::Yielded(changed) => (native::YIELDED, json!({ "changed": changed })),
+        Answer::RetakeDeclined => (native::RETAKE_DECLINED, Value::Null),
         Answer::Acquired(result) | Answer::Ready(result) => (
             [native::ACQUIRED, native::READY_RESULT]
                 [usize::from(matches!(answer, Answer::Ready(_)))],
-            json!({
-                "changed": result.changed,
-                "period": result.period,
-                "restoration_id": result.restoration_id,
-            }),
+            authority(result),
         ),
         Answer::Viewing(result) | Answer::Focus(result) => (
             [native::VIEWING_RESULT, native::FOCUS_RESULT]
@@ -257,4 +257,13 @@ fn answer(answer: &Answer) -> (u32, Value) {
             json!({ "held": copy.held, "number": copy.number, "size": copy.size }),
         ),
     }
+}
+
+/// An authority result's members.
+fn authority(result: &climon2_link::client::AuthorityResult) -> Value {
+    json!({
+        "changed": result.changed,
+        "period": result.period,
+        "restoration_id": result.restoration_id,
+    })
 }

@@ -5,9 +5,9 @@
 //! command registry resolves: there the protocol's distinctions count, so
 //! Escape is not `Ctrl+[`, `Alt+x` is not Escape then `x`, and
 //! `Ctrl+Shift+S` is not `Ctrl+S`.
-use super::{CURSOR, ESC, Key, Token};
-use crate::keys::decode;
-use climon2_monitor::command::Key as Named;
+use super::{CURSOR, ESC, Key, Routed, Token};
+use crate::keys::{TAB, decode, same_byte};
+use climon2_monitor::command::{Code, Key as Named};
 
 /// Shift, Alt and Ctrl in the protocol's modifier bits, and the lock keys'
 /// bits, which no legacy key carries.
@@ -19,6 +19,10 @@ const LOCKS: u16 = 64 | 128;
 /// The protocol's Escape: never a key the registry names, so never
 /// `Ctrl+[`.
 const ESCAPE: u32 = 27;
+
+/// Windows Terminal's Ctrl+Break, once the protocol is on: no other key has
+/// this code, as Ctrl+C is `99` with Ctrl (docs/research/windows-terminal-keys.md).
+const BREAK: u32 = 3;
 
 /// Enter, Tab and Backspace by their codes, as a legacy host sends each
 /// without and with the modifier that changes it: none for Enter, Shift
@@ -96,7 +100,7 @@ fn numbers(parameters: &[u8]) -> Option<(Option<u32>, u16)> {
 /// A cursor key, F1, F2, F4 or keypad Begin: its first parameter, if any,
 /// is 1.
 fn cursor_or_function(last: u8, first: Option<u32>, modifiers: u16) -> Option<Option<Token>> {
-    let key = functional(&[last], modifiers, true);
+    let key = functional(&[last], modifiers);
     first
         .is_none_or(|first| first == 1)
         .then_some(Some(Token::Key(key)))
@@ -106,20 +110,20 @@ fn cursor_or_function(last: u8, first: Option<u32>, modifiers: u16) -> Option<Op
 /// keeps its number.
 fn tilde(number: u32, modifiers: u16) -> Token {
     if number == 13 {
-        return Token::Key(functional(b"R", modifiers, true));
+        return Token::Key(functional(b"R", modifiers));
     }
     let body = format!("{number}~");
-    Token::Key(functional(body.as_bytes(), modifiers, false))
+    Token::Key(functional(body.as_bytes(), modifiers))
 }
 
 /// A cursor, editing or function key, its body without its modifier, as
 /// a legacy host sends it: the lock bits dropped, unmodified as itself (a
-/// cursor key, or `ESC O` for F1 to F4 when `ss3`), modified with xterm's
+/// cursor key, or `ESC O` for F1 to F4), modified with xterm's
 /// parameter.
-fn functional(body: &[u8], modifiers: u16, ss3: bool) -> Key {
+fn functional(body: &[u8], modifiers: u16) -> Key {
     let modifiers = modifiers & !LOCKS;
     if modifiers == 0 {
-        return unmodified(body, ss3);
+        return unmodified(body);
     }
     let (last, number) = body.split_last().expect("a final byte");
     let number = [number, b"1"][usize::from(number.is_empty())];
@@ -129,12 +133,12 @@ fn functional(body: &[u8], modifiers: u16, ss3: bool) -> Key {
 }
 
 /// An unmodified cursor, editing or function key: a cursor key as such,
-/// F1 to F4 as `ESC O` and its final byte when `ss3`, any other `ESC [`
+/// F1 to F4 as `ESC O` and its final byte, any other `ESC [`
 /// and `body`.
-fn unmodified(body: &[u8], ss3: bool) -> Key {
+fn unmodified(body: &[u8]) -> Key {
     match body {
         [last] if CURSOR.contains(last) => Key::Cursor(*last),
-        [last] if ss3 & b"PQRS".contains(last) => Key::Bytes(vec![ESC, b'O', *last]),
+        [last] if b"PQRS".contains(last) => Key::Bytes(vec![ESC, b'O', *last]),
         _ => Key::Bytes([&[ESC, b'['], body].concat()),
     }
 }
@@ -142,6 +146,9 @@ fn unmodified(body: &[u8], ss3: bool) -> Key {
 /// A `u` key: its code and modifiers as the legacy key, and the key the
 /// registry names.
 fn unicode(code: u32, modifiers: u16) -> Option<Token> {
+    if code == BREAK {
+        return Some(Token::Through(Routed::Break));
+    }
     if PRIVATE.contains(&code) {
         return keypad(code, modifiers);
     }
@@ -153,9 +160,14 @@ fn unicode(code: u32, modifiers: u16) -> Option<Token> {
 /// The key the registry names for the key whose legacy key without Alt
 /// is `base`: that key's name, with Alt when it was held, and Shift when
 /// it was held with Ctrl and a letter, which the legacy key loses. Escape
-/// names none.
+/// names none. Tab and `Ctrl+I`, one legacy byte, are told apart.
 fn named(base: &Key, code: u32, modifiers: u16) -> Option<Named> {
+    if code == u32::from(TAB) {
+        let held = |bit| modifiers & bit != 0;
+        return Some(Named::new(Code::Tab, held(CTRL), held(ALT), held(SHIFT)));
+    }
     let named = decode(base).filter(|_| code != ESCAPE)?;
+    let named = same_byte(named).unwrap_or(named);
     let letter = char::from_u32(code).is_some_and(|character| character.is_ascii_lowercase());
     let lost = letter & (modifiers & (CTRL | SHIFT) == CTRL | SHIFT);
     let alt = modifiers & ALT != 0;
@@ -179,7 +191,6 @@ fn keypad(code: u32, modifiers: u16) -> Option<Token> {
         Some(functional(
             KEYPAD_MOVES.get(index - KEYPAD.len())?,
             modifiers,
-            false,
         ))
     };
     let key = KEYPAD.get(index).map(|last| Key::Keypad(*last));
@@ -317,6 +328,21 @@ mod tests {
         }
     }
 
+    /// INP-07 (pure input-router supplement, #2295): Windows Terminal's
+    /// Ctrl+Break, whatever the lock keys, is no byte for a session, and
+    /// leaves a pending prefix pending; Ctrl+C is still its byte.
+    #[test]
+    fn inp_07_a_kitty_ctrl_break_is_no_byte() {
+        for input in [&b"\x1b[3;5u"[..], b"\x1b[3;133u", b"\x1b[3;69u"] {
+            assert_eq!(kitty("Ctrl+B").read(input), [Routed::Break], "{input:?}");
+            assert_eq!(received(input, false, false), b"", "{input:?}");
+        }
+        let mut router = kitty("Ctrl+B");
+        assert_eq!(router.read(b"\x1b[98;5u\x1b[3;5u"), [Routed::Break]);
+        assert!(router.waiting());
+        assert_eq!(received(b"\x1b[99;5u", false, false), b"\x03");
+    }
+
     /// TRM-09 (pure input-router supplement): from a kitty host cursor
     /// keys, the lock keys' bits dropped, and keypad keys follow each
     /// session's cursor and keypad modes, as from a legacy host.
@@ -352,28 +378,33 @@ mod tests {
         assert_eq!(router.read(b"\x1b[53;5ux"), [EXIT]);
         assert_eq!(router.read(b"\x1b[93;5ux"), [EXIT]);
         assert_eq!(router.read(b"\x1b[120;3u"), [bytes(b"\x1bx")]);
-        assert_eq!(router.read(b"\x1b[53;5u\x1b[115;5u"), typed(b"\x13"));
+        assert_eq!(router.read(b"\x1b[53;5u\x1b[115;5u"), [sent_on(b"\x13")]);
     }
 
     /// KEY-07 (pure input-router supplement, #852): on a kitty host the
-    /// palette's keys, Ctrl+P and the prefix then P, open it as on a
-    /// legacy one, and Send next key passes the next key, a command's key
+    /// palette's key, Ctrl+P, opens it as on a legacy one, after the
+    /// prefix in Prefixed mode, and Send next key passes the next key, a command's key
     /// or the prefix included, to the session as its legacy bytes.
     #[test]
     fn key_07_the_palette_keys_and_send_next_key_work_on_a_kitty_host() {
         let mut router = kitty("Ctrl+]");
         let palette = consumer(ConsumerCommand::Palette);
         assert_eq!(router.read(b"\x1b[112;5u"), std::slice::from_ref(&palette));
-        assert_eq!(router.read(b"\x1b[93;5up"), std::slice::from_ref(&palette));
+        router.switch(KeyMode::Prefixed);
+        assert_eq!(
+            router.read(b"\x1b[93;5u\x1b[112;5u"),
+            std::slice::from_ref(&palette)
+        );
+        router.switch(KeyMode::Direct);
         router.send_next();
         assert_eq!(
             router.read(b"\x1b[112;5u\x1b[112;5u"),
-            [bytes(b"\x10"), palette]
+            [sent_on(b"\x10"), palette]
         );
         router.send_next();
-        assert_eq!(router.read(b"\x1b[93;5u"), typed(b"\x1d"));
+        assert_eq!(router.read(b"\x1b[93;5u"), [sent_on(b"\x1d")]);
         router.send_next();
-        assert_eq!(router.read(b"\x1b[27u"), [Routed::Key(Key::Escape)]);
+        assert_eq!(router.read(b"\x1b[27u"), [Routed::Sent(Key::Escape)]);
     }
 
     /// KEY-09 (pure input-router supplement, #853): on a kitty host the key
@@ -395,6 +426,48 @@ mod tests {
         );
     }
 
+    /// KEY-01 and KEY-09 (pure input-router supplement, #1499): on a kitty
+    /// host Tab and Shift+Tab after the prefix are the focus commands, while
+    /// `Ctrl+I`, `Ctrl+Tab` and `Alt+Tab` are keys of their own, bound to
+    /// nothing, and captured as themselves.
+    #[test]
+    fn key_01_a_kitty_host_tells_tab_from_ctrl_i() {
+        use climon2_monitor::command::{Code, Key as Named};
+        let mut router = kitty("Ctrl+]");
+        let next = consumer(ConsumerCommand::FocusNext);
+        let previous = consumer(ConsumerCommand::FocusPrevious);
+        assert_eq!(router.read(b"\x1d\t\x1d\x1b[9u"), [next.clone(), next]);
+        assert_eq!(
+            router.read(b"\x1d\x1b[Z\x1d\x1b[9;2u"),
+            [previous.clone(), previous]
+        );
+        let tab = |ctrl, alt| Named::new(Code::Tab, ctrl, alt, false);
+        let ctrl_i = |shift| Named::new(Code::Char('i'), true, false, shift);
+        let keys = b"\x1b[105;5u\x1b[105;6u\x1b[9;5u\x1b[9;3u";
+        let named = [
+            ctrl_i(false),
+            ctrl_i(true),
+            tab(true, false),
+            tab(false, true),
+        ];
+        let sent = [&b"\t"[..], b"\t", b"\t", b"\x1b\t"];
+        router.capture(true);
+        let captured = router.read(keys);
+        router.capture(false);
+        for (at, (named, sent)) in named.into_iter().zip(sent).enumerate() {
+            let sent = Key::Bytes(sent.to_vec());
+            assert_eq!(captured[at], Routed::Captured(sent.clone(), Some(named)));
+        }
+        assert_eq!(
+            router.read(b"\x1d\x1b[105;5u"),
+            [Routed::Unknown(
+                0x1d,
+                Key::Bytes(b"\t".to_vec()),
+                Some(ctrl_i(false))
+            )]
+        );
+    }
+
     /// KEY-03 (pure input-router supplement): with `Ctrl+[` as the prefix
     /// on a kitty host, `Ctrl+[` is the prefix and Escape is Escape, which
     /// closes a modal; the prefix then Escape sends both; the legacy Alt
@@ -407,9 +480,9 @@ mod tests {
         assert_eq!(router.read(b"\x1b[27u"), [ESCAPE]);
         assert_eq!(
             router.read(b"\x1b[91;5u\x1b[27u"),
-            [Routed::Unknown(0x1b, Key::Escape)]
+            [Routed::Unknown(0x1b, Key::Escape, None)]
         );
-        assert_eq!(router.read(b"\x1b[91;5u\x1b[91;5u"), typed(b"\x1b"));
+        assert_eq!(router.read(b"\x1b[91;5u\x1b[91;5u"), [sent_on(b"\x1b")]);
         assert_eq!(router.read(b"\x1b[120;3u"), [bytes(b"\x1bx")]);
     }
 

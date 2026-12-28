@@ -15,16 +15,12 @@ use climon2_monitor::{
     System as Clock, Verdict, toast::Toast,
 };
 use common::*;
-use std::{
-    cell::Cell,
-    thread,
-    time::{Duration, Instant},
-};
+use std::cell::Cell;
 
 /// A consumer with room for 80 by 24, whose window has focus, that places
-/// every toast and lets none cover the canvas, presenting the selected
-/// session as the test sets it.
-struct Presenting(Cell<Presence>);
+/// every toast, presenting the selected session as the test sets it, its
+/// canvas covered by any toast while the test says so.
+struct Presenting(Cell<Presence>, Cell<bool>);
 
 impl Consumer for Presenting {
     fn presence(&self) -> Presence {
@@ -48,26 +44,28 @@ impl Consumer for Presenting {
     }
 
     fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
-        false
+        self.1.get()
     }
 }
 
 /// One round of `consumer`: a step, then a painted frame.
 fn round(monitor: &mut Monitor, consumer: &Presenting) -> Vec<Event> {
     let mut events = monitor.step(&Clock, consumer);
-    monitor.frame(Instant::now(), consumer);
+    monitor.frame(now(), consumer);
     events.extend(monitor.painted(consumer));
     events
 }
 
 /// Runs rounds until `done` holds of `monitor`.
 fn until(monitor: &mut Monitor, consumer: &Presenting, done: impl Fn(&Monitor) -> bool) {
-    let deadline = Instant::now() + WAIT;
-    while !done(monitor) {
-        assert!(Instant::now() < deadline, "rows {:?}", monitor.rows());
+    let reached = give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         round(monitor, consumer);
-        thread::sleep(Duration::from_millis(10));
-    }
+        None
+    });
+    assert!(reached.is_some(), "rows {:?}", monitor.rows());
 }
 
 /// Runs rounds until the relay has heard what `done` waits for.
@@ -77,22 +75,20 @@ fn until_heard(
     served: &Served,
     done: impl Fn(&[HubRecord]) -> bool,
 ) {
-    let deadline = Instant::now() + WAIT;
-    while !done(&served.heard()) {
-        assert!(Instant::now() < deadline, "heard {:?}", served.heard());
+    let reached = give_up::poll_for(|| {
+        if done(&served.heard()) {
+            return Some(());
+        }
         round(monitor, consumer);
-        thread::sleep(Duration::from_millis(10));
-    }
+        None
+    });
+    assert!(reached.is_some(), "heard {:?}", served.heard());
 }
 
-/// Rounds for half a second more, so anything the monitor was going to do
-/// by itself has been done.
+/// Runs rounds until everything they caused has been written, heard by
+/// the relay and answered, and taken in ([`quiet`]).
 fn settle(monitor: &mut Monitor, consumer: &Presenting) {
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < deadline {
-        round(monitor, consumer);
-        thread::sleep(Duration::from_millis(20));
-    }
+    quiet(monitor, |monitor| drop(round(monitor, consumer)));
 }
 
 /// The value of the last Set viewing and of the last Focus in `heard`.
@@ -129,7 +125,7 @@ fn paste(bytes: &[u8]) -> Action {
 
 /// A monitor that remembers one relay playing `id(1)`'s client with
 /// application focus, and the consumer stepping it, viewing it.
-fn playing() -> (tempfile::TempDir, Monitor, Presenting, Served) {
+fn playing() -> (climon2_test_home::TempHome, Monitor, Presenting, Served) {
     let (directory, root) = home();
     let relay = TestRelay::answering(Streams::Focusing);
     let (stored, own) = record(&relay, "buildbox");
@@ -137,7 +133,7 @@ fn playing() -> (tempfile::TempDir, Monitor, Presenting, Served) {
     let served = relay.serve(own.public());
     let monitor = started_with(&root, CONFIG);
     served.say(session(1, "vim"));
-    let consumer = Presenting(Cell::new(Presence::Viewed));
+    let consumer = Presenting(Cell::new(Presence::Viewed), Cell::new(false));
     (directory, monitor, consumer, served)
 }
 
@@ -161,7 +157,7 @@ fn a_glanced_session_takes_input_but_is_neither_viewed_nor_focused() {
     settle(&mut monitor, &consumer);
     assert_eq!(flags(&served.heard()), (Some(0), Some(0)));
     assert!(monitor.taking(&consumer).is_some(), "input stays ready");
-    monitor.act(paste(b"glanced"), Instant::now(), &consumer);
+    monitor.act(paste(b"glanced"), now(), &consumer);
     until_heard(&mut monitor, &consumer, &served, |heard| {
         typed(heard, b"glanced")
     });
@@ -169,7 +165,7 @@ fn a_glanced_session_takes_input_but_is_neither_viewed_nor_focused() {
     consumer.0.set(Presence::Covered);
     round(&mut monitor, &consumer);
     assert!(monitor.taking(&consumer).is_none(), "a modal takes input");
-    monitor.act(paste(b"covered"), Instant::now(), &consumer);
+    monitor.act(paste(b"covered"), now(), &consumer);
     settle(&mut monitor, &consumer);
     assert!(
         !typed(&served.heard(), b"covered"),
@@ -224,14 +220,14 @@ fn an_acknowledgement_waits_while_glanced_and_is_cancelled_while_covered() {
     let acknowledge = Action::Look(Look::Acknowledge);
 
     consumer.0.set(Presence::Covered);
-    monitor.act(acknowledge.clone(), Instant::now(), &consumer);
+    monitor.act(acknowledge.clone(), now(), &consumer);
     round(&mut monitor, &consumer);
     consumer.0.set(Presence::Viewed);
     settle(&mut monitor, &consumer);
     assert!(!acknowledged(&served.heard()), "covered: cancelled");
 
     consumer.0.set(Presence::Glanced);
-    monitor.act(acknowledge, Instant::now(), &consumer);
+    monitor.act(acknowledge, now(), &consumer);
     settle(&mut monitor, &consumer);
     assert!(!acknowledged(&served.heard()), "glanced: not viewed yet");
     consumer.0.set(Presence::Viewed);
@@ -260,6 +256,31 @@ fn attention_raised_while_viewed_toasts_once_the_session_is_glanced() {
         monitor.toasts().shown().is_some()
     });
     assert_eq!(monitor.toasts().shown().unwrap().label, TITLE);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// TST-09 (Library, #2082): a session a tip covers is not viewed, so
+/// attention arriving under the tip is announced, as under any other toast,
+/// and its toast takes the tip off the screen.
+#[test]
+fn tst_09_attention_arriving_under_a_tip_is_announced() {
+    let (_directory, mut monitor, consumer, served) = playing();
+    until(&mut monitor, &consumer, |monitor| {
+        monitor.taking(&consumer).is_some()
+    });
+    until_heard(&mut monitor, &consumer, &served, |heard| {
+        flags(heard).0 == Some(1)
+    });
+    consumer.1.set(true);
+    monitor.tip("a tip".to_owned(), std::time::Duration::from_secs(8));
+    until_heard(&mut monitor, &consumer, &served, |heard| {
+        flags(heard).0 == Some(0)
+    });
+    let shown = |monitor: &Monitor| monitor.toasts().shown().map(|toast| toast.label.clone());
+    assert_eq!(shown(&monitor).as_deref(), Some("a tip"));
+    needs_attention(&mut monitor, &consumer, &served, 7);
+    settle(&mut monitor, &consumer);
+    assert_eq!(shown(&monitor).as_deref(), Some(TITLE));
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 

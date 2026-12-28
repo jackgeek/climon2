@@ -100,7 +100,8 @@ fn submitted(peer: Value, startup: Value, requests: &[Value]) -> Vec<Value> {
 /// Every case in one script, each on its own instance and each ended by
 /// waiting for run, a snapshot and `finish`; then each one's records,
 /// terminal evidence and fake daemon. Once run has returned, nothing is
-/// outstanding: no request, no operation and no connection descriptor.
+/// outstanding: no request, no operation and no descriptor but the
+/// instance's own, with its log's if it has one.
 fn assert_cases(package: &Package, root: &Path, cases: &[Case]) -> Value {
     let mut steps = Vec::new();
     let mut starts = Vec::new();
@@ -117,15 +118,18 @@ fn assert_cases(package: &Package, root: &Path, cases: &[Case]) -> Value {
             step
         }));
     }
-    let report = script(package, root, json!(steps));
+    let steps = json!(steps);
+    let report = script(package, root, steps.clone());
+    assert_logged(&report, &steps);
     for (case, start) in cases.iter().zip(starts) {
         let name = case.name;
         let last = start + case.steps.len() + ending.len() - 1;
         let snapshot = &step(&report, last - 1)["output"];
+        let logs = u64::from(case.steps[0]["startup"].get("diagnostics").is_some());
         for (gauge, value) in [
             ("request_records", 0),
             ("operations", 0),
-            ("descriptors", INSTANCE_DESCRIPTORS),
+            ("descriptors", INSTANCE_DESCRIPTORS + logs),
         ] {
             assert_eq!(snapshot[gauge], value, "{name}: {gauge}: {snapshot:#}");
         }
@@ -344,6 +348,7 @@ fn installed_library_reports_each_kill_outcome_truthfully_and_never_replays_it()
         kinds: &["hello", "kill"],
     };
     let trigger = root.join("answer-kill");
+    let pending = root.join("shutdown-pending.log");
     let helloed = root.join("hello-kill");
     let refused = |name, peer: Value, startup: Value, error, retry| Case {
         name,
@@ -479,7 +484,7 @@ fn installed_library_reports_each_kill_outcome_truthfully_and_never_replays_it()
         ),
         indeterminate(
             "held",
-            killed(vec![json!("hold")]),
+            killed(vec![json!({ "hold_past": 300 })]),
             json!({ "limits": { "kill_ms": 300 } }),
             library("timeout"),
         ),
@@ -555,7 +560,7 @@ fn installed_library_reports_each_kill_outcome_truthfully_and_never_replays_it()
         ),
         refused(
             "silent",
-            json!({ "hello": "hold" }),
+            json!({ "hello": { "hold_past": 300 } }),
             json!({ "limits": { "kill_ms": 300 } }),
             library("timeout"),
             RETRY_PASSIVE,
@@ -586,7 +591,7 @@ fn installed_library_reports_each_kill_outcome_truthfully_and_never_replays_it()
         Case {
             name: "second",
             steps: submitted(
-                killed(vec![json!("hold")]),
+                killed(vec![json!({ "hold_past": 1000 })]),
                 json!({ "limits": { "kill_ms": 1000 } }),
                 &[kill(1, &[]), kill(2, &[])],
             ),
@@ -633,11 +638,13 @@ fn installed_library_reports_each_kill_outcome_truthfully_and_never_replays_it()
                 json!({
                     "do": "create",
                     "peer": killed(vec![json!({ "wait": trigger.to_str().unwrap() }), confirmed]),
+                    "startup": { "diagnostics": logged_to(&pending) },
                 }),
                 json!({ "do": "submit", "request": kill(1, &[]) }),
                 json!({ "do": "run" }),
                 json!({ "do": "await_peer", "frames": 2 }),
                 json!({ "do": "shutdown" }),
+                awaits_kill(&pending),
                 json!({ "do": "touch", "path": trigger.to_str().unwrap() }),
             ],
             records: vec![Expect::Answer(
@@ -734,7 +741,7 @@ fn installed_library_keeps_an_opened_role_through_each_kill_failure() {
         },
         Alongside {
             name: "late",
-            auxiliary: killed(vec![json!("hold")]),
+            auxiliary: killed(vec![json!({ "hold_past": 300 })]),
             startup: fast.clone(),
             kills: vec![kill(2, &[])],
             answers: vec![Expect::Answer(
@@ -832,7 +839,7 @@ fn installed_library_keeps_an_opened_role_through_each_kill_failure() {
         },
         Alongside {
             name: "second",
-            auxiliary: killed(vec![json!("hold")]),
+            auxiliary: killed(vec![json!({ "hold_past": 300 })]),
             startup: fast,
             kills: vec![kill(2, &[]), kill(3, &[])],
             answers: vec![

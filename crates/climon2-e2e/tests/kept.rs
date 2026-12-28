@@ -25,8 +25,7 @@ use std::{
     process::{Output, Stdio},
 };
 use support::{
-    Package, TIMEOUT, detach, kill_session, scripted, scripted_to, scripted_with, type_until,
-    wait_file,
+    Package, detach, kill_session, scripted, scripted_to, scripted_with, type_until, wait_file,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -161,12 +160,7 @@ fn installed_detached_exec_from_a_terminal_starts_at_its_size_and_kill_ends_it()
         &size_then_hold(),
     ]);
     let mut terminal = Terminal::spawn(command, 31, 97).unwrap();
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        0,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 0, "{}", terminal.screen());
     assert_eq!(terminal.screen().trim(), "");
     let id = package.metadata().session_id.to_string();
     assert_eq!(
@@ -295,12 +289,12 @@ fn installed_detached_exec_that_cannot_print_the_guid_leaves_the_session_running
 /// a client deliberately detaches, staying `detached` each time; then CLI kill
 /// ends it. The daemon answers the first listing only once serving, so that
 /// window, had the session one, would close within five seconds of it: the
-/// session's environment holds the product's window, which other tests
-/// lengthen (`give_up::first_attach`).
+/// session's environment holds the product's window on the system's clock,
+/// where other tests stand it still (`give_up::first_attach`).
 #[test]
 fn installed_kept_session_survives_zero_clients_a_killed_client_and_a_detach() {
     let package = Package::new();
-    // No number, so the hook leaves the five seconds as they are.
+    // No file, so the hook clock is the system's: the five seconds are real.
     let five_seconds = (give_up::first_attach().0, Path::new(""));
     let output = scripted_with(
         &package,
@@ -317,15 +311,15 @@ fn installed_kept_session_survives_zero_clients_a_killed_client_and_a_detach() {
     assert_eq!(listed_state(&package, &id), detached());
 
     let mut client = attach(&package, &id);
-    client.wait_for_text("KEPT-ALIVE", TIMEOUT).unwrap();
+    client.wait_for_text("KEPT-ALIVE").unwrap();
     kill(Pid::from_raw(package.client_pid()), Signal::SIGKILL).unwrap();
-    assert_eq!(client.wait_exit(TIMEOUT).unwrap(), 137);
+    assert_eq!(client.wait_exit().unwrap(), 137);
     drop(client);
     // The killed client's connection closed before this listing connected.
     assert_eq!(listed_state(&package, &id), detached());
 
     let mut client = attach(&package, &id);
-    client.wait_for_text("KEPT-ALIVE", TIMEOUT).unwrap();
+    client.wait_for_text("KEPT-ALIVE").unwrap();
     type_until(&mut client, "ping\n", "READ-ping");
     detach(&mut client, &id);
     drop(client);
@@ -369,7 +363,7 @@ fn installed_keep_exec_attaches_at_once_and_the_session_outlives_its_lost_client
         json!({"lifecycle": "attached", "attachments": 1, "controlled": true})
     );
     kill(Pid::from_raw(package.client_pid()), Signal::SIGKILL).unwrap();
-    assert_eq!(client.wait_exit(TIMEOUT).unwrap(), 137);
+    assert_eq!(client.wait_exit().unwrap(), 137);
     drop(client);
     // The killed client's connection closed before this listing connected.
     assert_eq!(listed_state(&package, &id), detached());
@@ -422,7 +416,7 @@ fn installed_nested_keep_exec_asks_before_it_starts() {
     let mut command = kept_command(&package, &answering());
     inside_session(&mut command, "0d5c0000-0000-4000-8000-000000000001", "1");
     let mut terminal = Terminal::spawn(command, 30, 400).unwrap();
-    terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     assert!(
         terminal
             .screen()
@@ -431,7 +425,7 @@ fn installed_nested_keep_exec_asks_before_it_starts() {
         terminal.screen()
     );
     terminal.send([0x03]).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 130);
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
     package.assert_clean();
     assert!(package.list().is_empty());
 }
@@ -450,12 +444,7 @@ fn installed_keep_exec_whose_attach_fails_reports_the_session_still_running() {
     let mode = |mode| fs::set_permissions(&client, fs::Permissions::from_mode(mode)).unwrap();
     mode(0o600);
     let mut terminal = kept_in_a_terminal(&package, &answering());
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        125,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 125, "{}", terminal.screen());
     let id = package.metadata().session_id.to_string();
     let screen = terminal.screen();
     let report = screen.trim();

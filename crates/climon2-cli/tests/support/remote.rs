@@ -2,14 +2,12 @@
 //! as `climon2-e2e`'s `support/remote.rs` is on Unix: sessions on a
 //! relay's machine that a test watches and steers through files in the
 //! relay home's work folder, and the local clients on that machine.
-use super::{TIMEOUT, hub::lists, pair::RelayHome, wait};
+use super::{handed, hub::lists, pair::RelayHome, wait};
 use climon2_test_term::{HostSettings, JobShape, Options, Terminal};
 use std::{
     fs,
     path::PathBuf,
     process::{Command, Output},
-    thread,
-    time::{Duration, Instant},
 };
 
 pub const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
@@ -26,7 +24,7 @@ pub fn watched(relay: &RelayHome, title: &str) -> String {
 }
 
 /// What a [`watched`] session titled `title` runs.
-fn watching(title: &str) -> String {
+pub fn watching(title: &str) -> String {
     let script = r#"param($Dir)
 $Title = 'TITLE'
 $e = [char]27; $b = [char]7
@@ -39,21 +37,17 @@ $p = ''; $w = ''
 while (-not (Test-Path "$Dir\finish")) {
     $s = "$([Console]::WindowHeight) $([Console]::WindowWidth)"
     if ($s -ne $p) { [Console]::Write("$e[2;1HSIZE $s$e[K"); $p = $s }
-    $state = Join-Path $Dir "$Title.state"
-    $r = if (Test-Path $state) { [IO.File]::ReadAllText($state) } else { '' }
+    $r = Read-Handed "$Dir\$Title.state"
     if ($r -and $r -ne $w) { [Console]::Write("$e]7501;state=$r$e\"); $w = $r }
-    $say = Join-Path $Dir "$Title.say"
-    if (Test-Path $say) {
-        [Console]::Write("$e[3;1H$([IO.File]::ReadAllText($say))$e[K")
-        Remove-Item $say
-    }
+    $say = Read-Handed "$Dir\$Title.say" -Take
+    if ($say) { [Console]::Write("$e[3;1H$say$e[K") }
     while ([Console]::KeyAvailable) {
         [IO.File]::AppendAllText($got, [string][Console]::ReadKey($true).KeyChar)
     }
     Start-Sleep -Milliseconds 50
 }
 "#;
-    script.replace("TITLE", title)
+    handed::reading(script).replace("TITLE", title)
 }
 
 /// As [`watched`], but an ordinary session: started attached in a console
@@ -77,8 +71,8 @@ pub fn ordinary(relay: &RelayHome, title: &str) -> String {
         .into_iter()
         .find(|id| !before.contains(id))
         .expect("the new session is listed");
-    // Keys typed while a client restores are dropped: it detaches only
-    // once its restoration is over, which a live line shows.
+    // Detaches as the ready controller: a live line shows that the client's
+    // restoration is over.
     past_restoration(relay, &mut terminal, title, "LIVE-ordinary");
     terminal.send("\x1dd").unwrap();
     shows(
@@ -117,51 +111,48 @@ pub fn controlled(relay: &RelayHome, id: &str) -> bool {
 /// Waits until session `id` on `relay`'s machine has a controller, or has
 /// none, as `wanted` says.
 pub fn controlled_until(relay: &RelayHome, id: &str, wanted: bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while controlled(relay, id) != wanted {
-        assert!(
-            Instant::now() < deadline,
-            "{id} controlled is not {wanted}\nLOGS:\n{}",
-            super::evidence()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (controlled(relay, id) == wanted).then_some(()));
+    assert!(
+        reached.is_some(),
+        "{id} controlled is not {wanted}\nLOGS:\n{}",
+        super::evidence()
+    );
 }
 
 /// A session titled `title`, reporting `working`, that writes whatever
 /// `<title>.copy` in the work folder holds, then removes it, until the work
 /// folder holds `finish`. Its id.
 pub fn copying(relay: &RelayHome, title: &str) -> String {
+    relay.kept(&printing(title))
+}
+
+/// What a [`copying`] session titled `title` runs.
+pub fn printing(title: &str) -> String {
     let script = r#"param($Dir)
 $Title = 'TITLE'
 $e = [char]27; $b = [char]7
 [Console]::Write("$e]7501;state=working$e\")
 [Console]::Write("$e]2;$Title$b")
-$copy = Join-Path $Dir "$Title.copy"
 while (-not (Test-Path "$Dir\finish")) {
-    if (Test-Path $copy) {
-        [Console]::Write([IO.File]::ReadAllText($copy))
-        Remove-Item $copy
-    }
+    $copy = Read-Handed "$Dir\$Title.copy" -Take
+    if ($copy) { [Console]::Write($copy) }
     Start-Sleep -Milliseconds 50
 }
 "#;
-    relay.kept(&script.replace("TITLE", title))
+    handed::reading(script).replace("TITLE", title)
 }
 
 /// Writes `text` to `name` in `relay`'s work folder in one rename, once the
 /// session has taken what was there before.
 fn hand(relay: &RelayHome, name: &str, text: &[u8]) {
     let pending = relay.work().join(name);
-    let deadline = Instant::now() + TIMEOUT;
-    while pending.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "{name} was never taken\nLOGS:\n{}",
-            super::evidence()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (!pending.exists()).then_some(()));
+    assert!(
+        reached.is_some(),
+        "{name} was never taken\nLOGS:\n{}",
+        super::evidence()
+    );
     let staged = relay.work().join(format!("{name}.new"));
     fs::write(&staged, text).unwrap();
     fs::rename(staged, pending).unwrap();
@@ -196,19 +187,14 @@ pub fn forget_received(relay: &RelayHome, title: &str) {
 /// `expected`.
 pub fn received_by(relay: &RelayHome, title: &str, expected: &str) {
     let path = relay.work().join(format!("{title}.got"));
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let got = fs::read_to_string(&path).unwrap_or_default();
         if got == expected {
-            return;
+            return Some(());
         }
-        assert!(
-            Instant::now() < deadline,
-            "received {got:?}\nLOGS:\n{}",
-            super::evidence()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "received {got:?}\nLOGS:\n{}", super::evidence());
+        None
+    })
 }
 
 /// The session metadata files in `relay`'s home, sorted.
@@ -226,16 +212,13 @@ pub fn sessions(relay: &RelayHome) -> Vec<String> {
 
 /// Waits until `done` holds of `relay`'s session metadata.
 pub fn sessions_until(relay: &RelayHome, done: impl Fn(&[String]) -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done(&sessions(relay)) {
-        assert!(
-            Instant::now() < deadline,
-            "{:?}\nLOGS:\n{}",
-            sessions(relay),
-            super::evidence()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (done(&sessions(relay))).then_some(()));
+    assert!(
+        reached.is_some(),
+        "{:?}\nLOGS:\n{}",
+        sessions(relay),
+        super::evidence()
+    );
 }
 
 /// The library logs a client of session `id` created in `relay`'s home, by
@@ -268,16 +251,17 @@ pub fn enter(monitor: &mut Terminal, text: &str) {
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);
     monitor.send("\x1b[B").unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while !highlighted(monitor, text) {
-        assert!(
-            Instant::now() < deadline,
-            "{text} never highlighted:\n{}",
-            monitor.screen()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (highlighted(monitor, text)).then_some(()));
+    assert!(
+        reached.is_some(),
+        "{text} never highlighted:\n{}",
+        monitor.screen()
+    );
     monitor.send("\r").unwrap();
+    // The centred drawer leaves the session's text in sight, so only its
+    // going says the Enter was taken.
+    super::drawer::wait_closed(monitor);
 }
 
 /// Whether the open large drawer's row naming `text` is highlighted: it
@@ -292,7 +276,7 @@ fn highlighted(monitor: &Terminal, text: &str) -> bool {
 
 /// Waits until `terminal` shows `text`.
 pub fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!(
             "{text:?} never shown:\n{}\nLOGS:\n{}",
             terminal.screen(),
@@ -345,9 +329,13 @@ pub fn local_monitor(relay: &RelayHome) -> Terminal {
     let home = relay.home.home();
     let suppressed = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
     fs::write(home.join("monitor-preferences.toml"), suppressed).unwrap();
-    fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
+    fs::write(
+        home.join("config.toml"),
+        "tui = { show_key_hints = false, show_tips = false }\n",
+    )
+    .unwrap();
     let mut terminal = run(relay, "c2 m", 28, 110);
-    let opened = terminal.wait_for_screen(TIMEOUT, super::hub::owns_the_console);
+    let opened = terminal.wait_for_screen(super::hub::owns_the_console);
     if let Err(error) = opened {
         panic!("{error}\nLOGS:\n{}", relay.home.logs());
     }

@@ -120,7 +120,7 @@ mod tests {
     /// #775, item 2: every row of the table, by the state each shows.
     #[test]
     fn a_relay_is_shown_by_its_record_and_its_threads_last_report() {
-        let soon = Some(Instant::now());
+        let soon = Some(climon2_platform::clock::epoch());
         let lost = Report::Down {
             ending: redial::LOST,
             next: soon,

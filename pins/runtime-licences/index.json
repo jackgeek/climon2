@@ -1,0 +1,19 @@
+{
+  "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+  "crates": [
+    {
+      "name": "vcruntime-strchr",
+      "version": "14.52.37025",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "source": "VC/Tools/MSVC/14.52.37025/crt/src/x64/strchr.c in Visual Studio 2026",
+      "targets": ["x86_64-pc-windows-msvc"]
+    },
+    {
+      "name": "win-libm",
+      "version": "6121d02aef0c",
+      "license": "MIT",
+      "source": "https://github.com/amd/win-libm/tree/6121d02aef0c775947d5dc655d7fc4ccfe2144ab",
+      "targets": ["x86_64-pc-windows-msvc"]
+    }
+  ]
+}

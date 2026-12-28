@@ -277,7 +277,9 @@ Count owned allocation capacity, not only logical length: current/alternate
 screens, local history, auxiliary cell data, parser/assembly state, retained
 metadata and identities, requests, events, immutable deliveries,
 [restoration](../../../../GLOSSARY.md#restoration-and-presentation) staging and
-renderer/search/toast state. Ownership transfer moves accounting;
+renderer/search/toast state, the frozen screen [Snapshot mode](text-selection.md#snapshot-mode) holds and a
+[text selection](text-selection.md#copying)'s copy, at most 65,536 bytes,
+until it is written. Ownership transfer moves accounting;
 it does not duplicate it or let borrowed objects escape it. Copying does need
 capacity for both copies until the old allocation is released.
 All sub-budgets are included in the total, not added on top.
@@ -445,7 +447,9 @@ shortens history by the pressure policy above: a session's own history
 within its budget, then caches of sessions not connected, unselected ones
 least recently inspected first, the selected one last. It does not yet
 refuse a live model's growth for aggregate pressure before allocation, or
-charge renderer, search, toast and identity state to the total.
+charge renderer, search, toast and identity state to the total, nor the
+frozen screen of Snapshot mode, which is as large as the host's window, or a
+text selection's copy.
 
 ## Queues and transfers
 
@@ -533,6 +537,20 @@ and the end of the connection ends the wait. The first four requests show no
 error while they wait. If no other request is unanswered, no answer will free
 room, so the monitor shows the refusal and does not wait. That can happen only
 under limits far below the defaults.
+
+What says that input was lost stays in the error slot through every later
+restoration of the same
+[control period](../../../../GLOSSARY.md#attachment-and-control), as a resize
+brings one
+([#2244](https://github.com/jackgeek/climon2/issues/2244); owner decision,
+2026-12-25). It goes when a newer message takes its place, when the user
+selects the session again, or when the control period ends. This holds for:
+
+- input refused for want of room, before a restoration begins or after it has
+- more than 64 KiB typed during a restoration
+- `Paste truncated`
+
+Any other error goes with the next restoration.
 
 Typing accepted after a refused Resize can therefore reach the session before
 the new size does. For a session on another machine, the relay's refusal is
@@ -944,7 +962,12 @@ What the relay does within these limits:
 
 - **Client instances.** Each client instance the relay creates for a session
   stream takes its startup limits from `relay.limits`, with the library's
-  share as its `client_bytes`.
+  share as its `client_bytes`. Its `transfer.chunk_bytes` is lowered where
+  the hub monitor accepts less: a chunk with its framing fits the hub
+  monitor's `payload.wire_frame_bytes` and its `queues.event_bytes`, so
+  output is split to cross the link and none is left out
+  ([#2203](https://github.com/jackgeek/climon2/issues/2203)). With the
+  default limits at both ends nothing is lowered.
 - **Admission.** Before a stream's client is made, the relay reserves what it
   needs as the monitor's admission does: a release's configured
   `resources.release_bytes` and `resources.descriptors_per_load` before it
@@ -970,24 +993,24 @@ What the relay does within these limits:
   only once all of them have gone. The session keeps running, and the hub
   monitor's passive retry reopens the stream. The wait is a time, but the
   session daemon also bounds what it queues for one attachment: 16 MiB of
-  live output. A session that writes that much while the relay waits is
-  dropped by its daemon before the relay leaves, as a local client that falls
-  that far behind is. Its stream then ends with its Leave unconfirmed. The
-  owner accepted this on 2026-11-29;
-  [#519](https://github.com/jackgeek/climon2/issues/519) may revisit it with
-  measurements.
+  live output. When a session writes more than that while the relay waits,
+  its daemon skips the output and restores the session for the relay's
+  client once it reads again, as for a local client
+  ([ADR 0027](../../../adr/0027-a-client-that-falls-behind-is-restored-not-dropped.md)).
+  The stream goes on.
 - **Leaving.** A session daemon that does not accept a Leave is given up on
   after `deadlines.leave_ms`.
 - **Stopping.** A relay that stops, or restarts for an upgrade, waits for
   its loads to return and its client instances to end: 30 seconds at most,
   for all its links together. If `relay.limits` gives a client longer than
-  that to end (`deadlines.leave_ms`, then `deadlines.cleanup_ms`, then
+  that to end (`deadlines.operation_ms` for the answer to a Yield it owes
+  its session, then `deadlines.leave_ms`, then `deadlines.cleanup_ms`, then
   5 seconds), it waits that long instead. The 30 seconds are a chosen
   default, not a measured bound. They are longer than the 24 seconds that
   starting a new program once took on a Windows machine that checks new
   programs, the slowest start this project has recorded
   ([#740](https://github.com/jackgeek/climon2/issues/740)), and than the
-  20 seconds a client may take by default. A load cannot be cancelled, and
+  25 seconds a client may take by default. A load cannot be cancelled, and
   nothing else bounds one. After that the relay ends anyway, with the status
   it would have had, and its log says how many loads and clients had not
   ended ([#1275](https://github.com/jackgeek/climon2/issues/1275)). They

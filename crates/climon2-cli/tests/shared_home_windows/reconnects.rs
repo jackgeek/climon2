@@ -12,16 +12,18 @@ use super::{
     record, start_in, why,
 };
 use crate::support::{
-    TIMEOUT,
     hub::{Hub, dialog_shown, escape},
     pair::{RELAYED, outside, says},
 };
-use climon2_test_term::Terminal;
+use climon2_test_term::{
+    Terminal,
+    dialog::{LINKED_BUTTONS, WAITING_BUTTONS},
+};
 
 /// What the links dialog offers for a relay whose link is down.
-const DOWN: &str = "P Pair  D Disconnect  R Reconnect";
+const DOWN: &str = WAITING_BUTTONS;
 /// What it offers for a linked relay.
-const UP: &str = "P Pair  D Disconnect";
+const UP: &str = LINKED_BUTTONS;
 
 /// The reconnects counter of the one relay `hub` remembers.
 fn reconnects(hub: &Hub) -> u64 {
@@ -32,7 +34,7 @@ fn reconnects(hub: &Hub) -> u64 {
 fn press_reconnect(monitor: &mut Terminal) {
     open_dialog(monitor);
     let offered = |screen: &str| dialog_shown(screen) && screen.contains(DOWN);
-    if monitor.wait_for_screen(TIMEOUT, offered).is_err() {
+    if monitor.wait_for_screen(offered).is_err() {
         panic!("Reconnect never offered:\n{}", monitor.screen());
     }
     monitor.send("r").unwrap();
@@ -117,7 +119,7 @@ fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
         hub.ran(&["monitor", "edit", "yak", "--address", &silent_address]);
         open_dialog(&mut monitor);
         let followed = |screen: &str| screen.contains("Linked") && screen.contains(&silent_address);
-        if monitor.wait_for_screen(TIMEOUT, followed).is_err() {
+        if monitor.wait_for_screen(followed).is_err() {
             panic!("the edit was never followed:\n{}", monitor.screen());
         }
         escape(&mut monitor);

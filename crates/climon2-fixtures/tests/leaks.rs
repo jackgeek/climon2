@@ -1,4 +1,4 @@
-use climon2_test_term::{Isolation, Terminal, bin_path};
+use climon2_test_term::{Isolation, Terminal, bin_path, give_up};
 use nix::{
     errno::Errno,
     sys::signal::{Signal, kill},
@@ -7,12 +7,8 @@ use nix::{
 use std::{
     fs,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::Path,
-    thread,
-    time::{Duration, Instant},
+    path::{Path, PathBuf},
 };
-
-const DEADLINE: Duration = Duration::from_secs(5);
 
 /// Kills the deliberate leaks even when an assertion fails, so a red run leaves nothing behind.
 struct Leaks(Vec<Pid>);
@@ -25,27 +21,24 @@ impl Drop for Leaks {
     }
 }
 
+/// A file no one creates: a leak waits for it, so it lives until the test kills it,
+/// however long a loaded machine takes to get there (#1729). The fixture's own give-up
+/// ends a leak whose test was killed.
+fn never(isolation: &Isolation) -> PathBuf {
+    isolation.home().join("never")
+}
+
 fn pid_from(path: &Path) -> Pid {
-    let deadline = Instant::now() + DEADLINE;
-    loop {
-        if let Ok(pid) = fs::read_to_string(path) {
-            return Pid::from_raw(pid.parse().unwrap());
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{} never written",
-            path.display()
-        );
-        thread::sleep(Duration::from_millis(5));
-    }
+    give_up::wait_for(&format!("{}", path.display()), || {
+        let pid = fs::read_to_string(path).ok()?;
+        Some(Pid::from_raw(pid.parse().unwrap()))
+    })
 }
 
 fn wait_gone(pid: Pid) {
-    let deadline = Instant::now() + DEADLINE;
-    while kill(pid, None) != Err(Errno::ESRCH) {
-        assert!(Instant::now() < deadline, "process {pid} survived");
-        thread::sleep(Duration::from_millis(5));
-    }
+    give_up::wait_for(&format!("process {pid} to exit"), || {
+        (kill(pid, None) == Err(Errno::ESRCH)).then_some(())
+    });
 }
 
 fn assert_leak_found_then_clean(isolation: &Isolation, leaks: &Leaks) {
@@ -66,13 +59,14 @@ fn leak_check_finds_an_environment_cleared_orphan_in_the_session() {
     let mut command = isolation.command("/bin/sh");
     command.args([
         "-c",
-        "set -m; trap '' HUP; env -i \"$0\" write-pid \"$1\" sleep 5000 \
+        "set -m; trap '' HUP; env -i \"$0\" write-pid \"$1\" await-file \"$2\" \
          </dev/null >/dev/null 2>&1 &",
     ]);
     command.arg(bin_path("climon2-fixture"));
     command.arg(&pid_file);
+    command.arg(never(&isolation));
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(DEADLINE).unwrap(), 0);
+    assert_eq!(terminal.exit_code(), 0);
     drop(terminal);
     let leaks = Leaks(vec![pid_from(&pid_file)]);
     assert_leak_found_then_clean(&isolation, &leaks);
@@ -86,13 +80,15 @@ fn leak_check_finds_environment_cleared_processes_in_detached_sessions() {
     let daemon = isolation.home().join("daemon.pid");
     let command_pid = isolation.home().join("command.pid");
     let mut command = isolation.command(bin_path("climon2-fixture"));
-    command.args(["sleep", "100", "detach", "10", "write-pid"]);
+    command.args(["detach", "8", "write-pid"]);
     command.arg(&daemon);
     command.args(["detach", "4", "write-pid"]);
     command.arg(&command_pid);
-    command.args(["sleep", "5000", "sleep", "300", "exit", "0"]);
+    command.arg("await-file");
+    command.arg(never(&isolation));
+    command.args(["exit", "0"]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(DEADLINE).unwrap(), 0);
+    assert_eq!(terminal.exit_code(), 0);
     drop(terminal);
     let daemon = pid_from(&daemon);
     let leaks = Leaks(vec![pid_from(&command_pid)]);
@@ -111,10 +107,10 @@ fn leak_check_finds_a_multiply_detached_process_whose_parents_exited_unsampled()
         .map(|hop| isolation.home().join(format!("parent-{hop}.pid")))
         .collect();
     let leak = isolation.home().join("leak.pid");
-    // Innermost first: the leak sleeps; each parent records itself, detaches the next
+    // Innermost first: the leak waits to be killed; each parent records itself, detaches the next
     // process, and exits as soon as that process leads its own session.
     let mut script: Vec<std::ffi::OsString> = vec!["write-pid".into(), leak.clone().into()];
-    script.extend(["sleep".into(), "5000".into()]);
+    script.extend(["await-file".into(), never(&isolation).into()]);
     for parent in parents.iter().rev() {
         let mut outer: Vec<std::ffi::OsString> = vec!["write-pid".into(), parent.into()];
         outer.extend(["detach".into(), script.len().to_string().into()]);
@@ -127,7 +123,7 @@ fn leak_check_finds_a_multiply_detached_process_whose_parents_exited_unsampled()
     command.args(&script);
     command.args(["exit", "0"]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(DEADLINE).unwrap(), 0);
+    assert_eq!(terminal.exit_code(), 0);
     drop(terminal);
     let parents: Vec<_> = parents.iter().map(|path| pid_from(path)).collect();
     let leaks = Leaks(vec![pid_from(&leak)]);

@@ -13,13 +13,13 @@ use std::{fmt, time::Duration};
 pub enum Probe {
     /// A typed key until the session's echo is painted.
     Input,
-    /// Prefix+g until the large sessions drawer, which replaced the
+    /// Ctrl+G until the large sessions drawer, which replaced the
     /// selector (#858), starts to show.
     SessionsList,
     /// A global action (Escape closing the large sessions drawer) until it
     /// starts to leave.
     GlobalAction,
-    /// Prefix+l until a hub monitor's links dialog is painted (#946).
+    /// Ctrl+L until a hub monitor's links dialog is painted (#946).
     LinksDialog,
     /// An attention-bearing report until its toast starts to show.
     Attention,

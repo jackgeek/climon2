@@ -10,99 +10,86 @@
 //!   requires it to be private.
 //! - [`open_plain_file`] opens a file to read only when it is a plain file,
 //!   never through a link.
+//!
+//! "Private" is a file mode on Unix (`private.unix.rs`): `0600` for a file,
+//! `0700` for a folder, owned by the effective user. On Windows
+//! (`private.windows.rs`) it is the private descriptor: the process token's
+//! user as owner, and a protected access list that grants that user alone
+//! full control.
 
-pub use native::{create_new_file, create_private_file, open_plain_file, private_directory};
+use std::{fs::File, io, path::Path};
 
-#[cfg(unix)]
-pub(crate) mod native {
-    use std::{
-        fs::{self, DirBuilder, File, OpenOptions},
-        io,
-        os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
-        path::Path,
-    };
+/// A new file at `path` that only this user can read and write, never
+/// created through a link or over an existing name: every file climon2
+/// creates is created here. On Unix its mode is `0600` less the umask, so a
+/// umask may take the user's own bits away; on Windows, which has no umask,
+/// it carries the private descriptor.
+pub fn create_new_file(path: &Path) -> io::Result<File> {
+    os::create_new_file(path)
+}
 
-    pub fn private_directory(path: &Path) -> io::Result<()> {
-        create_directory(path)?;
-        check_directory(path)
-    }
+/// As [`create_new_file`], and exactly owner-only whatever the umask: mode
+/// `0600` on Unix, where a file that cannot be made so is removed again. On
+/// Windows it is [`create_new_file`].
+pub fn create_private_file(path: &Path) -> io::Result<File> {
+    os::create_private_file(path)
+}
 
-    /// A new file only this user can read and write once the umask is
-    /// applied, never opened through a symlink or over an existing file:
-    /// every file climon2 creates is created here.
-    pub fn create_new_file(path: &Path) -> io::Result<File> {
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)
-    }
+/// Creates the folder at `path` private when it is missing, and then
+/// requires it to be private: a real directory, not a link of any kind,
+/// owned by this user, with no group or other permission on Unix and
+/// exactly the private descriptor on Windows. Anything else is refused with
+/// the "unsafe runtime directory" error and left as it is, never repaired.
+/// A missing parent is not created.
+pub fn private_directory(path: &Path) -> io::Result<()> {
+    os::private_directory(path)
+}
 
-    /// An existing file to read, never through a symlink and only when it is a
-    /// regular file: a directory or FIFO at the name is refused unopened or
-    /// unread.
-    pub fn open_plain_file(path: &Path) -> io::Result<File> {
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
-        if !file.metadata()?.is_file() {
-            return Err(super::not_plain(path));
-        }
-        Ok(file)
-    }
+/// The existing file at `path`, opened to read, never through a link and
+/// only when it is a plain file: a directory or a link at the name is
+/// refused, and so on Unix is a FIFO, which is never waited on.
+pub fn open_plain_file(path: &Path) -> io::Result<File> {
+    os::open_plain_file(path)
+}
 
-    /// As [`create_new_file`], made exactly owner-only whatever the umask.
-    /// A file that cannot be made private is removed again.
-    pub fn create_private_file(path: &Path) -> io::Result<File> {
-        let file = create_new_file(path)?;
-        if let Err(error) = file.set_permissions(fs::Permissions::from_mode(0o600)) {
-            let _ = fs::remove_file(path);
-            return Err(error);
-        }
-        Ok(file)
-    }
+/// As [`create_private_file`], with whatever the platform needs to rename
+/// the file through the handle this gives. For the key store's replace
+/// alone (ADR 0013, decision 4). On Unix a rename needs nothing of the
+/// file. On Windows the handle is opened with the right to delete: while it
+/// is open, a program that does not share delete access cannot open the
+/// file.
+pub(crate) fn create_renamable_file(path: &Path) -> io::Result<File> {
+    os::create_renamable_file(path)
+}
 
-    fn create_directory(path: &Path) -> io::Result<()> {
-        match DirBuilder::new().mode(0o700).create(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-        Ok(())
-    }
-
-    fn check_directory(path: &Path) -> io::Result<()> {
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.is_dir() {
-            return Err(unsafe_directory(path, "not a real directory"));
-        }
-        if metadata.uid() != crate::peer::effective_uid() {
-            return Err(unsafe_directory(path, "wrong owner"));
-        }
-        if metadata.mode() & 0o077 != 0 {
-            return Err(unsafe_directory(path, "group or other permissions"));
-        }
-        Ok(())
-    }
-
-    fn unsafe_directory(path: &Path, problem: &str) -> io::Error {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("unsafe runtime directory {}: {problem}", path.display()),
-        )
-    }
+/// Whether the open `file` is private to this user: owned by the effective
+/// user with no group or other permission on Unix; on Windows, owned by the
+/// user's SID and holding exactly the private access list a new file is
+/// created with (ADR 0013). Anything else lets someone other than its user
+/// reach it, or is someone else's.
+#[allow(
+    dead_code,
+    reason = "Only Windows code asks: Unix callers name what is wrong with a file's mode."
+)]
+pub(crate) fn has_private_descriptor(file: &File) -> io::Result<bool> {
+    os::has_private_descriptor(file)
 }
 
 /// The refusal of a name that is not a plain file.
-fn not_plain(path: &std::path::Path) -> std::io::Error {
-    std::io::Error::new(
-        std::io::ErrorKind::InvalidData,
+fn not_plain(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
         format!("{} is not a plain file", path.display()),
     )
 }
 
+#[cfg(unix)]
+#[path = "private.unix.rs"]
+mod unix;
+#[cfg(unix)]
+use unix as os;
 #[cfg(windows)]
-#[path = "private/windows.rs"]
-pub(crate) mod native;
+#[path = "private.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;

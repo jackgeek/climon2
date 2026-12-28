@@ -3,25 +3,25 @@
 //! `c2 m` from `pwsh` in a qualified host. Every wait reads what it needs
 //! from the very screen it matched: a pseudoconsole may repaint between two
 //! reads.
-use super::{Home, Package, TIMEOUT, drawer, enter, wait};
+use super::{Home, Package, drawer, enter, wait};
 #[allow(unused_imports)]
 pub use climon2_test_term::dialog::LINKS;
-use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh};
+use climon2_test_term::{
+    HostModel, HostSettings, JobShape, Key, Modifiers, Options, Terminal, controlled_pwsh,
+};
 use std::{
     cell::RefCell,
     fs,
     io::Write,
     path::PathBuf,
     process::{Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
 };
 
 /// A hub monitor's terminal: wide enough that its status bar shows the
 /// control beside a remote session's machine and long command label
 /// (#855: a bar too narrow drops its items from the end), and that its
-/// large sessions drawer's list, left of the annotations (#858), shows
-/// those labels whole. The packaged suites' hub monitor is as wide.
+/// large sessions drawer is as wide as it gets, 110 cells (#1484), and
+/// shows those labels whole. The packaged suites' hub monitor is as wide.
 const ROWS: u16 = 30;
 const COLS: u16 = 300;
 
@@ -32,9 +32,24 @@ pub fn hub_size() -> String {
 }
 
 /// The cells inside a framed hub monitor's links dialog, between the
-/// spaces that pad its border: the box is 80% of the host's width (#863).
+/// spaces beside its line: at most 92 cells wide (#1484).
 pub fn dialog_room() -> usize {
-    usize::from(COLS) * 4 / 5 - 4
+    usize::from(COLS - 2).min(92) - 4
+}
+
+/// A links table row whose cells are `cells`, padded as a framed hub
+/// monitor's dialog pads them: NAME takes 20 cells, STATE 14, VERSION 14
+/// and LAST LINKED 11, two apart, and ADDRESS the rest. Every state but
+/// `Linked` is a status label, padded one space each side (#1473).
+pub fn table_row(cells: &[&str]) -> String {
+    let widths = [20, 14, 14, dialog_room() - (20 + 14 + 14 + 11 + 4 * 2), 11];
+    let shown = |(at, (cell, width)): (usize, (&&str, usize))| {
+        let label = at == 1 && !["Linked", "STATE"].contains(cell);
+        let pad = ["", " "][usize::from(label)];
+        format!("{:width$}", format!("{pad}{cell}{pad}"))
+    };
+    let padded: Vec<_> = cells.iter().zip(widths).enumerate().map(shown).collect();
+    padded.join("  ").trim_end().to_owned()
 }
 
 /// The preference file a release writes once Don't show again is checked,
@@ -55,12 +70,26 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 "#;
 
 /// Presses a bare Escape, which a modal takes once the next byte arrives:
-/// here a focus report, which is never a key. The pseudoconsole parses its
-/// input as it arrives, and reads an Escape with a sequence right behind it
-/// in one write as something else, so the two go apart.
+/// here a focus report, which is never a key. ConPTY drops a raw Escape
+/// byte when a focus report is right behind it in one read (#1853), so the
+/// Escape goes as a sequence of its own, as each real host sends it to the
+/// monitor: an older Windows Terminal as win32-input-mode key records, and
+/// Windows Terminal 1.25 and VS Code as the kitty keyboard protocol's
+/// `CSI 27 u`, once the monitor has turned that on. Until then, or if the
+/// host's answer came after the monitor's 1 second wait for it, theirs goes
+/// as key records too, so a slow
+/// machine loses none. Nothing waits for the pseudoconsole to read the
+/// Escape: a host that asks its input pipe how much is unread waits as long
+/// as the pseudoconsole's own read of that pipe does, which with nothing
+/// more sent is forever.
 pub fn escape(terminal: &mut Terminal) {
-    terminal.send("\x1b").unwrap();
-    thread::sleep(Duration::from_millis(150));
+    if terminal.disambiguates_escape() {
+        terminal.press(Key::Escape, Modifiers::NONE).unwrap();
+    } else {
+        terminal
+            .press_as_record(Key::Escape, Modifiers::NONE)
+            .unwrap();
+    }
     terminal.send("\x1b[I").unwrap();
 }
 
@@ -112,7 +141,7 @@ impl Hub {
         let home = self.home.home();
         let preferences = SUPPRESSED[usize::from(chrome)];
         fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
-        let tui = serde_json::json!({ "show_key_hints": chrome });
+        let tui = serde_json::json!({ "show_key_hints": chrome, "show_tips": false });
         let config = serde_json::json!({ "monitor": *self.monitor.borrow(), "tui": tui });
         fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     }
@@ -141,13 +170,10 @@ impl Hub {
             .unwrap()
             .write_all(stdin.as_bytes())
             .unwrap();
-        let deadline = Instant::now() + TIMEOUT * 2;
-        while child.try_wait().unwrap().is_none() {
-            if Instant::now() >= deadline {
-                child.kill().unwrap();
-                panic!("c2 {args:?} was still running after {:?}", TIMEOUT * 2);
-            }
-            thread::sleep(Duration::from_millis(10));
+        let ended = climon2_test_term::give_up::poll_for(|| child.try_wait().unwrap());
+        if ended.is_none() {
+            child.kill().unwrap();
+            panic!("c2 {args:?} was still running when the test gave up");
         }
         child.wait_with_output().unwrap()
     }
@@ -182,26 +208,13 @@ impl Hub {
 
     /// Starts a local kept session titled `name`, and returns its id.
     pub fn local(&self, name: &str) -> String {
-        let mut command = Command::new(self.package.launcher());
-        let output = climon2_test_term::process_outside_any_session(&mut command)
-            .args(["exec", "--detached"])
-            .arg(&self.pwsh)
-            .args([
-                "-NoLogo",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-            ])
-            .arg(work(&self.home).join("local.ps1"))
-            .arg(name)
-            .arg(work(&self.home))
-            .env("CLIMON2_HOME", self.home.home())
-            .env("LOCALAPPDATA", self.home.local())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}\n{}", self.home.logs());
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        let work = work(&self.home);
+        self.home.detached(
+            &self.package.launcher(),
+            &self.pwsh,
+            &work.join("local.ps1"),
+            &[name.as_ref(), work.as_os_str()],
+        )
     }
 
     /// `c2 m` from `pwsh` under `model`, with chrome and key hints off and
@@ -252,7 +265,7 @@ impl Hub {
         wait(&mut terminal, &self.home, "OUTER> ");
         enter(&mut terminal, "c2 m; \"OUTER-STATUS=$LASTEXITCODE\"");
         // Keys typed before the monitor owns the console would reach the shell.
-        let opened = terminal.wait_for_screen(TIMEOUT, owns_the_console);
+        let opened = terminal.wait_for_screen(owns_the_console);
         if let Err(error) = opened {
             panic!("{error}\nLOGS:\n{}", self.home.logs());
         }
@@ -279,10 +292,7 @@ impl Hub {
     /// Ends every local session program; their daemons end with them.
     pub fn finish(&self) {
         fs::write(work(&self.home).join("finish"), b"").unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        while !self.home.sessions().is_empty() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(100));
-        }
+        climon2_test_term::give_up::poll_for(|| self.home.sessions().is_empty().then_some(()));
     }
 }
 
@@ -323,10 +333,10 @@ pub fn names(top: &str, label: &str) -> bool {
     top.starts_with(label) || remote
 }
 
-/// Whether `row` holds each of `texts`, in order.
+/// Whether `row` holds each of `texts`, the last one first.
 fn holds(row: &str, texts: &[&str]) -> bool {
     let mut rest = row;
-    texts.iter().all(|text| match rest.find(text) {
+    texts.iter().rev().all(|text| match rest.find(text) {
         Some(at) => {
             rest = &rest[at + text.len()..];
             true
@@ -336,8 +346,10 @@ fn holds(row: &str, texts: &[&str]) -> bool {
 }
 
 /// Waits until the large drawer lists exactly one row with each of `wanted`'s
-/// texts, each row's texts in order, and no other row, and gives the rows
-/// of the screen that listed them (#1170).
+/// texts and no other row, and gives the rows of the screen that listed them
+/// (#1170). A row's texts are its status, its machine and its title, those
+/// that matter: the row draws them the other way about, from its title to
+/// its status (#1490).
 pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     let listed = |screen: &str| {
         rows(screen).filter(|rows| {
@@ -349,9 +361,9 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     };
     // The links dialog does not open over the large drawer (KEY-04, #851),
     // so once it closes the drawer is opened again; over an open drawer or
-    // dialog prefix+g does nothing.
+    // dialog Ctrl+G does nothing.
     if rows(&terminal.screen()).is_none() {
-        terminal.send("\x1dg").unwrap();
+        terminal.send("\x07").unwrap();
     }
     super::found(terminal, listed).unwrap_or_else(|_| {
         panic!(
@@ -365,7 +377,7 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
 /// Waits until the large drawer's strip starts with `said`.
 pub fn strip_says(terminal: &mut Terminal, said: &str) {
     let explained = |screen: &str| strip(screen).is_some_and(|strip| strip.starts_with(said));
-    if terminal.wait_for_screen(TIMEOUT, explained).is_err() {
+    if terminal.wait_for_screen(explained).is_err() {
         panic!(
             "{said:?} never in the strip:\n{}\nLOGS:\n{}",
             terminal.screen(),
@@ -376,7 +388,7 @@ pub fn strip_says(terminal: &mut Terminal, said: &str) {
 
 /// Waits until `text` shows.
 pub fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!(
             "{text:?} never shown:\n{}\nLOGS:\n{}",
             terminal.screen(),
@@ -414,7 +426,7 @@ pub fn in_box(terminal: &mut Terminal, title: &str, wanted: &[&str]) -> Vec<Stri
         }
         all
     };
-    if terminal.wait_for_screen(TIMEOUT, found).is_err() {
+    if terminal.wait_for_screen(found).is_err() {
         panic!(
             "{wanted:?} never in {title:?}:\n{}\nLOGS:\n{}",
             terminal.screen(),

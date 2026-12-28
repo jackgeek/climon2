@@ -10,7 +10,7 @@ type AnswerReader = unsafe fn(&native::ResponseResult) -> Answer;
 
 /// Each result the client interface defines, by its result tag.
 // SAFETY (every reader): as for [`DATA`].
-const ANSWERS: [(u32, AnswerReader); 15] = [
+const ANSWERS: [(u32, AnswerReader); 18] = [
     (native::RESULT_NONE, |_| Answer::None),
     (native::OPENED, |result| unsafe {
         Answer::Opened(opened(&result.opened))
@@ -50,6 +50,14 @@ const ANSWERS: [(u32, AnswerReader); 15] = [
     (native::CLIPBOARD_RESULT, |result| unsafe {
         Answer::Clipboard(copy_result(result.copy))
     }),
+    // Yield's and Retake's answers (ADR 0019).
+    (native::YIELDED, |result| unsafe {
+        Answer::Yielded(result.changed)
+    }),
+    (native::RETAKEN, |result| unsafe {
+        Answer::Retaken(authority_result(result.authority))
+    }),
+    (native::RETAKE_DECLINED, |_| Answer::RetakeDeclined),
 ];
 
 /// The answer `tag` selects, unless it is a tag the interface does not
@@ -133,6 +141,7 @@ mod tests {
             period: 2,
             restoration_id: 3,
         };
+        let retaken = link_authority.clone();
         let flag = native::FlagResult {
             changed: 1,
             value: 0,
@@ -261,6 +270,22 @@ mod tests {
                     number: 4,
                     size: 9,
                 }),
+            ),
+            // ADR 0019: Yield's and Retake's answers.
+            (
+                native::YIELDED,
+                native::ResponseResult { changed: 1 },
+                Answer::Yielded(1),
+            ),
+            (
+                native::RETAKEN,
+                native::ResponseResult { authority },
+                Answer::Retaken(retaken),
+            ),
+            (
+                native::RETAKE_DECLINED,
+                native::ResponseResult { changed: 0 },
+                Answer::RetakeDeclined,
             ),
         ];
         for (tag, result, answer) in cases {

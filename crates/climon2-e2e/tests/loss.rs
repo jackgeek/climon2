@@ -6,7 +6,7 @@
 //! the hub monitor keeps its rows' history and redials by itself, and the
 //! relay takes the hub monitor's new connection in place of a half-dead
 //! one, and the hub monitor takes control back by itself only of the
-//! selected session it controlled that nobody controls since.
+//! selected session it controlled, whoever has controlled it since.
 //! Expectations come from the link loss (#198), authority (#197) and
 //! keepalive (#477) resolutions.
 //!
@@ -15,38 +15,35 @@
 //! real time, so no check of them fails on a slow machine. In a test build both ends' hook clocks stand still from
 //! before each process starts ([`Clocks`]), and those times are checked to
 //! the millisecond on them. A release archive has no hooks: there a loss is
-//! waited for, and holds only that it came no sooner than it may.
+//! only waited for, and its real-time bounds belong to the release-timing
+//! suite (#1820).
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
 use climon2_link::{Advertisement, Link, Next, RelayClose, RelayEnd, RelayRecord, Session};
-use climon2_test_term::{Terminal, give_up, hook_clock::StillClock};
+use climon2_test_term::{Terminal, give_up, hook_clock::StillClock, release_timing};
 use serde_json::json;
 use std::{
     fs,
     sync::{Arc, Mutex},
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT,
+    Package,
     library::archive,
     pair::{
-        RelayHome, host_name, hub_monitor, hub_monitor_in, hub_size, leave, links_file, lists,
-        pair, pair_piped, rename, says, strip,
+        RelayHome, disconnect, host_name, hub_monitor, hub_monitor_in, hub_size, leave, links_file,
+        lists, pair, pair_piped, rename, says, strip, times,
     },
     proxy::{Direction, Proxy},
     remote::*,
     stand_in::{Script, StandInRelay},
 };
 
-const RECONNECTING: &str = "Reconnecting...";
+/// The read-only history tab of a session whose relay is redialled.
+const RECONNECTING: &str = "Link lost · Reconnecting... · read-only history";
 
-/// How long a wait for a lost link or a redial lasts before it gives up:
-/// minutes, so that it only ends a hung test.
-const GIVE_UP: Duration = Duration::from_secs(180);
 /// The silence threshold of link revision 1.
 const SILENCE: u64 = 15_000;
 /// Further than any wait of the default backoff, whose cap is 8 seconds.
@@ -55,10 +52,6 @@ const PAST_BACKOFF: u64 = 30_000;
 /// What a [`Cutting`] proxy drops: everything on one connection, or one
 /// direction of it.
 type Cut = Arc<Mutex<Option<(usize, Option<Direction>)>>>;
-
-/// When a [`Cutting`] proxy last took a chunk to send on, for each
-/// connection and direction.
-type Last = Arc<Mutex<Vec<(usize, Direction, Instant)>>>;
 
 /// How a [`Cutting`] proxy is made.
 type Made = fn(std::net::SocketAddr, Box<support::proxy::Tamper>) -> Proxy;
@@ -71,7 +64,6 @@ type Kept = Arc<Mutex<Option<(usize, Direction, Vec<u8>)>>>;
 struct Cutting {
     proxy: Proxy,
     cut: Cut,
-    last: Last,
     kept: Kept,
 }
 
@@ -87,10 +79,11 @@ impl Cutting {
     }
 
     fn made(relay: &RelayHome, proxy: Made) -> Self {
-        let (cut, last, kept) = (Cut::default(), Last::default(), Kept::default());
-        let (cutting, taken, keeping) = (Arc::clone(&cut), Arc::clone(&last), Arc::clone(&kept));
-        // Drops what the test names, keeps back what it names, and notes
-        // when it took each chunk it sends on.
+        let (cut, kept) = (Cut::default(), Kept::default());
+        let (cutting, keeping) = (Arc::clone(&cut), Arc::clone(&kept));
+        // Drops what the test names, and keeps back what it names. Each
+        // chunk it sends on it marks for the release-timing suite before it
+        // sends it ([`took`]): an end hears a unit no sooner than that.
         let tamper = move |chunk: support::proxy::Chunk, bytes: &[u8]| {
             let dropped = match *cutting.lock().unwrap() {
                 Some((connection, None)) => connection == chunk.connection,
@@ -108,16 +101,12 @@ impl Cutting {
                 back.extend_from_slice(bytes);
                 return Vec::new();
             }
-            let way = (chunk.connection, chunk.direction);
-            let mut taken = taken.lock().unwrap();
-            taken.retain(|sent| (sent.0, sent.1) != way);
-            taken.push((way.0, way.1, Instant::now()));
+            release_timing::mark(&took(chunk));
             bytes.to_vec()
         };
         Self {
             proxy: proxy(relay.listen(), Box::new(tamper)),
             cut,
-            last,
             kept,
         }
     }
@@ -136,28 +125,26 @@ impl Cutting {
 
     /// Sends on, late, what the proxy kept back, and keeps back no more.
     fn send_kept(&self) {
-        let kept = self.kept.lock().unwrap().take();
-        let (connection, direction, bytes) = kept.expect("something kept back");
+        // Held until all of it is sent, so nothing newer overtakes it.
+        let mut kept = self.kept.lock().unwrap();
+        let (connection, direction, bytes) = kept.take().expect("something kept back");
         self.proxy.inject(connection, direction, &bytes);
-    }
-
-    /// The earliest moment an end of `connection` that hears from one of
-    /// `directions` can have heard its last unit: when the proxy last took
-    /// a chunk to send on that way, before it sent it.
-    fn last_heard(&self, connection: usize, directions: &[Direction]) -> Instant {
-        let last = self.last.lock().unwrap();
-        let heard = |direction: &Direction| {
-            let way = (connection, *direction);
-            let taken = last.iter().find(|taken| (taken.0, taken.1) == way);
-            taken.expect("the link carried units both ways").2
-        };
-        directions.iter().map(heard).min().unwrap()
     }
 
     /// From now on drops `direction` of `connection`, or all of it.
     fn cut(&self, connection: usize, direction: Option<Direction>) {
         *self.cut.lock().unwrap() = Some((connection, direction));
     }
+}
+
+/// The release-timing mark of a chunk a [`Cutting`] proxy sends on:
+/// `loss took`, its connection and its way, as `loss took 0 to hub`.
+fn took(chunk: support::proxy::Chunk) -> String {
+    let way = match chunk.direction {
+        Direction::ToHub => "to hub",
+        Direction::ToRelay => "to relay",
+    };
+    format!("loss took {} {way}", chunk.connection)
 }
 
 /// The keys of the hub monitors `relay` remembers.
@@ -194,7 +181,7 @@ fn chosen(terminal: &mut Terminal, title: &str) {
 
 /// Waits until `terminal` no longer shows `text`.
 fn hides(terminal: &mut Terminal, text: &str) {
-    let gone = terminal.wait_for_screen(TIMEOUT, |screen| !screen.contains(text));
+    let gone = terminal.wait_for_screen(|screen| !screen.contains(text));
     assert!(gone.is_ok(), "{text:?} still shown:\n{}", terminal.screen());
 }
 
@@ -280,15 +267,8 @@ fn kept_link(at: u64, heard: u64) -> String {
 
 /// Waits, for minutes at most, until the screen `screen` gives shows `text`.
 fn shows_at_last(screen: impl Fn() -> String, text: &str) {
-    let deadline = Instant::now() + GIVE_UP;
-    while !screen().contains(text) {
-        assert!(
-            Instant::now() < deadline,
-            "{text:?} never shown:\n{}",
-            screen()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (screen().contains(text)).then_some(()));
+    assert!(reached.is_some(), "{text:?} never shown:\n{}", screen());
 }
 
 /// One end notices silence 15 seconds after it last heard a unit, and not
@@ -309,20 +289,19 @@ fn shows_at_last(screen: impl Fn() -> String, text: &str) {
 /// 15 seconds after the last unit it heard fails the scenario: 15 seconds
 /// exactly is the bound the spec states. Each wait gives up after minutes.
 ///
-/// A release archive has no hook, so there the loss is waited for in real
-/// time and only a lower bound holds: the loss shows no sooner than 15
-/// seconds after `heard`, the earliest moment the end can have heard its
-/// last unit ([`Cutting::last_heard`]). A slow machine only makes the loss
-/// show later.
+/// A release archive has no hook, so there the scenario only waits, giving
+/// up after minutes, for the loss to show, and the release-timing suite
+/// holds that it showed no sooner than 15 seconds after the end can have
+/// heard its last unit: the last chunk [`Cutting`] took that way, up to
+/// the scenario's mark once it showed (#1820).
 fn notices_silence(
     clock: Option<&StillClock>,
-    heard: impl FnOnce() -> Instant,
     log: impl Fn() -> String,
     screen: impl Fn() -> String,
     loss: &str,
     before: impl FnMut(),
 ) -> u64 {
-    notices_silence_after(0, clock, heard, log, screen, loss, before)
+    notices_silence_after(0, clock, log, screen, loss, before)
 }
 
 /// As [`notices_silence`], with the end's clock standing at `at` at the
@@ -331,7 +310,6 @@ fn notices_silence(
 fn notices_silence_after(
     at: u64,
     clock: Option<&StillClock>,
-    heard: impl FnOnce() -> Instant,
     log: impl Fn() -> String,
     screen: impl Fn() -> String,
     loss: &str,
@@ -339,11 +317,6 @@ fn notices_silence_after(
 ) -> u64 {
     let Some(clock) = clock else {
         shows_at_last(screen, loss);
-        let noticed = heard().elapsed();
-        assert!(
-            noticed >= Duration::from_millis(SILENCE),
-            "after {noticed:?}"
-        );
         return at;
     };
     let mut last = at;
@@ -392,14 +365,13 @@ fn last_heard(log: &str, at: u64) -> Option<u64> {
 /// Waits, for minutes at most, until `find` finds something, and gives
 /// it; on giving up, shows what `evidence` gives.
 fn found<T>(find: impl Fn() -> Option<T>, evidence: impl Fn() -> String) -> T {
-    let deadline = Instant::now() + GIVE_UP;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         if let Some(found) = find() {
-            return found;
+            return Some(found);
         }
-        assert!(Instant::now() < deadline, "never came:\n{}", evidence());
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "never came:\n{}", evidence());
+        None
+    })
 }
 
 /// The hub monitor, whose link ended with its links' clock standing at
@@ -419,7 +391,8 @@ fn redials(clock: Option<&StillClock>, hub: &Package, at: u64) -> u64 {
 /// LOSS-01 and LOSS-05 at the Pair and Fault layers, with LOSS-09's
 /// screen (K1-4, L8, U19-20): the proxy stops carrying the relay's bytes,
 /// and the hub monitor, hearing nothing, loses the link within 15 seconds;
-/// its session keeps its history read-only under `Reconnecting...`, and
+/// its session keeps its history read-only, the control slot saying so,
+/// under the tab `Link lost · Reconnecting... · read-only history`, and
 /// what is typed meanwhile never arrives. The relay learns of it as the
 /// connection closes, shows that it waits for the hub monitor, and takes
 /// the redial. Then the proxy stops carrying the hub monitor's bytes and
@@ -450,13 +423,14 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
     cutting.cut(0, Some(Direction::ToHub));
     let at = notices_silence(
         clocks.hub.as_ref(),
-        || cutting.last_heard(0, &[Direction::ToHub]),
         || logged(&hub, "monitor"),
         || monitor.screen(),
         RECONNECTING,
         || {},
     );
+    release_timing::mark("loss-01 hub lost");
     assert!(monitor.screen().contains(&hub_size()), "history kept");
+    assert!(monitor.row(0).contains(" Read-only "), "{}", monitor.row(0));
     monitor.send("in the gap").unwrap();
     let lost = format!(" Link lost, waiting for {}", host_name());
     relay.wait_for(&lost);
@@ -470,12 +444,12 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
     cutting.cut(1, Some(Direction::ToRelay));
     notices_silence(
         clocks.relay.as_ref(),
-        || cutting.last_heard(1, &[Direction::ToRelay]),
         || logged(&relay.package, "relay-"),
         || relay.screen(),
         &lost,
         || {},
     );
+    release_timing::mark("loss-01 relay lost");
     shows(&mut monitor, RECONNECTING);
     cutting.proxy.refuse(false);
     redials(clocks.hub.as_ref(), &hub, at);
@@ -488,6 +462,38 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
     leave(monitor);
     finish(&relay.package);
     drop(cutting);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// SEL-07 (Monitor), LOSS-05 and REC-02 (#1483): a session the hub monitor
+/// showed keeps its history read-only once its user disconnects its relay,
+/// under a tab that says it is not reconnecting and why, the control slot
+/// reading `Read-only` and the error slot naming the relay and the reason.
+#[test]
+fn sel_07_a_disconnected_relays_history_says_it_is_not_reconnecting() {
+    let clocks = Clocks::new();
+    let (hub, relay) = linked_on(&clocks);
+    watched(&relay.package, "Alpha");
+    let mut monitor = hub_monitor_in(&hub, json!({}), &clocks.hub_hook());
+    lists(
+        &mut monitor,
+        &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
+    );
+    chosen(&mut monitor, "Alpha");
+    shows(&mut monitor, &hub_size());
+    disconnect(&hub, 0, true);
+    let tab = " Disconnected · Not reconnecting: yak: disconnected · read-only history ";
+    shows(&mut monitor, tab);
+    let screen = monitor.screen();
+    let lines: Vec<_> = screen.lines().collect();
+    assert!(lines[1].starts_with(tab), "{screen}");
+    assert!(lines[2].starts_with(&hub_size()), "history kept: {screen}");
+    for slot in ["Disconnected", "Read-only", "yak: disconnected"] {
+        assert!(lines[0].contains(slot), "{slot}: {screen}");
+    }
+    leave(monitor);
+    finish(&relay.package);
     relay.stop();
     hub.assert_clean();
 }
@@ -515,23 +521,21 @@ fn loss_01_units_sent_before_the_cut_and_heard_late_move_the_silence_on() {
     );
     chosen(&mut monitor, "Alpha");
     shows(&mut monitor, &hub_size());
+    // Keys typed before the restoration is ready are discarded.
+    shows(&mut monitor, "Controlling");
     relay.wait_for(&format!(" Linked with {}", host_name()));
 
     cutting.proxy.refuse(true);
     cutting.keep_back(0, Direction::ToRelay);
     monitor.send("late").unwrap();
-    let deadline = Instant::now() + GIVE_UP;
-    while cutting.kept_back() == 0 {
-        assert!(Instant::now() < deadline, "the hub monitor sent nothing");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (cutting.kept_back() != 0).then_some(()));
+    assert!(reached.is_some(), "the hub monitor sent nothing");
     cutting.cut(0, Some(Direction::ToRelay));
     let lost = format!(" Link lost, waiting for {}", host_name());
     let late = kept_link(SILENCE - 1, SILENCE - 1);
     let mut kept_back = true;
     let at = notices_silence(
         clocks.relay.as_ref(),
-        || unreachable!("a test build"),
         || logged(&relay.package, "relay-"),
         || relay.screen(),
         &lost,
@@ -556,13 +560,12 @@ fn loss_01_units_sent_before_the_cut_and_heard_late_move_the_silence_on() {
     hub.assert_clean();
 }
 
-/// Three sessions on the relay's machine that the hub monitor controls:
-/// Alpha with a local attachment that had control, Beta with a local
-/// monitor that had control, and Gamma, an ordinary session with no other
-/// client.
+/// Three sessions on the relay's machine: Alpha with a local attachment
+/// that had control, Beta, a kept session, and Gamma, an ordinary session
+/// with no other client. The hub monitor controls the one it shows, and
+/// has yielded the others (ADR 0019, #1312).
 struct Controlled {
     attach: Terminal,
-    local: Terminal,
     ids: Vec<String>,
 }
 
@@ -571,42 +574,31 @@ impl Controlled {
         let alpha = watched(&relay.package, "Alpha");
         let beta = watched(&relay.package, "Beta");
         let gamma = ordinary(&relay.package, "Gamma");
-        // The local monitor first, since its first selection may acquire
-        // Alpha: the attachment then had control of Alpha last.
-        let mut local = local_monitor(&relay.package);
-        local.send("\x1dg").unwrap();
-        lists(&mut local, &[&["Alpha"], &["Beta"], &["Gamma"], &[RELAYED]]);
-        chosen(&mut local, "Beta");
-        local.send("\x1b\x1b[I").unwrap();
-        shows(&mut local, "SIZE 27 110");
         let mut attach = relay.package.command("c2");
         attach.args(["attach", &alpha]);
         let mut attach = Terminal::spawn(attach, 24, 80).unwrap();
         shows(&mut attach, "SIZE 24 80");
         Self {
             attach,
-            local,
             ids: vec![alpha, beta, gamma],
         }
     }
 
-    /// The hub monitor takes control of each, from whoever had it.
-    fn taken_by(&mut self, monitor: &mut Terminal) {
-        for title in ["Alpha", "Beta", "Gamma"] {
-            chosen(monitor, title);
-            shows(monitor, &hub_size());
-        }
+    /// The hub monitor takes control of Alpha from its local attachment.
+    fn alpha_taken_by(&mut self, monitor: &mut Terminal) {
+        chosen(monitor, "Alpha");
+        shows(monitor, &hub_size());
         shows(&mut self.attach, VIEWED_ELSEWHERE);
-        shows(&mut self.local, VIEWED_ELSEWHERE);
     }
 
-    /// Each has been left to its succession: control went back to the
-    /// local attachment and to the local monitor, which show the session
-    /// at their own sizes again, and every session runs on, Gamma with no
-    /// client at all.
+    /// Every session runs on, and Alpha's local attachment has control
+    /// again and shows the session at its own size.
     fn left(&mut self, relay: &RelayHome) {
         shows(&mut self.attach, "SIZE 24 80");
-        shows(&mut self.local, "SIZE 27 110");
+        self.all_run(relay);
+    }
+
+    fn all_run(&self, relay: &RelayHome) {
         let listed = listed(&relay.package);
         for id in &self.ids {
             assert!(listed.contains(id), "{id} ended: {listed:?}");
@@ -614,10 +606,8 @@ impl Controlled {
     }
 
     fn finish(mut self, relay: &RelayHome) {
-        self.local.send("\x1dx").unwrap();
-        assert_eq!(self.local.wait_exit(TIMEOUT).unwrap(), 0);
         finish(&relay.package);
-        assert_eq!(self.attach.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(self.attach.wait_exit().unwrap(), 0);
     }
 }
 
@@ -632,14 +622,15 @@ fn running() -> [&'static [&'static str]; 4] {
     ]
 }
 
-/// LOSS-02 at the Pair and Fault layers (L1-3): however the link ends,
-/// here lost to silence and then closed by a stopping hub monitor, the
-/// relay leaves every session it holds for the hub monitor at once. No
-/// session ends: control passes to the local attachment, the local
-/// monitor's passive connection is promoted, and the ordinary session
-/// with nobody else runs on detached, as it would not had the relay gone
-/// without leaving. The relay holds no instance through the gap: each
-/// stream ended with its link.
+/// LOSS-02 at the Pair and Fault layers (L1-3; ADR 0019, #1312): however
+/// the link ends, here lost to silence and then closed by a stopping hub
+/// monitor, the relay leaves every session it holds for the hub monitor at
+/// once, and no session ends. The hub monitor controls only the session it
+/// shows: Alpha when the link is lost, whose local attachment has control
+/// again afterwards, and Gamma, the ordinary session with nobody else,
+/// when the hub monitor stops, which runs on detached, as it would not had
+/// the relay gone without leaving. The relay holds no instance through the
+/// gap: each stream ended with its link.
 #[test]
 fn loss_02_every_ending_leaves_each_session_to_its_succession() {
     let clocks = Clocks::new();
@@ -649,7 +640,7 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
     readdress(&hub, &cutting.proxy.address().to_string());
     let mut monitor = hub_monitor_in(&hub, json!({}), &clocks.hub_hook());
     lists(&mut monitor, &running());
-    controlled.taken_by(&mut monitor);
+    controlled.alpha_taken_by(&mut monitor);
 
     // The proxy refuses the redial until the test has seen what the relay
     // did with its sessions while the link was down. In a test build the
@@ -662,12 +653,12 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
         clocks.relay.as_ref(),
         // Either end may notice first: once the hub monitor has, it closes
         // the connection, and the relay shows the loss.
-        || cutting.last_heard(0, &[Direction::ToRelay, Direction::ToHub]),
         || logged(&relay.package, "relay-"),
         || relay.screen(),
         &lost,
         || {},
     );
+    release_timing::mark("loss-02 relay lost");
     controlled.left(&relay);
     // Every stream ended with its link. The relay logs a stream's end only
     // once its client's run has returned, which can come after the session
@@ -678,11 +669,17 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
     redials(clocks.hub.as_ref(), &hub, 0);
 
     relay.wait_for(&format!(" Linked with {}", host_name()));
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     lists(&mut monitor, &running());
-    controlled.taken_by(&mut monitor);
+    chosen(&mut monitor, "Gamma");
+    shows(&mut monitor, &hub_size());
+    controlled_until(&relay.package, &controlled.ids[2], true);
     leave(monitor);
-    controlled.left(&relay);
+    says(&relay.package, "relay-", "session stream ended", 8);
+    // Gamma, which only the hub monitor had open, has no controller any
+    // more and runs on with the others.
+    controlled_until(&relay.package, &controlled.ids[2], false);
+    controlled.all_run(&relay);
 
     controlled.finish(&relay);
     drop(cutting);
@@ -694,7 +691,8 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
 /// leaves nothing. The ordinary session whose only participant it was
 /// ends, as it does when a monitor is killed; the kept session and the
 /// session with a local attachment are unaffected, the attachment taking
-/// its session back.
+/// its session back. An ordinary session the hub monitor had yielded runs
+/// on (ADR 0019).
 #[test]
 fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
     let (hub, mut relay) = linked(&["yak"]);
@@ -707,19 +705,35 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
     shows(&mut attach, "SIZE 24 80");
     let mut monitor = hub_monitor(&hub);
     lists(&mut monitor, &running());
-    for title in ["Alpha", "Beta", "Gamma"] {
+    // The hub monitor controls only what it shows (ADR 0019, #1312), so
+    // the relay is killed twice: while it shows Alpha, having yielded
+    // Beta and Gamma, and then while it shows Gamma.
+    for title in ["Beta", "Gamma", "Alpha"] {
         chosen(&mut monitor, title);
         shows(&mut monitor, &hub_size());
     }
     shows(&mut attach, VIEWED_ELSEWHERE);
+    controlled_until(&relay.package, &gamma, false);
 
     relay.kill();
     shows(&mut attach, "SIZE 24 80");
-    let deadline = Instant::now() + TIMEOUT;
-    while listed(&relay.package).contains(&gamma) {
-        assert!(Instant::now() < deadline, "the ordinary session ran on");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let all = listed(&relay.package);
+    assert!(
+        all.contains(&alpha) && all.contains(&kept) && all.contains(&gamma),
+        "a yielded ordinary session runs on: {all:?}"
+    );
+
+    relay.start_again();
+    monitor.send("\x07").unwrap();
+    lists(&mut monitor, &running());
+    chosen(&mut monitor, "Gamma");
+    shows(&mut monitor, &hub_size());
+    controlled_until(&relay.package, &gamma, true);
+    relay.kill();
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (!listed(&relay.package).contains(&gamma)).then_some(())
+    });
+    assert!(reached.is_some(), "the ordinary session ran on");
     let listed = listed(&relay.package);
     assert!(
         listed.contains(&alpha) && listed.contains(&kept),
@@ -728,8 +742,31 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
 
     leave(monitor);
     finish(&relay.package);
-    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(attach.wait_exit().unwrap(), 0);
     relay.start_again();
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// LOSS-07 at the Pair layer, the harness's side (#1821): a hub monitor
+/// may redial a relay started again, and link, before the test first looks
+/// at the relay's screen, so its Listening screen is gone by then. The
+/// relay starting again still holds, and the hub monitor lists its session
+/// again. The pause holds the test until the relay shows the link, as a
+/// loaded machine may.
+#[test]
+fn loss_07_a_relay_redialled_before_the_test_looks_has_started_again() {
+    let (hub, mut relay) = linked(&["yak"]);
+    let mut monitor = hub_monitor(&hub);
+    lists(&mut monitor, &[&["Idle", "yak", RELAYED]]);
+    relay.kill();
+    lists(&mut monitor, &[&["Link lost", "yak", RELAYED]]);
+    relay.start_again_after(|terminal| {
+        terminal.wait_for_text(" Linked with ").unwrap();
+    });
+    lists(&mut monitor, &[&["Idle", "yak", RELAYED]]);
+
+    leave(monitor);
     relay.stop();
     hub.assert_clean();
 }
@@ -827,12 +864,12 @@ fn busy_session() -> Advertisement {
 /// A link the busy stand-in takes: once established it advertises
 /// [`busy_session`], and it closes as busy once the hub monitor has sent
 /// anything after that, as it does once it lists the session: then the
-/// instant it closed is in `closed`.
-fn closes_busy(closed: &Arc<Mutex<Option<Instant>>>) -> Script {
+/// stand-in sets `closed`.
+fn closes_busy(closed: &Arc<Mutex<bool>>) -> Script {
     let closed = Arc::clone(closed);
     let mut unsaid = Some(busy_session());
     Box::new(move |end: &mut RelayEnd| {
-        let shut = closed.lock().unwrap().is_some();
+        let shut = *closed.lock().unwrap();
         if shut || !matches!(end.link(), Link::Established(_)) {
             return Next::Wait;
         }
@@ -845,7 +882,7 @@ fn closes_busy(closed: &Arc<Mutex<Option<Instant>>>) -> Script {
             return Next::Wait;
         }
         end.close(RelayClose::Busy).unwrap();
-        *closed.lock().unwrap() = Some(Instant::now());
+        *closed.lock().unwrap() = true;
         Next::Step
     })
 }
@@ -867,7 +904,7 @@ fn next_attempt(screen: &str) -> Option<u64> {
 /// seconds that `wanted` takes.
 fn attempted(monitor: &mut Terminal, wanted: impl Fn(u64) -> bool) {
     let said = |screen: &str| next_attempt(screen).is_some_and(&wanted);
-    if monitor.wait_for_screen(TIMEOUT, said).is_err() {
+    if monitor.wait_for_screen(said).is_err() {
         panic!("the strip never said so:\n{}", monitor.screen());
     }
 }
@@ -898,13 +935,14 @@ fn a_minute(seconds: u64) -> bool {
 /// dialled, so the clock is never moved before it took the refusal.
 /// 60 seconds exactly is the bound the spec states.
 ///
-/// A release archive has no hook, so there the scenario waits only in real
-/// time, within its 15 seconds: after the refusal the monitor does not
-/// redial on the backoff, whose first delays are 1 and 2 seconds.
+/// A release archive has no hook, so there the scenario holds only the
+/// refusal and its strip; that the monitor does not redial on the backoff
+/// is held in real time by the release-timing suite, which holds the
+/// scenario 4 seconds once it has seen the refusal (#1820).
 #[test]
 fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     let hub = Package::new();
-    let closed = Arc::new(Mutex::new(None));
+    let closed = Arc::new(Mutex::new(false));
     let closing = Arc::clone(&closed);
     let stand_in = StandInRelay::refusing_after(2, RelayClose::Busy, move || closes_busy(&closing));
     let proxy = Proxy::faithful(stand_in.address());
@@ -920,25 +958,24 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     monitor.send("busy-cmd").unwrap();
     lists(&mut monitor, &[&["On hold", "stand-in", "busy-cmd"]]);
     attempted(&mut monitor, a_minute);
-    assert!(
-        closed.lock().unwrap().is_some(),
-        "the stand-in closed as busy"
-    );
+    assert!(*closed.lock().unwrap(), "the stand-in closed as busy");
     assert_eq!(proxy.accepted().len(), 3);
-    match &clocks.hub {
-        Some(clock) => {
-            for dial in [(4, 60_000), (5, 120_000), (6, 180_000)] {
-                // The monitor took this refusal at the minute and waits
-                // for the next one (#956): the strip can still show the
-                // last refusal's wait, and a clock moved before the
-                // monitor took this one would start its wait from there.
-                redials_at(&hub, &proxy, clock, dial);
-                attempted(&mut monitor, a_minute);
-            }
-        }
-        None => {
-            thread::sleep(Duration::from_secs(4));
-            assert_eq!(proxy.accepted().len(), 3, "no redial on the backoff");
+    // Against a release archive the scenario holds only the refusal, and,
+    // when the release-timing suite runs it, that 4 seconds on the monitor
+    // has not redialled on the backoff, whose first delays are 1 and 2
+    // seconds (#1820).
+    if archive() {
+        release_timing::hold("loss-07 refused");
+        assert_eq!(proxy.accepted().len(), 3, "no redial on the backoff");
+    }
+    if let Some(clock) = &clocks.hub {
+        for dial in [(4, 60_000), (5, 120_000), (6, 180_000)] {
+            // The monitor took this refusal at the minute and waits for the
+            // next one (#956): the strip can still show the last refusal's
+            // wait, and a clock moved before the monitor took this one
+            // would start its wait from there.
+            redials_at(&hub, &proxy, clock, dial);
+            attempted(&mut monitor, a_minute);
         }
     }
 
@@ -976,14 +1013,7 @@ fn loss_09_a_new_connection_supersedes_a_half_dead_one() {
     // silent. Against a release archive both run in real time.
     if let Some(clock) = &clocks.hub {
         let log = || logged(&hub, "monitor");
-        let at = notices_silence(
-            Some(clock),
-            || unreachable!("a test build"),
-            log,
-            log,
-            REDIAL_WAITS,
-            || {},
-        );
+        let at = notices_silence(Some(clock), log, log, REDIAL_WAITS, || {});
         redials(Some(clock), &hub, at);
     }
     let superseded = "hub monitor's link superseded by its own new connection";
@@ -1000,9 +1030,9 @@ fn loss_09_a_new_connection_supersedes_a_half_dead_one() {
 /// redial a relay whose link it lost ([`kept`]): it never waits before.
 const REDIAL_WAITS: &str = "test hook: redial wait kept at ";
 
-/// The hub monitor's start of a non-controller placeholder: what a
+/// The hub monitor's start of a take control screen: what a
 /// selected session it does not control shows.
-const PLACEHOLDER: &str = "This session is ";
+const TAKE_CONTROL_SCREEN: &str = "This session is ";
 
 /// A hub monitor that waits 5 seconds before each redial, reading
 /// `clocks`' hub clock.
@@ -1026,11 +1056,9 @@ fn controlled(package: &support::Package, id: &str) -> bool {
 /// Waits until session `id` on `package`'s machine has a controller, or
 /// has none, as `wanted` says.
 fn controlled_until(package: &support::Package, id: &str, wanted: bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while controlled(package, id) != wanted {
-        assert!(Instant::now() < deadline, "{id} controlled is not {wanted}");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (controlled(package, id) == wanted).then_some(()));
+    assert!(reached.is_some(), "{id} controlled is not {wanted}");
 }
 
 /// The link through `cutting`'s connection `connection` goes silent to
@@ -1056,12 +1084,12 @@ fn gap(
     let at = notices_silence_after(
         at,
         clocks.hub.as_ref(),
-        || cutting.last_heard(connection, &[Direction::ToHub]),
         || logged(hub, "monitor"),
         || monitor.screen(),
         RECONNECTING,
         || {},
     );
+    release_timing::mark("loss gap hub lost");
     relay.wait_for(&format!(" Link lost, waiting for {}", host_name()));
     during(&relay.package);
     cutting.proxy.refuse(false);
@@ -1069,12 +1097,6 @@ fn gap(
     relay.wait_for(&format!(" Linked with {}", host_name()));
     hides(monitor, RECONNECTING);
     at
-}
-
-/// Waits two seconds, so whatever the hub monitor would do by itself
-/// after the reconnect has been done.
-fn settle() {
-    thread::sleep(Duration::from_secs(2));
 }
 
 fn rows() -> [&'static [&'static str]; 3] {
@@ -1086,14 +1108,16 @@ fn rows() -> [&'static [&'static str]; 3] {
 }
 
 /// LOSS-06 at the Pair and Fault layers (L9): the hub monitor controls
-/// Beta, then Alpha, which stays selected. The link drops; the relay
-/// leaves both, so neither has a controller. Once the link is back the
+/// Beta, then Alpha, which stays selected, and yields Beta as it leaves
+/// it. The link drops; the relay leaves both, so neither has a controller. Once the link is back the
 /// hub monitor takes control of Alpha again by itself, and not of Beta,
 /// which was not selected. Then the link drops again and a local client
 /// takes control of Alpha during the gap: after the reconnect the hub
-/// monitor shows the placeholder, and the local client keeps control.
+/// monitor, which shows Alpha, takes control of it again all the same
+/// (owner decision, 2026-12-22), and the local client shows that the
+/// session is viewed elsewhere.
 #[test]
-fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
+fn loss_06_only_the_selected_session_is_taken_back_whoever_took_it() {
     let clocks = Clocks::new();
     let (hub, mut relay) = linked_on(&clocks);
     let alpha = watched(&relay.package, "Alpha");
@@ -1107,7 +1131,8 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         shows(&mut monitor, &hub_size());
     }
     controlled_until(&relay.package, &alpha, true);
-    controlled_until(&relay.package, &beta, true);
+    // Beta was yielded when the hub monitor came to show Alpha (#1312).
+    controlled_until(&relay.package, &beta, false);
 
     let at = gap(
         (&clocks, 0),
@@ -1119,11 +1144,13 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
             assert!(!controlled(machine, &beta));
         },
     );
+    // The hub monitor takes back at most the one session selected at the
+    // drop, once, as its new client opens (`reacquire.rs`): with Alpha taken
+    // back, nothing else is taken by itself.
     controlled_until(&relay.package, &alpha, true);
-    settle();
     assert!(!controlled(&relay.package, &beta), "Beta was not selected");
     assert!(
-        !monitor.screen().contains(PLACEHOLDER),
+        !monitor.screen().contains(TAKE_CONTROL_SCREEN),
         "{}",
         monitor.screen()
     );
@@ -1144,23 +1171,97 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         },
     );
     let mut attach = attach.unwrap();
-    shows(&mut monitor, PLACEHOLDER);
-    settle();
+    // The hub monitor takes Alpha back from the local client, as Alpha's
+    // new client opens.
+    shows(&mut attach, VIEWED_ELSEWHERE);
+    shows(&mut monitor, &hub_size());
     assert!(
-        monitor.screen().contains(PLACEHOLDER),
+        !monitor.screen().contains(TAKE_CONTROL_SCREEN),
         "{}",
         monitor.screen()
     );
-    assert!(
-        !attach.screen().contains(VIEWED_ELSEWHERE),
-        "{}",
-        attach.screen()
-    );
-    assert!(controlled(&relay.package, &alpha), "the local client's");
+    assert!(controlled(&relay.package, &alpha), "the hub monitor's");
 
     leave(monitor);
     finish(&relay.package);
-    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(attach.wait_exit().unwrap(), 0);
+    drop(cutting);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// `c2 attach` to the [`watched`] session `id` on `package`'s machine, once
+/// it shows the session at its own size: it took control of it.
+fn attached(package: &Package, id: &str) -> Terminal {
+    let mut command = package.command("c2");
+    command.args(["attach", id]);
+    let mut local = Terminal::spawn(command, 24, 80).unwrap();
+    shows(&mut local, "SIZE 24 80");
+    local
+}
+
+/// The order the scenario below must not leave open (#2379): the hub
+/// monitor shows and controls Alpha already when its user presses Enter on
+/// it, so its screen says nothing of that request, which the proxy keeps
+/// back. A local client that takes control meanwhile loses it once the
+/// request arrives, as the last takeover wins. A key typed after the Enter
+/// arrives only once the request has ([`settled`]): a local client that
+/// takes control then keeps it. In a test build only: on clocks that move,
+/// the relay would find a link silent whose units are kept back too long.
+#[test]
+fn loss_06_an_enter_still_on_its_way_takes_control_as_it_arrives() {
+    if archive() {
+        return;
+    }
+    let clocks = Clocks::new();
+    let (hub, relay) = linked_on(&clocks);
+    let alpha = watched(&relay.package, "Alpha");
+    let cutting = Cutting::new(&relay);
+    readdress(&hub, &cutting.proxy.address().to_string());
+    let mut monitor = hub_monitor_in(&hub, json!({}), &clocks.hub_hook());
+    lists(
+        &mut monitor,
+        &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
+    );
+    chosen(&mut monitor, "Alpha");
+    settled(
+        &relay.package,
+        &mut monitor,
+        ("Alpha", &hub_size()),
+        ("a", b"a"),
+    );
+
+    let enter_kept_back = |monitor: &mut Terminal| {
+        cutting.keep_back(0, Direction::ToRelay);
+        chosen(monitor, "Alpha");
+        shows(monitor, &hub_size());
+        give_up::wait_for("the Enter's request kept back", || {
+            (cutting.kept_back() != 0).then_some(())
+        });
+    };
+    enter_kept_back(&mut monitor);
+    let mut local = attached(&relay.package, &alpha);
+    shows(&mut monitor, VIEWED_ELSEWHERE);
+    cutting.send_kept();
+    shows(&mut local, VIEWED_ELSEWHERE);
+    shows(&mut monitor, &hub_size());
+    shows(&mut monitor, "   Controlling");
+
+    enter_kept_back(&mut monitor);
+    monitor.send("b").unwrap();
+    received_by(&relay.package, "Alpha", b"a");
+    cutting.send_kept();
+    received_by(&relay.package, "Alpha", b"ab");
+    local.send(TAKE_CONTROL).unwrap();
+    shows(&mut local, "SIZE 24 80");
+    shows(&mut monitor, VIEWED_ELSEWHERE);
+    past_restoration(&relay.package, &mut local, "Alpha", "LIVE-local");
+    local.send("c").unwrap();
+    received_by(&relay.package, "Alpha", b"abc");
+
+    leave(monitor);
+    finish(&relay.package);
+    assert_eq!(local.wait_exit().unwrap(), 0);
     drop(cutting);
     relay.stop();
     hub.assert_clean();
@@ -1170,7 +1271,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
 /// Alpha from the hub monitor and holds it through the drop, then
 /// detaches during the gap, so nobody controls Alpha at the reconnect.
 /// The hub monitor, which was not its controller at the drop, shows the
-/// placeholder and takes nothing.
+/// take control screen and takes nothing.
 #[test]
 fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
     let clocks = Clocks::new();
@@ -1182,12 +1283,14 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
     let mut monitor = gapped(&hub, &clocks);
     lists(&mut monitor, &rows());
     chosen(&mut monitor, "Alpha");
-    shows(&mut monitor, &hub_size());
-    let mut command = relay.package.command("c2");
-    command.args(["attach", &alpha]);
-    let mut local = Terminal::spawn(command, 24, 80).unwrap();
-    shows(&mut local, "SIZE 24 80");
-    shows(&mut monitor, PLACEHOLDER);
+    settled(
+        &relay.package,
+        &mut monitor,
+        ("Alpha", &hub_size()),
+        ("k", b"k"),
+    );
+    let mut local = attached(&relay.package, &alpha);
+    shows(&mut monitor, TAKE_CONTROL_SCREEN);
 
     gap(
         (&clocks, 0),
@@ -1199,16 +1302,80 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
             controlled_until(machine, &alpha, false);
         },
     );
-    shows(&mut monitor, PLACEHOLDER);
-    settle();
+    // As in the scenario above, the take control screen once the new client is
+    // open says that nothing is taken by itself.
+    shows(&mut monitor, TAKE_CONTROL_SCREEN);
     assert!(
-        monitor.screen().contains(PLACEHOLDER),
+        monitor.screen().contains(TAKE_CONTROL_SCREEN),
         "{}",
         monitor.screen()
     );
     assert!(!controlled(&relay.package, &alpha));
 
     leave(monitor);
+    finish(&relay.package);
+    drop(cutting);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// What the relay logs for each session it yields as its link ends.
+const YIELDED: &str = "session yielded as its link ended";
+
+/// LOSS-02 at the Pair and Fault layers (ADR 0019, #1312): a local
+/// monitor on the relay's machine shows Beta, so its connection to Alpha
+/// is a passive one, and the hub monitor controls Alpha. The link drops.
+/// The relay yields Alpha, once, before it leaves it, and Alpha has no
+/// controller through the gap. Once the link is back, the hub monitor
+/// takes control of Alpha again, which it shows.
+///
+/// A Leave alone would promote the local monitor's passive connection,
+/// which that monitor would yield at once (CTL-04), so the session has no
+/// controller afterwards either way. What tells the two apart here is the
+/// relay's record of its Yield; that a Yield promotes nobody is the
+/// session daemon's rule, and that the relay leaves only once its Yield is
+/// answered is proven at the Relay layer (`streams.rs`, `tests::parting`).
+#[test]
+fn loss_02_a_relay_yields_the_session_it_controls_before_it_leaves_it() {
+    let clocks = Clocks::new();
+    let (hub, mut relay) = linked_on(&clocks);
+    let alpha = watched(&relay.package, "Alpha");
+    let beta = watched(&relay.package, "Beta");
+    let mut local = local_monitor(&relay.package);
+    local.send("\x07").unwrap();
+    lists(&mut local, &[&["Alpha"], &["Beta"], &[RELAYED]]);
+    chosen(&mut local, "Beta");
+    local.send("\x1b\x1b[I").unwrap();
+    shows(&mut local, "SIZE 27 110");
+    controlled_until(&relay.package, &alpha, false);
+    let cutting = Cutting::new(&relay);
+    readdress(&hub, &cutting.proxy.address().to_string());
+    let mut monitor = gapped(&hub, &clocks);
+    lists(&mut monitor, &rows());
+    chosen(&mut monitor, "Alpha");
+    shows(&mut monitor, &hub_size());
+    controlled_until(&relay.package, &alpha, true);
+
+    gap(
+        (&clocks, 0),
+        (&hub, &mut relay),
+        &mut monitor,
+        (&cutting, 0),
+        |machine| {
+            says(machine, "relay-", YIELDED, 1);
+            // Every stream ended, so the relay has left Alpha.
+            says(machine, "relay-", "session stream ended", 3);
+            controlled_until(machine, &alpha, false);
+            assert!(controlled(machine, &beta), "the local monitor's");
+        },
+    );
+    controlled_until(&relay.package, &alpha, true);
+    shows(&mut monitor, &hub_size());
+    assert_eq!(times(&relay.package, "relay-", YIELDED), 1);
+
+    leave(monitor);
+    local.send("\x1dx").unwrap();
+    assert_eq!(local.wait_exit().unwrap(), 0);
     finish(&relay.package);
     drop(cutting);
     relay.stop();

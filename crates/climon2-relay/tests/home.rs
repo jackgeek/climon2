@@ -15,7 +15,7 @@ use climon2_link::{
     PublicKey, RelayClose, Revisions, StaticKey,
 };
 use climon2_platform::link_socket::{self, LinkStream};
-use climon2_test_term::{Isolation, Terminal};
+use climon2_test_term::{Isolation, Terminal, give_up, hook_clock::StillClock};
 use std::{
     fs,
     io::{Read, Write},
@@ -26,7 +26,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const RELAY: &str = env!("CARGO_BIN_EXE_climon2-relay");
@@ -41,13 +41,20 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 /// How a stand-in hub monitor's link ended.
 type HubLink = Link<HubClose, RelayClose>;
 
-/// The relay in a terminal of 30 rows by 200, in `home`'s climon2 home. A
-/// test build's relay moves its long timers on by what the file
-/// `relay-clock` in `home` holds, once a test writes it.
+/// The file in a test's home that moves its relay's long timers on by the
+/// milliseconds it holds, once the test writes it.
+const LONG_CLOCK: &str = "relay-long-clock";
+
+/// The relay in a terminal of 30 rows by 200, in `home`'s climon2 home. Its
+/// links' clock stands still, as the stand-ins' does ([`Dialled`]): on real
+/// time it would lose a stand-in, which sends no keepalive, after 15 s
+/// (#1883). Its long timers read [`LONG_CLOCK`].
 fn start(home: &Isolation) -> Terminal {
     let mut relay = home.command(RELAY);
     relay.args(["--listen", "127.0.0.1:0"]);
-    relay.env("CLIMON2_RELAY_CLOCK", home.home().join("relay-clock"));
+    let still = StillClock::stopped(home.home().join("relay-clock"));
+    relay.env("CLIMON2_RELAY_CLOCK", still.file());
+    relay.env("CLIMON2_RELAY_LONG_CLOCK", home.home().join(LONG_CLOCK));
     home.terminal(relay, 30, 200)
 }
 
@@ -71,7 +78,7 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
         shown.set(shown_address(screen));
         shown.get().is_some()
     };
-    if terminal.wait_for_screen(GENEROUS, drawn).is_err() {
+    if terminal.wait_for_screen(drawn).is_err() {
         panic!("no whole listening screen:\n{}", terminal.screen());
     }
     shown.get().expect("the matched screen showed it")
@@ -79,7 +86,7 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
 
 /// Waits until one screen is as `wanted` says, or fails with the screen.
 fn until(terminal: &mut Terminal, what: &str, wanted: impl Fn(&str) -> bool) {
-    if terminal.wait_for_screen(GENEROUS, wanted).is_err() {
+    if terminal.wait_for_screen(wanted).is_err() {
         panic!("never {what}:\n{}", terminal.screen());
     }
 }
@@ -103,12 +110,12 @@ fn shows_under(terminal: &mut Terminal, status: &str, text: &str, count: usize) 
 
 /// Presses the pair key and gives the PIN once the box shows it whole.
 fn mint(terminal: &mut Terminal) -> String {
-    let pin = climon2_test_term::invitation::mint(terminal, GENEROUS).unwrap();
+    let pin = climon2_test_term::invitation::mint(terminal).unwrap();
     climon2_test_term::blanket::pin(&pin);
     pin
 }
 
-/// One link connection on a clock that starts with it, as a stand-in hub
+/// One link connection on a clock that stands still, as a stand-in hub
 /// monitor drives the link code over it. It waits for bytes no longer
 /// than [`LOOK`], so its test's word is heard soon.
 ///
@@ -117,11 +124,11 @@ fn mint(terminal: &mut Terminal) -> String {
 /// first advertisement. A plain socket closed so is reset, and the relay
 /// then loses the stand-in's Close and records a lost link. This stream
 /// ends its own side first and reads until the relay ends too (#549).
-struct Dialled(LinkStream, Instant);
+struct Dialled(LinkStream);
 
 impl climon2_link::Carrier for Dialled {
     fn now(&mut self) -> climon2_link::Time {
-        climon2_link::Time::since_start(self.1.elapsed())
+        climon2_link::Time::since_start(Duration::ZERO)
     }
 
     fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
@@ -145,7 +152,7 @@ impl climon2_link::Randomness for System {
 
 fn dial(address: SocketAddr) -> Dialled {
     let stream = link_socket::dial(address, GENEROUS).unwrap();
-    Dialled(stream, Instant::now())
+    Dialled(stream)
 }
 
 /// A key for a stand-in hub home.
@@ -242,7 +249,11 @@ fn link(relay: Dialling, own: &StaticKey, name: &str, instance: u8) -> Linked {
         climon2_link::drive(&mut hub, &mut dial(relay.address), &mut System, between).unwrap();
         hub.link().clone()
     });
-    if established.recv_timeout(GENEROUS).is_err() {
+    if give_up::poll_for(|| match established.try_recv() {
+        Err(mpsc::TryRecvError::Empty) => None,
+        received => Some(received.is_ok()),
+    }) != Some(true)
+    {
         panic!("monitor {instance} did not link: {:?}", held.join());
     }
     Linked { leave, held }
@@ -282,7 +293,7 @@ fn ended(linked: Vec<Linked>) -> Vec<HubLink> {
 /// to exit cleanly.
 fn stop(terminal: &mut Terminal) {
     terminal.send("s").unwrap();
-    assert_eq!(terminal.wait_exit(GENEROUS).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// HOME-04 at the Relay layer (A2, A4, R5, R6): the relay links 8
@@ -363,7 +374,7 @@ impl HalfDead {
         let (held, kept) = (Arc::clone(&holding), Arc::clone(&sides));
         thread::spawn(move || {
             let (hub, _) = listener.accept().unwrap();
-            let relay = TcpStream::connect_timeout(&relay, GENEROUS).unwrap();
+            let relay = TcpStream::connect(relay).unwrap();
             let clone = |side: &TcpStream| side.try_clone().unwrap();
             kept.lock().unwrap().extend([clone(&hub), clone(&relay)]);
             let (from_relay, to_hub) = (clone(&relay), clone(&hub));
@@ -536,7 +547,7 @@ fn home_06_a_new_pairing_and_a_stop_reach_every_linked_monitor() {
     shows(&mut terminal, "│   Cancel     [ Stop ]");
     terminal.send("\r").unwrap();
     assert_eq!(ended(newly), vec![closed(RelayClose::Stopping); 2]);
-    assert_eq!(terminal.wait_exit(GENEROUS).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     home.assert_clean();
 }
 
@@ -681,12 +692,10 @@ fn home_07_two_linked_monitors_are_counted_and_the_last_to_end_is_waited_for() {
     let alone = " Linked with laptop";
     // The first has been linked for a while before the second joins, so
     // that a screen that gave the newer link's span would show it.
-    let (mut longest, began) = (0, Instant::now());
-    while longest < 3 {
-        assert!(began.elapsed() < GENEROUS, "linked for {longest}s");
-        thread::sleep(LOOK);
-        longest = linked_from(&mut terminal, alone, &print, "127.0.0.1:");
-    }
+    let longest = give_up::wait_for("a link three seconds old", || {
+        let longest = linked_from(&mut terminal, alone, &print, "127.0.0.1:");
+        (longest >= 3).then_some(longest)
+    });
     let second = link(relay, &laptop, "laptop", 2);
 
     let both = " Linked with laptop · 2 monitors";
@@ -826,17 +835,20 @@ fn logged(home: &Isolation) -> String {
 /// Waits until the relay's log in `home` says `text` `count` times, and
 /// gives its lines that say `text`.
 fn says(home: &Isolation, text: &str, count: usize) -> Vec<String> {
-    let began = Instant::now();
-    loop {
+    let said = give_up::poll_for(|| {
         let log = logged(home);
-        let said: Vec<_> = log.lines().filter(|line| line.contains(text)).collect();
-        if said.len() >= count {
-            assert_eq!(said.len(), count, "{text:?}:\n{log}");
-            return said.into_iter().map(str::to_owned).collect();
-        }
-        assert!(began.elapsed() < GENEROUS, "{text:?} x{count}:\n{log}");
-        thread::sleep(LOOK);
-    }
+        let said: Vec<String> = log
+            .lines()
+            .filter(|line| line.contains(text))
+            .map(str::to_owned)
+            .collect();
+        (said.len() >= count).then_some((said, log))
+    });
+    let Some((said, log)) = said else {
+        panic!("{text:?} x{count}:\n{}", logged(home));
+    };
+    assert_eq!(said.len(), count, "{text:?}:\n{log}");
+    said
 }
 
 /// The record of `log` that is `record` about the monitor `instance`, from
@@ -891,7 +903,7 @@ fn home_11_the_relays_log_tells_its_linked_monitors_apart() {
         "{refused:#?}"
     );
 
-    fs::write(home.home().join("relay-clock"), "86400000").unwrap();
+    fs::write(home.home().join(LONG_CLOCK), "86400000").unwrap();
     let daily = says(&home, "relay still running", 1);
     let counted = " links=\"linked to laptop, 8 monitors\" ";
     assert!(daily[0].contains(counted), "{daily:#?}");

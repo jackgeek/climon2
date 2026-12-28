@@ -8,7 +8,9 @@
 //! No wait here has a bound on real time beyond its give-up limit. Where
 //! the specification says a monitor acts at once and not after a wait, a
 //! test build's monitors run their links on a hook clock that stands
-//! still, so the wait never ends and only the store can move them. A
+//! still, so the wait never ends and only the store can move them, and
+//! their relay's clock stands still with it, so no link it holds is lost
+//! to a silence that only a slow machine made. A
 //! release archive has no hook: there the scenario shows only that the
 //! effect comes.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -29,7 +31,7 @@ mod reconnects;
 mod marked;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
-use climon2_test_term::{Terminal, hook_clock::StillClock};
+use climon2_test_term::{Terminal, dialog::LINKED_BUTTONS, give_up, hook_clock::StillClock};
 use nix::unistd::Pid;
 use serde_json::{Value, json};
 use std::{
@@ -37,16 +39,15 @@ use std::{
     io::{ErrorKind, Read},
     net::{TcpListener, TcpStream},
     process::Command,
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT,
+    Package,
+    forker::Forker,
     library::{archive, install_second_release},
     pair::{
-        RelayHome, command_line, fingerprint, framed_monitor, framed_monitor_in,
-        framed_monitor_with, hub_monitor_in, hub_size, leave, links_file, lists, pair, piped,
-        rename, rows, says, times,
+        RelayHome, fingerprint, framed_monitor, framed_monitor_in, framed_monitor_with,
+        hub_monitor_in, hub_size, leave, links_file, lists, pair, piped, rename, rows, runs, says,
+        times,
     },
     remote::{
         enter, finish, logged, past_restoration, received_by, sessions_until, shows, watched,
@@ -122,7 +123,7 @@ fn started(hub: &Package, listed: &[&[&str]], spawn: impl FnOnce() -> Terminal) 
 /// never does.
 fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
     let held = |screen: &str| done(screen.lines().next().unwrap_or_default());
-    if monitor.wait_for_screen(TIMEOUT, held).is_err() {
+    if monitor.wait_for_screen(held).is_err() {
         panic!("{what}:\n{}", monitor.screen());
     }
 }
@@ -175,10 +176,13 @@ fn controlled(relay: &RelayHome, id: &str) -> bool {
 
 /// Waits until `monitor`'s links dialog, opened here and closed again,
 /// has a line starting with the relay `name` in `state`, and one starting
-/// with `offered` in its key bar.
+/// with its buttons starting with `offered`.
 fn dialog_says(monitor: &mut Terminal, name: &str, state: &str, offered: &str) {
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
-    let row = format!("{name:20}  {state}");
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
+    // A state but `Linked` is a status label, padded one space each side
+    // (#1473).
+    let pad = [" ", ""][usize::from(state == "Linked")];
+    let row = format!("{name:20}  {pad}{state}");
     let holds = |screen: &str| {
         let inside = |line: &str| {
             let text = line.split('│').nth(1).unwrap_or_default().trim().to_owned();
@@ -186,12 +190,12 @@ fn dialog_says(monitor: &mut Terminal, name: &str, state: &str, offered: &str) {
         };
         screen.contains("╭─ links ") && screen.lines().filter(|line| inside(line)).count() == 2
     };
-    if monitor.wait_for_screen(TIMEOUT, holds).is_err() {
+    if monitor.wait_for_screen(holds).is_err() {
         panic!("{row:?} and {offered:?} never shown:\n{}", monitor.screen());
     }
     monitor.send(ESCAPE).unwrap();
     let closed = |screen: &str| !screen.contains("╭─ links ");
-    if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
+    if monitor.wait_for_screen(closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
 }
@@ -203,10 +207,10 @@ fn awaits(monitor: &mut Terminal, count: usize, awaiting: usize) {
         let rows = rows(screen);
         let waiting = rows
             .iter()
-            .filter(|row| row.starts_with("Awaiting resources"));
+            .filter(|row| row.ends_with("Awaiting resources"));
         rows.len() == count && waiting.count() == awaiting
     };
-    if monitor.wait_for_screen(TIMEOUT, settled).is_err() {
+    if monitor.wait_for_screen(settled).is_err() {
         panic!("{:?}", rows(&monitor.screen()));
     }
 }
@@ -264,7 +268,7 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
 
     // Delete from each: a Kill across that monitor's own stream.
     for (monitor, title, id) in [(&mut first, "Alpha", &alpha), (&mut second, "Beta", &beta)] {
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         monitor.send(title).unwrap();
         lists(monitor, &[&["yak", title]]);
         monitor.send("\x1b[3~").unwrap();
@@ -437,7 +441,7 @@ fn home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home() {
     says(&hub, "monitor", &not_paired, 4);
     for monitor in [&mut first, &mut second] {
         lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
-        dialog_says(monitor, "yak", "Pair again", "P Pair again  E Edit");
+        dialog_says(monitor, "yak", "Pair again", "[ P Pair again ] [ E Edit ]");
     }
     let kept = record(&hub);
     assert_eq!(kept["forgotten_by_relay"], true);
@@ -454,7 +458,7 @@ fn home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home() {
     says(&relay.package, "relay", "relay link up", linked + 3);
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
-        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
+        dialog_says(monitor, "yak", "Linked", LINKED_BUTTONS);
     }
     leave(first);
     leave(second);
@@ -508,20 +512,21 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
     let paired = record(&hub)["public_key"].clone();
     let pid = relay.pid();
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     says(&hub, "monitor", &why("relay restarting for an upgrade"), 2);
     // The relay's process runs the new version's relay, and each monitor
     // links with it.
     let new = format!("/{SECOND}/climon2-relay --listen 127.0.0.1:0");
-    let deadline = Instant::now() + TIMEOUT;
-    while !command_line(pid).ends_with(&new) {
-        assert!(Instant::now() < deadline, "no relay of the new version");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| runs(pid, &new).then_some(()));
+    assert!(reached.is_some(), "no relay of the new version");
+    forker.stop();
     says(&relay.package, "relay", "relay link up", 5);
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
-        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
+        dialog_says(monitor, "yak", "Linked", LINKED_BUTTONS);
     }
     assert_eq!(record(&hub)["public_key"], paired);
     leave(first);
@@ -530,21 +535,28 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
     hub.assert_clean();
 }
 
-/// The links' clock of a home's monitors in a test build: it stands still
-/// from before each starts, so no wait for a redial ever ends on it, and
-/// a dial nobody answers never gives up. Against a release archive there
-/// is none, and time is real.
+/// The links' clocks of a home's monitors and of their relay in a test
+/// build: each stands still from before its process starts, so no wait
+/// for a redial ever ends on it, and a dial nobody answers never gives up.
+/// The relay's must stand still with the monitors': a monitor on a clock
+/// standing still sends no keepalive, and a relay on real time would lose
+/// its link 15 seconds after it last heard it, however long a loaded
+/// machine takes to reach the scenario's next step (#1600). Against a
+/// release archive there are none, and time is real.
 struct Still {
-    clock: Option<StillClock>,
+    hub: Option<StillClock>,
+    relay: Option<StillClock>,
     _folder: tempfile::TempDir,
 }
 
 impl Still {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let clock = (!archive()).then(|| StillClock::stopped(folder.path().join("hub-clock")));
+        let still =
+            |name: &str| (!archive()).then(|| StillClock::stopped(folder.path().join(name)));
         Self {
-            clock,
+            hub: still("hub-clock"),
+            relay: still("relay-clock"),
             _folder: folder,
         }
     }
@@ -555,14 +567,24 @@ impl Still {
         if archive() {
             return Vec::new();
         }
-        let file = self
-            .clock
-            .as_ref()
-            .map(|clock| clock.file().to_str().unwrap());
-        file.map(|file| ("CLIMON2_MONITOR_LINK_CLOCK", file))
-            .into_iter()
-            .collect()
+        named("CLIMON2_MONITOR_LINK_CLOCK", self.hub.as_ref())
     }
+
+    /// A relay, in a home of its own, whose clock stands still with the
+    /// monitors', each time it starts: against a release archive, one on
+    /// real time.
+    fn relay(&self) -> RelayHome {
+        if archive() {
+            return RelayHome::start();
+        }
+        RelayHome::start_with(&named("CLIMON2_RELAY_CLOCK", self.relay.as_ref()))
+    }
+}
+
+/// The hook variable `name` naming `clock`'s file, if there is a clock.
+fn named<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a str)> {
+    let file = clock.map(|clock| clock.file().to_str().unwrap());
+    file.map(|file| (name, file)).into_iter().collect()
 }
 
 /// `c2 <args>` in `hub`'s home, which must succeed.
@@ -595,7 +617,7 @@ fn days(text: &str) -> Vec<&str> {
 /// The day `monitor`'s links dialog says the relay `name` last linked,
 /// once it shows it linked.
 fn dialog_day(monitor: &mut Terminal, name: &str) -> String {
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
     let row = format!("{name:20}  Linked");
     let linked = |screen: &str| -> Option<String> {
         let line = screen
@@ -608,7 +630,7 @@ fn dialog_day(monitor: &mut Terminal, name: &str) -> String {
         .unwrap_or_else(|_| panic!("{row:?} with a day never shown:\n{}", monitor.screen()));
     monitor.send(ESCAPE).unwrap();
     let closed = |screen: &str| !screen.contains("╭─ links ");
-    if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
+    if monitor.wait_for_screen(closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
     day
@@ -644,7 +666,7 @@ fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
     says(&relay.package, "relay", "relay link up", 4);
     relay.wait_for(LINKED);
     for monitor in [&mut second, &mut third] {
-        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
+        dialog_says(monitor, "yak", "Linked", LINKED_BUTTONS);
     }
     assert!(last_linked(&hub) >= once);
     let shown = [
@@ -676,7 +698,7 @@ fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
 #[test]
 fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
     let still = Still::new();
-    let mut relay = RelayHome::start();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let listed: [&[&str]; 1] = [&["yak", RELAYED]];
     let (mut first, _) = start_in(&hub, &listed, &still.hook());
@@ -694,7 +716,7 @@ fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
         lists(monitor, &listed);
-        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
+        dialog_says(monitor, "yak", "Linked", LINKED_BUTTONS);
     }
     let paired = record(&hub);
     assert_ne!(paired["public_key"], before["public_key"]);
@@ -720,7 +742,7 @@ fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
 #[test]
 fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() {
     let still = Still::new();
-    let mut relay = RelayHome::start();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let listed: [&[&str]; 1] = [&["yak", RELAYED]];
     let (mut first, _) = start_in(&hub, &listed, &still.hook());
@@ -739,7 +761,7 @@ fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() 
     // The refusal, and that the relay is not dialled again.
     says(&hub, "monitor", &not_paired, 2);
     assert_eq!(record(&hub)["forgotten_by_relay"], true);
-    let asks = "P Pair again  E Edit";
+    let asks = "[ P Pair again ] [ E Edit ]";
     for monitor in [&mut first, &mut second] {
         lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
         dialog_says(monitor, "yak", "Pair again", asks);
@@ -764,7 +786,7 @@ fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() 
     assert_eq!(record(&hub)["forgotten_by_relay"], false);
     for monitor in [&mut first, &mut second, &mut told, &mut later] {
         lists(monitor, &listed);
-        dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
+        dialog_says(monitor, "yak", "Linked", LINKED_BUTTONS);
     }
     for monitor in [first, second, told, later] {
         leave(monitor);
@@ -791,15 +813,8 @@ impl Silent {
     /// The next connection a hub monitor makes, once its first bytes
     /// have come: a dial under way.
     fn dialled(&self) -> TcpStream {
-        let deadline = Instant::now() + TIMEOUT;
-        let stream = loop {
-            match self.0.accept() {
-                Ok((stream, _)) => break stream,
-                Err(_) => assert!(Instant::now() < deadline, "no dial came"),
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
-        stream.set_nonblocking(false).unwrap();
+        let accepted = || self.0.accept().ok().map(|(stream, _)| stream);
+        let stream = give_up::wait_for("a dial", accepted);
         assert!(sent(&stream) > 0, "the hub monitor sent nothing");
         stream
     }
@@ -813,20 +828,15 @@ impl Silent {
 /// How many bytes the hub monitor sends next on `stream`: none once it
 /// has left the connection.
 fn sent(mut stream: &TcpStream) -> usize {
-    let deadline = Instant::now() + TIMEOUT;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(100)))
-        .unwrap();
+    stream.set_nonblocking(true).unwrap();
     let mut buffer = [0; 4096];
-    loop {
+    give_up::wait_for("the hub monitor to send or leave", || {
         match stream.read(&mut buffer) {
-            Ok(read) => return read,
-            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                assert!(Instant::now() < deadline, "the hub monitor went quiet");
-            }
-            Err(_) => return 0,
+            Ok(read) => Some(read),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => None,
+            Err(_) => Some(0),
         }
-    }
+    })
 }
 
 /// Waits until the hub monitor has left `stream`.
@@ -856,15 +866,20 @@ fn sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget() {
     let dial = silent.dialled();
     c2(&hub, &["monitor", "disconnect", "yak"]);
     left(dial);
-    dialog_says(&mut monitor, "yak", "Disconnected", "P Pair  R Reconnect");
+    dialog_says(
+        &mut monitor,
+        "yak",
+        "Disconnected",
+        "[ P Pair ] [ E Edit ] [ R Reconnect ]",
+    );
 
     c2(&hub, &["monitor", "reconnect", "yak"]);
     let dial = silent.dialled();
     c2(&hub, &["monitor", "forget", "yak"]);
     left(dial);
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
     let none = |screen: &str| screen.contains("╭─ links ") && !screen.contains("yak");
-    if monitor.wait_for_screen(TIMEOUT, none).is_err() {
+    if monitor.wait_for_screen(none).is_err() {
         panic!("still listed:\n{}", monitor.screen());
     }
     monitor.send(ESCAPE).unwrap();

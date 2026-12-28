@@ -12,15 +12,20 @@
 mod support;
 
 use climon2_link::{Advertisement, Session};
+use climon2_test_term::{AnsiColor, Cell, Color, give_up, look};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
 use serde_json::Value;
-use std::{fs, thread, time::Duration};
+use std::fs;
 use support::{
-    Package, kill_session,
-    pair::{RelayHome, hub_monitor, kept, leave, lists, pair, pair_piped, rename},
+    Package, UNTIMED, kill_session,
+    library::archive,
+    pair::{
+        HUB_SMALL, RelayHome, StillLinks, hub_monitor, hub_monitor_in, kept, leave, lists, pair,
+        pair_piped, rename, says,
+    },
     stand_in::StandInRelay,
 };
 
@@ -30,16 +35,18 @@ const RELAYED: &str = "/bin/bash -c until";
 /// ADV-01, ADV-03 and SEL-04 at the Pair layer: two relays, one of them
 /// running inside a session of its own, advertise every live session in
 /// their homes but that one. The hub monitor lists them in one list beside
-/// its local session, with a machine column between status and title:
-/// `local`, or the name it knows each relay by, and each remote session's
+/// its local session, with a machine column between title and status:
+/// blank, or the name it knows each relay by as a chip (#1474), and each
+/// remote session's
 /// status as its own session stream reports it (#503). A session started
 /// on a relay's machine after the link appears, and one ended there stays
 /// with its outcome, as a local session that was connected does.
-/// Searching a relay's name lists only its sessions.
+/// Searching a relay's name lists only its sessions. The small drawer lists
+/// them in the same order, each remote one with its machine.
 #[test]
 fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     let hub = Package::new();
-    let local = kept(&hub, &["/bin/sleep", "120"]);
+    let local = kept(&hub, &UNTIMED[0].argv);
     let mut zebra = RelayHome::start_in_session();
     let mut yak = RelayHome::start();
     pair(&hub, &mut zebra);
@@ -50,31 +57,31 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 120"],
+            &[UNTIMED[0].command],
             &["Idle", "zebra", RELAYED],
             &["Idle", "yak", RELAYED],
         ],
     );
     assert!(!monitor.screen().contains("relay --listen"), "own session");
 
-    let later = kept(&yak.package, &["/bin/sleep", "121"]);
+    let later = kept(&yak.package, &UNTIMED[1].argv);
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 120"],
+            &[UNTIMED[0].command],
             &["zebra", RELAYED],
             &["yak", RELAYED],
-            &["yak", "/bin/sleep 121"],
+            &["yak", UNTIMED[1].command],
         ],
     );
     kill_session(&yak.package, &later);
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 120"],
+            &[UNTIMED[0].command],
             &["zebra", RELAYED],
             &["yak", RELAYED],
-            &["Failed", "yak", "/bin/sleep 121"],
+            &["Failed", "yak", UNTIMED[1].command],
         ],
     );
 
@@ -83,8 +90,56 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     monitor.send("\x7f\x7f\x7f\x7f\x7fyak").unwrap();
     lists(
         &mut monitor,
-        &[&["yak", RELAYED], &["Failed", "yak", "/bin/sleep 121"]],
+        &[&["yak", RELAYED], &["Failed", "yak", UNTIMED[1].command]],
     );
+
+    // The small drawer's rows, in the same order: a remote session's
+    // machine alone, in bright black, at the right of its third line, and
+    // nothing for the local one.
+    monitor.send("\x7f\x7f\x7f").unwrap();
+    let large = lists(
+        &mut monitor,
+        &[
+            &[UNTIMED[0].command],
+            &["zebra", RELAYED],
+            &["yak", RELAYED],
+            &["Failed", "yak", UNTIMED[1].command],
+        ],
+    );
+    let order: Vec<&str> = large
+        .iter()
+        .map(|row| {
+            let machines = ["zebra", "yak"];
+            let found = machines.into_iter().find(|name| row.contains(name));
+            found.unwrap_or_default()
+        })
+        .collect();
+    monitor.send("\x1b\x1b[I\x13").unwrap();
+    let columns = HUB_SMALL;
+    let small = |screen: &str| {
+        let rows = look::small_rows(screen, columns);
+        let machines: Vec<&str> = rows.iter().map(|row| row.third.as_str()).collect();
+        // A blank cell and the drawer's edge follow it; the selected row's
+        // frame moves it in by one cell more.
+        let drawn = |row: &look::SmallRow| {
+            let end = columns - 2 - usize::from(row.selected);
+            let start = end - row.third.len();
+            let cells = &monitor.cells(row.at + 2)[start..end];
+            let text: String = cells.iter().map(|cell| cell.text.as_str()).collect();
+            // Plain bright black, or on the highlighted row, reversed on
+            // this host, the row's own style.
+            let gray = Color::Ansi(AnsiColor::BrightBlack);
+            let plain = |cell: &Cell| {
+                cell.foreground == [gray, Color::Default][usize::from(cell.rendition.inverse)]
+            };
+            text == row.third && cells.iter().all(plain)
+        };
+        !support::drawer::any(screen) && machines == order && rows.iter().all(drawn)
+    };
+    let shown = give_up::poll_for(|| small(&monitor.screen()).then_some(()));
+    if shown.is_none() {
+        panic!("{order:?} never in the small drawer:\n{}", monitor.screen());
+    }
 
     leave(monitor);
     kill_session(&hub, &local);
@@ -116,26 +171,36 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
-    let stopped = kept(&relay.package, &["/bin/sleep", "121"]);
-    let ended = kept(&relay.package, &["/bin/sleep", "122"]);
+    let stopped = kept(&relay.package, &UNTIMED[1].argv);
+    let ended = kept(&relay.package, &UNTIMED[2].argv);
     let mut monitor = hub_monitor(&hub);
     let all: [&[&str]; 3] = [
         &["yak", RELAYED],
-        &["yak", "/bin/sleep 121"],
-        &["yak", "/bin/sleep 122"],
+        &["yak", UNTIMED[1].command],
+        &["yak", UNTIMED[2].command],
     ];
     lists(&mut monitor, &all);
 
     let paused = daemon(&relay.package, &stopped);
     kill(paused, Signal::SIGSTOP).unwrap();
-    thread::sleep(Duration::from_secs(6));
+    // Against an archive, the release-timing suite holds 6 s here (#1820).
+    climon2_test_term::release_timing::hold("adv-04 stopped");
+    // The relay's discovery finds the stopped daemon unanswering, which a
+    // test build's relay logs, and keeps it advertised. A release archive
+    // logs no DEBUG: there the scenario holds only the listing, and how
+    // long the relay keeps it in real time belongs to the release-timing
+    // suite (#1820).
+    if !archive() {
+        let uncertain = format!("session uncertain, kept advertised session={stopped}");
+        says(&relay.package, "relay", &uncertain, 1);
+    }
     lists(&mut monitor, &all);
     kill(paused, Signal::SIGCONT).unwrap();
     kill_session(&relay.package, &stopped);
-    let failed: &[&str] = &["Failed", "yak", "/bin/sleep 121"];
+    let failed: &[&str] = &["Failed", "yak", UNTIMED[1].command];
     lists(
         &mut monitor,
-        &[&["yak", RELAYED], failed, &["yak", "/bin/sleep 122"]],
+        &[&["yak", RELAYED], failed, &["yak", UNTIMED[2].command]],
     );
 
     relay.restart(|package| kill_session(package, &ended));
@@ -144,7 +209,7 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
         &[
             &["Idle", "yak", RELAYED],
             failed,
-            &["Disconnected", "yak", "/bin/sleep 122"],
+            &["Disconnected", "yak", UNTIMED[2].command],
         ],
     );
 
@@ -174,7 +239,7 @@ fn advertised(id: &str, command: &str) -> Advertisement {
 #[test]
 fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
     let hub = Package::new();
-    let local = kept(&hub, &["/bin/sleep", "120"]);
+    let local = kept(&hub, &UNTIMED[0].argv);
     let alpha = StandInRelay::advertising(vec![advertised(&local, "alpha-copy")]);
     let beta = StandInRelay::advertising(vec![advertised(&local, "beta-copy")]);
     for stand_in in [&alpha, &beta] {
@@ -183,11 +248,12 @@ fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
         assert_eq!(output.status.code(), Some(0), "{output:?}");
     }
     rename(&hub, &["alpha", "beta"]);
-    let mut monitor = hub_monitor(&hub);
+    let still = StillLinks::new(&hub);
+    let mut monitor = hub_monitor_in(&hub, serde_json::json!({}), &still.monitor());
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 120"],
+            &[UNTIMED[0].command],
             &["alpha", "alpha-copy"],
             &["beta", "beta-copy"],
         ],

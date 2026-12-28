@@ -5,12 +5,13 @@ use climon2_core::{
     wire::{Change, Color, Name, Note},
 };
 use climon2_link::client::{
-    Arguments, Authority, Flag, Geometry, Input, Request, Resize, SetAnnotations,
+    Arguments, Authority, Flag, Geometry, Input, Request, Resize, Retake, SetAnnotations,
 };
 
 /// The request a session's client submits, as the Request that carries it
 /// across the link: input and a paste's part as input, and taking control
-/// in `generation`, the stream's.
+/// in `generation`, the stream's, as Yield and Retake do (ADR 0019,
+/// #1312).
 pub(crate) fn request(
     id: u64,
     request: &climon2_embed::request::Request,
@@ -18,27 +19,31 @@ pub(crate) fn request(
 ) -> Request {
     use climon2_embed::request::{Paste, Request as Asked};
     let arguments = match request {
-        Asked::Acquire => Arguments::TakeControl(generation),
-        Asked::Input(held, bytes) | Asked::Paste(held, Paste { bytes, .. }) => {
-            Arguments::Input(Input {
-                authority: authority(held),
-                bytes: bytes.clone(),
-            })
-        }
-        Asked::Annotate(_) | Asked::PullClipboard => unauthorized(request),
-        held => authorized(held),
+        Asked::Retake(period) => Arguments::Retake(Retake {
+            generation,
+            period: *period,
+        }),
+        Asked::Input(held, bytes)
+        | Asked::Pointer(held, bytes)
+        | Asked::Paste(held, Paste { bytes, .. }) => Arguments::Input(Input {
+            authority: authority(held),
+            bytes: bytes.clone(),
+        }),
+        Asked::Annotate(change) => Arguments::SetAnnotations(set_annotations(change)),
+        other => valueless(other, generation),
     };
     Request { id, arguments }
 }
 
-/// A request that carries no authority: Set annotations with its change,
-/// or else Pull clipboard, which carries nothing.
-fn unauthorized(request: &climon2_embed::request::Request) -> Arguments {
+/// A request that carries nothing of its own but the stream's
+/// `generation`, or nothing at all; any other carries its authority.
+fn valueless(request: &climon2_embed::request::Request, generation: u64) -> Arguments {
+    use climon2_embed::request::Request as Asked;
     match request {
-        climon2_embed::request::Request::Annotate(change) => {
-            Arguments::SetAnnotations(set_annotations(change))
-        }
-        _ => Arguments::PullClipboard,
+        Asked::Acquire => Arguments::TakeControl(generation),
+        Asked::Yield => Arguments::Yield(generation),
+        Asked::PullClipboard => Arguments::PullClipboard,
+        held => authorized(held),
     }
 }
 
@@ -67,10 +72,21 @@ fn set_annotations(change: &Change) -> SetAnnotations {
 fn authorized(request: &climon2_embed::request::Request) -> Arguments {
     use climon2_embed::request::Request as Asked;
     match request {
-        Asked::Ready(held) => Arguments::Ready(authority(held)),
-        Asked::Acknowledge(held) => Arguments::Acknowledge(authority(held)),
         Asked::Focus(..) | Asked::Viewing(..) => flagged(request),
-        resized => self::resized(resized),
+        Asked::Resize(..) => resized(request),
+        Asked::Ready(held) => Arguments::Ready(authority(held)),
+        key => pressed(key),
+    }
+}
+
+/// What a key of the user's asks of the session with no byte of its own,
+/// Acknowledge or Break: its authority alone.
+fn pressed(request: &climon2_embed::request::Request) -> Arguments {
+    use climon2_embed::request::Request as Asked;
+    match request {
+        Asked::Acknowledge(held) => Arguments::Acknowledge(authority(held)),
+        Asked::Break(held) => Arguments::Break(authority(held)),
+        other => unreachable!("{other:?} carries more than its authority"),
     }
 }
 
@@ -149,11 +165,13 @@ mod tests {
         let size = TerminalSize { cols: 81, rows: 25 };
         let cases = [
             (Asked::Acquire, Arguments::TakeControl(3)),
+            (Asked::PullClipboard, Arguments::PullClipboard),
             (Asked::Ready(held()), Arguments::Ready(link_held())),
             (
                 Asked::Acknowledge(held()),
                 Arguments::Acknowledge(link_held()),
             ),
+            (Asked::Break(held()), Arguments::Break(link_held())),
             (
                 Asked::Resize(held(), size),
                 Arguments::Resize(Resize {
@@ -169,6 +187,13 @@ mod tests {
                 Arguments::Input(Input {
                     authority: link_held(),
                     bytes: b"ls\r".to_vec(),
+                }),
+            ),
+            (
+                Asked::Pointer(held(), b"report".to_vec()),
+                Arguments::Input(Input {
+                    authority: link_held(),
+                    bytes: b"report".to_vec(),
                 }),
             ),
             (
@@ -194,8 +219,22 @@ mod tests {
             ),
         ];
         for (asked, arguments) in cases {
-            assert_eq!(request(9, &asked, 3), Request { id: 9, arguments });
+            let crossed = Request { id: 9, arguments };
+            assert_eq!(request(9, &asked, 3), crossed);
         }
+    }
+
+    /// ADR 0019 (#1312): Yield crosses naming the stream's generation, and
+    /// Retake that generation and the control period last held.
+    #[test]
+    fn yield_and_retake_cross_in_the_streams_generation() {
+        let crossed = |arguments| Request { id: 9, arguments };
+        assert_eq!(request(9, &Asked::Yield, 3), crossed(Arguments::Yield(3)));
+        let retake = Arguments::Retake(Retake {
+            generation: 3,
+            period: 4,
+        });
+        assert_eq!(request(9, &Asked::Retake(4), 3), crossed(retake));
     }
 
     /// STR-08 (pure supplement; #862): Set annotations crosses as its record
@@ -231,7 +270,8 @@ mod tests {
         for (change, set) in cases {
             let arguments = Arguments::SetAnnotations(set);
             let asked = Asked::Annotate(change);
-            assert_eq!(request(12, &asked, 3), Request { id: 12, arguments });
+            let crossed = Request { id: 12, arguments };
+            assert_eq!(request(12, &asked, 3), crossed);
         }
     }
 }

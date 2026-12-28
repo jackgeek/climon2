@@ -1,15 +1,18 @@
-//! The large sessions drawer (#858; sessions-drawer.md, "Large layout",
-//! "Keys", "Mouse" and "Search"): modal, it covers the session with every
-//! column and a search. Typing, pastes, Backspace, Left, Right, Home and
+//! The large sessions drawer (#858; sessions-drawer.md, "The sessions
+//! list", "Keys", "Mouse" and "Search"): modal, it covers the session with a
+//! search over a list of four columns (#1490) and the highlighted session's
+//! annotations under it (#1491). Typing, pastes, Backspace, Left, Right, Home and
 //! End edit the search, which keeps the rows it matches in row order; Up,
 //! Down, PageUp and PageDown move the highlight among them without
 //! wrapping; Enter switches to the highlighted row and Escape closes;
 //! Delete asks for the Delete confirmation. A click on a row switches to
-//! it, a click elsewhere does nothing, and the wheel scrolls the list.
-//! Pure.
+//! it, a click elsewhere does nothing, and a wheel notch moves the
+//! highlight a row. Pure.
 use super::Place;
 use crate::{
+    dialog,
     mouse::{Gesture, Mouse},
+    query,
     router::{Begin, Key, Pasted, Routed},
 };
 use climon2_monitor::{
@@ -18,11 +21,16 @@ use climon2_monitor::{
 };
 use ratatui::layout::{Position, Rect};
 
+mod columns;
 mod draw;
+mod keys;
+mod mouse;
+mod pane;
 
-/// The least cells inside the drawer that make room for the annotations
-/// pane on the right.
-const PANE_CELLS: u16 = 60;
+/// The least rows the annotations pane takes, its rule included.
+const PANE_ROWS: u16 = 5;
+/// The least rows of the list that let the pane stay.
+const LIST_ROWS: u16 = 6;
 
 /// What the large drawer asks of the interface after taking input.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -52,18 +60,21 @@ pub(crate) struct Large {
     refused: bool,
 }
 
-/// Where the open large drawer's parts are.
+/// Where the open large drawer's parts are, from the top, each across the
+/// inside of the dialog.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Parts {
-    /// The search line, across both halves.
+    /// The search line.
     search: Rect,
-    /// The line under the search.
+    /// The rule under the search.
     separator: Rect,
-    /// The list, the left half while there is a right one.
     list: Rect,
-    /// The highlighted row's annotations, with 60 cells or more inside.
-    pane: Option<Rect>,
-    /// The last line, for the strip or a refusal, across both halves.
+    /// The rule over the annotations pane, and the pane, while there is one.
+    divider: Rect,
+    pane: Rect,
+    /// The rule over the last line, while there is one.
+    rule: Rect,
+    /// The last line, for the strip or a refusal.
     bottom: Rect,
 }
 
@@ -115,98 +126,6 @@ impl Large {
             Routed::Mouse(mouse) => self.mouse(*mouse, rows, place),
             _ => Said::Nothing,
         }
-    }
-
-    fn key(&mut self, key: &Key, rows: &[View], place: Place) -> Said {
-        self.refused = false;
-        let pressed = Pressed { rows, place };
-        match key {
-            Key::Escape => Said::Closed,
-            Key::Cursor(last) => {
-                found(&CURSORS, last).map_or(Said::Nothing, |run| run(self, pressed))
-            }
-            Key::Bytes(bytes) => self.bytes(bytes, pressed),
-            Key::Keypad(_) => Said::Nothing,
-        }
-    }
-
-    /// A key sent as `bytes`: one the table names, or one typed byte for
-    /// the search.
-    fn bytes(&mut self, bytes: &[u8], pressed: Pressed) -> Said {
-        if let Some(run) = found(&BYTES, &bytes) {
-            return run(self, pressed);
-        }
-        if let [byte] = bytes {
-            let edit = self.search.typed(*byte);
-            self.edited(edit, pressed.rows, pressed.place);
-        }
-        Said::Nothing
-    }
-
-    /// A bracketed paste fills the search as one line once it ends.
-    fn paste(&mut self, pasted: &Pasted, rows: &[View], place: Place) -> Said {
-        if pasted.begin != Begin::Continued {
-            self.search.paste_start();
-        }
-        self.search.paste_data(&pasted.bytes);
-        if pasted.ends {
-            self.refused = false;
-            let edit = self.search.paste_end();
-            self.edited(edit, rows, place);
-        }
-        Said::Nothing
-    }
-
-    /// Enter switches to the highlighted row; with none, nothing happens.
-    fn enter(&mut self, rows: &[View]) -> Said {
-        self.highlighted(rows).map_or(Said::Nothing, Said::Switch)
-    }
-
-    /// Edits the search with `edit`.
-    fn edit(&mut self, edit: fn(&mut Search) -> Edit, pressed: Pressed) -> Said {
-        let edit = edit(&mut self.search);
-        self.edited(edit, pressed.rows, pressed.place);
-        Said::Nothing
-    }
-
-    /// A changed search keeps a highlight that still matches, otherwise
-    /// highlights the first match, and scrolls back to the start; a
-    /// refused edit shows why.
-    fn edited(&mut self, edit: Edit, rows: &[View], place: Place) {
-        match edit {
-            Edit::Changed => {
-                let matching = self.matching(rows);
-                let index = self.index(&matching).unwrap_or(0);
-                self.highlight = matching.get(index).map(|row| row.id.clone());
-                self.cleared = false;
-                self.top = 0;
-                self.reveal(rows, place);
-            }
-            Edit::Refused => self.refused = true,
-            Edit::Unchanged => {}
-        }
-    }
-
-    /// Moves the highlight `by` rows among the matching ones, stopping at
-    /// either end, and keeps it in view; with nothing highlighted,
-    /// highlights the first match.
-    fn navigate(&mut self, pressed: Pressed, by: isize) -> Said {
-        let matching = self.matching(pressed.rows);
-        let Some(last) = matching.len().checked_sub(1) else {
-            return Said::Nothing;
-        };
-        let target = self
-            .index(&matching)
-            .map_or(0, |index| index.saturating_add_signed(by).min(last));
-        self.highlight = Some(matching[target].id.clone());
-        self.reveal(pressed.rows, pressed.place);
-        Said::Nothing
-    }
-
-    /// PageUp and PageDown move `pages` pages.
-    fn page(&mut self, pressed: Pressed, pages: isize) -> Said {
-        let page = isize::try_from(self.visible(pressed.place)).unwrap_or(isize::MAX);
-        self.navigate(pressed, pages.saturating_mul(page))
     }
 
     /// The rows the search matches, in row order.
@@ -263,156 +182,54 @@ impl Large {
         }
     }
 
-    /// A click on a row switches to it, and the wheel over the drawer
-    /// scrolls the list a row; anything else does nothing.
-    fn mouse(&mut self, mouse: Mouse, rows: &[View], place: Place) -> Said {
-        let (column, line) = mouse.host_cell();
-        let at = Position::new(column, line);
-        if !place.area.contains(at) {
-            return Said::Nothing;
-        }
-        if mouse.gesture() == Gesture::Click {
-            return self.click(at, rows, place);
-        }
-        notch(mouse.gesture()).map_or(Said::Nothing, |by| self.scroll(rows, place, by))
-    }
-
-    /// A click on a listed row switches to it.
-    fn click(&mut self, at: Position, rows: &[View], place: Place) -> Said {
-        let list = self.parts(place).list;
-        if !list.contains(at) {
-            return Said::Nothing;
-        }
-        let matching = self.matching(rows);
-        let index = self.first(matching.len(), place) + usize::from(at.y - list.y);
-        let Some(row) = matching.get(index) else {
-            return Said::Nothing;
-        };
-        self.highlight = Some(row.id.clone());
-        Said::Switch(row.id.clone())
-    }
-
-    /// Scrolls the list a row `by`, as far as it goes, leaving the
-    /// highlight where it is.
-    fn scroll(&mut self, rows: &[View], place: Place, by: isize) -> Said {
-        let count = self.matching(rows).len();
-        let most = count.saturating_sub(self.visible(place));
-        self.top = self.first(count, place).saturating_add_signed(by).min(most);
-        Said::Nothing
-    }
-
-    /// The drawer's parts in `place`: inside it, the search line, the
-    /// separator under it, the list, and the last line while it holds the
-    /// strip or a refusal; the list's right half is the annotations pane
-    /// while there are 60 cells inside.
+    /// The drawer's parts in `place`: the search line, the rule under it,
+    /// the list, a rule and the annotations pane, and while the last line
+    /// holds the strip or a refusal, a rule and that line. As the drawer
+    /// gets shorter the pane goes first, with its rule, then the last
+    /// line's rule, then the list, then the last line.
     pub(super) fn parts(&self, place: Place) -> Parts {
         let inner = place.list();
-        let line = |y: u16, room: bool| Rect {
-            y,
-            height: u16::from(room),
-            ..inner
+        let mut left = inner;
+        let mut take = |height: u16| {
+            let part = Rect {
+                height: height.min(left.height),
+                ..left
+            };
+            left.y += part.height;
+            left.height -= part.height;
+            part
         };
-        let bottom = u16::from(self.strip || self.refused).min(inner.height.saturating_sub(2));
-        let list = Rect {
-            y: inner.y + inner.height.min(2),
-            height: inner.height.saturating_sub(2 + bottom),
-            ..inner
-        };
-        let (list, pane) = split(list);
+        let (search, separator) = (take(1), take(1));
+        let under = inner.height - search.height - separator.height;
+        let bottom = u16::from(self.strip || self.refused).min(under);
+        let rule = u16::from(under > 2).min(bottom);
+        let above = under - rule - bottom;
+        let pane = pane_rows(under, above);
+        let divider = pane.min(1);
         Parts {
-            search: line(inner.y, inner.height >= 1),
-            separator: line(inner.y + 1, inner.height >= 2),
-            list,
-            pane,
-            bottom: line(inner.bottom().saturating_sub(1), bottom == 1),
+            search,
+            separator,
+            list: take(above - pane),
+            divider: take(divider),
+            pane: take(pane - divider),
+            rule: take(rule),
+            bottom: take(bottom),
         }
     }
 }
 
-/// `list` split down the middle by a one-cell divider while it is 60 cells
-/// wide or more: the left half, and the right half after the divider.
-fn split(list: Rect) -> (Rect, Option<Rect>) {
-    if list.width < PANE_CELLS {
-        return (list, None);
-    }
-    let left = (list.width - 1) / 2;
-    let pane = Rect {
-        x: list.x + left + 1,
-        width: list.width - left - 1,
-        ..list
-    };
-    (
-        Rect {
-            width: left,
-            ..list
-        },
-        Some(pane),
-    )
-}
-
-/// What a key acts on.
-#[derive(Clone, Copy)]
-struct Pressed<'a> {
-    rows: &'a [View],
-    place: Place,
-}
-
-/// What a key does to the large drawer.
-type Action = fn(&mut Large, Pressed) -> Said;
-
-/// The arrows, Home and End as cursor keys, by their final byte.
-const CURSORS: [(u8, Action); 6] = [
-    (b'A', |large, pressed| large.navigate(pressed, -1)),
-    (b'B', |large, pressed| large.navigate(pressed, 1)),
-    (b'C', |large, pressed| large.edit(Search::right, pressed)),
-    (b'D', |large, pressed| large.edit(Search::left, pressed)),
-    (b'H', |large, pressed| large.edit(Search::home, pressed)),
-    (b'F', |large, pressed| large.edit(Search::end, pressed)),
-];
-
-/// The other keys it acts on, by their bytes: Enter, Backspace (DEL or
-/// BS), PageUp, PageDown, Home and End in their `CSI ~` forms, and Delete.
-const BYTES: [(&[u8], Action); 8] = [
-    (b"\r", |large, pressed| large.enter(pressed.rows)),
-    (b"\x7f", |large, pressed| {
-        large.edit(Search::backspace, pressed)
-    }),
-    (b"\x08", |large, pressed| {
-        large.edit(Search::backspace, pressed)
-    }),
-    (b"\x1b[5~", |large, pressed| large.page(pressed, -1)),
-    (b"\x1b[6~", |large, pressed| large.page(pressed, 1)),
-    (b"\x1b[1~", |large, pressed| {
-        large.edit(Search::home, pressed)
-    }),
-    (b"\x1b[4~", |large, pressed| {
-        large.edit(Search::end, pressed)
-    }),
-    (b"\x1b[3~", |_, _| Said::Delete),
-];
-
-/// The action `table` gives `key`, if any.
-fn found<K: PartialEq>(table: &[(K, Action)], key: &K) -> Option<Action> {
-    table
-        .iter()
-        .find(|(listed, _)| listed == key)
-        .map(|&(_, action)| action)
-}
-
-/// The rows a wheel notch scrolls: up one, down one, or none for any
-/// other gesture.
-fn notch(gesture: Gesture) -> Option<isize> {
-    match gesture {
-        Gesture::WheelUp => Some(-1),
-        Gesture::WheelDown => Some(1),
-        _ => None,
-    }
+/// The rows of the annotations pane, its rule included: 30% of `under`,
+/// the drawer's rows below the search and its rule, and at least 5; none
+/// where that would leave the list under 6 of the `above` rows the two share.
+fn pane_rows(under: u16, above: u16) -> u16 {
+    let wanted = dialog::cells(usize::from(under) * 3 / 10).max(PANE_ROWS);
+    [0, wanted][usize::from(above >= wanted + LIST_ROWS)]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{drawer::Look, mouse::sgr, paint::HostCursor, router::Begin, theme::Theme};
+    use crate::{drawer::Look, mouse::sgr, paint::HostCursor, theme::Theme};
     use climon2_monitor::SessionState;
     use ratatui::{buffer::Buffer, style::Modifier};
     use std::time::SystemTime;
@@ -444,7 +261,7 @@ mod tests {
     }
 
     /// `count` running rows titled a, b, c and so on.
-    fn letters(count: u8) -> Vec<View> {
+    pub(super) fn letters(count: u8) -> Vec<View> {
         let titles: Vec<String> = (b'a'..b'a' + count)
             .map(|letter| char::from(letter).to_string())
             .collect();
@@ -456,23 +273,29 @@ mod tests {
     }
 
     /// A bordered drawer 20 wide whose list shows three rows.
-    const PLACE: Place = Place {
+    pub(super) const PLACE: Place = Place {
         area: Rect::new(0, 1, 20, 7),
-        bordered: true,
+        edge: crate::drawer::Edge::Dialog { lined: true },
     };
 
-    fn opened(rows: &[View], selected: Option<usize>) -> Large {
+    /// A bordered drawer 40 wide with no annotations pane.
+    const WIDE: Place = Place {
+        area: Rect::new(0, 0, 40, 9),
+        edge: crate::drawer::Edge::Dialog { lined: true },
+    };
+
+    pub(super) fn opened(rows: &[View], selected: Option<usize>) -> Large {
         let selected = selected.map(id);
         let mut large = Large::new((4096, false), rows, selected.as_ref());
         large.reveal(rows, PLACE);
         large
     }
 
-    fn bytes(bytes: &[u8]) -> Routed {
+    pub(super) fn bytes(bytes: &[u8]) -> Routed {
         Routed::Key(Key::Bytes(bytes.to_vec()))
     }
 
-    fn cursor(last: u8) -> Routed {
+    pub(super) fn cursor(last: u8) -> Routed {
         Routed::Key(Key::Cursor(last))
     }
 
@@ -482,7 +305,7 @@ mod tests {
         }
     }
 
-    fn click(column: u16, row: u16, code: u16) -> Routed {
+    pub(super) fn click(column: u16, row: u16, code: u16) -> Routed {
         let report = format!("<{code};{};{}M", column + 1, row + 1);
         Routed::Mouse(sgr(report.as_bytes()).unwrap())
     }
@@ -518,101 +341,15 @@ mod tests {
             rows,
             theme: Theme::new(None),
             tint: None,
+            line: ratatui::style::Color::DarkGray,
+            track: ratatui::style::Color::DarkGray,
             selected,
+            keys: true,
             strip,
+            unsupported: false,
         };
         let cursor = large.render(&look, place, &mut buffer);
         (buffer, cursor)
-    }
-
-    /// DRW-03 (pure supplement, large layout): it opens on the selected
-    /// session's row, or the first; Up, Down, PageUp and PageDown move the
-    /// highlight without wrapping and never switch; Tab and a keypad key
-    /// do nothing; Delete asks for the confirmation; Enter switches to the
-    /// highlighted row and Escape closes.
-    #[test]
-    fn keys_move_the_highlight_and_enter_switches_and_escape_closes() {
-        let rows = letters(7);
-        let mut large = opened(&rows, Some(2));
-        assert_eq!(large.highlighted(&rows), Some(id(2)));
-        assert_eq!(opened(&rows, None).highlighted(&rows), Some(id(0)));
-        let moves = [
-            (cursor(b'A'), 1),
-            (cursor(b'A'), 0),
-            (cursor(b'A'), 0),
-            (bytes(b"\x1b[6~"), 3),
-            (bytes(b"\x1b[6~"), 6),
-            (cursor(b'B'), 6),
-            (bytes(b"\x1b[5~"), 3),
-            (bytes(b"\t"), 3),
-            (Routed::Key(Key::Keypad(b'p')), 3),
-        ];
-        for (pressed, at) in moves {
-            assert_eq!(large.input(&pressed, &rows, PLACE), Said::Nothing);
-            assert_eq!(large.highlighted(&rows), Some(id(at)), "{pressed:?}");
-        }
-        assert_eq!(large.input(&bytes(b"\x1b[3~"), &rows, PLACE), Said::Delete);
-        assert_eq!(
-            large.input(&bytes(b"\r"), &rows, PLACE),
-            Said::Switch(id(3))
-        );
-        let focus = Routed::Focus(true);
-        assert_eq!(large.input(&focus, &rows, PLACE), Said::Nothing);
-        let escape = Routed::Key(Key::Escape);
-        assert_eq!(large.input(&escape, &rows, PLACE), Said::Closed);
-    }
-
-    /// DRW-03 and DRW-06 (pure supplement, large layout): typed text and
-    /// a paste edit the search, which keeps the rows it matches in row
-    /// order against `status machine: title`, the highlight staying on a
-    /// row that still matches and otherwise taking the first match;
-    /// Backspace, Left, Right, Home and End edit it; with no match, Enter
-    /// does nothing.
-    #[test]
-    fn the_search_filters_the_rows_in_order() {
-        let rows = rows(&[
-            ("Running", Some("laptop"), "Build Replica"),
-            ("Idle", Some("local"), "Build"),
-            ("Running", Some("laptop"), "notes"),
-        ]);
-        let mut large = opened(&rows, Some(1));
-        typed(&mut large, "laptop", &rows);
-        let shown = |large: &Large| -> Vec<_> {
-            large
-                .matching(&rows)
-                .iter()
-                .map(|row| row.id.clone())
-                .collect()
-        };
-        assert_eq!(shown(&large), [id(0), id(2)]);
-        assert_eq!(large.highlighted(&rows), Some(id(0)), "the first match");
-        typed(&mut large, ": n", &rows);
-        assert_eq!(shown(&large), [id(2)]);
-        assert_eq!(large.search.text(), "laptop: n");
-        large.input(&bytes(b"\x7f"), &rows, PLACE);
-        large.input(&cursor(b'H'), &rows, PLACE);
-        typed(&mut large, "x", &rows);
-        assert_eq!(large.search.text(), "xlaptop: ");
-        assert!(shown(&large).is_empty());
-        assert_eq!(large.highlighted(&rows), None);
-        assert_eq!(large.input(&bytes(b"\r"), &rows, PLACE), Said::Nothing);
-        for key in [cursor(b'C'), bytes(b"\x08")] {
-            large.input(&key, &rows, PLACE);
-        }
-        large.input(&bytes(b"\x1b[4~"), &rows, PLACE);
-        large.input(&cursor(b'D'), &rows, PLACE);
-        large.input(&bytes(b"\x1b[1~"), &rows, PLACE);
-        large.input(&cursor(b'F'), &rows, PLACE);
-        assert_eq!(large.search.text(), "xaptop: ");
-        let mut large = opened(&rows, Some(1));
-        let paste = Routed::Paste(Pasted {
-            begin: Begin::Started,
-            bytes: b"idle b".to_vec(),
-            ends: true,
-        });
-        assert_eq!(large.input(&paste, &rows, PLACE), Said::Nothing);
-        assert_eq!(shown(&large), [id(1)]);
-        assert_eq!(large.highlighted(&rows), Some(id(1)), "kept");
     }
 
     /// DRW-06 (pure supplement, live updates): reordering keeps the
@@ -708,23 +445,6 @@ mod tests {
         assert_eq!(said, Said::Switch(id(1)));
     }
 
-    /// A pasted search ending clears a refusal shown for an earlier edit,
-    /// even when the paste itself changes nothing.
-    #[test]
-    fn an_ended_paste_clears_a_refusal() {
-        let rows = letters(1);
-        let mut large = Large::new((1, false), &rows, None);
-        typed(&mut large, "ab", &rows);
-        assert!(large.refused, "past the limit");
-        let paste = Routed::Paste(Pasted {
-            begin: Begin::Started,
-            bytes: Vec::new(),
-            ends: true,
-        });
-        large.input(&paste, &rows, PLACE);
-        assert!(!large.refused);
-    }
-
     /// Too short for its list, the drawer keeps the search line from one
     /// line inside and the separator from two; PageDown still moves one
     /// row.
@@ -733,7 +453,7 @@ mod tests {
         let rows = letters(3);
         let inside = |height: u16| Place {
             area: Rect::new(0, 0, 20, height + 2),
-            bordered: true,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let mut large = opened(&rows, None);
         let none = large.parts(inside(0));
@@ -745,79 +465,47 @@ mod tests {
         assert_eq!(large.highlighted(&rows), Some(id(1)));
     }
 
-    /// DRW-04 (pure supplement, large layout): a click on a row switches
-    /// to it; a click on the search line or outside the drawer does
-    /// nothing; the wheel over it scrolls the list without moving the
-    /// highlight.
+    /// DRW-02 (pure supplement, the sessions list, chrome on): the search
+    /// first, with its cursor; a rule under it joined to the dialog's line;
+    /// one line per row; another rule, and a hub monitor's strip last, a
+    /// cell in as the rest, or why the search refused an edit.
     #[test]
-    fn a_click_switches_and_the_wheel_scrolls() {
-        let rows = letters(6);
-        let mut large = opened(&rows, Some(0));
-        assert_eq!(large.input(&click(3, 2, 0), &rows, PLACE), Said::Nothing);
-        assert_eq!(large.input(&click(30, 5, 0), &rows, PLACE), Said::Nothing);
-        assert_eq!(large.input(&click(3, 8, 0), &rows, PLACE), Said::Nothing);
-        assert_eq!(
-            large.input(&click(3, 5, 0), &rows, PLACE),
-            Said::Switch(id(1))
-        );
-        for _ in 0..5 {
-            large.input(&click(3, 5, 65), &rows, PLACE);
-        }
-        assert_eq!(large.first(6, PLACE), 3, "as far as it goes");
-        assert_eq!(large.highlighted(&rows), Some(id(1)));
-        large.input(&click(3, 5, 64), &rows, PLACE);
-        assert_eq!(large.first(6, PLACE), 2);
-        assert_eq!(large.input(&click(30, 5, 65), &rows, PLACE), Said::Nothing);
-        assert_eq!(large.first(6, PLACE), 2, "not outside it");
-    }
-
-    /// DRW-02 (pure supplement, large layout, chrome on, under 60 cells
-    /// inside): the search first, with its cursor; a bright black line
-    /// under it joined to the border; one line per row with the status
-    /// and machine columns and the title, cut with `…`; the highlighted
-    /// row reversed but for its status label, the selected one marked;
-    /// a hub monitor's strip last, or why the search refused an edit.
-    #[test]
-    fn the_large_layout_draws_search_rows_and_strip() {
-        let mut rows = rows(&[
-            ("Running", Some("laptop"), "Alpha"),
-            ("Idle", Some("local"), "日本語ラベル"),
-        ]);
+    fn drw_02_the_search_comes_first_and_the_strip_last_between_rules() {
+        let mut rows = rows(&[("Running", None, "Alpha"), ("Idle", None, "日本語ラベル")]);
         rows[0].state = SessionState::Running;
         let mut large = Large::new((4, true), &rows, Some(&id(1)));
         typed(&mut large, "l", &rows);
+        rows[1].label = "l日本語ラベル".to_owned();
         let place = Place {
-            area: Rect::new(0, 0, 26, 7),
-            bordered: true,
+            area: Rect::new(0, 0, 26, 8),
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let (buffer, cursor) = drawn(&large, &rows, place, (Some(&id(0)), Some("● laptop")));
+        let rule = format!("├{}┤", "─".repeat(24));
         assert_eq!(
             lines(&buffer),
             [
                 format!("╭─ sessions {}╮", "─".repeat(13)),
-                format!("│ l{:22}│", ""),
-                format!("├{}┤", "─".repeat(24)),
-                "│▌ Running  laptop Alpha │".to_owned(),
-                "│ Idle      local  日本… │".to_owned(),
-                format!("│● laptop{:16}│", ""),
+                format!("│ [ l{:17} ] │", ""),
+                rule.clone(),
+                "│▶Alpha         Running  │".to_owned(),
+                "│ l日本語ラベ…  Idle     │".to_owned(),
+                rule,
+                format!("│ ● laptop{:15}│", ""),
                 format!("╰{}╯", "─".repeat(24)),
             ]
         );
         assert_eq!(
             cursor,
             Some(HostCursor {
-                column: 3,
+                column: 5,
                 row: 1,
                 style: 0
             })
         );
-        let reversed = |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
-        assert!(reversed(15, 4) && !reversed(2, 4), "all but the label");
-        assert!(!reversed(15, 3) && reversed(2, 3), "an inverted label");
-        assert!(buffer[(20, 3)].modifier.contains(Modifier::BOLD));
         typed(&mut large, "abcd", &rows);
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
-        assert_eq!(lines(&buffer)[5], "│Search is limited to 4 …│");
+        assert_eq!(lines(&buffer)[6], "│ Search is limited to … │");
     }
 
     /// DRW-03 (pure supplement, large layout): opened on the first row,
@@ -832,23 +520,57 @@ mod tests {
         assert!(shown[3].contains(" a"), "{shown:?}");
         assert!(shown[5].contains(" c"), "{shown:?}");
         assert!(
-            shown.iter().all(|line| !line.contains("Search")),
+            shown.iter().all(|line| !line.contains("Search is")),
             "{shown:?}"
         );
     }
 
-    /// DRW-02 (pure supplement, large layout): with a hub monitor's strip
-    /// on its last line the list keeps to the rows above it.
+    /// DRW-02 (pure supplement, the sessions list, #1490, #1491): the
+    /// annotations pane takes 30% of the lines below the search, its rule
+    /// included, and at least 5; the strip and its rule take two; the list
+    /// has the rest. As the drawer gets shorter the pane goes first, once
+    /// the list would get under 6 lines, then the strip's rule, then the
+    /// list, then the strip.
     #[test]
-    fn the_strip_takes_the_last_line_from_the_list() {
+    fn drw_02_a_short_drawer_drops_the_pane_then_the_rule_then_the_list() {
         let rows = letters(7);
-        let large = Large::new((4096, true), &rows, None);
-        let (buffer, _) = drawn(&large, &rows, PLACE, (None, Some("● hub")));
-        let shown = lines(&buffer);
-        assert!(shown[3].contains(" a"), "{shown:?}");
-        assert!(shown[4].contains(" b"), "{shown:?}");
-        assert_eq!(shown[5], format!("│● hub{:13}│", ""));
-        assert_eq!(shown[6], format!("╰{}╯", "─".repeat(18)));
+        let heights = |strip, inside: u16| {
+            let place = Place {
+                area: Rect::new(4, 2, 20, inside + 2),
+                edge: crate::drawer::Edge::Dialog { lined: true },
+            };
+            let parts = Large::new((4096, strip), &rows, None).parts(place);
+            let parts = [
+                parts.search,
+                parts.separator,
+                parts.list,
+                parts.divider,
+                parts.pane,
+                parts.rule,
+                parts.bottom,
+            ];
+            let mut y = 3;
+            for part in parts {
+                assert_eq!((part.x, part.y, part.width), (5, y, 18));
+                y += part.height;
+            }
+            assert_eq!(y, 3 + inside, "every line is a part's");
+            parts.map(|part| part.height)
+        };
+        assert_eq!(heights(false, 42), [1, 1, 28, 1, 11, 0, 0], "30%");
+        assert_eq!(heights(true, 42), [1, 1, 26, 1, 11, 1, 1]);
+        assert_eq!(heights(false, 22), [1, 1, 14, 1, 5, 0, 0], "30% is 6");
+        assert_eq!(heights(false, 21), [1, 1, 14, 1, 4, 0, 0], "at least 5");
+        assert_eq!(heights(false, 13), [1, 1, 6, 1, 4, 0, 0]);
+        assert_eq!(heights(false, 12), [1, 1, 10, 0, 0, 0, 0], "the pane goes");
+        assert_eq!(heights(true, 15), [1, 1, 6, 1, 4, 1, 1]);
+        assert_eq!(heights(true, 14), [1, 1, 10, 0, 0, 1, 1], "the pane goes");
+        assert_eq!(heights(true, 5), [1, 1, 1, 0, 0, 1, 1]);
+        assert_eq!(heights(true, 4), [1, 1, 1, 0, 0, 0, 1]);
+        assert_eq!(heights(true, 3), [1, 1, 0, 0, 0, 0, 1]);
+        assert_eq!(heights(true, 2), [1, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(heights(true, 1), [1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(heights(true, 0), [0; 7]);
     }
 
     /// DRW-06 (pure supplement, large layout): a search edit that changes
@@ -874,6 +596,53 @@ mod tests {
         assert!(after[5].contains("xe"), "{after:?}");
     }
 
+    /// DRW-02 (pure supplement, the sessions list, #1489): the empty search
+    /// shows its placeholder, gone at the first character and back once
+    /// that is deleted; a list with no session says so, and one whose
+    /// search matches none says that, in italic, on its first line.
+    #[test]
+    fn drw_02_an_empty_search_and_an_empty_list_say_what_they_are() {
+        let shown = |large: &Large, rows: &[View]| {
+            let (buffer, cursor) = drawn(large, rows, WIDE, (None, None));
+            let lines = lines(&buffer);
+            let italic = |y: u16| {
+                let cells = (0..40).map(|x| &buffer[(x, y)]);
+                let cells = cells.filter(|cell| cell.modifier == Modifier::ITALIC);
+                cells.map(|cell| cell.symbol()).collect::<String>()
+            };
+            let at = |y: usize| lines[y].trim_matches(['│', ' ']).to_owned();
+            assert_eq!(cursor.map(|cursor| cursor.row), Some(1));
+            ([at(1), at(3), at(4)], italic(1), italic(3))
+        };
+        let search = |text: &str| format!("[ {text:32} ]");
+        let empty = search(" Search sessions");
+        let rows = letters(1);
+        let mut large = Large::new((4096, false), &rows, None);
+        let title = format!("a{}Running", " ".repeat(27));
+        let listed = shown(&large, &rows);
+        assert_eq!(listed.0, [empty.clone(), title, String::new()]);
+        assert_eq!((listed.1, listed.2), ("Search sessions".into(), "".into()));
+        typed(&mut large, "z", &rows);
+        let none = "No session matches";
+        let unmatched = [search("z"), none.to_owned(), String::new()];
+        assert_eq!(shown(&large, &rows), (unmatched, "".into(), none.into()));
+        large.input(&bytes(b"\x7f"), &rows, WIDE);
+        assert_eq!(shown(&large, &rows).0[0], empty);
+        let nothing = "No sessions to show.".to_owned();
+        assert_eq!(
+            shown(&large, &[]).0,
+            [empty, nothing.clone(), String::new()]
+        );
+        typed(&mut large, "z", &[]);
+        let (said, _, italic) = shown(&large, &[]);
+        assert_eq!((&said[1], italic), (&nothing, String::new()));
+        // A host with no line or no column shows nothing.
+        for area in [Rect::ZERO, Rect::new(0, 0, 40, 0), Rect::new(0, 0, 0, 9)] {
+            let nowhere = Place { area, ..WIDE };
+            assert_eq!(drawn(&large, &rows, nowhere, (None, None)).1, None);
+        }
+    }
+
     /// DRW-02 (pure supplement, large layout): with one row inside its
     /// border there is room for the search alone, and no line under it
     /// breaks the border below.
@@ -883,106 +652,53 @@ mod tests {
         let large = opened(&rows, None);
         let place = Place {
             area: Rect::new(0, 0, 20, 3),
-            bordered: true,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let (buffer, cursor) = drawn(&large, &rows, place, (None, None));
         assert_eq!(
             lines(&buffer),
             [
                 format!("╭─ sessions {}╮", "─".repeat(7)),
-                format!("│{:18}│", ""),
+                "│ [  Search ses… ] │".to_owned(),
                 format!("╰{}╯", "─".repeat(18)),
             ]
         );
         assert_eq!(
             cursor,
             Some(HostCursor {
-                column: 2,
+                column: 4,
                 row: 1,
                 style: 0
             })
         );
     }
 
-    /// DRW-02 (pure supplement, large layout, chrome off, 60 cells or
-    /// more inside): the list takes the left half, a bright black `│`
-    /// splits off the right, which shows the highlighted row's name and
-    /// note, `Unnamed` and `No note` in italic; the search spans both
-    /// halves, its line ending in `┤` at the edge, which the tint has
-    /// not; without a highlight the right half is empty.
+    /// DRW-02 and CHR-08 (pure supplement, the sessions list, chrome off):
+    /// the bold heading stands over the search, the rules stop a cell short
+    /// of the sides, and the rows and the strip start under them.
     #[test]
-    fn sixty_cells_split_off_the_highlighted_rows_annotations() {
+    fn drw_02_with_chrome_off_the_parts_stand_under_the_heading() {
         let rows = rows(&[("Running", None, "Alpha"), ("Idle", None, "Beta")]);
-        let large = opened(&rows, Some(1));
+        let large = Large::new((4096, true), &rows, Some(&id(1)));
         let place = Place {
-            area: Rect::new(0, 0, 61, 5),
-            bordered: false,
+            area: Rect::new(0, 0, 61, 7),
+            edge: crate::drawer::Edge::Dialog { lined: false },
         };
-        let (buffer, _) = drawn(&large, &rows, place, (None, None));
-        let shown = lines(&buffer);
-        assert_eq!(shown[0], format!("{:60}│", ""));
-        assert_eq!(shown[1], format!("{}┬{}┤", "─".repeat(29), "─".repeat(30)));
+        let (buffer, _) = drawn(&large, &rows, place, (Some(&id(1)), Some("● laptop")));
+        let rule = format!(" {} ", "─".repeat(59));
         assert_eq!(
-            shown[2],
-            format!("{:29}│ {:29}│", " Running Alpha", "Unnamed")
+            lines(&buffer),
+            [
+                format!("{:61}", " sessions"),
+                format!(" [ {:55} ] ", " Search sessions"),
+                rule.clone(),
+                format!("{:51} Running  ", " Alpha"),
+                format!("{:51} Idle     ", "▶Beta"),
+                rule,
+                format!("{:61}", " ● laptop"),
+            ]
         );
-        assert_eq!(
-            shown[3],
-            format!("{:29}│ {:29}│", " Idle    Beta", "No note")
-        );
-        assert!(buffer[(31, 2)].modifier.contains(Modifier::ITALIC));
-        let mut buffer = Buffer::empty(place.area);
-        let tinted = Look {
-            rows: &rows,
-            theme: Theme::new(None),
-            tint: Some(ratatui::style::Color::Rgb(9, 9, 9)),
-            selected: None,
-            strip: None,
-        };
-        large.render(&tinted, place, &mut buffer);
-        let edge = format!("{}┬{}", "─".repeat(29), "─".repeat(30));
-        assert_eq!(lines(&buffer)[1], format!("{edge} "), "no edge on the tint");
-        let narrow = Place {
-            area: Rect::new(0, 0, 60, 5),
-            bordered: false,
-        };
-        let (buffer, _) = drawn(&large, &rows, narrow, (None, None));
-        assert_eq!(lines(&buffer)[2], format!("{:59}│", " Running Alpha"));
-        let mut large = opened(&rows, Some(1));
-        typed(&mut large, "zz", &rows);
-        let (buffer, _) = drawn(&large, &rows, place, (None, None));
-        assert_eq!(lines(&buffer)[2], format!("{:29}│{:30}│", "", ""));
-    }
-
-    /// DRW-02 (pure supplement, #861): a named row's name shows in its
-    /// colour and bold, and its note is wrapped to the pane, its last row
-    /// cut with `…` when more follows.
-    #[test]
-    fn the_annotations_pane_shows_the_name_and_the_wrapped_note() {
-        use climon2_monitor::annotations::{Color, Name, Note};
-        let mut rows = rows(&[("Running", None, "Alpha")]);
-        rows[0].annotations.name = Name::new("api".to_owned());
-        rows[0].annotations.color = Some(Color::Cyan);
-        let note = format!("{}\nsecond\nthird", "x".repeat(40));
-        rows[0].annotations.note = Note::new(note);
-        let large = opened(&rows, Some(1));
-        let place = Place {
-            area: Rect::new(0, 0, 61, 5),
-            bordered: false,
-        };
-        let (buffer, _) = drawn(&large, &rows, place, (None, None));
-        let shown = lines(&buffer);
-        assert_eq!(
-            shown[2],
-            format!("{:29}│ {:29}│", " Running api • Alpha", "api")
-        );
-        assert_eq!(shown[3], format!("{:29}│ {:29}│", "", "x".repeat(29)));
-        assert_eq!(
-            shown[4],
-            format!("{:29}│ {:29}│", "", format!("{}…", "x".repeat(11)))
-        );
-        let name = &buffer[(31, 2)];
-        assert_eq!(name.fg, ratatui::style::Color::Cyan);
-        assert!(name.modifier.contains(Modifier::BOLD));
+        assert_eq!(buffer[(1, 2)].fg, ratatui::style::Color::DarkGray);
+        assert!(buffer[(1, 0)].modifier.contains(Modifier::BOLD));
     }
 }

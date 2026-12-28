@@ -1,0 +1,35 @@
+Usage: cargo xtask <command> [<flag>...]
+       cargo xtask help <command>
+
+Gates and tests
+  check [--full] [--mutate-all] [--print-mutation-plan]
+                                      The ticket gate: test's checks, coverage, crapper, mutation
+  mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]
+                                      Coverage, crapper and mutation of shipped source
+  test [--workspace]                  ShellCheck, fmt, clippy and the workspace tests
+
+Quality tools
+  setup-quality                       Install the pinned quality tools
+  mutation-probe                      Prove the mutator kills and spares as it should
+  tooling-probe                       Prove coverage, complexity and mutation gates
+  uncovered-platform-mutants          List platform-file mutants no test reaches
+  fixtures-check                      Refuse edits to existing metadata goldens
+
+Release
+  dist                                Build verified release artifacts in target/dist
+  install [--dir <directory>]         Build production artifacts and install them
+  release-check                       Prove per-package releases are sound
+  measure --archive <archive> --out <directory> [<flag>...]
+                                      Run the PERF-01 matrix on a candidate archive
+  release-timing --archive <archive>  Check real-time bounds on a release archive
+  qualify run ...                     Write this platform's evidence records
+  qualify verdict ...                 Judge every platform's records
+  qualify candidate ...               Name a final tag's latest release candidate
+
+Housekeeping
+  clear-test-tmp                      Remove what test runs left in temporary folders
+  help [<command>]                    This overview, or one command's details
+
+Each command but clear-test-tmp runs, on Unix, in its own test directory in /tmp.
+Windows builds no check, tooling-probe or release-check.
+Run cargo xtask help <command> for a command's details.

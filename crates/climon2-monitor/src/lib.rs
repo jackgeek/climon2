@@ -42,6 +42,7 @@ pub mod saved;
 pub mod search;
 mod session;
 mod shutdown;
+mod snapshot;
 mod startup;
 mod state;
 mod status;
@@ -49,6 +50,7 @@ mod subject;
 mod supervisor;
 mod terminal;
 pub mod toast;
+mod unconfirmed;
 
 pub use action::{Action, Change, Choice, Drive, Linking, Look, Paste, Toasting};
 pub use attention::NO_ATTENTION;
@@ -67,15 +69,25 @@ pub use consumer::{Consumer, Presence};
 pub use delete::fallback;
 pub use greeting::Greeting;
 pub use machine::{Machine, SessionAt};
-pub use monitor::{Clock, Event, Inputs, LinkNews, Monitor, System, TICK, Taking, Target};
+pub use monitor::{
+    Clock, Event, HolderId, Inputs, LinkNews, Monitor, Returning, System, TICK, Taking, Target,
+};
 pub use registry::{LOCAL, News, Offer, Recovery, View, truncate};
 pub use relays::{Offers, Paired, RelayView};
 pub use remote::LinkState;
-pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};
-pub use shutdown::{Verdict, now as shutdown_now};
+pub use session::{Canvas, GONE, Session, TakeControlScreen, diagnostic};
+pub use shutdown::{Shutdown, Verdict, now as shutdown_now};
+pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};
 pub use state::SessionState;
-pub use terminal::{Authority, Control};
+pub use terminal::{Authority, Control, Restoration, Unrestored};
+
+/// The integration tests' give-up code, for the unit tests' waits: the one
+/// place they touch real time (`xtask/tests/test_timing.rs`).
+#[cfg(test)]
+#[path = "../tests/common/give_up.rs"]
+#[allow(dead_code)]
+mod give_up;
 
 /// What a piece of the monitor writes to its log, for its tests (#515): the
 /// records a closure makes on this thread, at every level, as the monitor's

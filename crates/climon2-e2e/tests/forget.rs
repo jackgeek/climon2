@@ -12,13 +12,12 @@
 #[allow(dead_code)]
 mod support;
 
-use serde_json::Value;
-use std::{thread, time::Duration};
+use serde_json::{Value, json};
 use support::{
     Package,
     pair::{
-        RelayHome, fingerprint, forget, host_name, hub_monitor, leave, links_file, lists, pair,
-        pair_piped, rename, says, times,
+        RelayHome, StillLinks, fingerprint, forget, host_name, hub_monitor, hub_monitor_in, leave,
+        links_file, lists, pair, pair_piped, rename, says, times,
     },
 };
 
@@ -32,8 +31,6 @@ const NOT_PAIRED: &str = "why=\"the relay no longer remembers this monitor\"";
 /// is not dialled again, logged once the record is marked. A scenario that
 /// reads the mark waits for both.
 const ONE_DIAL: usize = 2;
-/// How long a scenario watches for a dial that must not come.
-const QUIET: Duration = Duration::from_secs(2);
 
 /// The one relay `hub` remembers.
 fn record(hub: &Package) -> Value {
@@ -59,7 +56,7 @@ fn hub_fingerprint(hub: &Package) -> String {
 }
 
 /// How many links the relay has recorded.
-fn links(relay: &RelayHome) -> usize {
+fn linked_count(relay: &RelayHome) -> usize {
     times(&relay.package, "relay", "linked to ")
 }
 
@@ -73,11 +70,12 @@ fn links(relay: &RelayHome) -> usize {
 #[test]
 fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
     let before = record(&hub);
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
     lists(&mut monitor, &[&["yak", RELAYED]]);
     relay.wait_for(LINKED);
 
@@ -92,13 +90,17 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
     for field in ["name", "address", "public_key", "private_key", "paired_at"] {
         assert_eq!(kept[field], before[field], "{field}");
     }
-    let linked = links(&relay);
-    thread::sleep(QUIET);
+    let linked = linked_count(&relay);
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sto-03 quiet");
+    links.record_waits(&hub);
     leave(monitor);
-    let mut monitor = hub_monitor(&hub);
-    thread::sleep(QUIET);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sto-03 quiet");
+    links.record_waits(&hub);
     assert_eq!(times(&hub, "monitor", NOT_PAIRED), ONE_DIAL, "redialled");
-    assert_eq!(links(&relay), linked);
+    assert_eq!(linked_count(&relay), linked);
 
     let pin = relay.mint();
     let again = pair_piped(&hub, "yak", &format!("{pin}\n"), &[]);
@@ -130,17 +132,20 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
 #[test]
 fn sto_03_a_hub_monitor_forgotten_offline_learns_it_on_its_next_dial() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
     pair(&hub, &mut relay);
     relay.forget(&hub_fingerprint(&hub)[..9]);
     assert!(hub_monitors(&relay).is_empty());
-    let linked = links(&relay);
-    let monitor = hub_monitor(&hub);
+    let linked = linked_count(&relay);
+    let monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
     says(&hub, "monitor", NOT_PAIRED, ONE_DIAL);
     assert_eq!(record(&hub)["forgotten_by_relay"], true);
-    thread::sleep(QUIET);
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sto-03 offline quiet");
+    links.record_waits(&hub);
     assert_eq!(times(&hub, "monitor", NOT_PAIRED), ONE_DIAL, "redialled");
-    assert_eq!(links(&relay), linked);
+    assert_eq!(linked_count(&relay), linked);
     assert!(relay.screen().contains(" Listening"));
     leave(monitor);
     relay.stop();
@@ -192,29 +197,57 @@ fn sto_04_forgetting_a_linked_relay_closes_its_link_and_the_relay_drops_it() {
 #[test]
 fn sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
     pair(&hub, &mut relay);
-    let monitor = hub_monitor(&hub);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
     relay.wait_for(LINKED);
+    let linked = linked_count(&relay);
     relay.restart(|_| {
         let forgot = forget(&hub, &relay_print_prefix(&hub));
         assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
     });
-    let linked = links(&relay);
-    thread::sleep(QUIET);
-    assert_eq!(links(&relay), linked, "a forgotten relay was dialled");
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sto-04 unreachable quiet");
+    // The monitor's links' clock stands still, so its redial wait after
+    // the loss never runs out on its own. Once the monitor no longer lists
+    // the relay's session it has dropped the relay and told its link's
+    // thread to end, which then dials nothing.
+    lists(&mut monitor, &[]);
+    assert_eq!(
+        linked_count(&relay),
+        linked,
+        "a forgotten relay was dialled"
+    );
     assert_eq!(hub_monitors(&relay).len(), 1, "a stale entry stays");
     leave(monitor);
+    assert_eq!(
+        linked_count(&relay),
+        linked,
+        "a forgotten relay was dialled"
+    );
 
     let other = Package::new();
     pair(&other, &mut relay);
     let forgot = forget(&other, &host_name());
     assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
-    let monitor = hub_monitor(&other);
-    thread::sleep(QUIET);
-    assert_eq!(links(&relay), linked + 1, "only its pairing's first link");
+    // A monitor reads its store before it draws, so this one holds no link
+    // to the forgotten relay and has nothing to dial.
+    let monitor = hub_monitor_in(&other, json!({}), &links.monitor());
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sto-04 other quiet");
+    assert_eq!(
+        linked_count(&relay),
+        linked + 1,
+        "only its pairing's first link"
+    );
     assert_eq!(hub_monitors(&relay).len(), 2, "both stale entries stay");
     leave(monitor);
+    assert_eq!(
+        linked_count(&relay),
+        linked + 1,
+        "only its pairing's first link"
+    );
     relay.stop();
     hub.assert_clean();
     other.assert_clean();
@@ -235,7 +268,8 @@ fn relay_print_prefix(hub: &Package) -> String {
 #[test]
 fn sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing() {
     let (thief, owner) = (Package::new(), Package::new());
-    let mut relay = RelayHome::start();
+    let links = StillLinks::new(&thief);
+    let mut relay = links.relay();
     let pin = relay.mint();
     let address = relay.listen().to_string();
     let stolen = pair_piped(&thief, &address, &format!("{pin}\n"), &[]);
@@ -250,11 +284,13 @@ fn sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing() {
     assert!(links_file(&owner, "relays.json").is_none());
 
     relay.forget(&print[..9]);
-    let linked = links(&relay);
-    let monitor = hub_monitor(&thief);
+    let linked = linked_count(&relay);
+    let monitor = hub_monitor_in(&thief, json!({}), &links.monitor());
     says(&thief, "monitor", NOT_PAIRED, ONE_DIAL);
-    thread::sleep(QUIET);
-    assert_eq!(links(&relay), linked, "the forgotten key linked");
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sec-09 quiet");
+    links.record_waits(&thief);
+    assert_eq!(linked_count(&relay), linked, "the forgotten key linked");
     assert!(hub_monitors(&relay).is_empty());
     leave(monitor);
     relay.stop();

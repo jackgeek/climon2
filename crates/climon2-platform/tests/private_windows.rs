@@ -6,7 +6,8 @@
 use climon2_platform::{logging, private};
 use std::{
     ffi::OsStr,
-    fs, io,
+    fs,
+    io::{self, Read},
     os::windows::fs::{OpenOptionsExt, symlink_dir, symlink_file},
     path::Path,
     process::Command,
@@ -162,6 +163,77 @@ fn a_junction_or_directory_link_standing_in_for_a_folder_is_refused() {
     }
 }
 
+/// A plain file opens to read, with what it holds.
+#[test]
+fn a_plain_file_is_opened_and_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("owner");
+    fs::write(&path, "contents").unwrap();
+
+    let mut contents = String::new();
+    private::open_plain_file(&path)
+        .unwrap()
+        .read_to_string(&mut contents)
+        .unwrap();
+
+    assert_eq!(contents, "contents");
+}
+
+/// The name itself is opened, so a file link is seen as the link it is and
+/// refused, whatever it points at; its target is never read.
+#[test]
+fn a_file_link_is_refused_as_not_a_plain_file_whether_its_target_exists_or_not() {
+    let folder = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("owner");
+    fs::write(&target, "contents").unwrap();
+    for (name, target) in [
+        ("to-a-file", target.clone()),
+        ("dangling", elsewhere.path().join("absent")),
+    ] {
+        let link = folder.path().join(name);
+        symlink_file(&target, &link).unwrap();
+
+        let error = private::open_plain_file(&link).unwrap_err();
+
+        assert_not_plain(&error, &link);
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    }
+    assert_eq!(fs::read_to_string(&target).unwrap(), "contents");
+    assert!(!elsewhere.path().join("absent").exists());
+}
+
+/// A folder, and a junction or a directory link to one, never opens as a
+/// file.
+#[test]
+fn a_folder_or_a_link_to_one_is_not_opened_as_a_plain_file() {
+    let parent = tempfile::tempdir().unwrap();
+    let target = parent.path().join("target");
+    prepare(&target);
+    let by_junction = parent.path().join("junction");
+    junction(&target, &by_junction);
+    let by_link = parent.path().join("link");
+    directory_link(&target, &by_link);
+
+    for folder in [&target, &by_junction, &by_link] {
+        let opened = private::open_plain_file(folder);
+
+        assert!(opened.is_err(), "{} opened", folder.display());
+    }
+}
+
+/// A name with nothing at it is not found, and nothing is created there.
+#[test]
+fn a_missing_file_is_not_found_and_not_created() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("owner");
+
+    let error = private::open_plain_file(&path).unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    assert!(!path.exists());
+}
+
 #[test]
 fn a_general_log_is_a_private_file_in_private_folders() {
     let home = tempfile::tempdir().unwrap();
@@ -185,7 +257,7 @@ fn a_junction_or_directory_link_standing_in_for_logs_is_refused_and_pruning_leav
     fs::create_dir(&general).unwrap();
     let old = general.join("20000101T000000Z-1.log");
     fs::write(&old, "kept").unwrap();
-    let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(946_684_800);
+    let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(MODIFIED);
     fs::File::options()
         .write(true)
         .open(&old)
@@ -198,12 +270,19 @@ fn a_junction_or_directory_link_standing_in_for_logs_is_refused_and_pruning_leav
         link(elsewhere.path(), &logs);
 
         let error = logging::LogFile::general(home.path()).err().unwrap();
-        logging::prune(home.path(), SystemTime::now());
+        logging::prune(home.path(), long_after());
 
         assert_unsafe(&error, &logs, "not a plain directory");
         assert_eq!(fs::read_to_string(&old).unwrap(), "kept");
         assert_eq!(fs::read_dir(&general).unwrap().count(), 1);
     }
+}
+
+/// When the old log of the pruning test was last written: 1 January 2000.
+const MODIFIED: u64 = 946_684_800;
+/// A time of pruning ten years after [`MODIFIED`], by when a log is old.
+fn long_after() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(MODIFIED + 315_360_000)
 }
 
 /// Prepares `folder`, which must succeed; a refusal shows what was found.
@@ -215,6 +294,14 @@ fn prepare(folder: &Path) {
             private_descriptor(FOLDER)
         );
     }
+}
+
+fn assert_not_plain(error: &io::Error, path: &Path) {
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(
+        error.to_string(),
+        format!("{} is not a plain file", path.display())
+    );
 }
 
 fn assert_unsafe(error: &io::Error, folder: &Path, problem: &str) {

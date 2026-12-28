@@ -1,5 +1,5 @@
 use climon2_test_term::{Isolation, Terminal, bin_path};
-use std::{sync::Barrier, time::Duration};
+use std::sync::Barrier;
 
 /// #21.5: concurrent real PTYs start independently and leave no children behind.
 #[test]
@@ -16,10 +16,8 @@ fn parallel_terminals_keep_their_own_children_and_output() {
                     command.args(["print", &marker, "exit", "7"]);
                     start.wait();
                     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-                    terminal
-                        .wait_for_text(&marker, Duration::from_secs(5))
-                        .unwrap();
-                    assert_eq!(terminal.wait_exit(Duration::from_secs(5)).unwrap(), 7);
+                    terminal.wait_for_text(&marker).unwrap();
+                    assert_eq!(terminal.wait_exit().unwrap(), 7);
                     drop(terminal);
                     isolation.assert_clean();
                 });

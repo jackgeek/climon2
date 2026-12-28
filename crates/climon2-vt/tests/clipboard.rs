@@ -2,11 +2,11 @@
 //! own bound, before the live output policy strips them.
 mod support;
 
+use climon2_platform::clock::epoch;
 use climon2_vt::{
     Signal,
     token::{MAX_BODY, clipboard_body},
 };
-use std::time::Instant;
 use support::*;
 
 /// The longest OSC 52 body that the test terminal observes whole.
@@ -28,7 +28,7 @@ fn observed(reads: &[&[u8]]) -> (Vec<Observed>, Vec<u8>, u32) {
     let mut live = Vec::new();
     let mut dropped = 0;
     for read in reads {
-        let fed = vt.feed_observed(read, Instant::now(), |_, signal, _| {
+        let fed = vt.feed_observed(read, epoch(), |_, signal, _| {
             seen.push(match signal {
                 Signal::Osc { body, .. } => Observed::Osc(body.to_vec()),
                 Signal::ClipboardOverflow { selection } => {
@@ -96,6 +96,6 @@ fn every_clipboard_sequence_is_stripped_from_live_output() {
     ];
     let mut vt = vt(5, 1, 10);
     for bytes in sequences {
-        assert_eq!(vt.feed(bytes, Instant::now()).live, b"");
+        assert_eq!(vt.feed(bytes, epoch()).live, b"");
     }
 }

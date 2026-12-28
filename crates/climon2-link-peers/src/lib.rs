@@ -21,6 +21,11 @@
 //!   replays them to a packaged hub monitor, on every platform (#552).
 //! - [`reader`]: a stand-in hub monitor that opens one stream and reads it
 //!   at a pace the test chooses.
+//!
+//! Every peer's link clock ([`stand_in::LinkClock`]) stands still in a test
+//! build's run and keeps real time against a release archive, whose
+//! processes keep real time (owner, Q15); `peer_timing` is the one place it
+//! reads the real clock.
 
 pub mod capture;
 #[path = "../../climon2-link/tests/content/mod.rs"]
@@ -28,6 +33,7 @@ pub mod content;
 pub mod handshake;
 pub mod hostile;
 pub mod hub;
+mod peer_timing;
 pub mod played;
 pub mod proxy;
 pub mod reader;

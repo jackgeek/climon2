@@ -5,8 +5,10 @@
 //! owner thread's join. None stands in for another.
 
 use crate::{machine::SessionAt, relayed};
+use climon2_core::native;
 use std::time::Instant;
 
+use climon2_embed::instance::Error;
 pub(crate) use climon2_embed::instance::{Leave, Terminal};
 
 /// Now, on the clock the shutdown deadline runs on: the system's, or in a
@@ -16,7 +18,29 @@ pub fn now() -> Instant {
     #[cfg(feature = "test-hooks")]
     return crate::hooks::shutdown_now();
     #[cfg(not(feature = "test-hooks"))]
-    Instant::now()
+    crate::Clock::now(&crate::System)
+}
+
+/// The clock the shutdown deadline runs on, as [`now`] reads it: what a
+/// consumer gives a monitor ([`crate::Inputs::shutdown_clock`]) and steps
+/// its exit by. In a test build a packaged scenario's log says when the
+/// deadline was looked at and kept.
+pub struct Shutdown;
+
+impl crate::Clock for Shutdown {
+    fn now(&self) -> Instant {
+        now()
+    }
+
+    fn wall(&self) -> std::time::SystemTime {
+        crate::Clock::wall(&crate::System)
+    }
+
+    fn kept(&self, what: &'static str, now: Instant) {
+        let _ = (what, now);
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::shutdown_waits();
+    }
 }
 
 /// What is wrong with `terminal`'s Leave, if anything. A relay session
@@ -31,11 +55,33 @@ fn problem(terminal: &Terminal) -> Option<&'static str> {
     }
 }
 
+/// Whether `terminal` proves that the instance's connection to its session
+/// daemon had ended before any Leave was sent: an earlier loss, which the
+/// monitor only had not heard of (#2143). The registration went with the
+/// connection, so the client holds nothing. Nor does one that found its
+/// session [`gone`] (#2610). It proves nothing of a Kill, which goes on a
+/// connection of its own. A client that gave up by itself, such as on a
+/// late answer, is none.
+pub(crate) fn dropped(terminal: &Terminal) -> bool {
+    let error = &terminal.error;
+    let ended = matches!(error.code.as_str(), "io_error" | "truncated_frame");
+    let lost = ended && error.origin == native::ORIGIN_TRANSPORT;
+    let unsent = terminal.leave == Leave::NotRequired && terminal.closed;
+    unsent && (lost || gone(error))
+}
+
+/// Whether `error` is the client library's own evidence that the session is
+/// over: its metadata is gone (#985). A relay passes it on as it came.
+pub(crate) fn gone(error: &Error) -> bool {
+    error.origin == native::ORIGIN_LIBRARY && error.code == native::METADATA_GONE
+}
+
 /// What is known of one instance, each kind of evidence on its own.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Evidence {
     /// It had not ended when shutdown began: its connection may have been
-    /// active, so its departure is judged.
+    /// active, so its departure is judged. One that proves to have been
+    /// [`dropped`] was not.
     pub(crate) current: bool,
     /// Its owner created it and published its handles.
     pub(crate) published: bool,
@@ -343,6 +389,58 @@ mod tests {
                 "monitor shutdown unconfirmed: session {at}: thread not joined"
             ))
         );
+    }
+
+    /// EXT-04 (pure supplement; #2143): only a closed connection whose
+    /// transport ended with no Leave sent was dropped: not one whose Leave
+    /// was sent or whose closure is unconfirmed, nor a client that gave up
+    /// by itself, that the daemon refused or whose peer broke the wire.
+    #[test]
+    fn only_a_transport_that_ended_before_any_leave_was_dropped() {
+        let ended = |leave, closed, origin, code: &str| {
+            let mut terminal = left(leave, Some("lost")).terminal.unwrap();
+            terminal.closed = closed;
+            terminal.error.origin = origin;
+            terminal.error.code = code.to_owned();
+            dropped(&terminal)
+        };
+        let transport = native::ORIGIN_TRANSPORT;
+        for code in ["io_error", "truncated_frame"] {
+            assert!(ended(Leave::NotRequired, true, transport, code), "{code}");
+            assert!(!ended(Leave::Indeterminate, true, transport, code));
+            assert!(!ended(Leave::NotRequired, false, transport, code));
+            for origin in [native::ORIGIN_LIBRARY, native::ORIGIN_DAEMON] {
+                assert!(!ended(Leave::NotRequired, true, origin, code));
+            }
+        }
+        assert!(!ended(
+            Leave::NotRequired,
+            true,
+            transport,
+            "invalid_record"
+        ));
+    }
+
+    /// EXT-04 (pure supplement; #985): a client that found its session's
+    /// metadata gone, as the client library says, never had a connection
+    /// to leave. One whose Leave was sent or whose closure is unconfirmed
+    /// is judged, and so is one that another party says that of.
+    #[test]
+    fn a_client_whose_session_metadata_is_gone_left_nothing_behind() {
+        let ended = |leave, closed, origin| {
+            let mut terminal = left(leave, Some("gone")).terminal.unwrap();
+            terminal.closed = closed;
+            terminal.error.origin = origin;
+            terminal.error.code = native::METADATA_GONE.to_owned();
+            dropped(&terminal)
+        };
+        let library = native::ORIGIN_LIBRARY;
+        assert!(ended(Leave::NotRequired, true, library));
+        assert!(!ended(Leave::Indeterminate, true, library));
+        assert!(!ended(Leave::NotRequired, false, library));
+        for origin in [native::ORIGIN_TRANSPORT, native::ORIGIN_DAEMON] {
+            assert!(!ended(Leave::NotRequired, true, origin));
+        }
     }
 
     /// EXT-01 (#118; #947): each instance's evidence is logged, content

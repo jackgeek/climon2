@@ -8,7 +8,7 @@
 mod support;
 
 use climon2_test_term::Terminal;
-use support::{Package, TIMEOUT, detach, kill_session, scripted, type_until, wait_file};
+use support::{Package, detach, kill_session, scripted, type_until, wait_file};
 
 /// Saves the session's variables, then answers each line typed.
 const SESSION: &str = r#"env | grep '^CLIMON2_SESSION_' > "$HOME/names.tmp"
@@ -60,9 +60,9 @@ impl Session {
 fn a_monitor_outside_the_session_it_inherited_shows_it() {
     let session = Session::start();
     let mut monitor = session.elsewhere(&["monitor"]);
-    monitor.wait_for_text("SESSION-READY", TIMEOUT).unwrap();
+    monitor.wait_for_text("SESSION-READY").unwrap();
     monitor.send("\x1dx").unwrap();
-    assert_eq!(monitor.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(monitor.wait_exit().unwrap(), 0);
     session.end();
 }
 
@@ -83,8 +83,8 @@ fn attach_outside_the_session_it_inherited_attaches_to_it() {
 fn a_session_started_outside_the_one_it_inherited_is_not_nested_but_runs_no_relay() {
     let session = Session::start();
     let mut started = session.elsewhere(&["exec", "/bin/bash", "-c", RELAY]);
-    started.wait_for_text("depth:1", TIMEOUT).unwrap();
-    assert_eq!(started.wait_exit(TIMEOUT).unwrap(), 0);
+    started.wait_for_text("depth:1").unwrap();
+    assert_eq!(started.wait_exit().unwrap(), 0);
     let received = String::from_utf8_lossy(&started.received()).into_owned();
     assert!(!received.contains("nested for the"), "{received}");
     for text in ["RELAY-STATUS=125", "cannot start in a nested session"] {

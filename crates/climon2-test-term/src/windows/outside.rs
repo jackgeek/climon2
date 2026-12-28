@@ -34,7 +34,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     ptr,
-    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0},
@@ -75,24 +74,51 @@ const RERUN: &str = "CLIMON2_TEST_OUTSIDE";
 /// as it does under a real host. The test's name comes from its thread
 /// ([`current_test_name`](crate::current_test_name)), so the rerun picks out
 /// this test even in a module (#811).
-pub fn rerun_outside(timeout: Duration) -> bool {
+pub fn rerun_outside() -> bool {
     if std::env::var_os(RERUN).is_some() {
         return false;
     }
     let name = crate::current_test_name();
     let finished = Outside::new(std::env::current_exe().expect("this test binary"))
-        .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+        .args(crate::fixture_args(&name))
         .env(RERUN, "1")
-        .run(timeout)
+        .run()
         .expect("run the test outside every job");
     println!("{}", finished.stdout);
     eprintln!("{}", finished.stderr);
     assert!(
         finished.status == 0 && finished.stdout.contains("1 passed"),
-        "{name} failed outside every job with status {:#x}",
-        finished.status
+        "{name} failed outside every job with status {:#x}{}",
+        finished.status,
+        panics(&finished.stdout)
     );
     true
+}
+
+/// Where and why the run in `output`, a test binary's, panicked: each
+/// panic's location and the first lines of its message, up to any `LOGS:`
+/// dump, so that a tool that keeps only the end of a failing run's output
+/// still shows the cause beside the failure that ends it.
+fn panics(output: &str) -> String {
+    const LINES: usize = 4;
+    let lines: Vec<&str> = output.lines().collect();
+    let mut said = String::new();
+    for (at, line) in lines.iter().enumerate() {
+        if !line.contains("panicked at") {
+            continue;
+        }
+        said.push_str("\n  ");
+        said.push_str(line);
+        let message = lines[at + 1..].iter().take(LINES);
+        for line in message.take_while(|line| !line.starts_with("LOGS:")) {
+            said.push_str("\n  ");
+            said.push_str(line);
+        }
+    }
+    if said.is_empty() {
+        return said;
+    }
+    format!("; it panicked:{said}")
 }
 
 /// What a program run outside the test's job left: its full exit status and
@@ -166,29 +192,38 @@ impl Outside {
         self
     }
 
-    /// Runs the program to its end through the relay; after `timeout` the
-    /// relay is ended and the run fails.
-    pub fn run(self, timeout: Duration) -> io::Result<Finished> {
+    /// Runs the program to its end through the relay. A run that has not
+    /// ended when give-up code gives up on a whole run
+    /// ([`crate::give_up::poll_for_run`]) is ended, and fails.
+    pub fn run(self) -> io::Result<Finished> {
+        self.run_polled(|poll| crate::give_up::poll_for_run(poll))
+    }
+
+    /// [`Outside::run`], polling for the run's status with `poll_for`,
+    /// which gives `None` once it gives up: for a tool that bounds a run
+    /// in real time.
+    pub fn run_polled(
+        self,
+        poll_for: impl FnOnce(&mut dyn FnMut() -> Option<io::Result<u32>>) -> Option<io::Result<u32>>,
+    ) -> io::Result<Finished> {
         let scratch = tempfile::tempdir()?;
         let request = scratch.path().join("request");
         fs::write(&request, self.encode())?;
         let relay = start_relay(&request)?;
-        let deadline = Instant::now() + timeout;
-        let status = loop {
-            if let Ok(text) = fs::read_to_string(request.with_extension("status")) {
-                break text.trim().parse::<u32>().map_err(io::Error::other)?;
-            }
-            if Instant::now() > deadline {
-                terminate(relay);
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "the program outside the test's job did not finish",
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(20));
+        let status_file = request.with_extension("status");
+        let status = poll_for(&mut || {
+            let text = fs::read_to_string(&status_file).ok()?;
+            Some(text.trim().parse::<u32>().map_err(io::Error::other))
+        });
+        let Some(status) = status else {
+            terminate(relay);
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the program outside the test's job did not finish",
+            ));
         };
         Ok(Finished {
-            status,
+            status: status?,
             stdout: fs::read_to_string(request.with_extension("out"))?,
             stderr: fs::read_to_string(request.with_extension("err"))?,
         })
@@ -236,14 +271,10 @@ fn shape(code: char) -> JobShape {
 /// detached and breaking away from the provider host's job; its PID.
 fn start_relay(request: &Path) -> io::Result<u32> {
     let executable = std::env::current_exe()?;
-    let line = command_line(&[
-        executable.into_os_string(),
-        "--exact".into(),
-        "--nocapture".into(),
-        "--test-threads=1".into(),
-        RELAY.into(),
-        request.as_os_str().to_owned(),
-    ])?;
+    let mut argv = vec![executable.into_os_string()];
+    argv.extend(crate::fixture_args(RELAY).map(std::ffi::OsString::from));
+    argv.push(request.as_os_str().to_owned());
+    let line = command_line(&argv)?;
     let line = String::from_utf16_lossy(&line[..line.len() - 1]);
     // DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB
     let script = "$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly \
@@ -294,7 +325,9 @@ pub fn relay_outside() {
     let Some(position) = arguments.iter().position(|argument| argument == RELAY) else {
         return;
     };
-    let Some(request) = arguments.get(position + 1).map(PathBuf::from) else {
+    // The request is the last argument: libtest's own flags follow the
+    // relay's name (see `fixture_args`).
+    let Some(request) = arguments[position + 1..].last().map(PathBuf::from) else {
         return;
     };
     let status = relay(&request).unwrap_or_else(|error| {
@@ -506,5 +539,26 @@ impl Drop for Attributes {
     fn drop(&mut self) {
         // The list was initialized in `new`.
         unsafe { DeleteProcThreadAttributeList(self.list()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::panics;
+
+    #[test]
+    fn a_failed_run_says_where_and_why_it_panicked_without_its_logs() {
+        let output = "running 1 test\n\
+            thread 'one' (7) panicked at tests\\one.rs:9:5:\n\
+            the mark never reached Alpha: 126 13 \n\
+            LOGS:\n\
+            a very long log\n\
+            test one ... FAILED\n";
+        assert_eq!(
+            panics(output),
+            "; it panicked:\n  thread 'one' (7) panicked at tests\\one.rs:9:5:\
+             \n  the mark never reached Alpha: 126 13 "
+        );
+        assert_eq!(panics("test one ... ok\n1 passed"), "");
     }
 }

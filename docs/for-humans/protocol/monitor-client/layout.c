@@ -28,6 +28,7 @@ _Static_assert(sizeof(cm1_request) == 64 && sizeof(cm1_record) == 152,
 _Static_assert(CM1_SET_ANNOTATIONS == CM1_BREAK + 1, "next request tag");
 _Static_assert(CM1_ANNOTATIONS_RESULT == CM1_BREAK_SENT + 1, "next result tag");
 _Static_assert(CM1_ANNOTATIONS == CM1_CLIPBOARD + 1, "next record tag");
+_Static_assert(CM1_LAST_SCREEN_BEGIN == CM1_ANNOTATIONS + 1, "next record tag");
 _Static_assert(CM1_COLOR_NONE == 0 && CM1_COLOR_BLACK == 1 && CM1_COLOR_BRIGHT_BLACK == 9 &&
                CM1_COLOR_BRIGHT_WHITE == 16, "colours");
 
@@ -41,3 +42,15 @@ _Static_assert(CM1_PULL_CLIPBOARD == CM1_SET_ANNOTATIONS + 1, "next request tag"
 _Static_assert(CM1_CLIPBOARD_RESULT == CM1_ANNOTATIONS_RESULT + 1, "next result tag");
 _Static_assert(CM1_COPY_CHUNK == 3 && CM1_COPY_END == 4 && CM1_COPY_HELD == 5,
                "clipboard kinds");
+
+/* yield-v1 (ADR 0019): Yield and Retake, their results and the retake grant
+   reason, which fit the unions they joined. */
+_Static_assert(sizeof(cm1_retake) == 16, "generation, then period");
+_Static_assert(offsetof(cm1_retake, period) == 8, "retake field order");
+_Static_assert(sizeof(cm1_request) == 64 && sizeof(cm1_response) == 104,
+               "request and response sizes unchanged");
+_Static_assert(CM1_YIELD == CM1_PULL_CLIPBOARD + 1 && CM1_RETAKE == CM1_YIELD + 1,
+               "next request tags");
+_Static_assert(CM1_YIELDED == CM1_CLIPBOARD_RESULT + 1 && CM1_RETAKEN == CM1_YIELDED + 1 &&
+               CM1_RETAKE_DECLINED == CM1_RETAKEN + 1, "next result tags");
+_Static_assert(CM1_RETAKE_CONTROL == CM1_SUCCESSOR + 1, "next grant reason");

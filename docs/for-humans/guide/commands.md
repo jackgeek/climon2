@@ -264,6 +264,9 @@ digit. Case and hyphens do not matter.
 - A badly formed `<session>` is a usage error (status 2).
 - No match, or more than one, fails with 125. If the start of an ID matches
   more than one session, every match is listed.
+- A match that runs but does not answer within two seconds also fails with 125.
+  The message says `session <id> did not answer` and why. Try again: the
+  computer may be busy.
 - You cannot attach to the session you are running inside (see
   [What counts as inside](#sessions)).
 
@@ -274,18 +277,24 @@ running, the normal screen behind it comes back too. A
 `[climon2: older session scrollback was discarded]` line marks where old
 history was dropped to stay under `scrollback.max_rows`.
 
+Keys you type while this redraw is under way are thrown away, because you have
+not yet seen the screen they would act on. The detach keys are the exception.
+They detach at once, without waiting for the redraw to finish. You can also
+press the escape prefix during the redraw and `d` after it. Any other key
+pressed after such a prefix goes to your command alone, without the prefix.
+
 **Several clients** can attach to one session. One of them, the
 **controller**, sends input and sets the session's size. The others show this
-placeholder and get no session output:
+**take control screen** and get no session output:
 
 ```text
 This session is being viewed elsewhere.
-Press Ctrl+T to take control
+Press T to take control
 ```
 
-Press the take-control key (Ctrl+T) in a placeholder to take control. Other
-keys typed in a placeholder are thrown away, and the escape prefix still
-detaches. When you are in control, Ctrl+T goes to your command as usual.
+Press the take-control key (`T` by default) on the take control screen to take
+control. Other keys typed there are thrown away, and the escape prefix still
+detaches. When you are in control, that key goes to your command as usual.
 
 The latest attach or takeover always wins, with no prompt. When the controller
 leaves, control goes back to the client that had it most recently and is still
@@ -302,9 +311,11 @@ attached.
   period to reconnect. A kept session keeps running instead.
 - A client also counts as lost if any of these happen:
   - its terminal takes no output for five seconds;
-  - it falls more than 16 MiB behind;
   - it does not finish redrawing the session within 30 seconds, plus one
     second for each 4 MiB redrawn.
+- A client that falls more than 16 MiB behind is not lost. climon2 skips the
+  output it missed and draws the session again. What you type meanwhile
+  reaches the program.
 - An ordinary session ends if no client attaches within five seconds of its
   start. If its command exits before then, the exit is held for that first
   client until the five seconds are up. Kept sessions have no such limit.
@@ -404,15 +415,23 @@ while `c2` runs. Keep secrets out of them.
 
 ## Listing
 
-`c2 list` shows live sessions, newest first, in these columns: SESSION,
-CREATED, VERSION, STATE, CLIENTS, NAME, COMMAND and ARGS.
+`c2 list` shows live sessions, and those that did not answer it in time,
+newest first, in these columns: SESSION, CREATED, VERSION, STATE, CLIENTS,
+NAME, COMMAND and ARGS.
 
 - STATE is `starting`, `attached`, `detached` or `terminating`. It is
-  `unknown` for a session that does not report it. A kept session is never
+  `unknown` for a session that answers but does not report it, and
+  `unanswered` for one that did not answer. A kept session is never
   `starting`: it is `detached` whenever no client is attached.
 - CLIENTS counts attached clients, or shows `-` when unknown.
 - NAME is the session's [name](#naming-a-session), or `-` when it has none or
   does not report it.
+
+`c2 list` asks each session for its state and waits up to two seconds for the
+answer. A session that is stuck, or a running one on a very busy machine, can
+miss that limit. Its STATE is then `unanswered`, its CLIENTS and NAME are `-`,
+and nothing happens to it: run `c2 list` again to ask it again. The exit status
+is 0 all the same. A session that has ended is not listed.
 
 A monitor can watch a session without attaching to it (a **passive**
 connection). That does not count as attaching. It never adds to CLIENTS or
@@ -420,9 +439,11 @@ changes STATE until the monitor takes control or inherits it (see
 [what happens when clients leave](#sessions) above). From then on it counts as an
 attached client.
 
-`c2 list --json` prints an array of objects, one per session. Each has a
-`state` key holding `{"lifecycle": …, "attachments": …, "controlled": …}`, or
-`null` when the session does not report a valid state. Each also has `name`,
+`c2 list --json` prints an array of objects, one per session. Each has an
+`answered` key: `true`, or `false` for a session that did not answer in time.
+Each has a `state` key holding
+`{"lifecycle": …, "attachments": …, "controlled": …}`, or `null` when the
+session did not answer or does not report a valid state. Each also has `name`,
 `color` and `note` keys: the session's [annotations](#naming-a-session) as
 text, or `null` for each one that is not set or not known.
 
@@ -717,5 +738,7 @@ reaches the command as on Unix.
 **Jobs around your shell.** The session daemon must leave any job object your
 shell runs in, or it would end with your terminal. `c2 exec` exits 125 when it
 cannot: inside a job that refuses this, and under PowerShell's
-`Start-Process -Wait`. Windows Terminal, VS Code terminals and VS Code tasks
+`Start-Process -Wait`. Windows PowerShell 5.1 adds `c2` to that job a moment
+after starting it, so there `exec` sometimes starts the session instead,
+outside every job. Windows Terminal, VS Code terminals and VS Code tasks
 put no job around their shells.

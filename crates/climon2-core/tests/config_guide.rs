@@ -12,7 +12,7 @@
 use std::{env, fs, path::PathBuf};
 
 use climon2_core::config::{
-    registry::{self, Replacement, Retired, SettingDefault},
+    registry::{self, Replacement, Retired},
     view::{Form, Request, Shown, render},
 };
 
@@ -41,6 +41,9 @@ fn defaults() -> String {
         // Never refuses: the defaults hold a session's terminal model, and
         // no file is read.
         held: Ok,
+        // The guide is one text for every platform: it shows the example
+        // folder of Linux and macOS (#134).
+        folder: "/home/you/.c2-run",
     };
     let text = render(&request, None).unwrap().text;
     let (header, settings) = text.split_once("\n\n").unwrap();
@@ -48,20 +51,7 @@ fn defaults() -> String {
         header.lines().all(|line| line.starts_with("# ")),
         "{header}"
     );
-    with_unix_example(settings)
-}
-
-/// `settings` with the example folder of Linux and macOS: the guide is one
-/// text for every platform, and Windows shows a folder of its own (#134).
-fn with_unix_example(settings: &str) -> String {
-    let directory = registry::find("runtime.directory").unwrap();
-    let SettingDefault::Unset { example, .. } = directory.default else {
-        panic!("runtime.directory has a default");
-    };
-    let example: toml::Table = format!("example = {example}").parse().unwrap();
-    let shown = example["example"].to_string();
-    assert!(settings.contains(&shown), "{settings}");
-    settings.replace(&shown, "\"/home/you/.c2-run\"")
+    settings.to_owned()
 }
 
 fn settings_block() -> String {

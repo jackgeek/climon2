@@ -388,6 +388,13 @@ only after definitive termination and local instance cleanup/join, for this
 monitor run only. The monitor implements these behaviors (#108, #112, #116,
 #117), which leave daemon query authority and ordinary presentation unchanged.
 
+**Note (2026-12-18, [#1455](https://github.com/jackgeek/climon2/issues/1455)):**
+the `Reconnecting...` wording above now sits in the monitor's read-only
+history tab, for example `Disconnected · Reconnecting... · read-only history`,
+in place of the overlay; see
+[read-only history](../for-humans/behaviour/monitor/chrome.md#read-only-history).
+The decision recorded here is unchanged.
+
 ## Restoration: three phases, produced incrementally
 
 Every grant sends a restoration prefix, then live output. Phase A (prologue reset, preservation of visible host content into native scrollback, coarse truncation notice) is computed from this attachment's presentation. Phase B sends retained history rows oldest first, produced incrementally as the socket drains. Phase C (screen suffix: scroll-off, normal screen and cursor, alternate screen, modes, title) is captured at the snapshot point S. Raw history is never replayed, so historical side effects never repeat; native duplicates on reattach are accepted.
@@ -398,7 +405,7 @@ The normal screen is read while the application is on the alternate screen by mo
 
 ## Direct and Derived presentation
 
-Session geometry is the controller's host size clamped to 2..=500 columns and 1..=200 rows. A host of exactly that size gets **Direct** presentation: filtered tokens forwarded unchanged. Absolute positioning in a restoration fixes only the initial image; a larger host would then wrap and scroll unchanged live bytes at its own width and bottom row, not the session's, so it gets **Derived** presentation: live output is rendered from engine state inside the session rectangle, pushed history rows enter native scrollback, and only rows that changed are repainted. Hosts narrower than 2 columns (Alacritty's minimum) are unsupported, and the scroll region is not carried across a switch between Direct and Derived.
+Session geometry is the controller's host size clamped to 2..=500 columns and 1..=200 rows. A host of exactly that size gets **Direct** presentation: filtered tokens forwarded unchanged. Absolute positioning in a restoration fixes only the initial image; a larger host would then wrap and scroll unchanged live bytes at its own width and bottom row, not the session's, so it gets **Derived** presentation: live output is rendered from engine state inside the session rectangle, pushed history rows enter native scrollback, and only rows that changed are repainted. Hosts narrower than 2 columns (Alacritty's minimum) are unsupported. Derived output needs none of the state later output relies on (scroll region, tab stops, character sets, repeated character), so a Derived host is never given it; a switch to Direct sends it ([#1892](https://github.com/jackgeek/climon2/issues/1892)), but not a cursor the application saved while the host was Derived.
 
 ## Canonical monitor presentation
 

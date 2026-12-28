@@ -215,6 +215,12 @@ pub struct Declined {
     /// There was no room for it (`CM1_FULL`), and an answer still awaited
     /// frees some: the same request may be accepted after it (#1266).
     pub full: bool,
+    /// There was no room for it, so it was never sent, whether or not an
+    /// answer is to come that frees some (#2244).
+    pub unsent: bool,
+    /// The daemon refused it without effect, so sending it again cannot
+    /// repeat it (#1919).
+    pub rejected: bool,
 }
 
 impl Declined {
@@ -223,12 +229,22 @@ impl Declined {
         Self {
             why,
             full: code == native::FULL,
+            unsent: code == native::FULL,
+            rejected: false,
         }
     }
 
     /// No room for it yet.
     pub fn full(why: String) -> Self {
         Self::of(native::FULL, why)
+    }
+
+    /// Refused by the daemon, without effect.
+    pub fn rejected(why: String) -> Self {
+        Self {
+            rejected: true,
+            ..why.into()
+        }
     }
 
     /// The same refusal when no answer is to come that frees room.
@@ -243,7 +259,12 @@ impl Declined {
 /// Anything but a want of room.
 impl From<String> for Declined {
     fn from(why: String) -> Self {
-        Self { why, full: false }
+        Self {
+            why,
+            full: false,
+            unsent: false,
+            rejected: false,
+        }
     }
 }
 
@@ -397,14 +418,19 @@ impl<E> Local<E> {
 /// bytes.
 fn native_request(request_id: u64, request: &Request, generation: u64) -> native::Request {
     let (tag, args) = match *request {
-        Request::Acquire | Request::Annotate(_) | Request::PullClipboard => {
-            unauthorized(request, generation)
-        }
+        Request::Acquire
+        | Request::Yield
+        | Request::Retake(_)
+        | Request::Annotate(_)
+        | Request::PullClipboard => unauthorized(request, generation),
         Request::Ready(held)
         | Request::Acknowledge(held)
+        | Request::Break(held)
         | Request::Focus(held, _)
         | Request::Viewing(held, _) => authorized(request, held),
-        Request::Input(held, ref bytes) | Request::Paste(held, Paste { ref bytes, .. }) => (
+        Request::Input(held, ref bytes)
+        | Request::Pointer(held, ref bytes)
+        | Request::Paste(held, Paste { ref bytes, .. }) => (
             native::INPUT,
             native::RequestArgs {
                 input: native::Input {
@@ -437,9 +463,8 @@ fn native_request(request_id: u64, request: &Request, generation: u64) -> native
     }
 }
 
-/// A request that carries no authority: Acquire under the created
-/// `generation`, Set annotations, or Pull clipboard, which has no
-/// arguments at all.
+/// A request that carries no authority: Set annotations, Pull clipboard,
+/// which has no arguments at all, or one that takes or gives up control.
 fn unauthorized(request: &Request, generation: u64) -> (u32, native::RequestArgs) {
     match request {
         Request::Annotate(change) => annotate(change),
@@ -447,6 +472,19 @@ fn unauthorized(request: &Request, generation: u64) -> (u32, native::RequestArgs
             native::PULL_CLIPBOARD,
             native::RequestArgs { generation: 0 },
         ),
+        _ => switch(request, generation),
+    }
+}
+
+/// A request that takes or gives up control, under the created
+/// `generation`: Yield, Retake with its period (ADR 0019), or Acquire.
+fn switch(request: &Request, generation: u64) -> (u32, native::RequestArgs) {
+    match *request {
+        Request::Yield => (native::YIELD, native::RequestArgs { generation }),
+        Request::Retake(period) => {
+            let retake = native::Retake { generation, period };
+            (native::RETAKE, native::RequestArgs { retake })
+        }
         _ => (native::ACQUIRE, native::RequestArgs { generation }),
     }
 }
@@ -501,15 +539,23 @@ fn kill_request(request_id: u64) -> native::Request {
     }
 }
 
-/// Ready, Acknowledge, Focus and Set viewing carry their authority, and
+/// Ready, Acknowledge, Break, Focus and Set viewing carry their authority, and
 /// Focus and Set viewing their value as a flag.
 fn authorized(request: &Request, held: Authority) -> (u32, native::RequestArgs) {
     let authority = native_authority(held);
     match *request {
         Request::Focus(_, focused) => flag(native::FOCUS, authority, focused),
         Request::Viewing(_, viewing) => flag(native::VIEWING, authority, viewing),
-        Request::Acknowledge(_) => (native::ACKNOWLEDGE, native::RequestArgs { authority }),
-        _ => (native::READY, native::RequestArgs { authority }),
+        _ => (bare(request), native::RequestArgs { authority }),
+    }
+}
+
+/// The tag of a request that carries its authority alone.
+fn bare(request: &Request) -> u32 {
+    match request {
+        Request::Acknowledge(_) => native::ACKNOWLEDGE,
+        Request::Break(_) => native::BREAK,
+        _ => native::READY,
     }
 }
 
@@ -659,7 +705,7 @@ mod tests {
     /// FOC-01 and STA-08 (pure supplement, the header's `CM1_VIEWING` and
     /// `CM1_ACKNOWLEDGE`; #114): Set viewing goes as a flag under its
     /// authority, 1 for viewing and 0 for not, with zero reserved bytes;
-    /// Acknowledge as its authority alone, as Ready does.
+    /// Acknowledge and Break as their authority alone, as Ready does.
     #[test]
     fn viewing_and_acknowledge_become_their_native_requests() {
         let held = Authority {
@@ -684,6 +730,7 @@ mod tests {
         }
         for (request, tag) in [
             (Request::Acknowledge(held), native::ACKNOWLEDGE),
+            (Request::Break(held), native::BREAK),
             (Request::Ready(held), native::READY),
         ] {
             let request = native_request(11, &request, 1);
@@ -705,6 +752,28 @@ mod tests {
         );
         // SAFETY: every member of the arguments is plain data.
         assert_eq!(unsafe { request.args.generation }, 0);
+    }
+
+    /// ADR 0019 (pure supplement, the header's `CM1_YIELD` and
+    /// `CM1_RETAKE`): Yield names the instance's generation, and Retake
+    /// that generation and the period it retakes.
+    #[test]
+    fn yield_and_retake_name_the_instances_generation() {
+        let yielding = native_request(13, &Request::Yield, 7);
+        assert_eq!(
+            (yielding.tag, yielding.reserved, yielding.request_id),
+            (native::YIELD, 0, 13)
+        );
+        // SAFETY: the tag names the active member.
+        assert_eq!(unsafe { yielding.args.generation }, 7);
+        let retaking = native_request(14, &Request::Retake(4), 7);
+        assert_eq!(
+            (retaking.tag, retaking.reserved, retaking.request_id),
+            (native::RETAKE, 0, 14)
+        );
+        // SAFETY: as above.
+        let retake = unsafe { retaking.args.retake };
+        assert_eq!((retake.generation, retake.period), (7, 4));
     }
 
     /// ANN-03 and ANN-05 (pure supplement, the header's
@@ -788,6 +857,11 @@ mod tests {
             ends: true,
         };
         let paste = Request::Paste(held, paste);
+        let report = Request::Pointer(held, b"report".to_vec());
+        let request = native_request(11, &report, 1);
+        assert_eq!(request.tag, native::INPUT);
+        // SAFETY: the tag names the active member.
+        assert_eq!(unsafe { request.args.input }.bytes.length, 6);
         let request = native_request(10, &paste, 1);
         assert_eq!(request.tag, native::INPUT);
         // SAFETY: the tag names the active member, whose bytes `paste` holds.
@@ -1000,9 +1074,21 @@ mod tests {
         let of = |code| Declined::of(code, "why".to_owned());
         assert!(of(native::FULL).full);
         assert_eq!(Declined::full("why".to_owned()), of(native::FULL));
-        for declined in [of(native::CLOSED), of(native::FULL).lasting(), "why".into()] {
+        assert!(of(native::FULL).unsent);
+        let lasting = (of(native::FULL).lasting(), true);
+        for (declined, unsent) in [(of(native::CLOSED), false), lasting, ("why".into(), false)] {
             assert_eq!((declined.why.as_str(), declined.full), ("why", false));
+            assert_eq!((declined.unsent, declined.rejected), (unsent, false));
         }
+    }
+
+    /// Only what the daemon refused is known to have had no effect there.
+    #[test]
+    fn a_rejected_request_keeps_why_and_wants_no_room() {
+        let declined = Declined::rejected("stale".to_owned());
+        assert_eq!(declined.why, "stale");
+        assert_eq!((declined.full, declined.rejected), (false, true));
+        assert!(!Declined::full("full".to_owned()).rejected);
     }
 
     /// Counted library data is read as it is counted, a null pointer as

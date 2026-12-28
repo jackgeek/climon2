@@ -1102,7 +1102,7 @@ fn cfg01_the_guide_documents_every_default_and_the_escape_warning() {
     let prose = prose.split_once("\n\n").unwrap().0.replace('\n', " ");
     assert!(
         prose.contains(
-            "Ctrl+[ is Escape, so it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts."
+            "Ctrl+[ is Escape, so it delays bare Escape, and in the monitor an Alt key that your terminal sends as Escape and a letter can run the prefix command on that letter, such as Alt+X for Exit."
         ),
         "{prose}"
     );

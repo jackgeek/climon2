@@ -1,10 +1,12 @@
 """Find a passed own-hardware gate run of the same code as a push to main (#442, #447).
 
 A squash-merge of an up-to-date pull request gives main the tree its branch's
-head already had, and `quality.yml` gated that head on its push. This script
-looks for such a run: a successful `quality.yml` push run on a branch other
+head already had, and `quality.yml` gated that head: on its push, or in a run
+the merge loop started by hand (#1733), since a draft's push runs no gate. This
+script looks for such a run: a successful `quality.yml` run on a branch other
 than main whose head commit has the given tree and which passed every enabled
-gate selected for this push to main.
+gate selected for this push to main. Both kinds mutate what the branch changes
+against main (`tools/quality-scope.sh`).
 
 When no run has the tree at all, the script asks GitHub which pull
 request the push merged, takes the latest passed run on that pull request's
@@ -28,7 +30,8 @@ import sys
 from ci_github import ApiError, fixture_api, gh_api
 from quality_paths import gated, required_gates
 
-RUNS = "repos/{repo}/actions/workflows/quality.yml/runs?event=push&status=success&per_page=100"
+RUNS = "repos/{repo}/actions/workflows/quality.yml/runs?status=success&per_page=100"
+EVENTS = ("push", "workflow_dispatch")
 JOBS = "repos/{repo}/actions/runs/{run}/jobs?filter=latest&per_page=100"
 PULLS = "repos/{repo}/commits/{commit}/pulls"
 
@@ -96,7 +99,7 @@ def find(tree, commit, repo, api, required):
             run
             for run in api("GET", RUNS.format(repo=repo))["workflow_runs"]
             if run.get("head_branch") != "main"
-            and run.get("event") == "push"
+            and run.get("event") in EVENTS
             and run.get("status") == "completed"
             and run.get("conclusion") == "success"
         ]

@@ -6,6 +6,8 @@
 //! is this package's version, not the workspace's. It is built without the
 //! `test-hooks` faults: a fault injected into the process reaches only the
 //! hooked release under test, which exposes any call that crossed releases.
+//! It has the source's hook clock (`test-clock`), which only says what time
+//! it is, so a test's limits pass in both releases as the test says (#2167).
 
 #[path = "../../climon2-client/src"]
 mod client {

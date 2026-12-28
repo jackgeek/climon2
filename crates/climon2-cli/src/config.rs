@@ -14,7 +14,7 @@ use climon2_core::{
     exit::CLIMON2_ERROR,
     layout::HomeLayout,
 };
-use climon2_platform::home;
+use climon2_platform::{home, runtime};
 
 /// Prints the view `shown`, `path` and `form` ask for. `--defaults` never
 /// reads the file.
@@ -29,6 +29,7 @@ pub fn run(shown: Shown, path: Option<&str>, form: Form) -> Result<u32, Error> {
         shown,
         form,
         held: climon2_config::admissible,
+        folder: runtime::EXAMPLE_DIRECTORY,
     };
     let text = source.as_ref().and_then(ConfigSource::text);
     let view = view::render(&request, text)?;

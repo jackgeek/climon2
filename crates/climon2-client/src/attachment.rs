@@ -8,7 +8,7 @@
 
 use crate::{
     embedded::{self, Admission, Drained, Embedded, NativeError},
-    polling::{interrupted, invalid},
+    polling::{interrupted, invalid, wait},
 };
 use climon2_core::{
     exit::{CLIMON2_ERROR, ExitStatus},
@@ -46,6 +46,7 @@ const LOST: [&str; 2] = ["io_error", "truncated_frame"];
 /// A control period and the restoration within it, as the daemon named
 /// them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Authority {
     period: u64,
     restoration: u64,
@@ -205,6 +206,9 @@ pub(crate) enum Event {
     Opened,
     /// The Open was refused: its error.
     Refused(io::Error),
+    /// The daemon accepted a Ready: input is admitted for the rest of the
+    /// control period.
+    Admitted,
     /// The command's status, from its final result.
     Known(u32),
     /// Control granted under this authority, by an explicit attach or
@@ -249,17 +253,25 @@ const PARSERS: [(u32, Parser); 8] = [
     (native::REVOKED, revoked),
 ];
 
-/// The Open's answer; other requests' answers change nothing the bridge
-/// shows.
+/// The Open's answer, or a Ready's success; other requests' answers change
+/// nothing the bridge does.
 unsafe fn response(data: &RecordData) -> Option<Event> {
     // SAFETY (each): guaranteed by the caller.
     let response = unsafe { &data.response };
-    (response.request_id == OPEN).then(|| match response.outcome {
+    if response.request_id != OPEN {
+        return admitted(response);
+    }
+    Some(match response.outcome {
         native::OK => Event::Opened,
         _ => Event::Refused(io::Error::other(
             unsafe { NativeError::copy(&response.error) }.message,
         )),
     })
+}
+
+fn admitted(response: &native::Response) -> Option<Event> {
+    let readied = (response.outcome, response.result_tag) == (native::OK, native::READY_RESULT);
+    readied.then_some(Event::Admitted)
 }
 
 unsafe fn metadata(data: &RecordData) -> Option<Event> {
@@ -393,7 +405,7 @@ impl Attachment {
     /// something or `POLL` pass, then one delivery.
     fn answer(&self, signals: &Signals) -> io::Result<Option<Vec<Event>>> {
         interrupted(signals)?;
-        self.instance.wait(POLL)?;
+        wait(&mut [self.watch()], POLL)?;
         answered(self.receive()?)
     }
 

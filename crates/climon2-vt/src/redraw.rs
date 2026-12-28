@@ -9,7 +9,7 @@ use crate::{
     engine::Core,
     modes::model_cursor_style,
     render::{self, cells, saved_cursor, wrapped},
-    restore::{ALTERNATE, PROLOGUE, after_rows, history_row, modes, painted},
+    restore::{PROLOGUE, after_rows, enter_alternate, history_row, modes, painted},
 };
 use alacritty_terminal::{Grid, event::EventListener, grid::Dimensions, term::cell::Cell};
 
@@ -23,7 +23,7 @@ pub struct Redraw {
     pub older_omitted: bool,
 }
 
-/// The screen alone, with its cursor and modes, needs more than the budget,
+/// The screen alone, with its cursor, modes and unfinished sequence, needs more than the budget,
 /// so nothing is restored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenTooLarge {
@@ -33,21 +33,24 @@ pub struct ScreenTooLarge {
 }
 
 /// The restoration of the model whose engine is `core`, which shows at most
-/// `shown` history rows and has discarded older ones if `truncated`.
+/// `shown` history rows and has discarded older ones if `truncated`. It
+/// ends with `unfinished`, the sequence the model was fed only the
+/// beginning of: the bytes after the restoration are its rest (#1317).
 pub(crate) fn redraw<L: EventListener>(
     core: &mut Core<L>,
     shown: usize,
     truncated: bool,
+    unfinished: &[u8],
     budget: usize,
 ) -> Result<Redraw, ScreenTooLarge> {
     let screen = screen(core);
-    let needed = PROLOGUE.len() + screen.len();
+    let needed = PROLOGUE.len() + screen.len() + unfinished.len();
     if needed > budget {
         return Err(ScreenTooLarge { needed, budget });
     }
     let history = core.on_normal(|core| History::within(core.active(), shown, budget - needed));
     Ok(Redraw {
-        bytes: [PROLOGUE, &history.bytes, &screen].concat(),
+        bytes: [PROLOGUE, &history.bytes, &screen, unfinished].concat(),
         older_omitted: truncated || history.cut,
     })
 }
@@ -55,17 +58,21 @@ pub(crate) fn redraw<L: EventListener>(
 /// C2 to C5 in Direct presentation: the normal screen and its cursors, a
 /// pending wrap included so that entering the alternate screen saves it,
 /// the alternate screen over it if active, with its saved cursor, then every
-/// mode, after which the active screen's cursor is placed.
+/// mode and what later output relies on, after which the active screen's
+/// cursor is placed.
 fn screen<L: EventListener>(core: &mut Core<L>) -> Vec<u8> {
     let mut out = Vec::new();
-    core.on_normal(|core| painted(core.active(), true, &mut out));
+    let sets = core.on_normal(|core| {
+        painted(core.active(), true, &mut out);
+        core.active().cursor.charsets
+    });
     if core.alternate() {
-        out.extend_from_slice(ALTERNATE);
+        enter_alternate(sets, true, &mut out);
         render::screen(core.active(), &mut out);
-        saved_cursor(core.active(), &mut out);
+        saved_cursor(core.active(), true, &mut out);
     }
     let style = model_cursor_style(core.cursor_style());
-    modes(core.mode(), &style, core.active(), true, &mut out);
+    modes(&style, &core.onward(), true, &mut out);
     out
 }
 

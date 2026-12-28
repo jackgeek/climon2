@@ -39,10 +39,10 @@ use climon2_test_term::{
 use portable_pty::CommandBuilder;
 use std::{
     fs,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::{Duration, SystemTime},
 };
 use windows_sys::Win32::{
@@ -169,19 +169,41 @@ impl Home {
         for job in jobs {
             outside = outside.job(*job);
         }
-        outside.run(Duration::from_secs(300)).unwrap()
+        outside.run().unwrap()
     }
 
     fn list(&self, install: &Install) -> String {
+        self.listed(install, &[])
+    }
+
+    /// What `list` with `options` writes.
+    fn listed(&self, install: &Install, options: &[&str]) -> String {
         let output =
             climon2_test_term::process_outside_any_session(&mut Command::new(install.cli()))
                 .arg("list")
+                .args(options)
                 .env("CLIMON2_HOME", self.home())
                 .env("LOCALAPPDATA", self.local())
                 .output()
                 .unwrap();
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Waits until `list --json` shows session `id` terminating: its
+    /// daemon has taken a Kill and waits out the hang-up's grace.
+    fn wait_until_terminating(&self, install: &Install, id: &str) {
+        let lifecycle = || {
+            let listed = self.listed(install, &["--json"]);
+            let sessions: Vec<serde_json::Value> = serde_json::from_str(&listed).unwrap();
+            let session = sessions.iter().find(|session| session["session_id"] == id);
+            session.map(|session| session["state"]["lifecycle"].clone())
+        };
+        explained(
+            "the session terminating",
+            || (lifecycle()? == "terminating").then_some(()),
+            || self.listed(install, &["--json"]),
+        );
     }
 
     fn sessions(&self) -> Vec<SessionMetadata> {
@@ -199,14 +221,16 @@ impl Home {
         fs::read_to_string(self.home().join("logs").join(id).join("daemon.log")).unwrap()
     }
 
-    /// Waits until `count` clients of session `id` have created their
+    /// How many library instances the clients of session `id` have
+    /// created so far, as their logs say.
+    fn client_instances(&self, id: &str) -> usize {
+        self.session_logs(id).matches(CLIENT_INSTANCE).count()
+    }
+
+    /// Waits until the clients of session `id` have created `count`
     /// library instances, as their logs say.
     fn wait_for_client_instances(&self, id: &str, count: usize) {
-        explained(
-            "the clients' library instances",
-            || (self.session_logs(id).matches(CLIENT_INSTANCE).count() >= count).then_some(()),
-            || self.session_logs(id),
-        );
+        self.wait_for_session_log(id, CLIENT_INSTANCE, count);
     }
 
     /// Waits until session `id` has admitted its client, as the client's
@@ -214,13 +238,22 @@ impl Home {
     /// Its command's exit then reaches that client, and no longer refuses
     /// it as a session already ending (#437).
     fn wait_for_client_attached(&self, id: &str) {
-        self.wait_for_session_log(id, CLIENT_ATTACHED);
+        self.wait_for_session_log(id, CLIENT_ATTACHED, 1);
     }
 
-    fn wait_for_session_log(&self, id: &str, text: &str) {
+    /// Waits until session `id`'s client is its ready controller, as the
+    /// client's log says. Keys typed before, while it restores the screen,
+    /// are dropped, except the detach keys (#2213).
+    fn wait_for_client_ready(&self, id: &str) {
+        self.wait_for_session_log(id, CLIENT_READY, 1);
+    }
+
+    /// Waits until the logs of session `id` hold `text` at least `count`
+    /// times.
+    fn wait_for_session_log(&self, id: &str, text: &str, count: usize) {
         explained(
             text,
-            || self.session_logs(id).contains(text).then_some(()),
+            || (self.session_logs(id).matches(text).count() >= count).then_some(()),
             || self.session_logs(id),
         );
     }
@@ -258,12 +291,27 @@ impl Home {
     /// `c2 kill <selector>`, which starts no daemon, so it runs in the
     /// test's own job.
     fn kill(&self, install: &Install, selector: &str) -> std::process::Output {
-        climon2_test_term::process_outside_any_session(&mut Command::new(install.cli()))
-            .args(["kill", selector])
-            .env("CLIMON2_HOME", self.home())
-            .env("LOCALAPPDATA", self.local())
-            .output()
-            .unwrap()
+        self.kill_started(install, selector).1
+    }
+
+    /// [`Home::kill`], and when Windows created its process.
+    fn kill_started(
+        &self,
+        install: &Install,
+        selector: &str,
+    ) -> (SystemTime, std::process::Output) {
+        let killing =
+            climon2_test_term::process_outside_any_session(&mut Command::new(install.cli()))
+                .args(["kill", selector])
+                .env("CLIMON2_HOME", self.home())
+                .env("LOCALAPPDATA", self.local())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+        let [created, _] = process_times(killing.as_raw_handle());
+        (created, killing.wait_with_output().unwrap())
     }
 
     /// The process whose PID the session's command wrote to `name` in the
@@ -288,11 +336,16 @@ impl Held {
         Self(open(pid, access).expect("open the session's process"))
     }
 
-    /// The exit code, once the process ends within `timeout`.
-    fn exit_code(&self, timeout: Duration) -> Option<u32> {
-        let milliseconds = u32::try_from(timeout.as_millis()).unwrap();
+    /// The exit code, once the process ends, waited for as give-up code
+    /// waits.
+    fn ended_code(&self) -> Option<u32> {
+        give_up::poll_for(|| self.exit_code())
+    }
+
+    /// The exit code, if the process has ended, looked at without waiting.
+    fn exit_code(&self) -> Option<u32> {
         // The handle is open with SYNCHRONIZE.
-        if unsafe { WaitForSingleObject(self.0.as_raw_handle(), milliseconds) } != WAIT_OBJECT_0 {
+        if unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) } != WAIT_OBJECT_0 {
             return None;
         }
         let mut code = 0;
@@ -304,19 +357,29 @@ impl Held {
         Some(code)
     }
 
-    /// When the process ended; it must have.
+    /// When the process ended, as Windows recorded it; it must have.
     fn exit_time(&self) -> SystemTime {
-        let mut times = [FILETIME::default(); 4];
-        let [creation, exit, kernel, user] = &mut times;
-        // The handle is open with query access; the call writes four FILETIMEs.
-        assert_ne!(
-            unsafe { GetProcessTimes(self.0.as_raw_handle(), creation, exit, kernel, user) },
-            0
-        );
-        // FILETIME counts 100 ns intervals since 1601.
-        let intervals = (u64::from(exit.dwHighDateTime) << 32) | u64::from(exit.dwLowDateTime);
-        SystemTime::UNIX_EPOCH + Duration::from_nanos((intervals - 116_444_736_000_000_000) * 100)
+        process_times(self.0.as_raw_handle())[1]
     }
+}
+
+/// When the process `handle`, open with query access, was created and, if
+/// it has, ended, as Windows records them: no clock of the test's.
+fn process_times(handle: RawHandle) -> [SystemTime; 2] {
+    let mut times = [FILETIME::default(); 4];
+    let [creation, exit, kernel, user] = &mut times;
+    // The handle is open with query access; the call writes four FILETIMEs.
+    assert_ne!(
+        unsafe { GetProcessTimes(handle, creation, exit, kernel, user) },
+        0
+    );
+    // FILETIME counts 100 ns intervals since 1601.
+    let at = |time: &FILETIME| {
+        let intervals = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        SystemTime::UNIX_EPOCH
+            + Duration::from_nanos(intervals.saturating_sub(116_444_736_000_000_000) * 100)
+    };
+    [at(creation), at(exit)]
 }
 
 impl Drop for Held {
@@ -422,14 +485,17 @@ const HELD: &[&str] = &[
     "while (-not (Test-Path release)) { Start-Sleep -Milliseconds 50 }; exit -1073741510",
 ];
 
-/// [`HELD`], which first writes `mode con`'s report of its console's size
-/// to `seen.txt`.
+/// [`HELD`], which first writes its console's size to `seen.txt` as
+/// `<lines>x<columns>`. PowerShell reads the size as numbers, which
+/// `mode con`'s translated labels would hide on a system that is not in
+/// English (#459).
 const SIZED_HELD: &[&str] = &[
     "powershell",
     "-NoLogo",
     "-NoProfile",
     "-Command",
-    "mode con | Out-File -Encoding ascii seen.txt; \
+    "$size = $Host.UI.RawUI.WindowSize; \
+     ('{0}x{1}' -f $size.Height, $size.Width) | Out-File -Encoding ascii seen.txt; \
      while (-not (Test-Path release)) { Start-Sleep -Milliseconds 50 }; exit -1073741510",
 ];
 
@@ -500,7 +566,7 @@ fn homes_that_choose_one_folder_reach_and_clean_up_only_their_own_sessions() {
     let pid = killed.next().unwrap().daemon_pid;
     let daemon = Held::open(pid);
     end_process(pid);
-    assert!(daemon.exit_code(Duration::from_secs(300)).is_some());
+    assert!(daemon.ended_code().is_some());
     let listed = second.list(&install);
     assert!(listed.contains(&theirs) && !listed.contains(&stale));
     assert!(there(&stale), "another home's stale socket is left alone");
@@ -545,7 +611,7 @@ fn dropping_an_install_ends_every_process_still_running_from_it() {
     let [session] = home.sessions().try_into().unwrap();
     let daemon = Held::open(session.daemon_pid);
     drop(install);
-    assert!(daemon.exit_code(Duration::from_secs(300)).is_some());
+    assert!(daemon.ended_code().is_some());
 }
 
 /// #600: a session starts with the name, colour and note `exec` is given,
@@ -566,7 +632,7 @@ fn a_session_starts_with_the_annotations_exec_is_given() {
             ])
             .args(["--name", name, "--"])
             .args(command)
-            .run(Duration::from_secs(300))
+            .run()
             .unwrap()
     };
     let refused = started("a\tb", HELD);
@@ -603,7 +669,7 @@ fn the_command_sees_the_terminal_identity_and_its_session_at_the_fallback_size()
         .env("COLORTERM", "none")
         .args(["exec", "--detached", "--"])
         .args(command)
-        .run(Duration::from_secs(300))
+        .run()
         .unwrap();
     let id = session_id(&finished);
     home.wait_until_ended(&install);
@@ -653,7 +719,7 @@ fn exec_on_path(
         .env("PATHEXT", pathext)
         .args(["exec", "--detached", "--"])
         .args(command)
-        .run(Duration::from_secs(300))
+        .run()
         .unwrap()
 }
 
@@ -759,7 +825,7 @@ fn exec_from_a_working_directory_over_260_characters_exits_126() {
         .env("CLIMON2_CLI_CWD", &long)
         .args(["exec", "--detached", "--"])
         .args(HELD)
-        .run(Duration::from_secs(300))
+        .run()
         .unwrap();
     assert_eq!(finished.status, 126, "{finished:?}");
     assert!(
@@ -823,8 +889,7 @@ fn kill_hangs_up_waits_the_full_grace_ends_the_job_and_exits_0_once_cleaned_up()
     let child = home.written_process("child");
     let [session] = home.sessions().try_into().unwrap();
 
-    let started = SystemTime::now();
-    let killed = home.kill(&install, &id[..8]);
+    let (started, killed) = home.kill_started(&install, &id[..8]);
 
     assert_eq!(
         killed.status.code(),
@@ -839,7 +904,7 @@ fn kill_hangs_up_waits_the_full_grace_ends_the_job_and_exits_0_once_cleaned_up()
     assert!(home.sessions().is_empty(), "kill confirmed before cleanup");
     assert!(!Path::new(session.socket_path.as_str()).exists());
     // The pseudoconsole's close spares the child; the job's end does not.
-    assert_eq!(child.exit_code(Duration::ZERO), Some(0xC000_013A));
+    assert_eq!(child.exit_code(), Some(0xC000_013A));
     let grace = child.exit_time().duration_since(started).unwrap();
     assert!(
         grace >= Duration::from_secs(5),
@@ -884,7 +949,7 @@ fn the_store_build_of_pwsh_runs_in_the_session_job_and_ends_with_kill() {
     assert!(in_any_job(pid.trim().parse().unwrap()));
     let killed = home.kill(&install, &id[..8]);
     assert_eq!(killed.status.code(), Some(0), "{killed:?}");
-    assert!(leader.exit_code(Duration::ZERO).is_some());
+    assert!(leader.exit_code().is_some());
 }
 
 /// #321: `exec`, `attach` and the session's own client refuse to run without
@@ -954,20 +1019,18 @@ fn hosted_cli(install: &Install, home: &Home, arguments: &[&str]) -> Terminal {
 fn ctrl_c_during_kill_interrupts_the_client_and_kill_exits_with_its_status() {
     let (install, home) = (Install::new(&[]), Home::new());
     let id = session_id(&home.exec(&install, HELD));
-    warm_the_client(&install, &home, &id);
+    // The session killed has never had a client (#459).
+    warm_the_client(&install);
+    let before = home.client_instances(&id);
     let mut killing = hosted_cli(&install, &home, &["kill", &id[..8]]);
-    // The client submits the Kill as soon as its library instance exists. A
-    // second later the kill is still waiting out the hang-up's five-second
-    // grace (#450).
-    home.wait_for_client_instances(&id, 2);
-    std::thread::sleep(Duration::from_secs(1));
+    // The client submits the Kill as soon as its library instance exists,
+    // and the session terminates: the kill then waits out the hang-up's
+    // five-second grace (#450). One instance more than before is kill's,
+    // whatever else has logged one.
+    home.wait_for_client_instances(&id, before + 1);
+    home.wait_until_terminating(&install, &id);
     killing.press(Key::Char('c'), Modifiers::CTRL).unwrap();
-    assert_eq!(
-        killing.wait_exit(Duration::from_secs(300)).unwrap(),
-        130,
-        "{}",
-        killing.screen()
-    );
+    assert_eq!(killing.wait_exit().unwrap(), 130, "{}", killing.screen());
     home.wait_until_ended(&install);
 }
 
@@ -975,18 +1038,13 @@ fn ctrl_c_during_kill_interrupts_the_client_and_kill_exits_with_its_status() {
 /// the daemon it started, and with it the session's command.
 #[test]
 fn an_ordinary_exec_that_cannot_start_its_client_stops_its_daemon() {
-    if climon2_test_term::rerun_outside(Duration::from_secs(900)) {
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let (install, home) = (Install::new(&["climon2-client.exe"]), Home::new());
     let arguments: Vec<&str> = ["exec", "--"].iter().chain(HELD).copied().collect();
     let mut execing = hosted_cli(&install, &home, &arguments);
-    assert_eq!(
-        execing.wait_exit(Duration::from_secs(300)).unwrap(),
-        125,
-        "{}",
-        execing.screen()
-    );
+    assert_eq!(execing.wait_exit().unwrap(), 125, "{}", execing.screen());
     assert!(
         execing.screen().replace('\n', "").contains(concat!(
             "needs climon2 ",
@@ -1000,20 +1058,21 @@ fn an_ordinary_exec_that_cannot_start_its_client_stops_its_daemon() {
     assert!(install.daemon_stopped());
 }
 
-/// Attaches to session `id` and detaches again, so that the install's client
-/// and its library have been launched once, and a later client's cold
-/// launch, slow under load, is not charged to kill's deadline (#450).
-fn warm_the_client(install: &Install, home: &Home, id: &str) {
-    let mut attaching = hosted_cli(install, home, &["attach", &id[..8]]);
-    home.wait_for_client_attached(id);
+/// Attaches to a session in a home of its own, detaches again and ends that
+/// session, so that the install's client and its library have been launched
+/// once, and a later client's cold launch, slow under load, is not charged
+/// to kill's deadline (#450). The session a test goes on to use is left
+/// with no client (#459).
+fn warm_the_client(install: &Install) {
+    let home = Home::new();
+    let id = session_id(&home.exec(install, HELD));
+    let mut attaching = hosted_cli(install, &home, &["attach", &id[..8]]);
+    home.wait_for_client_ready(&id);
     attaching.press(Key::Char(']'), Modifiers::CTRL).unwrap();
     attaching.type_text("d").unwrap();
-    assert_eq!(
-        attaching.wait_exit(Duration::from_secs(300)).unwrap(),
-        0,
-        "{}",
-        attaching.screen()
-    );
+    assert_eq!(attaching.wait_exit().unwrap(), 0, "{}", attaching.screen());
+    fs::write(home.work().join("release"), b"").unwrap();
+    home.wait_until_ended(install);
 }
 
 /// The session a test starts another inside.
@@ -1048,6 +1107,9 @@ fn nested_command(
 
 /// What the client logs once its session has admitted it.
 const CLIENT_ATTACHED: &str = "client attached";
+
+/// What the client logs once it is the ready controller, which reads keys.
+const CLIENT_READY: &str = "client ready";
 
 /// What a client's library logs once its instance exists.
 const CLIENT_INSTANCE: &str = "client instance created";
@@ -1095,7 +1157,7 @@ fn release_the_only_session(terminal: &mut Terminal, home: &Home) {
     home.wait_for_client_attached(&id);
     fs::write(home.work().join("release"), b"").unwrap();
     assert_eq!(
-        terminal.wait_exit(Duration::from_secs(300)).unwrap(),
+        terminal.wait_exit().unwrap(),
         0xC000_013A,
         "{}",
         terminal.screen()
@@ -1109,7 +1171,7 @@ fn release_the_only_session(terminal: &mut Terminal, home: &Home) {
 /// log. `--nested` starts the session with neither warning nor wait.
 #[test]
 fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
-    if climon2_test_term::rerun_outside(Duration::from_secs(900)) {
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let (install, home) = (Install::new(&[]), Home::new());
@@ -1121,33 +1183,29 @@ fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
     };
 
     let mut cancelled = nested_cli(&install, &home, &[]);
-    cancelled
-        .wait_for_text(PROMPT, Duration::from_secs(300))
-        .unwrap();
+    cancelled.wait_for_text(PROMPT).unwrap();
+    // The prompt reads its keys in order, Ctrl+C among them as a key, so
+    // Ctrl+C is answered only once it has read the text before it: had
+    // that started anything, it would show.
     cancelled.type_text("typed, not Enter").unwrap();
-    std::thread::sleep(Duration::from_secs(1));
+    cancelled.press(Key::Char('c'), Modifiers::CTRL).unwrap();
+    assert_eq!(
+        cancelled.wait_exit().unwrap(),
+        130,
+        "{}",
+        cancelled.screen()
+    );
     let screen = cancelled.screen();
     assert!(
         screen.contains(warning) && screen.contains(PROMPT),
         "{screen}"
     );
     assert!(home.sessions().is_empty());
-    cancelled.press(Key::Char('c'), Modifiers::CTRL).unwrap();
-    assert_eq!(
-        cancelled.wait_exit(Duration::from_secs(300)).unwrap(),
-        130,
-        "{}",
-        cancelled.screen()
-    );
-    assert!(home.sessions().is_empty());
     // Only the general log's folder.
     assert_eq!(session_logs(), 1);
 
     let mut started = nested_cli(&install, &home, &[]);
-    started
-        .wait_for_text(PROMPT, Duration::from_secs(300))
-        .unwrap();
-    std::thread::sleep(Duration::from_secs(1));
+    started.wait_for_text(PROMPT).unwrap();
     assert!(home.sessions().is_empty(), "{}", started.screen());
     started.press(Key::Enter, Modifiers::NONE).unwrap();
     release_the_only_session(&mut started, &home);
@@ -1173,11 +1231,11 @@ fn the_tests_start_exec_outside_the_session_they_run_in() {
     const MARKER: &str = "CLIMON2_TEST_IN_A_SESSION";
     if std::env::var_os(MARKER).is_none() {
         let finished = Outside::new(std::env::current_exe().unwrap())
-            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .args(climon2_test_term::fixture_args(NAME))
             .env(MARKER, "1")
             .env("CLIMON2_SESSION_ID", "outer")
             .env("CLIMON2_SESSION_DEPTH", "1")
-            .run(Duration::from_secs(900))
+            .run()
             .unwrap();
         assert!(
             finished.status == 0 && finished.stdout.contains("1 passed"),
@@ -1213,7 +1271,7 @@ fn the_tests_start_exec_outside_the_session_they_run_in() {
 /// (#1175).
 #[test]
 fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
-    if climon2_test_term::rerun_outside(Duration::from_secs(900)) {
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let (install, home) = (Install::new(&[]), Home::new());
@@ -1222,9 +1280,7 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     command.env("CLIMON2_CLI_HOLD", &hold);
     command.env("CLIMON2_PROMPT_TRACE", hold.with_extension("trace"));
     let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
-    terminal
-        .wait_for_text(PROMPT, Duration::from_secs(300))
-        .unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     terminal.resize(40, 120).unwrap();
     give_up::wait_for("the console to report 120x40", || {
         (console_size(terminal.pid()) == "120x40").then_some(())
@@ -1232,7 +1288,7 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
     let size = explained(
         "the command's size in seen.txt",
-        || mode_size(&fs::read_to_string(&seen).unwrap_or_default()),
+        || seen_size(&fs::read_to_string(&seen).unwrap_or_default()),
         || {
             let text = fs::read_to_string(&seen).unwrap_or_default();
             format!(
@@ -1283,26 +1339,23 @@ fn stalled(terminal: &mut Terminal, home: &Home, hold: &Path) -> String {
     )
 }
 
-/// `<lines>x<columns>` from `mode con`'s report, once both its lines are
-/// whole.
-fn mode_size(text: &str) -> Option<String> {
-    let value = |label: &str| {
-        text.split_inclusive('\n')
-            .find(|line| line.contains(label) && line.ends_with('\n'))
-            .and_then(|line| line.split_whitespace().last())
-    };
-    Some(format!("{}x{}", value("Lines:")?, value("Columns:")?))
+/// `<lines>x<columns>` as [`SIZED_HELD`] wrote it, once its line is whole.
+fn seen_size(text: &str) -> Option<String> {
+    let line = text.split_inclusive('\n').next()?;
+    line.ends_with('\n').then(|| line.trim().to_owned())
 }
 
-/// #437: `release_the_only_session` releases the command only once the
-/// client has attached. With the CLI held before its client
-/// (`CLIMON2_CLI_HOLD`), the session runs with no client and its logs show
-/// no attach; once the CLI goes on, the client attaches and the command's
-/// status reaches it. The session is kept (`--keep`), so a slow runner's
-/// hold outlasting the five-second attach deadline cannot end it (#1175).
+/// #437: what `CLIMON2_CLI_HOLD` gives the tests that use it. With the CLI
+/// held before its client, the session runs with no client and its logs
+/// show no attach; once the CLI goes on, the client attaches and the
+/// command's status reaches it. It does not show that
+/// `release_the_only_session` waits for the attach: a release that came
+/// too early would pass here whenever the client still won the race
+/// (#459). The session is kept (`--keep`), so a slow runner's hold
+/// outlasting the five-second attach deadline cannot end it (#1175).
 #[test]
-fn a_nested_session_is_released_only_once_its_client_has_attached() {
-    if climon2_test_term::rerun_outside(Duration::from_secs(900)) {
+fn a_held_cli_leaves_its_session_without_a_client_until_it_goes_on() {
+    if climon2_test_term::rerun_outside() {
         return;
     }
     let (install, home) = (Install::new(&[]), Home::new());
@@ -1310,9 +1363,7 @@ fn a_nested_session_is_released_only_once_its_client_has_attached() {
     let mut command = nested_command(&install, &home, &["--keep"], HELD);
     command.env("CLIMON2_CLI_HOLD", &hold);
     let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
-    terminal
-        .wait_for_text(PROMPT, Duration::from_secs(300))
-        .unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
     let id = the_only_session(&terminal, &home);
     explained(
@@ -1340,7 +1391,9 @@ fn console_size(pid: u32) -> String {
     use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW: the probe leaves its own console for `pid`'s.
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "climon2_console_size_probe", "--nocapture"])
+        .args(climon2_test_term::fixture_args(
+            "climon2_console_size_probe",
+        ))
         .env(CONSOLE_OF, pid.to_string())
         .creation_flags(0x0800_0000)
         .output()

@@ -16,12 +16,15 @@ pub enum Source {
     Settings,
     /// The saved key bindings file, `keybindings.toml` (#853).
     Saved,
+    /// Routing itself: the focus commands' keys, which nothing changes
+    /// (#1499).
+    Fixed,
 }
 
 impl Source {
     /// How the key bindings screen names it.
     pub fn name(self) -> &'static str {
-        ["default", "settings", "saved"][self as usize]
+        ["default", "settings", "saved", "fixed"][self as usize]
     }
 }
 
@@ -91,12 +94,12 @@ impl Keymap {
     }
 
     /// Where `command`'s keys come from: the saved file, the take-control
-    /// setting, or the defaults, even when that leaves it none.
+    /// setting, or the table, even when that leaves it none.
     pub fn source(&self, command: Command) -> Source {
         self.sources
             .iter()
             .find(|(each, _)| *each == command)
-            .map_or(Source::Default, |(_, source)| *source)
+            .map_or(from_table(command), |(_, source)| *source)
     }
 
     /// The command other than `command` whose key `key` is, where the two
@@ -139,10 +142,18 @@ impl Keymap {
     }
 
     /// The command whose key `key` is inside the element `scope` names,
-    /// without the prefix: the take-control key on the placeholder, an
+    /// without the prefix: the take-control key on the take control screen, an
     /// annotations editor's or a links dialog's own command.
     pub fn local(&self, scope: Scope, key: Key) -> Option<Command> {
         self.bound(scope, key)
+    }
+
+    /// Whether `key` is a command's inside some element: there that command
+    /// has it, before one whose keys act everywhere.
+    pub fn is_local(&self, key: Key) -> bool {
+        let local = |command: &Command| command.scope() != Scope::Everywhere;
+        let mut keys = self.keys.iter().filter(|(command, _)| local(command));
+        keys.any(|(_, keys)| keys.iter().any(|(each, _)| *each == key))
     }
 
     fn bound(&self, scope: Scope, key: Key) -> Option<Command> {
@@ -154,13 +165,30 @@ impl Keymap {
     }
 
     /// `command`'s keys spelled for `mode`, as the palette shows them: a
-    /// key that needs the prefix after it, `Ctrl+5 then G`; one that acts
-    /// only inside an element, alone. In Prefixed mode, where every key
-    /// follows the prefix, a key without Ctrl or Alt comes first, so a hint
-    /// that names one key says `Ctrl+5 then G`.
+    /// key that needs the prefix after it, `Ctrl+5 then Ctrl+G`; one that
+    /// acts only inside an element, alone. They come in the same order in
+    /// both modes, so a hint that names one key names the same one.
     pub fn spelled(&self, command: Command, mode: KeyMode) -> Vec<String> {
         let spelled = self.spelled_keys(command, mode).into_iter();
         spelled.map(|(_, text)| text).collect()
+    }
+
+    /// [`Keymap::spelled`] as a palette opened over `modal` shows them: while
+    /// the links dialog is closed a relay command's key says where it acts,
+    /// `P in the dialog` (links-dialog.md, "From the palette").
+    pub fn spelled_over(
+        &self,
+        command: Command,
+        mode: KeyMode,
+        modal: Option<Modal>,
+    ) -> Vec<String> {
+        let closed = command.scope() == Scope::LinksDialog && modal != Some(Modal::LinksDialog);
+        let spelled = self.spelled(command, mode).into_iter();
+        let shown = |key: String| match closed {
+            true => format!("{key} in the dialog"),
+            false => key,
+        };
+        spelled.map(shown).collect()
     }
 
     /// [`Keymap::spelled`], each with the key it spells; Send prefix's
@@ -168,12 +196,9 @@ impl Keymap {
     pub fn spelled_keys(&self, command: Command, mode: KeyMode) -> Vec<(Option<Key>, String)> {
         let prefix = self.prefix;
         let doubled = (command == SEND_PREFIX).then(|| (None, format!("{prefix} then {prefix}")));
-        let mut keys: Vec<Key> = self.keys(command).iter().map(|(key, _)| *key).collect();
-        if mode == KeyMode::Prefixed {
-            keys.sort_by_key(|key| modified(*key));
-        }
         let local = command.scope() != Scope::Everywhere;
-        let keys = keys.into_iter().map(|key| match local || alone(mode, key) {
+        let keys = self.keys(command).iter().map(|(key, _)| *key);
+        let keys = keys.map(|key| match local || alone(mode, key) {
             true => (Some(key), key.to_string()),
             false => (Some(key), format!("{prefix} then {key}")),
         });
@@ -200,10 +225,15 @@ fn defaults(command: Command, prefix: Key) -> Vec<(Key, Source)> {
     command
         .defaults()
         .iter()
-        .map(|text| Key::parse(text).expect("every default is a key"))
+        .map(|text| Key::named(text).expect("every default is a key"))
         .filter(|key| *key != prefix)
-        .map(|key| (key, Source::Default))
+        .map(|key| (key, from_table(command)))
         .collect()
+}
+
+/// Where a key the command table gives `command` comes from.
+fn from_table(command: Command) -> Source {
+    [Source::Default, Source::Fixed][usize::from(command.fixed())]
 }
 
 /// Gives `command` exactly the keys `set`, from `source`, taking each from
@@ -226,7 +256,7 @@ fn bind_as(
 /// Whether `one` and `other` may not both have `key`: their keys act in
 /// one place, or one's act in an element and the other acts over it with
 /// `key` alone, a Ctrl or Alt key. A plain key in an element is no prefix
-/// command, so the links dialog's `P` and the palette's prefix `P` agree.
+/// command, so the links dialog's `P` and a prefix command's `P` agree.
 pub(super) fn clash(one: Command, other: Command, key: Key) -> bool {
     one.scope() == other.scope() || modified(key) && (over(one, other) || over(other, one))
 }
@@ -243,6 +273,6 @@ fn modal(scope: Scope) -> Option<Modal> {
     match scope {
         Scope::AnnotationsEditor => Some(Modal::AnnotationsEditor),
         Scope::LinksDialog => Some(Modal::LinksDialog),
-        Scope::Everywhere | Scope::Placeholder => None,
+        Scope::Everywhere | Scope::TakeControlScreen => None,
     }
 }

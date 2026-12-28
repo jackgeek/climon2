@@ -1,10 +1,7 @@
-use climon2_fixtures::BOUND;
 use std::{
     env, fs,
     io::{self, Write},
     process::ExitCode,
-    thread,
-    time::{Duration, Instant},
 };
 
 fn main() -> ExitCode {
@@ -37,13 +34,11 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
             let initial = climon2_fixtures::size()?;
             print!("resize-ready");
             io::stdout().flush()?;
-            let deadline = Instant::now() + BOUND;
-            while climon2_fixtures::size()? == initial {
-                if Instant::now() >= deadline {
-                    return Err("resize deadline exceeded".into());
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
+            let resized = climon2_fixtures::poll_for(|| match climon2_fixtures::size() {
+                Ok(size) if size == initial => None,
+                other => Some(other),
+            });
+            resized.ok_or("resize deadline exceeded")??;
             continue;
         }
         if action == "ignore-sighup" {
@@ -92,13 +87,6 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
                 let signal: nix::sys::signal::Signal = name.parse()?;
                 nix::sys::signal::raise(signal)?;
             }
-            "sleep" => {
-                let duration = Duration::from_millis(value.parse()?);
-                if duration > BOUND {
-                    return Err("sleep exceeds the fixture bound".into());
-                }
-                thread::sleep(duration);
-            }
             _ => return Err(format!("unknown fixture action: {action}").into()),
         }
     }
@@ -138,14 +126,8 @@ fn echo_until(expected: &str) -> io::Result<()> {
 /// Waits until `path` exists, so a test (or a library host) can order this
 /// fixture's next output after something it observed, without a sleep.
 fn await_file(path: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let deadline = Instant::now() + BOUND;
-    while !std::path::Path::new(path).exists() {
-        if Instant::now() >= deadline {
-            return Err(format!("{path} never appeared").into());
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    Ok(())
+    let appeared = climon2_fixtures::poll_for(|| std::path::Path::new(path).exists().then_some(()));
+    appeared.ok_or_else(|| format!("{path} never appeared").into())
 }
 
 /// Starts a copy of this fixture running `script` like a daemon would: in its own session,
@@ -190,11 +172,9 @@ fn detach(script: &[&String]) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     drop(started);
-    // Until the child leads its own session, this fixture exiting would hang it up.
-    let timeout = PollTimeout::try_from(BOUND).map_err(|_| "fixture bound exceeds poll")?;
+    // Until the child leads its own session, this fixture exiting would hang it up. The
+    // child always execs or exits, closing `started`, so the poll needs no bound of its own.
     let mut descriptors = [PollFd::new(ready.as_fd(), PollFlags::POLLIN)];
-    if poll(&mut descriptors, timeout)? == 0 {
-        return Err("detached child never started its session".into());
-    }
+    poll(&mut descriptors, PollTimeout::NONE)?;
     Ok(())
 }

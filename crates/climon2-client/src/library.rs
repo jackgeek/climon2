@@ -22,6 +22,7 @@ use std::{
 
 mod allocation;
 mod allowance;
+pub(crate) mod clock;
 mod connection;
 mod failure;
 mod families;
@@ -31,13 +32,13 @@ mod hooks;
 mod instance;
 mod kill;
 mod link;
+#[cfg(target_os = "linux")]
+#[path = "library.linux.rs"]
+mod linux;
 mod records;
 mod request;
 mod startup;
 mod stream;
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-#[path = "library/linux.rs"]
-mod unwinder;
 mod warm;
 
 /// The release identity: the version folder name, compiled in.

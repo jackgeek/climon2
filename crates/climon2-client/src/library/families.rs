@@ -8,9 +8,9 @@ use climon2_core::wire::{Advertisement, Families, Family, Mode, Requested};
 /// Core (roles, control, restoration and display), passive monitor entry,
 /// titles, application focus (#94), status with viewing and
 /// acknowledgement (#95), notifications and progress (#98), Ctrl+Break
-/// (#326), clipboard copies (#476) and annotations (#607): every
-/// revision-1 family.
-pub(super) const RELAYED: [Family; 10] = [
+/// (#326), clipboard copies (#476), annotations (#607), and Yield and
+/// Retake (ADR 0019): every revision-1 family.
+pub(super) const RELAYED: [Family; 11] = [
     Family::DaemonWireV1,
     Family::MonitorV1,
     Family::TitleV1,
@@ -21,6 +21,7 @@ pub(super) const RELAYED: [Family; 10] = [
     Family::BreakV1,
     Family::ClipboardV1,
     Family::AnnotationsV1,
+    Family::YieldV1,
 ];
 
 /// The relayed family `token` names, if any.

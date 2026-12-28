@@ -1,23 +1,28 @@
 # Monitor annotations editor
 
-**Agreed specification, not implemented**, from
+**Agreed specification, implemented**, from
 [Specify the annotations drawer](https://github.com/jackgeek/climon2/issues/613),
 amended by the
 [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574),
-which moved the editing from a drawer at the bottom of the host into the
-status drawer, by the owner's answers of 2026-12-11 on that ticket about
-small hosts, chrome off and a host that shrinks while a draft is unsaved, by
-the owner's decision of 2026-12-16
-([#1203](https://github.com/jackgeek/climon2/issues/1203)) that a colour is
-saved the moment it is chosen, with no preview, and by the owner's decision of
+by the owner's answers of 2026-12-11 on that ticket about small hosts, chrome
+off and a host that shrinks while a draft is unsaved, by the owner's decision
+of 2026-12-16 ([#1203](https://github.com/jackgeek/climon2/issues/1203)) that
+a colour is saved the moment it is chosen, by the owner's decision of
 2026-12-17 ([#1210](https://github.com/jackgeek/climon2/issues/1210)) that a
-session can have any of the 16 ANSI colours, black and bright black included.
-It is part of the redesigned monitor interface whose design record is
+session can have any of the 16 ANSI colours, black and bright black included,
+and by
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455)
+([#1287](https://github.com/jackgeek/climon2/issues/1287)), which moved the
+editor from the status drawer grown downward to a panel under the session
+that resizes it, and which holds the keys only while it is focused.
+It is part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md).
-[Chrome](chrome.md) defines drawers, the status drawer and the status bar,
-chrome on and off and the drawer tint; [keys](keys.md) defines commands, modal
-elements and what session commands act on; [toasts](toasts.md) and the
-[sessions drawer](sessions-drawer.md) say where names and colours show.
+[Chrome](chrome.md) defines drawers, [the band](chrome.md#the-band),
+[the session frame](chrome.md#the-session-frame), chrome on and off and the
+drawer tint; [keys](keys.md) defines commands, modal elements,
+[areas and Tab](keys.md#areas-and-tab) and what session commands act on;
+[toasts](toasts.md) and the [sessions drawer](sessions-drawer.md) say where
+names and colours show.
 
 ## Terms
 
@@ -29,11 +34,13 @@ sends every change to each connection that selected the `annotations-v1`
 family; a client changes them with
 [Set annotations](../../protocol/daemon-client/request-set-annotations.md),
 which also gives the limits. The **annotations editor** is where the user
-edits them: the [status drawer](chrome.md#the-status-drawer), or the status
-bar, grown downward to hold them. Each of its three parts is a **field**. The
-**draft** of the name or the note is what the user has typed but not yet
-saved; the colour has no draft, because it is
-[saved as it is chosen](#the-colour-picker).
+edits them: a panel under the session's frame, beside the small sessions
+drawer, that takes its rows from the session. Each of its three parts is a
+**field**. The **draft** of the name or the note is what the user has typed
+but not yet saved; the colour has no draft, because it is
+[saved as it is chosen](#the-colour-picker). While the editor is open it is
+an [area](../../../../GLOSSARY.md#monitor-interface), a part of the
+screen that can hold the keys, and its fields are its stops.
 
 ## Opening
 
@@ -43,101 +50,128 @@ session. With none, its commands are unavailable. On a host under 5 rows
 they are unavailable too, with the reason `Host too small`, shown in the
 [command palette](keys.md#command-palette) as any unavailable command is.
 
-| Command | Default keys | Opens on |
+| Command | Default key | Opens on |
 |---|---|---|
-| Edit annotations | prefix `D`, or a click on the status drawer's label | The name |
-| Rename session | prefix `R` | The name |
-| Colour session | prefix `C` | The colour |
+| Edit annotations | `Ctrl+E`, or a click on the band's label | The name |
+| Rename session | `Ctrl+R` | The name |
+| Colour session | `Ctrl+U` | The colour |
 | Edit session note | prefix `N` | The note |
 
-The status drawer, or the status bar, slides down over the session to make
-room for the fields, fading the cells it covers; with animations off it
-appears at once. The session keeps its size: the editor covers it and never
-shrinks it. The editor is modal, and the session is not
-[viewed](../../../../GLOSSARY.md#status-and-attention) while it is open. While
+These are the [default keys](keys.md#default-keys) in Direct mode. In
+Prefixed mode each is the prefix, then the same key. Edit session note has no
+free Ctrl key, so it is the prefix, then `N`, in both modes. Inside the
+editor, `Ctrl+R` is Revert field, as [keys](#keys) says.
+
+The editor opens holding the keys, on the command's field. It **resizes** the
+session; it never covers it. Opening and closing the editor, and showing and
+clearing its [message row](#layout), each resize the session once. While
 [every drawer is hidden](chrome.md#hiding-every-drawer), opening the editor
 brings the drawers back first, as any command that opens a drawer does.
 
+While the editor is open, the band hides its command-palette hint, which
+returns when the editor closes.
+
+When the editor is already open on that session but does not hold the keys,
+one of its commands gives it the keys back, on the command's field, rather
+than opening it again.
+
 ## Layout
 
-Full width, at the top of the host. The status drawer's own row stays at the
-top, and the fields appear beneath it; an open sessions drawer starts below
-the editor.
-
-**With chrome on**, the fields sit inside the status drawer's rounded border,
-which grows downward around them. The border is in the session's stored
-colour, or bright black without one, and its title becomes
-` annotations: <label> `, the label being that session's `name • title`. The
-border shows only that title: the
-[command-palette hint](chrome.md#the-status-drawer) leaves it while the editor
-is open, and returns when the editor closes.
+The editor sits under the session's frame and beside the small or
+[collapsed](sessions-drawer.md#the-collapsed-drawer) sessions drawer, two
+cells in from the drawer's edge, and reaches the host's right edge. It keeps
+the session's colour: its heading's label is in that colour, and with chrome
+on the session's frame in that colour runs along its top. With no drawer
+showing it spans the host's width.
 
 ```text
-╭─ annotations: api • vim notes.txt ─────────────────────────────────────╮
-│ Running              Controlling       Direct                          │
-│ Name   api                                                             │
-│ Colour  ∅  ▌  ▌  ▌  ▌  ▌  ▌ [▌] ▌  cyan                                │
-│            ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌                                      │
-│ ─────────────────────────────────────────────────────────────────────  │
-│ Deploys from main.                                                     │
-│ Ask Sam before killing it.                                             │
-│                                                                        │
-│ Changed on another monitor                                             │
-╰────────────────────────────────────────────────────────────────────────╯
+  Annotations  api • vim notes.txt                      Ctrl+R: Revert field
+  Name                      Note
+  [ api                  ]  [ Deploys from main. Ask Sam before killing     ]
+  Colour              cyan  [ it.                                           ]
+   ∅ █ █ █ █ █ █[█]█        [                                               ]
+     █ █ █ █ █ █ █ █        [                                               ]
+  Not saved. Esc again discards it
 ```
 
-1. The status drawer's inside row, as [chrome](chrome.md#the-status-drawer)
-   describes it.
-2. `Name`, then the name field, one line.
-3. `Colour`, then the colour picker, two lines.
-4. A `─` separator in bright black.
-5. The note, 3 lines, or fewer when the cap below leaves less room, but never
-   fewer than one. The editor grows with the note up to half the host's
-   height; beyond that the note scrolls inside it.
-6. The message line, only while there is a message.
+1. **The heading row.** `Annotations` in bold, then the session's label, bold
+   in its colour. At the right is the **Revert cue**,
+   `Ctrl+R: Revert field`, or `Revert field` with key hints off, naming the
+   key Revert field actually has. The cue shows only once the focused field
+   differs from its value when it was focused, and never while the editor is
+   [read-only](#read-only). It ends above the note's closing bracket, and a
+   label that would reach it is cut two cells short of it. A click on the cue
+   reverts the field, as `Ctrl+R` does.
+2. **Captions.** `Name` and `Note` sit above their fields, and `Colour` above
+   the picker. The focused field's caption is bold.
+3. **The left column**, 24 cells wide: the bracketed name field; then the
+   `Colour` caption, with the colour's name, or `none`, at the column's
+   right; then the [colour picker](#the-colour-picker)'s two rows.
+4. **The note**, two cells to the right of the column: a bracketed field a
+   fixed 4 lines tall, reaching the editor's right edge, that wraps long lines
+   to its width. A [scroll bar](chrome.md#scroll-bars) runs down its right
+   side. The field never grows: a longer note scrolls inside it.
+5. **The message row**, under the fields, present only while there is a
+   message.
 
-Where rows run short the separator, and then the note line, can give way, as
-[where rows run short](#where-rows-run-short) says.
+So the editor is 6 rows tall, plus the message row while there is a message.
+No field has a [placeholder](../../../../GLOSSARY.md#attachment-and-control),
+an empty field's italic text.
 
-The labels are in the default foreground, in a 7-cell column.
+**Compact.** On a host under 16 rows, or with under 60 cells beside the
+drawer, the editor uses one row per field:
 
-The half-height cap limits only the note. The status row, `Name` and both
-lines of `Colour` always show, and so does the separator wherever the host has
-a row for it, even where they alone take more than half the host; the note
-grows into the space left, up to half the host's height, then scrolls.
+```text
+  Name   [ api                ]  cyan
+  Colour ∅ █ █ █ █ █ █[█]█
+           █ █ █ █ █ █ █ █
+  Note   [ Deploys from main. Ask Sam before killing it.      ]
+```
 
-**With chrome off**, the status bar stays as it is, but for its
-command-palette hint, and the fields sit below it on the drawer
-[tint](chrome.md#chrome-on-and-off), with no frame. Where the tint cannot be
-made, a `─` edge in bright black runs along the bottom of the fields, unless
-the fields already reach the cap, or the limit of a small host below. The
-status bar hides its command-palette hint while the editor is open, as the
-border does with chrome on, because the palette cannot open from inside the
-modal editor; the hint returns when the editor closes.
+The labels `Name`, `Colour` and `Note` sit inline in a 7-cell column, bold for
+the focused field. The colour's name follows the name field where it fits.
+The picker keeps its two rows, and the note is one line tall, wrapping and
+scrolling as the four-line field does. There is no heading and no Revert cue,
+but `Ctrl+R` still works. That is 4 rows, plus the message row.
 
-**On a small host**, under 8 rows, where the status bar shows even with
-chrome on, the editor opens below the bar as it does with chrome off. The note
-shrinks to one line that scrolls inside it. The editor leaves one row of the
-session showing where it can, but the fields come first: it covers the whole
-host at 5 and 6 rows, and at 7 rows while there is a message.
+**Full width.** With under 40 cells beside the drawer, the editor takes the
+host's whole width under the drawer, which ends above it. It is then compact
+too.
+
+**Chrome on**, with the [session frame](chrome.md#the-session-frame) drawn,
+the editor sits under the frame's bottom edge on the terminal's own
+background, and the frame sets it apart from the session.
+
+**Chrome off, or under 8 rows**, there is no session frame. The editor sits on
+the drawer [tint](chrome.md#chrome-on-and-off), with no frame. Where the tint
+cannot be made, a bright black `─` edge runs along its top, on a row of its
+own, wherever the host leaves a row for it and at least one row of the
+session; otherwise the edge does not show. With chrome on, the editor is drawn
+the same way on a host where the session frame would leave the session no
+row above the editor.
 
 ### Where rows run short
 
-The status row, `Name` and both lines of the colour picker always show. When
-the rest does not fit, the separator goes first. If there is still no row for
-a message, the message takes the note line's place. What gave way to a message
-comes back at the next keypress, which clears the message.
+The band and every field always show. The editor leaves the session a row
+where it can, but the fields come first, so the editor may take every row
+under the band. If there is no row for a message, the message takes the note
+line's place. What gave way to a message comes back at the next keypress,
+which clears the message.
+
+On a host under 16 rows the editor is compact, so it needs 4 rows, or 5 with a
+message, under the band:
 
 | Host | Without a message | With a message |
 |---|---|---|
-| 5 rows | No separator; the note line shows. The whole host is covered. | No separator, and the message replaces the note line. The whole host is covered. |
-| 6 rows | Everything shows. The whole host is covered. | No separator; the note line and the message show. The whole host is covered. |
-| 7 rows | Everything shows. One row of the session is left. | Everything shows. The whole host is covered. |
-| 8 rows, chrome on | Everything shows inside the border. The whole host is covered. | No separator; the note line and the message show. The whole host is covered. |
-| 9 rows, chrome on | Everything shows inside the border. One row of the session is left. | Everything shows. The whole host is covered. |
+| 5 rows | The band and the editor. No row of the session is left. | The message replaces the note line. No row of the session is left. |
+| 6 rows | One row of the session is left; there is no room for the `─` edge. | The band and the editor. No row of the session is left. |
+| 7 rows | Two rows of the session are left, or one and the `─` edge. | One row of the session is left; there is no room for the `─` edge. |
+| 8 rows or more | Everything shows, with at least one row of the session. | The same. |
 
-With chrome off there is no border to fit, so everything shows on every host
-of 7 rows or more. On taller hosts than these nothing gives way.
+With chrome on, the session frame takes 4 rows of its own, so it shows above
+the editor only from 10 rows, or 11 with a message; on shorter hosts the
+editor is drawn as with chrome off. On taller hosts nothing gives way: from
+16 rows the full editor fits with rows of the session to spare.
 
 Under 5 rows the editor does not open: its commands are unavailable, as
 [opening](#opening) says. When the host shrinks under 5 rows while the editor
@@ -148,20 +182,19 @@ note, and a `Host too small`
 **A failed save's draft is never lost to a shrinking host.** When the host
 shrinks under 5 rows while the editor holds a draft whose save failed, the
 state in which the first Escape only warns (see
-[a failed save](#saving)), the editor does not close: it stays
-open, modal, with the draft, the focus and the message. On a 4-row host it
-shows the status bar, then only the field being edited (both lines of it for
-the colour picker), then the message line
-(`Not saved. Esc again discards it`), which is enough to save again or
-discard. The `Host too small`
-toast is held back while that draft is pending. Under 4 rows the
-[too-small screen](chrome.md#status-drawer-or-status-bar) covers everything, the editor included, as
-usual; when the host grows back, the editor shows again with the draft. Only
-the user's own choice discards the text: the second Escape closes the editor
-and discards the draft, as always, with no `Host too small` toast. If the
-draft stops pending while the host is still under 5 rows, because a later
-save succeeds, the editor then closes with the toast as above. Without a
-failed save's draft, a shrinking host closes the editor as above.
+[a failed save](#saving)), the editor does not close: it stays open, holding
+the keys, with the draft, the focus and the message. On a 4-row host it shows
+the band, then only the field being edited (both rows of it for the colour
+picker), then the message row (`Not saved. Esc again discards it`), which is
+enough to save again or discard. The `Host too small` toast is held back while
+that draft is pending. Under 4 rows the too-small screen, described in
+[chrome](chrome.md), covers everything, the editor included, as usual; when
+the host grows back, the editor shows again with the draft. Only the user's
+own choice discards the text: the second Escape closes the editor and
+discards the draft, as always, with no `Host too small` toast. If the draft
+stops pending while the host is still under 5 rows, because a later save
+succeeds, the editor then closes with the toast as above. Without a failed
+save's draft, a shrinking host closes the editor as above.
 
 ## The colour picker
 
@@ -172,8 +205,8 @@ The picker shows 17 choices as swatches, in two rows:
 - the second row is the bright form of each of the eight colours, each under
   its ordinary one. The place under none is empty.
 
-The current choice is bracketed, whichever row it is in, and its name follows
-the first row's swatches.
+The current choice is bracketed, whichever row it is in, and its name shows
+beside the `Colour` caption.
 
 Left and Right move along the row and wrap within it: Right from white goes to
 none, and Right from bright white goes to bright black. Up and Down move
@@ -183,8 +216,14 @@ swatch chooses it.
 
 **Each choice is saved at once.** The bracket moves as the key is pressed or
 the swatch clicked, and the colour is sent then. A choice equal to the stored
-colour sends nothing. There is no preview: the editor's border shows the
-stored colour, so it changes when the session daemon reports the change.
+colour sends nothing.
+
+**The preview.** While the picker has the keys, the bracketed colour shows at
+once, before the session daemon reports it, on the session's frame, the
+selected row's frame and name in the small sessions drawer, the band's label
+and the editor's heading. A failed save puts the picker back on the stored
+colour, and the preview with it. When the picker loses the keys, they all
+show the stored colour.
 
 **One colour is sent at a time.** While a colour the monitor sent is
 unanswered, it sends no other; a newer choice waits, replacing any already
@@ -199,16 +238,16 @@ send a waiting choice first.
 A session's colour paints both text and lines. For a black session, the text
 is bright black, so that it can be read, and the lines and marks are black:
 
-- **Text:** the session's name and title wherever they show in its colour, and
-  a title set into a border in that colour: ` sessions `, the status drawer's
-  label and ` annotations: <label> `.
-- **Lines and marks:** every border and edge that takes the session's colour,
-  and the `▌` that marks the selected session.
+- **Text:** the session's name wherever it shows in its colour, the band's
+  label and the editor's heading.
+- **Lines and marks:** the session's frame, the selected row's frame, the
+  `▶ ◀` and `▶` that mark the selected session, and its block in the collapsed
+  drawer.
 
-The titles ` commands ` and ` links ` are in the default foreground for every
-session, so a black one does not change them.
+[Dialogs](chrome.md#dialogs) never take a session's colour, so a black one
+does not change them.
 
-A bright black session uses bright black for everything. Its borders are then
+A bright black session uses bright black for everything. Its frames are then
 the same as those of a session with no colour, which are bright black too.
 
 [The contrast check](chrome.md#colour) applies to the text of both, as it does
@@ -227,16 +266,64 @@ change.
 | | Enter | Moves to the note |
 | Note | Typing, Backspace, Delete, Left, Right | Edit the note |
 | | Enter | Starts a new line |
-| | Up, Down, Home, End | Move by line, or to the line's start or end |
+| | Up, Down, Home, End | Move a row of the wrapped note up or down, or to the row's start or end |
 | | PageUp, PageDown | Scroll the note |
-| Any | Tab, Shift+Tab | Save the name or note being left and move to the next or previous field |
+| Any | Tab, Shift+Tab | Save the name or note being left and move to the next or previous stop |
 | | `Ctrl+R` (Revert field) | Restores the field's value from when it was focused; a restored colour is saved at once |
 | | Escape | Saves the focused name or note and closes the editor |
 
-A click on a field focuses it, saving the name or note being left. A click
-outside the editor does nothing. Of the other commands, only `exit` and the
-attention jump act while it is open: both save the focused name or note first,
-then close the editor.
+`Ctrl+R` is Revert field in both key modes while the editor holds the keys,
+and wins there over Rename session.
+
+**Tab and the drawer.** Plain Tab and Shift+Tab walk the stops inside the
+interface, as [areas and Tab](keys.md#areas-and-tab) says: Tab from the note,
+and Shift+Tab from the name, go on to the small sessions drawer's list, saving
+the field being left. With no small or collapsed drawer showing they wrap to
+the other end of the editor. A field that cannot be saved keeps the keys, also
+from the editor's other fields and from Enter.
+
+**Prefix Tab.** The focus commands, prefix `Tab` and prefix `Shift+Tab`, move
+a whole area at a time. Moving to the editor gives it the keys on the field it
+last had, for the [session it shows](#focus); moving on from it saves the focused field, and a field that cannot
+be saved keeps the keys.
+
+**The mouse.** A click on a field focuses it, saving the name or note being
+left. A click anywhere on the editor while it does not hold the keys gives it
+the keys back, on the field clicked, or else on the field it last had. The
+wheel over the note scrolls it one row a notch, without moving the cursor and
+without taking the keys; elsewhere over the editor the wheel does nothing. A
+cursor scrolled out of view does not show. The next key in the note scrolls
+back to it.
+
+## Focus
+
+The editor is modal only while it holds the keys. Then it takes every key,
+and of the other commands only `exit`, the attention jump and the focus
+commands act: `exit` and the attention jump save the focused name or note
+first, then close the editor. The session is not
+[viewed](../../../../GLOSSARY.md#status-and-attention) while the editor holds
+the keys.
+
+**Giving the keys back.** A click in the session, or on a row of the small
+sessions drawer, saves the focused field and gives the keys back; a click on
+a row also switches to that session. A field that cannot be saved keeps the
+keys and shows its message, and the click does nothing more. Moving to another
+area with prefix `Tab` or `Shift+Tab`, or with Tab from the note, does the
+same. The editor stays open, with no focused field and no cursor. A click in
+the session that gives the keys back does only that: the session's program
+does not receive it.
+
+The keys leave once the session daemon has answered the save, so that a save
+that fails can keep them. Until then, as after Escape, the editor ignores what
+is typed. With nothing to save they leave at once.
+
+**While it does not hold the keys**, the editor is not modal: keys and
+commands go where they would without it, Escape included, and the session is
+viewed and acknowledged as usual. The editor follows the selected session,
+showing the annotations of each session selected.
+
+**Taking the keys again.** A click on the editor, prefix `Tab` to it, or one
+of its commands again gives it the keys back.
 
 ## Saving
 
@@ -246,20 +333,25 @@ it sends nothing. Saving sends only that field. A field left unchanged sends
 nothing. Text is saved exactly as typed, with no trimming; a cleared field is
 saved as unset.
 
-**Limits.** A key that would take the name past 64 characters or the note past
-4,096 bytes is ignored, and the message line says
-`Names are at most 64 characters` or `Notes are at most 4096 bytes`. A paste
-that would not fit is refused whole, with the same message. In a pasted name,
-line breaks and tabs become spaces and other control characters are dropped.
-In a pasted note, CR LF and CR become LF, tabs stay, and other control
-characters are dropped. A tab cannot be typed into the note, because Tab moves
-between fields.
+**Limits.** A key that would take the name past 64 characters or the note
+past 4,096 bytes is ignored, with no message. A paste is cleaned up first: in
+a pasted name, line breaks and tabs become spaces and other control
+characters are dropped; in a pasted note, CR LF and CR become LF, tabs stay,
+and other control characters are dropped. A paste that would then not fit is
+cut to the longest start that fits, on whole UTF-8 characters, and the rest is
+dropped, with no message. A tab cannot be typed into the note, because Tab
+moves between stops.
 
-**A failed save** of the name or note keeps the draft and the focus on that
-field, and the message line shows the error, naming the field, never its
-value. Escape then shows `Not saved. Esc again discards it`; a second Escape
-closes the editor and discards the draft. A host that shrinks under 5 rows never closes the editor
-while such a draft is pending, as [a small host](#layout) says.
+**Messages.** Only these show in the message row: the
+[read-only](#read-only) reasons, a failed save's error,
+`Not saved. Esc again discards it` and `Not connected: changes not saved`.
+
+**A failed save** of the name or note keeps the draft, the focus and the keys
+on that field, and the message row shows the error, naming the field, never
+its value. Escape then shows `Not saved. Esc again discards it`; a second
+Escape closes the editor and discards the draft. A host that shrinks under 5
+rows never closes the editor while such a draft is pending, as
+[where rows run short](#where-rows-run-short) says.
 
 A failed save of the colour puts the picker back on the stored colour, drops a
 choice still waiting, and shows the error the same way. The focus stays where
@@ -269,18 +361,21 @@ the warning.
 A save whose connection is lost before its answer has failed, unless the
 session daemon had already reported the new value.
 
-**A change from elsewhere.** When the focused name or note changes on another
-monitor, its draft stays and the message line says
-`Changed on another monitor`; saving overwrites the other change, and Revert
-field restores the new value. Fields not being edited update in place, and so
-does the colour even while the picker has the focus, with no message: Revert
-field still restores the colour from when the picker got the focus.
+**A change from another monitor.** When the focused field changes on another
+monitor, the field shows the new value at once and its draft is dropped, with
+no message. In the name or note, the cursor keeps its place, or moves to the
+end if the new value is shorter. In the picker, the bracket moves to the new
+colour and a choice still waiting is dropped. The new value is what Revert
+field restores, and leaving the field sends nothing unless the user changes
+it again. The draft of a failed save is dropped the same way, with its error.
+Fields not being edited update in place.
 
 ## Read-only
 
 The editor opens read-only when the session's daemon lacks `annotations-v1`,
 the session has ended or it is not connected. Tab still moves between fields,
-but nothing can be edited, and the message line says why:
+but nothing can be edited, there is no Revert cue, and the message row says
+why:
 
 - `This session's daemon cannot store a name, colour or note.`
 - `The session has ended`
@@ -293,13 +388,15 @@ discards it.
 
 ## Closing
 
-Escape, `exit` and the attention jump close the editor, and so does the host
-shrinking under 5 rows, unless a failed save's draft is pending, as
-[a small host](#layout) says: the status drawer, or
-the status bar, slides back up to its usual size, uncovering the session, and
-the command-palette hint returns to the drawer's border or the status bar. Any
-acknowledgement the session was waiting for happens once it is ready and
-unobstructed, as when the large sessions drawer closes.
+Escape, while the editor holds the keys, closes it, and so do `exit` and the
+attention jump. While the editor does not hold the keys, the attention jump
+switches session and the editor follows, and `exit` closes it with the
+monitor. A host that shrinks under 5 rows closes it too, unless a failed
+save's draft is pending, as
+[where rows run short](#where-rows-run-short) says. The session takes back the
+editor's rows and is resized once, and the command-palette hint returns to the
+band. Any acknowledgement the session was waiting for happens once it is
+ready and unobstructed.
 
 ## Acceptance
 

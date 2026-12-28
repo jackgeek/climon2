@@ -1,14 +1,18 @@
 //! #316: the private descriptor denies a second, non-administrator account
 //! the runtime directory, and also a session log, a metadata file and the
 //! `logs` folder (docs/for-humans/windows/quality.md, "Facts only CI can show"),
-//! and `links/` and every key file in it (spec #488, SEC-07-W; ADR 0013).
+//! and `links/` and every key file in it (spec #488, SEC-07-W; ADR 0013),
+//! and a hub monitor's `links/status/` folder with its status file and the
+//! lock it holds (#792).
 //!
 //! CI's Windows jobs create that account and name it in
 //! `CLIMON2_SECOND_ACCOUNT` and `CLIMON2_SECOND_ACCOUNT_PASSWORD`. Without
 //! them the test is skipped, with the reason, everywhere but CI, where it
 //! fails.
 #![cfg(windows)]
+use climon2_core::monitor_status;
 use climon2_platform::{
+    home_lock::{self, Taken},
     key_storage::KeyStore,
     logging::{LogFile, Role},
     private, runtime,
@@ -41,6 +45,9 @@ const ID: &str = "12345678-1234-4234-8234-123456789abc";
 const ERROR_ACCESS_DENIED: i32 = 5;
 /// The pairing store's files in `links/`.
 const KEY_FILES: [&str; 3] = ["relay-identity.json", "hub-monitors.json", "relays.json"];
+/// A running hub monitor's status file in `links/status/`, and its lock.
+const STATUS_FILE: &str = "0123456789abcdef0123456789abcdef.json";
+const STATUS_LOCK: &str = "0123456789abcdef0123456789abcdef.lock";
 
 /// The second account's name and password, or `None`, after saying why,
 /// where it was not created.
@@ -79,11 +86,9 @@ fn a_second_account_is_denied_the_runtime_directory_logs_and_metadata() {
         .tempdir_in(drive)
         .unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
-        .args([
+        .args(climon2_test_term::fixture_args(
             "a_second_account_is_denied_the_runtime_directory_logs_and_metadata",
-            "--exact",
-            "--nocapture",
-        ])
+        ))
         .env(CHILD, "1")
         .env("LOCALAPPDATA", parent.path().join("local"))
         .output()
@@ -112,6 +117,16 @@ fn denied_everything_private(account: &str, password: &str) {
     for name in KEY_FILES {
         store.store(name, b"secret key").unwrap();
     }
+    // As a running hub monitor keeps them: the folder and the status file
+    // through the key store, and the lock held.
+    let status = links.join(monitor_status::FOLDER);
+    KeyStore::open(&status)
+        .unwrap()
+        .store(STATUS_FILE, b"{}")
+        .unwrap();
+    let Taken::Held(_held) = home_lock::take(&status.join(STATUS_LOCK)).unwrap() else {
+        panic!("the status lock is new, so nobody holds it");
+    };
     assert!(runtime.path().starts_with(&parent), "{:?}", runtime.path());
 
     let results = as_account(account, password, || {
@@ -130,6 +145,10 @@ fn denied_everything_private(account: &str, password: &str) {
             ("relay identity", read(&links.join(KEY_FILES[0]))),
             ("remembered hub monitors", read(&links.join(KEY_FILES[1]))),
             ("relays", read(&links.join(KEY_FILES[2]))),
+            ("status folder", list(&status)),
+            ("file in the status folder", create(&status.join("planted"))),
+            ("status file", read(&status.join(STATUS_FILE))),
+            ("status lock", read(&status.join(STATUS_LOCK))),
         ]
     });
 

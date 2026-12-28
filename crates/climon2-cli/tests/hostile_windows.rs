@@ -13,6 +13,7 @@ mod support;
 use climon2_link_peers::{
     hostile::{Heard, HostileRelay, Plan},
     played::{Played, VIOLATION, advertised, answering},
+    stand_in::archive,
 };
 use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh};
 use std::{
@@ -20,15 +21,14 @@ use std::{
     fs,
     panic::{self, AssertUnwindSafe},
     path::Path,
-    time::Duration,
-    time::Instant,
 };
 use support::{
-    TIMEOUT, enter,
+    enter,
     hub::{Hub, escape, lists},
     pair::{RELAYED, RelayHome, host_name, outside},
     remote::{kill_session, shows},
     requests::{Baseline, untouched},
+    still::StillLinks,
     wait,
 };
 
@@ -101,14 +101,12 @@ fn paired(hub: &Hub, relay: &mut RelayHome, evil: &HostileRelay) {
 /// controls, until the session writes it back; nothing a hostile relay
 /// restored is shown.
 fn types(monitor: &mut Terminal, mark: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        monitor.send(format!("{mark}\r")).unwrap();
-        if monitor.wait_for_text(mark, Duration::from_secs(1)).is_ok() {
-            break;
+    climon2_test_term::give_up::retrying(&format!("{mark:?} written back"), |again| {
+        if again {
+            monitor.send(format!("{mark}\r")).unwrap();
         }
-        assert!(Instant::now() < deadline, "{mark:?} never written back");
-    }
+        monitor.screen().contains(mark).then_some(())
+    });
     let screen = monitor.screen();
     assert!(!screen.contains("HIJACKED-CONTENT"), "{screen}");
 }
@@ -118,7 +116,7 @@ fn types(monitor: &mut Terminal, mark: &str) {
 fn drives_local(monitor: &mut Terminal, mark: &str) {
     support::drawer::open(monitor);
     monitor.send(ECHO).unwrap();
-    lists(monitor, &[&["Idle", "local", ECHO]]);
+    lists(monitor, &[&["Idle", ECHO]]);
     monitor.send("\r").unwrap();
     shows(monitor, "Controlling");
     shows(monitor, LOCAL);
@@ -147,14 +145,15 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
             return;
         };
         local_session(&hub);
-        let mut yak = RelayHome::start(MODEL).unwrap();
+        let still = StillLinks::new(archive());
+        let mut yak = still.relay(MODEL).unwrap();
         let relay = HostileRelay::start("evil", vec![Plan::Broken(vec![(0, vec![0x7f])])]);
         paired(&hub, &mut yak, &relay);
 
-        let mut monitor = hub.monitor(MODEL);
+        let mut monitor = hub.monitor_with(MODEL, &still.monitor());
         let units = broken(&relay);
         assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-        lists(&mut monitor, &[&["local", ECHO], &["yak", RELAYED]]);
+        lists(&mut monitor, &[&[ECHO], &["yak", RELAYED]]);
         let later = yak.kept(
             "param($Dir)\n\
                  [Console]::Write(\"$([char]27)]2;Later$([char]7)\")\n\
@@ -162,7 +161,7 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
         );
         lists(
             &mut monitor,
-            &[&["local", ECHO], &["yak", RELAYED], &["yak", "Later"]],
+            &[&[ECHO], &["yak", RELAYED], &["yak", "Later"]],
         );
         escape(&mut monitor);
         drives_local(&mut monitor, "typed-after-the-break");
@@ -191,7 +190,8 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
             return;
         };
         let local = local_session(&hub);
-        let mut yak = RelayHome::start(MODEL).unwrap();
+        let still = StillLinks::new(archive());
+        let mut yak = still.relay(MODEL).unwrap();
         let ids = [local.as_str(), yak.session()].map(|id| {
             let id: climon2_core::SessionId = id.parse().unwrap();
             id.bytes()
@@ -216,9 +216,9 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
         );
         paired(&hub, &mut yak, &relay);
 
-        let mut monitor = hub.monitor(MODEL);
+        let mut monitor = hub.monitor_with(MODEL, &still.monitor());
         let all: [&[&str]; 4] = [
-            &["Idle", "local", ECHO],
+            &["Idle", ECHO],
             &["yak", RELAYED],
             &["Needs attention", "evil", "HIJACKED-LOCAL"],
             &["Needs attention", "evil", "HIJACKED-YAK"],
@@ -229,13 +229,14 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
 
         relay.move_on();
         assert!(matches!(relay.heard(), Heard::Held(_)));
+        still.redial(&hub, 1);
         let units = broken(&relay);
         assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         let listed = lists(
             &mut monitor,
             &[
-                &["local", ECHO],
+                &[ECHO],
                 &["yak", RELAYED],
                 &["evil", "HIJACKED-LOCAL"],
                 &["evil", "HIJACKED-YAK"],
@@ -284,7 +285,7 @@ fn an_unexpected_host_request_fails_naming_its_sender() {
             "[Console]::Write(\"$([char]27)[6n\" + 'FORCED-' + 'SENDER')",
         );
         let written = |screen: &str| screen.contains("FORCED-SENDER");
-        if terminal.wait_for_screen(TIMEOUT, written).is_err() {
+        if terminal.wait_for_screen(written).is_err() {
             panic!("{}", terminal.screen());
         }
 

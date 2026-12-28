@@ -18,8 +18,7 @@ use common::*;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// No jitter, a first delay of 1 second.
@@ -33,17 +32,19 @@ fn relays_file(root: &Path) -> PathBuf {
 
 /// Steps `monitor` until `done` holds of it.
 fn steps_until(monitor: &mut Monitor, what: &str, done: impl Fn(&Monitor) -> bool) {
-    let deadline = Instant::now() + GENEROUS;
-    while !done(monitor) {
-        let notice = monitor.store_notice();
-        assert!(
-            Instant::now() < deadline,
-            "{what}: {notice:?} {:?}",
-            monitor.relays()
-        );
+    let reached = give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    let notice = monitor.store_notice();
+    assert!(
+        reached.is_some(),
+        "{what}: {notice:?} {:?}",
+        monitor.relays()
+    );
 }
 
 /// Steps `monitor` until the one relay its links dialog lists is
@@ -226,10 +227,8 @@ fn sto_09_a_refused_write_of_a_link_thread_is_logged_and_costs_no_link() {
     assert!(warned(unrecorded) && warned(unmarked), "{log}");
 
     clock.advance(Duration::from_secs(59));
-    assert!(
-        !relay.dialled_within(Duration::from_millis(600)),
-        "too soon"
-    );
+    clock.waits("redial wait");
+    assert!(!relay.dialled_yet(), "too soon");
     clock.advance(Duration::from_secs(1));
     relay.refuse(own.public(), RelayClose::NotPaired);
     until_logged(&mut monitor, &root, unmarked, 2);

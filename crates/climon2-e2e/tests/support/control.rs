@@ -4,7 +4,7 @@
 //! values are written here by hand from the header, the native contract and
 //! the daemon wire reference.
 
-use super::{Package, TIMEOUT, passive::*};
+use super::{Package, passive::*};
 use climon2_test_term::Terminal;
 use serde_json::{Value, json};
 use std::{
@@ -105,27 +105,46 @@ pub struct Session {
 
 impl Session {
     pub fn start(package: &Package, root: &Path) -> Self {
-        Self::running(package, root, &["echo-until", "END"], &[], None)
+        Self::running(package, root, &["echo-until", "END"], &[], &[])
     }
 
     /// A session whose application only waits for the `end` file after
     /// `ECHO-READY`, whoever controls it.
     pub fn idle(package: &Package, root: &Path) -> Self {
-        Self::running(package, root, &[], &[], None)
+        Self::running(package, root, &[], &[], &[])
+    }
+
+    /// An idle session whose daemon withholds `family` from its hello, by
+    /// the test hook `CLIMON2_DAEMON_WITHHOLD` (ADR 0019): a test build's
+    /// daemon only.
+    pub fn withholding(package: &Package, root: &Path, family: &str) -> Self {
+        Self::running(
+            package,
+            root,
+            &[],
+            &[],
+            &[("CLIMON2_DAEMON_WITHHOLD", family.as_ref())],
+        )
     }
 
     /// A session whose application only waits for the `end` file after
     /// `ECHO-READY`, then follows `then` (#96): for example `exit 143`,
     /// `kill-self TERM` or `await-file` of a file never created.
     pub fn ending(package: &Package, root: &Path, then: &[&str]) -> Self {
-        Self::running(package, root, &[], then, None)
+        Self::running(package, root, &[], then, &[])
     }
 
     /// An idle session whose daemon's status clock is the test hook
     /// `CLIMON2_DAEMON_CLOCK`, set to `clock`'s milliseconds before start
     /// (#95).
     pub fn clocked(package: &Package, root: &Path, clock: &Path) -> Self {
-        Self::running(package, root, &[], &[], Some(clock))
+        Self::running(
+            package,
+            root,
+            &[],
+            &[],
+            &[("CLIMON2_DAEMON_CLOCK", clock.as_ref())],
+        )
     }
 
     /// A clocked idle session (see [`Session::clocked`]) whose application
@@ -143,7 +162,7 @@ impl Session {
             root,
             &["await-file", go, "print", text],
             &[],
-            Some(clock),
+            &[("CLIMON2_DAEMON_CLOCK", clock.as_ref())],
         )
     }
 
@@ -159,12 +178,12 @@ impl Session {
         root: &Path,
         before: &[&str],
         then: &[&str],
-        clock: Option<&Path>,
+        hooks: &[(&str, &std::ffi::OsStr)],
     ) -> Self {
         let end = root.join("end");
         let mut command = package.command("c2");
-        if let Some(clock) = clock {
-            command.env("CLIMON2_DAEMON_CLOCK", clock);
+        for (name, value) in hooks {
+            command.env(name, value);
         }
         command.args(["exec", "climon2-fixture", "raw", "print", "\x1b[?1004h"]);
         command.args(["print", "ECHO-READY"]);
@@ -173,7 +192,7 @@ impl Session {
         command.arg(&end);
         command.args(then);
         let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-        terminal.wait_for_text("ECHO-READY", TIMEOUT).unwrap();
+        terminal.wait_for_text("ECHO-READY").unwrap();
         let metadata = package.metadata();
         let id = metadata.session_id.to_string();
         Self {
@@ -190,16 +209,16 @@ impl Session {
         }
     }
 
-    /// The same session, detached by its client's escape prefix.
+    /// An idle session, detached by its client's escape prefix once its
+    /// application answered typed input. `ECHO-READY` alone does not show
+    /// that the client takes keys: it can be part of the restoration, and
+    /// the client drops keys typed before that ends, a detach among them
+    /// (#2154).
     pub fn detached(package: &Package, root: &Path) -> Self {
-        let mut session = Self::idle(package, root);
-        session.terminal.send(super::DETACH).unwrap();
-        assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
-        let notice = format!("climon2: detached from session {}", session.id);
-        session
-            .terminal
-            .wait_for_bytes(notice.as_bytes(), TIMEOUT)
-            .unwrap();
+        let answering = ["await-input", "PROBE", "print", "TAKES-KEYS"];
+        let mut session = Self::running(package, root, &answering, &[], &[]);
+        super::type_until(&mut session.terminal, "PROBE", "TAKES-KEYS");
+        super::detach(&mut session.terminal, &session.id);
         session
     }
 
@@ -425,6 +444,7 @@ pub fn begin(period: u64, restoration: u64) -> Value {
             "period": counter(period),
             "restoration_id": counter(restoration),
             "geometry": { "cols": 80, "rows": 24 },
+            "last_screen": false,
         }),
     )
 }

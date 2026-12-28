@@ -4,17 +4,20 @@ Real session daemon library with a thin executable on macOS, Linux and
 Windows; no client implementation or descriptor passing. The daemon owns the
 VT engine, bounded scrollback, terminal restoration and live presentation.
 
-On Windows (#317) the PTY is `src/pty/windows.rs`, a registered native file
-over `climon2-platform`'s `pty` seam: the command runs in a pseudoconsole of
-the bundled ConPTY, `conpty.dll` loaded from the daemon's own folder beside
-`OpenConsole.exe` (either missing fails startup with 125), inside a session
-job. `TERM`, `COLORTERM`, `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_TERMINAL`
-(`climon2-platform`'s `enclosing::terminal`, #681) are set in the daemon's
-environment first; on Unix the daemon adds only the last, to the command's. The command is resolved through the session's `PATH`
-and `PATHEXT` by `climon2-platform`'s `command` seam (#322): one not found is
-127, as on Unix, and one that cannot start, a refused batch argument or an
-unusable working directory, such as one over 260 characters, is 126; there
-is no exec helper or startup socket. The command's end comes from its leader's handle,
+The daemon's `src/pty.rs` is one neutral file on every platform (#1659): the
+PTY mechanism is `climon2-platform`'s `pty` seam (`pty::Hosted`), and the
+daemon keeps its policy there: the fault hooks, the pacing of job looks, the
+hang-up grace, the command's result as the wire carries it, and how a start
+failure (`pty::StartFailure`, a status and a fixed message) ends the session.
+The command inherits the daemon's environment, the session's that `exec`
+built, and the seam adds only `CLIMON2_SESSION_TERMINAL` (`climon2-platform`'s
+`enclosing::terminal`, #681). On Windows (#317) the command runs in a
+pseudoconsole of the bundled ConPTY, `conpty.dll` loaded from the daemon's
+own folder beside `OpenConsole.exe` (either missing fails startup with 125),
+inside a session job. The command is resolved through the session's `PATH`
+and `PATHEXT` (#322): one not found is 127, as on Unix, and one that cannot
+start, a refused batch argument or an unusable working directory, such as
+one over 260 characters, is 126; there is no exec helper or startup socket. The command's end comes from its leader's handle,
 its status is kept in full and logged as `command exited status=0x...`, and
 `--readiness-fd` is the inherited pipe's handle value. `tests/windows.rs`
 checks the binary's own answers; `climon2-cli`'s `tests/exec_windows.rs`
@@ -87,7 +90,9 @@ The panic hook intentionally omits panic payloads, which may contain secrets.
 ### Exact environment and launch confirmation
 
 portable-pty 0.9.0 unconditionally supplies `SHELL`, even after `env_clear`.
-The daemon spawns its own private `--exec-command` entry point on the PTY,
+The daemon spawns its own private `--exec-command` entry point on the PTY
+(the entry points and their arguments belong to `climon2-platform`'s
+`pty::helper`),
 passing the original OS strings, explicit cwd, and an exact copied environment.
 That entry point removes `SHELL` **only when originally absent** and directly
 execs the command. Empty and non-UTF8 inherited values remain unchanged.
@@ -95,8 +100,9 @@ execs the command. Empty and non-UTF8 inherited values remain unchanged.
 On Windows there is no exec helper. The daemon instead starts its own private
 `--break-console <leader PID>` entry point, detached, when a Break request
 arrives ([#326](https://github.com/jackgeek/climon2/issues/326)): it attaches
-to the command's console, generates `CTRL_BREAK_EVENT` there and exits 0, or
-125 when it could not. On Unix that entry point is an invalid invocation.
+to the command's console, once the command has joined it, generates
+`CTRL_BREAK_EVENT` there and exits 0, or 125 when it could not. On Unix that
+entry point is an invalid invocation.
 
 A short-lived authenticated `<private runtime>/<guid>.exec` socket confirms the exec:
 the helper sends an attempt marker, and successful exec closes its CLOEXEC
@@ -121,22 +127,47 @@ call graph. A textual ownership assertion would not prove it, so no vacuous
 architecture test is claimed.
 
 The daemon owns the session's virtual terminal (`climon2-vt`, ADR 0007). Every
-loop iteration reads at most 32 KiB from the PTY and feeds it to the VT, whether
-or not any client is attached; a slow or absent client never stops the command's
-output. Between iterations the loop waits up to 2 ms for PTY readability (the
-platform waiting seam, no read). The VT's terminal replies go to the PTY; its
-filtered live output goes to the controller only.
+loop iteration reads at most 32 KiB from the PTY and feeds it to the VT,
+whether or not any client is attached; a slow or absent client never stops the
+command's output. Between iterations the loop sleeps until its next turn has
+work (#1461): it waits, through the platform waiting seam and without reading,
+on the PTY, the listener, each connection (frames while it receives, room while
+output is queued) and the self-pipe that SIGTERM and SIGCHLD write. While work
+is under way that it looks at every turn (the command's end, a synchronized
+update, a restoration, input owed to the PTY, queued output, a connection
+without its hello or closing, and a clipboard copy still on its way) the wait
+lasts at most 2 ms; otherwise it lasts until the next deadline: the next job
+look, the status detector's next sample or user-window end, or the end of the
+initial attach window. The loop empties the self-pipe before a turn looks for
+signals, so a signal that comes after that look, even just before the wait
+begins, ends the wait. A session whose command prints nothing so wakes its
+daemon about twice a second, not 500 times. On Linux a running command whose
+terminal every process closed would end each wait at once; the platform then
+holds the command's side open until the command ends, so its daemon sleeps too,
+and what is printed once the terminal is opened again still arrives (#1909).
+On Windows the platform's output thread and a thread that waits for the
+command's end raise a socket that the same wait watches, so the loop sleeps
+there too, and a command that left its console and goes on ends no wait
+(#1926, #1921). The VT's terminal replies go to the
+PTY; its filtered live output goes to the controller only.
 
 Authenticated connections use core's typed protocol messages and connection
 states. Incremental nonblocking decoding enforces an absolute two-second hello
 deadline and bounded frames, and reads no further than the frame it is
 decoding. Up to 64 concurrent connections are admitted;
-a further connection is closed unanswered. Each connection's outgoing queue is
-capped at 16 MiB, each queued frame charging its allocation and its place in
-the queue until it is written whole. Restoration prefixes are produced incrementally, whenever less
-than 1 MiB is queued, while live output waits behind them; a controller whose
-pending live output plus queued bytes would exceed 16 MiB, or any connection
-that accepts none of its queued bytes for five seconds, is treated as lost. A
+a further connection is closed unanswered. Each connection's outgoing queue
+holds at most 16 MiB of records other than live output, each queued frame
+charging its allocation and its place in the queue until it is written whole.
+Restoration prefixes are produced incrementally, whenever less
+than 1 MiB is queued, while live output waits behind them. A controller whose
+waiting live output would exceed 16 MiB is behind
+([ADR 0027](../../docs/adr/0027-a-client-that-falls-behind-is-restored-not-dropped.md),
+`session/delivery.rs`): further output is skipped, and once less than 1 MiB
+is queued and it has confirmed its last restoration, it gets a replacement
+restoration in the same control period (`Control::redraw`). Its requests go
+on under the restoration it was ready under until it confirms the new one
+(`Controlling::open_since`). Any connection
+that accepts none of its queued bytes for five seconds is treated as lost. A
 controller that does not send `Ready` within 30 s plus one second per 4 MiB of
 restoration prefix is also lost. Probes remain serviceable throughout.
 
@@ -161,6 +192,39 @@ a frame is `truncated_frame`. A connection-fatal failure queues a best-effort
 Fatal error, replacing unsent output, and closes the connection; a stream
 ending between frames just closes. Frames read before the end are still
 served, so a peer may send Leave and half-close.
+
+#### How a connection closes
+
+A client should be able to read the last record it was sent, though it has
+requests in flight that nobody will read. Linux and macOS keep that record
+for it whatever happens. Windows discards it when the daemon closes with such
+requests unread, or when the client writes to a connection already closed. So
+there the daemon ends its own side first, discards what the client still
+sends, and closes once the client closed its end (`SocketStream::may_close`,
+[#2224](https://github.com/jackgeek/climon2/issues/2224),
+[#2229](https://github.com/jackgeek/climon2/issues/2229)). These are all the
+daemon's closes:
+
+| Close | Waits for the client's end on Windows |
+| --- | --- |
+| After a Fatal error | Yes |
+| After a rejected first role, an accepted Leave or a standalone Kill's answer | Yes |
+| At the session's end | Yes, for a second after a client last took some output, and 30 seconds at most (the final flush) |
+| Traffic that never completed a hello | Yes, as one rule covers every close the daemon chose, though nothing was written to lose |
+| The client ended its side, or the transport failed | No wait: there is no more to come from the client |
+| A 65th connection, or a peer of another user | No: nothing was written |
+| A client that is lost: no progress for five seconds, more than 16 MiB of records unread, no Ready in time, or an attachment that can never control or be restored again | No: no record says why, records still queued are dropped too, and the end of the stream is the whole message |
+| The daemon's own failure to go on | No: it ends at once, and nothing it could wait with is left |
+
+A client that keeps its end open, or keeps sending, holds a closing
+connection for five seconds after the daemon last wrote to it, on the turn
+clock, and is then lost (`Connection::stalled`); the session's end does not
+wait for that. A client that fell behind the session's output is not closed but
+restored (ADR 0027), so none of this holds it. Until then the connection counts toward the 64, serves no
+request and is given no session output, and what it sends is discarded 4 KiB
+at a time and never held. The daemon takes a turn every 2 ms meanwhile. A
+client that reads nothing within those five seconds can still lose the
+record.
 
 A monitor Open registers a **passive monitor connection**. It is not an
 attachment: the leave policy and the hello `state` (so `c2 list`'s
@@ -230,7 +294,7 @@ and Set viewing and Acknowledge unless it selected `status-v1`, then
 `not_attached` on a registration. Acquire is `invalid_state` before any
 Open or on a standalone Kill's connection, which leave nothing to convert.
 Registrations share the
-connection cap, the 16 MiB queue and the five-second no-progress loss.
+connection cap, the 16 MiB bound on records and the five-second no-progress loss.
 
 A monitor Open may select `yield-v1` (ADR 0019, #1308); an interactive Open
 never does: optional there it is dropped, and required it rejects the Open
@@ -256,8 +320,23 @@ Both are `unsupported_capability` unless the connection's Open selected
 Retake that would be granted is `resource_limit` once the last period is
 issued (`session/wire/yielding.rs`).
 
+A session that ends sends its
+[last screen](../../docs/for-humans/protocol/daemon-client/event-restoration-begin.md#last-screen)
+(#1913) to the connection that yielded control last, once, as the command's
+result becomes final and before that connection's Command final. It is owed
+only while no control period has started since the yield and the connection
+is still registered (`control::yielding::Yielder`, `Control::last_screen`).
+It is a canonical restoration under a new restoration ID of the period
+yielded, whose Restoration begin says `last_screen`, and it admits nothing:
+the connection stays a passive monitor connection. It is queued whole in
+one turn, so the daemon waits for no reader, and it is not sent when it
+would take the connection's queue past 8 MiB, half the live queue limit, or
+while a synchronized update is pending (`session/wire/yielding.rs`,
+`session/delivery.rs`).
+
 Every revision-1 connection shares these bounds (#90): it counts toward
-the 64 connections, and output that would take its queue past 16 MiB (each
+the 64 connections, and a record that would take what is queued besides live
+output past 16 MiB (each
 queued frame charges its allocation and its 32-byte place in the queue
 until it is written whole, so even empty frames are bounded), or a
 queue that accepts nothing for five seconds, loses it at once: its stream
@@ -415,7 +494,8 @@ the reap ends (end of output, `PTY_DRAIN_IDLE` 100 ms without output, or
 delivered the drained output, once nothing it produced is held back from a
 connection, and before the exit report waits for `Ready` or the initial
 attachment. Held back means a restoration in progress (its frames, then the
-live backlog behind it) or a pending synchronized update (which holds a
+live backlog behind it), a controller that is behind and not yet restored
+again, unless termination is committed, or a pending synchronized update (which holds a
 derived update and every grant's snapshot); each ends within its own bound,
 by completing or by the loss of a reader without progress for 5 s, and by
 the 150 ms latch (#203). A grant after Command final still replays the
@@ -492,9 +572,19 @@ exclusively from shared exact `waitpid`, never portable-pty waiting. After
 reaping, drain ends at EOF/EIO, 100 ms of actual PTY idle, or one second.
 Metadata and the socket are then removed while connections stay open, the
 controller gets its release bytes, every attachment's control ends with
-Control revoked (`session_ending`), and final flushing is bounded
-to one further second. A receiver that
-never reads cannot be guaranteed delivery after this bound.
+Control revoked (`session_ending`), and the final flush
+(`src/session/final_flush.rs`) sends what is still queued. A connection is
+closed once everything queued for it is written and the close loses nothing of
+it (`SocketStream::may_close`): at once on Linux and macOS, and on Windows only
+after the client closed its end
+([#2224](https://github.com/jackgeek/climon2/issues/2224)). A client that is
+far behind holds up only its own close. The flush ends once every connection is
+closed, once no client took any of its output for one second, or after 30
+seconds, so a client that is far behind but goes on reading still gets the end
+of the output and the command's result
+([#2136](https://github.com/jackgeek/climon2/issues/2136)). A receiver that
+stops reading for that second, or needs longer than the 30, cannot be
+guaranteed delivery.
 
 The leave policy applies after succession: while another attachment remains,
 or a passive registration is promoted, the session continues; after an
@@ -519,14 +609,16 @@ attachment get its release then Control revoked (`session_ending`), and each sta
 Kill its `termination` answer; a failed cleanup never confirms a kill. If the loop
 itself fails, the same hang-up, grace and kill run without serving connections.
 
-Processes that started their own session are left alone. The PTY slave's
-device is captured at spawn; candidates come only from that terminal's and the
+Processes that started their own session are left alone. The PTY slave's device
+is captured at spawn; candidates come only from that terminal's and the
 session's recorded job groups' kernel process lists (see platform
 `TerminalSession`). Because macOS detaches the terminal when the command exits,
-the loop records job groups at most every 100 ms while the command runs, and
-hangup records them once more before closing the master. A job started and
-orphaned within that interval before a natural exit can be missed. HUP/INT/PIPE
-are ignored by the daemon. Natural exit also removes surviving session members
+the loop records job groups while the command runs: every 100 ms while the
+terminal carried input or output within the last second, and every second once
+it has been quiet (#1461), each counted from when the last look ended. Hangup
+records them once more before closing the master. A job started and orphaned
+within that interval before a natural exit can be missed. HUP/INT/PIPE are
+ignored by the daemon. Natural exit also removes surviving session members
 after drain. Cleanup always attempts metadata before the session socket;
 runtime directories and logs remain.
 
@@ -587,6 +679,11 @@ tests, which speak no post-hello protocol:
   with `--home-owner forced` (from `exec --force`; `forced` is its only value) it
   starts anyway and leaves the record as it was.
 
+`tests/invocation.rs` holds the invocation test with no platform condition
+(#317, #1626): `an_invalid_invocation_is_the_daemons_own_failure_in_its_own_words`
+checks that an invalid invocation exits 125 with nothing on stdout and
+exactly `climon2: error: invalid daemon invocation` on stderr.
+
 Every other daemon test speaks daemon wire revision 1, in
 `tests/revision1/`. The private-protocol tests, and the
 `tests/revision1/coexistence.rs` tests of both protocols sharing one session
@@ -608,15 +705,22 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Long home and executable paths and a 103-byte session socket | `long_paths_and_a_maximum_length_session_socket_serve_a_controller` |
 | Exact argv, cwd and environment, absent/empty/non-UTF-8 SHELL, logging filter and log privacy | `runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata` (test hooks) |
 | Startup failures and invalid invocations | none needed: they speak no post-hello protocol (above) |
-| The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule`; its test hook: `the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline` |
+| The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule`; its test hook: `the_five_seconds_pass_only_when_the_clock_is_moved_past_them` (`../climon2-platform/src/daemon.hook.rs`) |
 | HUP, INT and PIPE ignored by the daemon | `the_daemon_ignores_hup_int_and_pipe_and_its_controller_goes_on` |
+| A quiet session's daemon sleeps between turns ([#1461](https://github.com/jackgeek/climon2/issues/1461)): watched by a monitor over a minute of 250 ms clock steps, each step costs exactly one turn, which ends in a sleep with nothing under way | `a_quiet_sessions_daemon_takes_one_turn_per_clock_step_and_none_between`; what comes between a turn's look and its wait still ends the wait: `sigterm_…`, `the_commands_end_…`, `a_client_…` and `a_clock_step_just_before_an_idle_wait_…` in `tests/revision1/idle.rs`; the unit tests `the_next_due_work_is_the_next_sample_or_the_user_windows_end` in `src/status.rs` and the job-look pacing tests in `src/pty.rs` |
+| A command that closed its terminal and goes on leaves its daemon asleep ([#1909](https://github.com/jackgeek/climon2/issues/1909)): one turn per clock step, its end noticed at once with its status, and its output once it opens the terminal again | `a_command_that_closed_its_terminal_leaves_its_daemon_asleep_until_something_happens`, `a_command_that_opens_its_closed_terminal_again_is_heard` |
+| On Windows a quiet session's daemon sleeps between turns ([#1926](https://github.com/jackgeek/climon2/issues/1926)), and so does that of a command that left its console and goes on ([#1921](https://github.com/jackgeek/climon2/issues/1921)): over a minute of 250 ms clock steps each costs one turn, and the command's end is noticed at once | `climon2-cli`'s `tests/idle_windows.rs`; what comes between a look and the wait still ends the wait: `climon2-platform`'s `the_leaders_end_just_before_a_wait_ends_it` (`tests/pty_windows.rs`) and `output_queued_just_before_the_wait_sleeps_ends_it` (`src/pty.output.windows.rs`) |
 | Concurrent probes, the absolute two-second hello deadline and a second attach | `probes_and_an_unfinished_hello_never_hold_a_revision1_controller` |
 | Exact exit and signal delivery | `command_final_reports_each_exit_and_signal_once` |
 | An early exit, delivered after restoration, the held result's Command final as the later attachment's Ready ends the session | `an_early_exit_reaches_a_later_attachment_through_its_restoration` |
 | An early exit held until the session ends: the held result's Command final, exactly once, to connections opened before and after the exit, whether the initial-attachment deadline, a Kill or a later attachment's Ready ends it ([#259](https://github.com/jackgeek/climon2/issues/259)) | `the_initial_deadline_publishes_a_held_result_to_every_monitor_once`, `a_kill_during_the_hold_publishes_the_held_result_to_every_monitor_once`, `an_attachment_confirming_ready_publishes_a_held_result_to_every_connection_once` |
 | SIGTERM after the command exited ([#1253](https://github.com/jackgeek/climon2/issues/1253)): it ends a session held for its first client at once, with no hang-up, also when the daemon had not yet seen the exit; an attached client still receives the last output and confirms Ready first | `sigterm_ends_at_once_a_session_held_for_its_first_client`, `sigterm_ends_at_once_a_session_whose_exit_the_daemon_had_not_seen`, `sigterm_after_the_exit_leaves_an_attached_client_the_last_output` |
 | The session's end waits for the controller's Ready | `the_session_ends_only_after_its_controller_confirms_ready` |
-| The bounded final drain, leaving no descendants | `the_final_drain_is_bounded_and_leaves_no_descendants`; the unit tests `an_ending_session_finishes_at_its_deadline_or_once_drained` and `final_flushing_lasts_one_further_second` in `src/session.rs` check the drain decision and the one-second final-flush bound without wall-clock bounds |
+| A client that sent requests nobody will read as the session ended, or sends one after it, still reads the command's result ([#2224](https://github.com/jackgeek/climon2/issues/2224)) | the unit test `a_connection_whose_session_is_over_closes_with_nothing_lost` in `src/connection.rs`; on Windows `climon2-cli`'s `a_client_that_writes_after_the_sessions_end_still_reads_the_commands_result` (`tests/idle_windows.rs`) |
+| A client with requests in flight still reads the Fatal error, or the refusal, its connection ended with, and holds that connection for five seconds at most ([#2229](https://github.com/jackgeek/climon2/issues/2229)) | the unit tests `a_failed_connection_closes_with_its_fatal_error_kept`, `a_closing_connection_writes_what_is_queued_before_it_closes` and `a_closing_connection_is_held_for_five_seconds_at_most` in `src/connection.rs`; on Windows `climon2-cli`'s `a_client_with_requests_in_flight_still_reads_why_its_connection_ended` and `a_client_that_keeps_sending_holds_a_failed_connection_for_five_seconds_at_most` (`tests/idle_windows.rs`) |
+| A controller that left does not hold the session's end, though its connection is still open ([#2229](https://github.com/jackgeek/climon2/issues/2229)) | `a_controller_that_left_unread_output_does_not_hold_the_sessions_end`; on Windows `climon2-cli`'s `a_controller_that_left_and_stays_connected_does_not_hold_the_sessions_end` (`tests/idle_windows.rs`) |
+| The bounded final drain, leaving no descendants | `the_final_drain_is_bounded_and_leaves_no_descendants` |
+| The final flush ([#2136](https://github.com/jackgeek/climon2/issues/2136)): a client far behind as the session ends that goes on reading gets the rest and the result, and holds up no other client's close; one that takes nothing holds the daemon up for one second, not a millisecond longer; 30 seconds at most | `a_client_behind_as_the_session_ends_that_goes_on_reading_gets_the_end`, `a_client_behind_as_the_session_ends_that_reads_in_time_gets_the_end`, `a_client_that_reads_nothing_holds_an_ended_session_for_one_second`, `a_client_behind_as_the_session_ends_holds_up_no_other_clients_end`; on Windows `climon2-cli`'s `a_client_far_behind_as_the_session_ends_still_reads_the_commands_result` (`tests/idle_windows.rs`); the unit tests of `src/session/final_flush.rs` |
 | The hang-up grace after every unexpected departure (end of stream, connection-fatal error, repeated hello, SIGTERM, unread input), log privacy | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace` |
 | Joined Kills during the grace, probes seeing `terminating`, attaches refused | `a_standalone_kill_is_answered_after_termination_and_cleanup_and_later_kills_join_it`, `committed_termination_rejects_new_interactive_work_and_leave_still_works`, `a_known_result_reaches_later_opens_and_rejected_first_roles` |
 | Hanging up types nothing into the command's terminal (Linux GNU, ptrace) | `hanging_up_types_nothing_into_the_command_terminal` |
@@ -634,6 +738,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Retention with an unfinished restoration, and eviction | `retention_with_an_unconfirmed_restoration_keeps_only_the_newest_rows`, `identical_rows_evict_and_cleared_history_has_no_stale_notice` |
 | Derived presentation of an oversized host | `a_ready_controllers_resize_reports_the_actual_geometry_after_its_acceptance`, `monitor_mode_restorations_are_canonical_at_the_effective_geometry_whatever_the_host` |
 | A waiting alternate screen restored before input | `a_waiting_alternate_screen_is_restored_before_input_is_admitted` |
+| Output after an attach scrolling only the rows the program chose, the last row kept still (#1892) | `output_after_an_attach_scrolls_the_rows_the_program_chose` |
 | Detach (Leave) and reattachment | `leave_releases_then_reports_and_a_reattachment_resumes` |
 | Takeover with release, taking control back | `takeover_releases_the_alternate_screen_and_the_exit_leaves_it` |
 | Controller-driven size, input outside the control period | `the_controller_drives_the_size_and_a_hand_back_restores_the_remaining_size`, `stale_and_superseded_authority_is_rejected_and_never_re_enables_input` |
@@ -679,6 +784,7 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | CLP-02 (Contract, ADR 0023, the pull): any connection that selected the family pulls the held copy, or learns there is none; one without it is `unsupported_capability`; a connection that opens later is told of the held copy after its Initial metadata and pulls it; a pull's bytes are one snapshot, in chunks of at most 65,535 bytes, and a second pull in flight is `invalid_state`; a copy larger than the daemon queues at once arrives whole | `any_subscribed_connection_pulls_the_held_copy`, `a_connection_that_opens_later_learns_of_the_held_copy_and_pulls_it`, `a_pull_carries_one_snapshot_and_a_connection_has_one_pull_in_flight`, `a_copy_larger_than_the_daemon_queues_at_once_is_pulled_whole` |
 | Annotations (Contract, #850): the initial value follows Initial metadata, before any grant; each change reaches every subscriber, passive, controlling or revoked, with the whole value and before the sender's Response; partial sets, null and empty clearing, last write wins, no record for no change; none reaches a connection without the family | `annotations_follow_initial_metadata_and_each_change_reaches_every_subscriber` |
 | Annotations (Contract, #850): a Set without the family or role is `unsupported_capability`, an empty or invalid one `invalid_argument` with nothing changed, a wrong type `invalid_record`, and one under committed termination `session_terminating` | `a_set_without_the_family_is_unsupported_capability`, `an_invalid_set_is_rejected_atomically`, `a_malformed_set_is_connection_fatal`, `committed_termination_rejects_a_set` |
+| ANN-05 (supplement: the daemon's part, #2072): no text is trimmed; a name and note with spaces around them, and a name of spaces alone, are stored, reported and advertised exactly as sent | `ann_05_no_text_is_trimmed` |
 | CLP-03 (Contract, #476, pass-through removed 2026-11-30): the daemon has no clipboard mode and refuses a `--clipboard` option; every write is stripped from the controller's output, as CLP-02 shows | `daemon_refuses_a_clipboard_mode`, `each_copy_is_announced_to_every_subscribed_connection_in_order` |
 | COM-01 (Contract, interactive case): an interactive Open selects the supported families, `focus-v1` included | `interactive_open_selects_supported_families_and_rejects_without_effects` |
 | COM-01 (Contract after retirement): the daemon speaks only the frozen hello and revision 1. Traffic that never completes a valid hello of protocol 1 (a revision-1 or retired private type instead, malformed JSON, another protocol, a zero or oversized length, or the two-second deadline) is closed without a byte, and a hello at the 1,048,576-byte limit is answered; after hello every frame is revision 1, the first one too, so a retired private type or a second hello is `unknown_message_type` and an oversized or zero length is refused from its prefix | `traffic_instead_of_a_hello_closes_only_its_connection`, `probes_and_an_unfinished_hello_never_hold_a_revision1_controller`, `a_hello_at_the_frozen_limit_is_answered`, `revision1_traffic_that_breaks_the_rules_is_connection_fatal` |
@@ -703,6 +809,7 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | CTL-04 (Fault, `rejection-overflow` and `CLIMON2_DAEMON_HOLD` hooks): a connection lost to its own output queue's overflow departs at once, before anything the daemon reads later in the same pass. A registration lost in the pass that reads the final attachment's Leave is never promoted, and the session stays detached. A non-controlling attachment lost in the pass that reads the controller's Leave is never handed control: an ordinary session stays detached as if it had left first, and a registration behind it is promoted under the very next control period. A controller lost in the pass that reads a registration's Leave promotes that registration first, so it leaves as an attachment | `a_registration_lost_to_an_overflow_is_never_promoted`, `an_attachment_lost_to_an_overflow_never_inherits_control`, `an_attachment_lost_to_an_overflow_yields_to_the_next_registration`, `a_controller_lost_to_an_overflow_promotes_before_a_later_leave` |
 | CTL-06 (Contract, `yield-v1`): a monitor's Yield ends its attachment and keeps its connection, a passive monitor connection again that receives no Display; a yielding controller hands control back to the most recently controlling remaining attachment (`hand_back`) and no registration is promoted; a non-controlling attachment's Yield changes nothing for the controller; with no attachment left an ordinary or kept session runs on detached, with no controller, and outlives the loss of every monitor; a registration's Yield is a no-op; Yield is `session_terminating` during committed termination, and once the counters are exhausted the remaining attachments are failed | `a_yield_hands_control_back_and_promotes_nobody`, `a_yield_without_control_ends_only_the_attachment`, `a_yield_with_no_attachment_left_leaves_the_session_running_without_a_controller`, `committed_termination_refuses_a_yield_and_a_retake`, and the unit tests in `control::yielding::tests` |
 | CTL-07 (Contract, `yield-v1`): a Retake naming the control period last held is granted at once while the session has no controller and no period has started since: Control granted (`retake`), its restoration, and a success naming the new authority; it is declined with no effect while the session has a controller, once another client has controlled the session since, even after that control ended, and for a period never issued; `session_terminating` during committed termination, and `resource_limit` (LIM-05, `CLIMON2_DAEMON_ISSUED` hook) when it would be granted but the last period is issued | `a_retake_is_granted_only_while_nobody_has_controlled_the_session_since`, `committed_termination_refuses_a_yield_and_a_retake`, `a_retake_is_refused_once_the_last_control_period_is_issued`, and the unit tests in `control::yielding::tests` |
+| CTL-09 (Contract, `yield-v1`, #1913): a session that ends while yielded sends its last screen, marked as such and under a new restoration of the period yielded, to the connection that yielded control last, before its Command final; that connection receives no Display while the session runs; a passive monitor connection that never controlled the session, a monitor whose yielded session another client controlled since, and every connection of a session that ends under a client's control receive the Command final alone; a monitor that reads nothing delays neither the Command final of another connection nor the daemon's end; a last screen over its bound, or of a screen not settled, is not sent | `tests/revision1/last_screen.rs`: `a_session_that_ends_while_yielded_sends_its_last_screen_to_who_yielded_it`, `a_monitor_whose_yielded_session_was_controlled_since_receives_no_last_screen`, `a_session_that_ends_under_another_clients_control_sends_no_last_screen`, `a_monitor_that_reads_nothing_delays_neither_the_end_nor_another_connection`, `a_last_screen_over_its_bound_is_not_sent`; the unit tests in `control::yielding::tests`, with `the_last_screen_is_not_sent_while_the_screen_is_not_settled`; `a_last_screen_fits_up_to_half_the_live_queue_limit` (`session/delivery.rs`) |
 | COM-01 (Contract, `yield-v1` selection, and the `CLIMON2_DAEMON_WITHHOLD` hook): the hello advertises `yield-v1` and only a monitor-mode Open selects it; an interactive Open drops it when optional and is rejected when it requires it, as is a Kill requiring it; Yield and Retake are `unsupported_capability` without effects on a connection that did not select it or opened nothing. A session daemon that withholds the family does not advertise or select it and behaves as before: a monitor keeps the control it took, its Leave hands control back and the final attachment's Leave promotes the registration | `yield_and_retake_need_the_family_a_monitor_open_selected`, `a_session_daemon_without_the_family_behaves_as_before`, `hello_advertises_revision1_beside_the_frozen_tokens_and_state` |
 | STA-01, NOT-01 and STA-07 (Contract, controllable clock): changed output is running at its sample; ten seconds of inactivity report needs_attention with no transient idle and nothing a millisecond earlier; accepted Input clears pending and acknowledged attention before its acceptance; repeated Input re-arms the two-second window, ending idle exactly then; pending requests coalesce with hidden activity and no new time, acknowledgement keeps the episode, a later request starts the next one, and viewing never acknowledges; tied and distinct change times are exact | `inactivity_requests_attention_atomically_and_input_clears_both_attention_paths`, `repeated_input_re_arms_the_two_second_user_window`, `requests_coalesce_while_pending_and_re_arm_after_acknowledgement` |
 | STA-01 (Contract, final states): the final status rides Command final, never Status changed, and a later deadline, Set viewing or Acknowledge changes nothing | `a_final_status_rejects_late_deadlines_viewing_and_acknowledgement`, `interactive_open_selects_supported_families_and_rejects_without_effects` |
@@ -732,8 +839,9 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | CTL-05 (Contract and Fault, stale authority from a raw peer): Input, Resize and Ready under an earlier period or a superseded restoration are `stale_period` or `stale_restoration`; Ready needs the complete current restoration; late authority never re-enables input | `stale_and_superseded_authority_is_rejected_and_never_re_enables_input`, `ready_needs_the_complete_current_restoration` |
 | INP-03 (Contract): bracketed-paste bytes reach the application exactly; an open application paste is closed when admission ends; a focus report never lands inside a paste that earlier Input requests carry | `bracketed_paste_is_exact_and_an_open_paste_is_closed_when_admission_ends`, `focus_reports_follow_the_input_accepted_before_them` |
 | TRM-02 (Contract): the daemon alone answers session queries; titles stay inert text and title-looking output stays text | `session_queries_are_answered_by_the_daemon_alone`, `titles_reach_an_attachment_as_inert_text` |
+| LIM-01 (Contract, live output bound; #2114, ADR 0027): a controller more than 16 MiB behind keeps its connection, its session and its control period, and every key it sends arrives once; it gets the output queued before, then a new restoration, then the output after it; one within the bound is not restored; under a flood without end each restoration begins only after the last was confirmed; every other record arrives in order; Command final follows the restoration, and a Kill does not wait for it; one that reads nothing is lost after five seconds | `tests/revision1/behind.rs`; `session::delivery::tests`, `control::attachments::tests`, `connection::tests::output_queued_leaves_the_records_their_own_bound` (unit) |
 | LIM-01 (Contract, queue bound): a monitor reading far slower than about 20 MB of titles arrive, though it makes progress throughout, is failed at its 16 MiB queue bound: its stream ends after a gap-free prefix, while another monitor receives every title, the fixture's output is read and a probe is answered; one behind by about 12 MB, within the bound, receives every title; unit cases: the queue holds exactly 16 MiB of frames and their per-frame overhead (524,288 empty frames) and refuses one byte more, and written or replaced frames release their charge | `a_monitor_falling_behind_beyond_its_queue_bound_is_failed_alone`, `a_monitor_behind_within_its_queue_bound_receives_every_title`, `connection::tests::the_output_queue_holds_sixteen_mebibytes_of_frames_and_their_overhead`, `connection::tests::written_and_replaced_frames_release_their_charge` (unit) |
-| LIM-01 (Contract, existing bounds on revision 1): 64 revision-1 connections are served and a 65th is closed unanswered; a stalled monitor frees its slot only once the controllable clock is five seconds past its last progress, not a millisecond sooner; a revision-1 controller withholding Ready is lost at the 30 s restoration deadline and promotes the registered monitor (the size-scaled part is the unit test `session::delivery::tests::the_deadline_allows_a_second_per_four_mebibytes_of_prefix`); a stalled restoration reader is lost after five seconds | `revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_seconds`, `a_revision1_controller_withholding_ready_is_lost_at_the_restoration_deadline`, `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost` |
+| LIM-01 (Contract, existing bounds on revision 1): 64 revision-1 connections are served and a 65th is closed unanswered; a stalled monitor frees its slot only once the controllable clock is five seconds past its last progress, not a millisecond sooner; a revision-1 controller withholding Ready is still the controller a millisecond before the controllable clock reaches the 30 s restoration deadline, and is lost at it and promotes the registered monitor (the size-scaled part is the unit test `session::delivery::tests::the_deadline_allows_a_second_per_four_mebibytes_of_prefix`); a stalled restoration reader is lost after five seconds | `revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_seconds`, `a_revision1_controller_withholding_ready_is_lost_at_the_restoration_deadline`, `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost` |
 | LIM-01 (Contract and Fault, frame and text bounds): a request at 1,048,576 bytes is served and one byte more refused; a 1,048,576-byte server frame is queued and one byte more never sent; a title of 4,096 bytes arrives whole and one past it is ignored, never truncated; the most escaped title fits a 16,384-byte metadata record as Title changed and Initial metadata | `a_request_at_the_frame_limit_is_served_and_one_byte_more_is_fatal`, `connection::tests::a_server_frame_over_the_limit_is_never_queued` (unit), `an_oversized_title_is_ignored_never_truncated`, `the_most_escaped_title_fits_a_metadata_record` |
 | LIM-05 (Contract and Fault, `CLIMON2_DAEMON_ISSUED` hook): the last control period and restoration ID are issued, then an interactive Open (its stream ends) and an Acquire by a non-controlling attachment or a registration are refused with `resource_limit` without effects, while the controller's own Acquire is a no-op; its Leave hands back to nobody, so the other attachment's stream ends and the registration is not promoted; a monitor-mode Resize takes the last restoration ID and the next one needing a new ID is `resource_limit`, as is an interactive Open with periods left; the last request ID is served and nothing follows it, one past it is `invalid_request_id`; pure decisions for each refusal, hand-back and promotion | `the_last_control_period_is_issued_then_new_control_is_refused_without_effects`, `the_last_restoration_id_is_issued_then_a_resize_needing_another_is_refused`, `the_last_request_id_is_served_and_no_request_follows_it`, `control::authority::tests::the_last_counters_are_issued_then_an_attach_is_refused_without_effects` and the other exhaustion cases of `control::authority::tests` and `control::succession::tests` (unit) |
 | FOC-01 (Contract): Focus emits no duplicates, newly enabled reporting receives the current state, and new readiness synchronizes the latest intent without replay; a focus report follows the Input accepted before it, however the requests were read | `focus_reaches_the_application_once_per_change_and_resynchronizes_on_new_readiness`, `focus_reports_follow_the_input_accepted_before_them` |
@@ -764,26 +872,33 @@ across the exit
 run on both: the daemon has read all of the command's output before they
 stop it, so nothing is left to discard.
 
+On Unix `climon2-test-term` enables `test-hooks`; on Windows this package's
+dev-dependency on itself does, so `cargo test -p climon2-daemon --test windows`
+builds a hooked `climon2-daemon.exe` (#1827).
 With `test-hooks` only, `CLIMON2_DAEMON_FAULT=panic|never-ready` injects named
 pre-command startup faults. Their test checks capped panic capture, real
 five-second startup timeout and absence of spawned command/files.
-`CLIMON2_DAEMON_STARTUP_MS=N` in the daemon's environment gives it N
-milliseconds to become ready, in place of the launcher's five seconds, and its
-command N to start, in place of its own four (#1226).
-`CLIMON2_DAEMON_ATTACH_MS=N` there makes an ordinary session wait N
-milliseconds for its first client, in place of five seconds (#1247); it is a
-variable of its own, so a test of one limit keeps the other long. The harness's
-`give_up::session_limits` sets both to the give-up limit for every session the
-tests start but those that test the deadlines, so a slow start fails no
-test of something else.
+`CLIMON2_DAEMON_STARTUP_CLOCK=<file>` in the daemon's environment names the
+hook clock (`climon2_platform::hook_clock`) that its launcher's five seconds
+for it to become ready and its command's four to start run on (#1226).
+`CLIMON2_DAEMON_ATTACH_CLOCK=<file>` there names the one an ordinary session's
+five-second wait for its first client runs on (#1247); without it that wait
+runs on the session's own clock (`CLIMON2_DAEMON_CLOCK`). It is a variable of
+its own, so a test of one limit keeps the other standing still
+(`src/limits.rs`). While one stands still, the log says at each reading that
+its limit was checked and kept: "test hook: command start-up kept at 3999 ms
+on a clock standing still", or "first attach". The harness's
+`give_up::session_limits` names a clock standing still for both, for every
+session the tests start but those that test the limits, so a slow start
+fails no test of something else.
 `CLIMON2_DAEMON_FAULT=pty-write` makes every PTY write fail, an authoritative
 session failure: the controller receives the hung-up command's Command
 final, its release bytes, then Control revoked (`session_ending`).
 `CLIMON2_DAEMON_FAULT=pty-write-partial` makes every PTY write take at most one
 byte after a 5 ms pause, forcing the partial writes the ordering tests need.
 `CLIMON2_DAEMON_CLOCK=PATH` replaces the turn clock that the status detector,
-the initial attach window and the five-second no-progress loss read (every
-other daemon deadline stays real):
+the initial attach window, the five-second no-progress loss and the
+restoration deadline read (every other daemon deadline stays real):
 PATH holds
 milliseconds, read as both the monotonic reading and the UTC time since the
 Unix epoch, at the start of every turn, and once a turn that read a new
@@ -791,7 +906,16 @@ value ends, the daemon writes the value to `PATH.ack`, so a test knows that
 turn's records are queued. While `PATH.hold` exists the daemon does not
 start its next turn and writes `PATH.held`; whatever it receives meanwhile is
 served in the turn that follows, at the clock set before `PATH.hold` is
-removed. A failure to write these files is a session I/O failure.
+removed. Just before `PATH.ack` the daemon writes `PATH.turns`: the turns
+it has started and the sleeps it took with nothing under way, separated by a
+space. The daemon listens at `PATH.wake`; a test that connects to it whenever
+it changes PATH or creates `PATH.hold` makes the daemon sleep, once idle, until
+the next connection, as time moves only when the test sets it. Until its first
+connection, or when it cannot listen there, the daemon reads PATH every 2 ms,
+for tests that set the clock without waking it. The job looks run on the
+timers clock (`CLIMON2_DAEMON_TIMERS_CLOCK`): one standing still gives an idle
+daemon no deadline, so a test that moves it to a job look wakes the daemon too.
+A failure to write these files is a session I/O failure.
 `CLIMON2_DAEMON_FIRST_EPISODE=N` starts attention
 episodes at counter N, to reach exhaustion.
 `CLIMON2_DAEMON_FAULT=end-hangup` makes the end of every hang-up fail, as one
@@ -810,8 +934,16 @@ releases frames it wrote on several connections into one pass
 nothing: a request stays unanswered through two held passes, then is answered
 once the hold is removed). `CLIMON2_DAEMON_TICK_HOLD=<path>` makes every tick
 of the session loop last an hour while `<path>` exists, so only output from the
-command, or its end, starts the next turn: the saturation test's 8 MiB then
-arrive only if the loop reads again as soon as output is waiting.
+command, its end or a termination signal starts the next turn, even one that
+comes just before the wait; a client, or room in its connection, does not. The
+saturation test's 8 MiB then arrive only if the loop reads again as soon as
+output is waiting. With either hold hook set the loop waits only on the
+command's output and the daemon's signals, up to 2 ms a time (or the hour), so
+it sees the hook's file change, and it is not the wait a shipped daemon takes.
+Once SIGTERM has closed the terminal, ticks are no longer held. On a timers
+clock standing still any wait is cut to 20 ms, so the log
+names the length the loop asked for, whenever it changes (`looks again after 2
+ms`): the SIGTERM tests read it to see that the hold has ended.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test
 reaches their exhaustion.
@@ -829,19 +961,22 @@ cleanup; logs intentionally survive.
 Contract-layer cases of the [acceptance matrix](../../docs/for-humans/behaviour/monitor/acceptance.md),
 through the real daemon binary and raw-socket revision-1 peers in `tests/revision1/`,
 supplemented by pure decisions in the control state machine and the session
-loop. Each test's doc comment cites its ID and case. A kept session's
-fixture ends itself after two minutes (`DAEMON_FIXTURE_LIFE`), so a test killed
-before it ends its session cannot leave that session running forever.
+loop. The [`climon2-e2e` README](../climon2-e2e/README.md#kept-sessions-spec-73-acceptance-matrix-hdl-01)
+maps the rest of HDL-01's Contract layer: creation, `c2 kill` and another
+monitor's row. Each test's doc comment cites its ID and case. A kept session's
+fixture, like every fixture, ends itself once give-up code gives up, five
+minutes after it started, so a test killed before it ends its session cannot
+leave that session running forever.
 
 | Scenario | Named test |
 |---|---|
-| HDL-01 zero clients from startup: `detached` from readiness, outlives the initial attach window that ends an ordinary session started after it, exit reported to a later attachment | `a_kept_session_advertises_detached_and_outlives_the_initial_attach_window` |
-| HDL-01 command completion with zero clients and no initial attach hold: the kept session is gone while an ordinary reference session started before it still advertises `starting`, with the tests' five-minute window for both | `a_kept_session_ends_with_its_command_without_the_initial_attach_hold` |
+| HDL-01 (Contract), zero clients from startup: `detached` from readiness, outlives the initial attach window that ends an ordinary session started after it, exit reported to a later attachment | `a_kept_session_advertises_detached_and_outlives_the_initial_attach_window` |
+| HDL-01 (Contract), command completion with zero clients and no initial attach hold: the kept session is gone while an ordinary reference session started before it still advertises `starting`, with the tests' five-minute window for both | `a_kept_session_ends_with_its_command_without_the_initial_attach_hold` |
 | HDL-01 no initial attach hold, pure decision: only an unattached ordinary session keeps an early exit until its initial deadline | `session::tests::only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline` (unit) |
-| HDL-01 survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_kept_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
+| HDL-01 (Contract), survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_kept_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
 | HDL-01 and CTL-04 kept-session succession over revision-1 attachments: the last attachment's loss promotes a registered monitor (`successor`), and the promoted monitor's own loss leaves the session detached; its command still reaches a later attachment | `a_kept_session_promotes_a_monitor_and_outlives_its_loss` |
 | HDL-01 pure decisions: `detached` from startup, the initial deadline ends nothing, the last attachment's detach or loss keeps it `detached`, Kill ends it | `control::succession::tests::a_new_kept_session_is_detached_and_outlives_its_initial_deadline`, `control::succession::tests::a_kept_session_survives_the_departure_of_its_last_attachment` (unit) |
-| HDL-01 Kill with zero clients, confirmed after cleanup | `kill_ends_a_kept_session_with_zero_clients` |
-| HDL-01 ordinary leave policy unchanged | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace`, `an_unattached_session_ends_after_the_initial_deadline` |
+| HDL-01 (Contract), Kill with zero clients, confirmed after cleanup | `kill_ends_a_kept_session_with_zero_clients` |
+| HDL-01 (Contract), ordinary leave policy unchanged | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace`, `an_unattached_session_ends_after_the_initial_deadline` |
 | Startup policy: a missing or unknown `--lifetime` is an invalid invocation | `repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations`; `args::tests::daemon_requires_a_known_lifetime` (unit) |
 | #600: a session starts with the annotations it is handed, in hello and after Initial metadata, and one that cannot use them fails its startup and leaves no file | `a_session_starts_with_the_annotations_it_is_handed_and_hello_reports_them`, `a_daemon_that_cannot_use_its_starting_annotations_fails_its_startup` |

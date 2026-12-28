@@ -73,7 +73,7 @@ impl Monitor {
     pub(super) fn follow_shown(&mut self, now: SystemTime) {
         for (relay, standing) in self.remote.moved() {
             match standing {
-                Standing::Dialling => self.dialling(&relay),
+                Standing::Dialling => self.dialling(&relay, now),
                 Standing::Linked => {}
                 Standing::Down { ending, next } => self.down(relay, ending, next.is_some(), now),
             }
@@ -106,7 +106,7 @@ impl Monitor {
     pub(super) fn unlinked(&mut self, relay: PublicKey) {
         let mut open = self.registry.held(relay);
         open.retain(|id| self.registry.connected(id));
-        self.reacquire.unlinked(open, self.selected.as_ref());
+        self.holders.unlinked(&open);
     }
 
     /// A new link connection to `relay`: its fresh snapshot starts what it
@@ -114,7 +114,7 @@ impl Monitor {
     /// has ended, if nothing said so yet.
     pub(super) fn relinked(&mut self, relay: PublicKey, now: SystemTime) {
         self.unlinked(relay);
-        self.reacquire.relinked(relay);
+        self.holders.relinked(relay);
         for id in self.registry.relinked(relay, now) {
             self.supervisor.forget(id);
         }
@@ -147,8 +147,9 @@ impl Monitor {
 
     /// Control, display and every request's answer go to the session's
     /// terminal, a save's answer to its consumer too, a confirmed
-    /// Delete's end dismisses its row (#117), and every other event goes to
-    /// [`Monitor::beside`].
+    /// Delete's end dismisses its row (#117), typed input a client left
+    /// unanswered is told to the consumer (#2114), and every other event goes
+    /// to [`Monitor::beside`].
     pub(super) fn report(
         &mut self,
         id: &SessionAt,
@@ -160,17 +161,18 @@ impl Monitor {
             ClientEvent::Presentation(presentation) => {
                 self.saved(id, &presentation);
                 self.pulled(id, &presentation);
+                self.unsettled(id, &presentation);
                 self.present(id, presentation, consumer);
             }
             ClientEvent::Removed => self.dismiss(id),
+            ClientEvent::Unanswered => self.unconfirmed(id),
             event => self.beside(id, event, now, consumer),
         }
     }
 
-    /// Whether the session had a controller goes to the take-back after a
-    /// reconnect (#505), a clipboard copy to the clipboard (#476), and
-    /// every other event to [`Monitor::client`].
-    pub(super) fn beside(
+    /// A clipboard copy goes to the clipboard (#476), annotations to their
+    /// row, and every other event to [`Monitor::returning`].
+    fn beside(
         &mut self,
         id: &SessionAt,
         event: ClientEvent,
@@ -178,9 +180,25 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         match event {
-            ClientEvent::Controlled(controlled) => self.reacquire.found(id, controlled),
             ClientEvent::Copy(copy) => self.copied(id, copy),
             ClientEvent::Annotations(annotating) => self.annotated(id, annotating),
+            event => self.returning(id, event, now, consumer),
+        }
+    }
+
+    /// Whether the session had a controller after a reconnect (#505), and
+    /// that its stream fell behind (#2139), go to the take-back, and every
+    /// other event to [`Monitor::client`].
+    fn returning(
+        &mut self,
+        id: &SessionAt,
+        event: ClientEvent,
+        now: SystemTime,
+        consumer: &dyn Consumer,
+    ) {
+        match event {
+            ClientEvent::Controlled(_) => self.holders.found(id),
+            ClientEvent::FellBehind => self.holders.behind(id),
             event => self.client(id, event, now, consumer),
         }
     }
@@ -196,17 +214,78 @@ impl Monitor {
         now: SystemTime,
         consumer: &dyn Consumer,
     ) {
-        let viewed = self.viewed(consumer) == Some(id);
+        let viewed = self.views(id, consumer);
         let opened = self.opening(id, &event);
         if let Some(presentation) = ending(&event) {
             self.lost(id, &event);
+            self.unsettled(id, &presentation);
             self.present(id, presentation, consumer);
         }
         if let Some(news) = self.registry.client(id, event, now) {
             self.announce(id, news, viewed);
         }
-        if opened && self.reacquire.opened(id) {
-            self.acquire(id, consumer);
+        if opened {
+            self.reopened(id, consumer);
+        }
+    }
+
+    /// Tells the consumer of typed input that `presentation` leaves
+    /// unsettled (#2114): an answer that settles nothing, keys kept for a
+    /// restoration that the end of the client takes away, or the rest of a
+    /// paste under way, which a new restoration or that end cuts.
+    fn unsettled(&mut self, id: &SessionAt, presentation: &Presentation) {
+        let unsettled = match presentation {
+            Presentation::Begin(..) => self.holders.pasting(id),
+            Presentation::Ended => self.forsaken(id),
+            answer => unconfirmed::unsettled(answer),
+        };
+        if unsettled {
+            self.unconfirmed(id);
+        }
+    }
+
+    /// Whether the end of `id`'s client takes away keys kept for a
+    /// restoration, or the rest of a paste.
+    fn forsaken(&mut self, id: &SessionAt) -> bool {
+        self.terminal(id).forsakes_keys() || self.holders.pasting(id)
+    }
+
+    /// Input typed into `id` may not have arrived: its consumer hears so
+    /// once a step, however much of it there is, unless the command it was
+    /// for has ended.
+    fn unconfirmed(&mut self, id: &SessionAt) {
+        let event = Event::Unconfirmed(id.clone());
+        let over = self.control(id) == Control::Ended;
+        if !over && !self.events.contains(&event) {
+            self.events.push(event);
+        }
+    }
+
+    /// `id`'s client is open: control of it is taken as its holder does.
+    /// One that takes control of what it shows does so now, or once it has
+    /// room ([`Monitor::resize`]), unless that is withheld
+    /// ([`Terminal::opened`]).
+    fn reopened(&mut self, id: &SessionAt, consumer: &dyn Consumer) {
+        let taken = self.taken(id);
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::take_back(&id.id, taken);
+        #[cfg(not(feature = "test-hooks"))]
+        let _ = taken;
+        self.resize(consumer);
+    }
+
+    /// Whether control of `id`, whose client is open, is to be taken by
+    /// itself, settled once (#505). A test build logs what was settled
+    /// (`hooks::take_back`), so that a packaged scenario knows the monitor
+    /// will take nothing more by itself.
+    fn taken(&mut self, id: &SessionAt) -> bool {
+        match self.holders.opened(id) {
+            Some(Returning::TakeControl) => self.terminal(id).opened(),
+            Some(Returning::Retake) => {
+                self.retake(id);
+                true
+            }
+            None => false,
         }
     }
 
@@ -222,13 +301,14 @@ impl Monitor {
     }
 
     /// `id`'s client ended as `event` says: its unanswered saves are told
-    /// so (#1203), and a remote session the monitor controlled while it was
-    /// selected may be taken back after its relay links again (#505).
+    /// so (#1203), and what a holder that retakes a session needs is
+    /// noted: whether the monitor controlled it (#505). A client the
+    /// monitor dropped itself, for an update its model refused (#119),
+    /// does not count.
     pub(super) fn lost(&mut self, id: &SessionAt, event: &ClientEvent) {
-        let selected = self.selected.as_ref() == Some(id);
-        let held = matches!(self.control(id), Control::Restoring | Control::Controlling);
         if matches!(event, ClientEvent::Ended) {
-            self.reacquire.lost(id, selected, held);
+            let held = self.held_at_the_end(id);
+            self.holders.lost(id, held);
             self.clipboard.lost(id);
             for saved in self.annotations.lost(id) {
                 self.events.push(Event::Annotations(id.clone(), saved));
@@ -236,11 +316,27 @@ impl Monitor {
         }
     }
 
+    /// Whether the monitor controls `id`, whose client ended, so that its
+    /// next client takes it back. The control period of a session shown
+    /// until now is remembered for that.
+    fn held_at_the_end(&mut self, id: &SessionAt) -> bool {
+        let shown = self.holders.showing(id).is_some();
+        let terminal = self.terminals.get_mut(id);
+        let Some(terminal) = terminal.filter(|terminal| terminal.takes_back()) else {
+            return false;
+        };
+        if shown {
+            terminal.remember();
+        }
+        true
+    }
+
     /// A confirmed Delete is done (#117): the row is dismissed for the run
     /// and its retained cache discarded. A selected row's selection falls
     /// back to the row now at its place, else the one before it, else none,
     /// and its consumer hears of the removal to move its own highlight;
-    /// neither acquires anything.
+    /// the row the selection falls to is taken as a row chosen is
+    /// ([`Monitor::fall`]).
     pub(super) fn dismiss(&mut self, id: &SessionAt) {
         let before = self.registry.rows();
         self.registry.dismiss(id);
@@ -248,9 +344,7 @@ impl Monitor {
         self.clipboard.forget(id);
         self.annotations.forget(id);
         let after = self.registry.rows();
-        if self.selected.as_ref() == Some(id) {
-            self.select(delete::fallback(id, &ids(&before), &ids(&after)));
-        }
+        self.fall_each(id, &before, &after);
         self.events.push(Event::Removed {
             id: id.clone(),
             before,
@@ -295,6 +389,7 @@ mod tests {
     use crate::{Presence, consumer::Consumer, redial, terminal::Authority, toast::Toast};
     use climon2_core::{layout::ExecutableHome, protocol::TerminalSize};
     use climon2_embed::load;
+    use climon2_test_home::temp_home;
 
     const RELAY: PublicKey = PublicKey::from_bytes([1; 32]);
     const AT: SystemTime = SystemTime::UNIX_EPOCH;
@@ -352,6 +447,8 @@ mod tests {
             dispatch: tracing::Dispatch::none(),
             link_clock: Arc::new(System),
             look_clock: Arc::new(System),
+            schedule_clock: Arc::new(System),
+            shutdown_clock: Arc::new(crate::Shutdown),
             toasts: Timings::default(),
         })
         .unwrap()
@@ -390,7 +487,7 @@ mod tests {
     /// Selects `last`, and asks for control of it while its row is
     /// connected, as Enter does.
     fn selects(monitor: &mut Monitor, last: u8) {
-        monitor.choose(remote(last));
+        monitor.choose(HolderId::SOLE, &remote(last));
         if monitor.registry.connected(&remote(last)) {
             monitor.acquire(&remote(last), &Viewing);
         }
@@ -426,7 +523,7 @@ mod tests {
     fn take(monitor: &mut Monitor, step: Step) {
         match step {
             Step::Down => monitor.down(RELAY, redial::LOST, true, AT),
-            Step::Dialling => monitor.dialling(&RELAY),
+            Step::Dialling => monitor.dialling(&RELAY, AT),
             Step::AwayAndBack => {
                 selects(monitor, 2);
                 selects(monitor, 1);
@@ -443,7 +540,7 @@ mod tests {
     /// controlled and had selected, once `steps` have come in their order
     /// and the session's new client opens.
     fn taken_back(steps: &[Step]) -> bool {
-        let home = tempfile::tempdir().unwrap();
+        let home = temp_home();
         let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
         advertises(&mut monitor);
         opens(&mut monitor, 1);
@@ -460,11 +557,12 @@ mod tests {
         monitor.control(&remote(1)) == Control::Acquiring
     }
 
-    /// LOSS-06 (#737): a selection moved away and back after the link
-    /// ended leaves recovery passive, also before the end of the session's
-    /// old client is heard, whichever way the link's end is heard.
+    /// LOSS-06 (#1963): a session the selection moved away from and back to
+    /// after the link ended is taken too: the user selected it while it had
+    /// no client. So it is before the end of the session's old client is
+    /// heard, whichever way the link's end is heard.
     #[test]
-    fn loss_06_a_selection_moved_before_the_clients_end_is_a_change() {
+    fn loss_06_a_session_selected_again_before_the_clients_end_is_taken() {
         use Step::*;
         for steps in [
             [Down, AwayAndBack, Ended, Relinked],
@@ -473,9 +571,9 @@ mod tests {
             [Down, Relinked, AwayAndBack, Ended],
             [Down, Ended, AwayAndBack, Relinked],
         ] {
-            assert!(!taken_back(&steps), "{steps:?}");
+            assert!(taken_back(&steps), "{steps:?}");
         }
-        assert!(!taken_back(&[Relinked, AwayAndBack, Ended]));
+        assert!(taken_back(&[Relinked, AwayAndBack, Ended]));
     }
 
     /// LOSS-06 (#737, #1163): with nothing but the link ended, the session
@@ -494,6 +592,91 @@ mod tests {
             &[Down, Ended, Relinked, Down, Relinked],
         ] {
             assert!(taken_back(steps), "{steps:?}");
+        }
+    }
+
+    /// LOSS-06 (ADR 0019): a holder that takes nothing from anyone has the
+    /// session it shows retaken after a reconnect only where the monitor
+    /// controlled it as its client ended, and once.
+    #[test]
+    fn loss_06_a_holder_that_retakes_has_back_only_what_was_controlled() {
+        for controlled in [true, false] {
+            let home = temp_home();
+            let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
+            monitor.part(HolderId::SOLE);
+            let holder = monitor.join(Returning::Retake);
+            advertises(&mut monitor);
+            opens(&mut monitor, 1);
+            monitor.choose(holder, &remote(1));
+            if controlled {
+                granted(&mut monitor, 1);
+            }
+            for step in [Step::Ended, Step::Relinked] {
+                take(&mut monitor, step);
+            }
+            says(&mut monitor, 1, ClientEvent::Controlled(false));
+            assert_eq!(monitor.taken(&remote(1)), controlled);
+            assert!(!monitor.taken(&remote(1)), "once");
+        }
+    }
+
+    /// LIM-15 (#2139): a holder that retakes has the session it shows and
+    /// controls retaken, by the control period it held, as the session's
+    /// new client opens after its stream fell behind, with no reconnect;
+    /// once for that end. After any other end of the client without a
+    /// reconnect, nothing is asked.
+    #[test]
+    fn lim_15_a_holder_that_retakes_has_back_a_session_whose_stream_fell_behind() {
+        for behind in [true, false] {
+            let home = temp_home();
+            let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
+            monitor.part(HolderId::SOLE);
+            let holder = monitor.join(Returning::Retake);
+            let yielding = || ClientEvent::Presentation(Presentation::Yielding);
+            advertises(&mut monitor);
+            says(&mut monitor, 1, yielding());
+            opens(&mut monitor, 1);
+            monitor.choose(holder, &remote(1));
+            granted(&mut monitor, 1);
+            if behind {
+                says(&mut monitor, 1, ClientEvent::FellBehind);
+            }
+            says(&mut monitor, 1, ClientEvent::Ended);
+            assert_eq!(monitor.control(&remote(1)), Control::NotControlling);
+            says(&mut monitor, 1, yielding());
+            opens(&mut monitor, 1);
+            let asked = monitor.control(&remote(1)) == Control::Acquiring;
+            assert_eq!(asked, behind, "asked by itself");
+            says(&mut monitor, 1, ClientEvent::Ended);
+            says(&mut monitor, 1, yielding());
+            opens(&mut monitor, 1);
+            let again = monitor.control(&remote(1)) == Control::Acquiring;
+            assert!(!again, "the next end did not fall behind");
+        }
+    }
+
+    /// #2114: input a session's client left unanswered is told once a step,
+    /// and not once the command it was for has ended.
+    #[test]
+    fn unanswered_input_is_told_once_unless_the_command_ended() {
+        for ended in [false, true] {
+            let home = temp_home();
+            let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
+            advertises(&mut monitor);
+            opens(&mut monitor, 1);
+            if ended {
+                let last = registry::Final {
+                    outcome: registry::Outcome::Exit(0),
+                    changed: None,
+                };
+                says(&mut monitor, 1, ClientEvent::Report(Report::Final(last)));
+            }
+            for _ in 0..2 {
+                says(&mut monitor, 1, ClientEvent::Unanswered);
+            }
+            let told = Event::Unconfirmed(remote(1));
+            let count = monitor.events.iter().filter(|event| **event == told);
+            assert_eq!(count.count(), usize::from(!ended));
         }
     }
 }

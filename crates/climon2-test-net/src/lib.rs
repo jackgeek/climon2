@@ -1,6 +1,6 @@
-//! Network stand-ins for tests, in a crate of their own that depends on
-//! no workspace crate, so the tests of any package can use them: the
-//! monitor library's and its terminal interface's too, which
+//! Network stand-ins and other helpers for tests, in a crate of their own
+//! that depends on no workspace crate, so the tests of any package can use
+//! them: the monitor library's and its terminal interface's too, which
 //! `climon2-test-term` depends on (#1180).
 //!
 //! [`Refusing`] is an address nothing answers at, for a test of a dial
@@ -17,6 +17,23 @@
 //! socket is found only for its own peer's segments. Any other SYN to its
 //! port finds no socket, which every system answers with a reset
 //! (RFC 9293, 3.10.7.1).
+//!
+//! [`OwnPort`] is the other way round: an address a listener under test is
+//! bound to and gone from, for a test that then checks nothing listens.
+//!
+//! [`release_timing`] marks the moments of a real-time bound for the
+//! release-timing suite (#1820): a scenario's test and the fixture
+//! programs it runs mark them alike.
+//!
+//! [`look`] finds what the monitor's terminal interface draws in a host's
+//! screen text (#1920): here, so that the interface's own unit tests and
+//! the suites that wait for it read it alike.
+
+pub mod look;
+mod own_port;
+pub mod release_timing;
+
+pub use own_port::{OwnPort, listens};
 
 use socket2::{Domain, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};

@@ -125,13 +125,24 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   origin, which is what it read when the relay first found that form, and
   moves only when the file names another number, so `=0` written before
   the relay starts stops the clock from its first reading. A plain number
-  never moves a connection's link. On a clock that stands still the log
+  never moves a connection's link. `CLIMON2_RELAY_LONG_CLOCK` names the
+  minute and the day a file of their own, so that a day passes under links
+  that stand still (#1883). On a clock that stands still the log
   says `test hook: link kept at N ms, last heard at H ms`, once for each
   reading and H, after a link's step at that reading left the link
   established, H being when the link last heard a unit (#807), and
   `test hook: long timers kept at N ms` once the relay has looked at the
-  minute and the day at that reading and written what was due. The file's forms
-  are `climon2-platform`'s `hook_clock.rs`.
+  minute and the day at that reading and written what was due. Of a
+  session stream whose events wait it says `test hook: session stream kept
+  at N ms, waiting for credit since S ms`, or `for room`: a wait for room
+  ends as the socket takes the link's bytes, and the next begins afresh, so
+  a test moves the clock for a flood that is read only once it waits for
+  credit (#2180). The file's forms
+  are `climon2-platform`'s `hook_clock.rs`. In a test build
+  `CLIMON2_RELAY_WALL`, a number of seconds since the Unix epoch, puts the
+  relay's wall clock there for good: the event lines, the log's UTC times
+  and the remembered hub monitors' days all read it, so a test knows the
+  date and time of day it will see.
 - **Boxes.** Pair, forget and stop open as boxes over the upper panes
   (`dashboard.rs` decides what each key does, `boxes.rs` draws them). The
   pair box shows the PIN, the listen address as a hint, the time and
@@ -242,7 +253,10 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   `memory.total_bytes` and the descriptor limit; a stream it cannot admit is
   refused as out of resources. Stream opened passes the
   library's capabilities on, and says the largest Input `relay.limits` allow
-  its client, by which the hub monitor cuts its input (#1281). A session that is not advertised, a missing
+  its client, by which the hub monitor cuts its input (#1281). The client's
+  chunk limit is lowered where a Display or a pulled copy's bytes would
+  otherwise be longer than the hub monitor's Hello ceiling or the stream's
+  first credit (`streams/fitting.rs`, #2203). A session that is not advertised, a missing
   version folder, a library that fails to load or a client that cannot be
   created refuses the stream with that cause. Each request is submitted as
   it arrives, a refusal answered Request refused with the library's code.
@@ -253,12 +267,13 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   streams taking turns. The client is not drained while one waits. Other
   records need no room and go ahead. A stream that has waited, for credit
   or room, for three quarters of `deadlines.delivery_stall_ms` ends as
-  fallen behind,
+  fallen behind, after the Yield a client that controls its session owes
+  (below),
   its Stream ended asking for a passive retry in place of the no retry its
   shut-down client reports, so the hub monitor reopens it;
-  a session that floods its daemon's 16 MiB live queue first is dropped by
-  its daemon instead, as the operational limits' "The relay's limits"
-  records.
+  a session that floods its daemon's 16 MiB live queue first is restored
+  again by its daemon once the client is drained, as the operational limits'
+  "The relay's limits" records.
   Close stream, a stream violation
   and the link's end shut the client down; once its evidence is drained and
   run has returned, its handles are released and Stream ended carries its
@@ -266,7 +281,23 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   client is shut down at once, which sends the daemon a deliberate Leave
   and waits at most `deadlines.leave_ms` for it, so no session ends because
   a link ended; its connection's thread waits until every stream's client
-  is cleaned up and joined.
+  is cleaned up and joined. On a link with the `yield-v1` link capability
+  in use (#1312, ADR 0019), a client whose Open selected `yield-v1` and
+  that controls its session, or has a Take control or Retake unanswered,
+  is first sent a Yield, so the Leave promotes nobody
+  (`streams/parting.rs`); it is shut down when that Yield is answered or
+  refused, or `deadlines.operation_ms` later on the relay's clock. The
+  clients are asked to part before the link's socket is given its time to
+  send what waits (`links.rs`), so a Yield is never held up by a hub
+  monitor that reads nothing. A stream that falls behind parts the same
+  way (#2127, LIM-15): its client is sent the Yield it owes before it is
+  shut down, while every other stream is served as before. From then on
+  nothing more the hub monitor sends on that stream is submitted or
+  answered, a Close stream does not cut the wait short, and a link that
+  ends meanwhile asks for no second Yield. The
+  relay's Hello lists the capability (`links.rs`), and the relay carries
+  Yield, Retake, their answers and Last screen begin only as records: it
+  decides nothing about any of them.
 - **Upgrade restart** (#509; resolution #194, items 15-19). The relay
   reads its installation's `current` every half second (`upgrade.rs`). Once
   it names a version other than the one current at the start, the relay
@@ -304,7 +335,8 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
 - **A stop's limit** (#1275, `stop.rs`). A relay that stops or restarts
   waits at most 30 seconds, for all its links together, for their library
   loads to return and their clients to leave; longer only if `relay.limits`
-  gives a client longer to end. It logs `relay waits for its links to end`,
+  gives a client longer to end, counting its wait for a Yield's answer
+  (`deadlines.operation_ms`), its Leave and its cleanup. It logs `relay waits for its links to end`,
   and, once it gives up, a warning with how many loads and clients had not
   ended. It joins none of their threads. A relay that gave up ends with
   `_exit` (`TerminateProcess` on Windows), as glibc's exit handlers wait for
@@ -312,14 +344,17 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   A link that ends while the relay goes on is still waited for without a
   limit, as admission counts what it holds.
 
-On Windows it refuses to start (`windows.rs`): monitor links are specified
-for macOS and Linux only.
+The relay keeps no platform file. What differs on Windows is the platform
+crate's: how the upgrade restart hands the listener and the lock over
+(`climon2_platform::handover`; on Windows the relay starts the new version
+and waits for it), and whether the screen warns that a firewall may block
+the listener (`link_socket::firewall_may_block`).
 
 ## Modules
 
 | Module | What it does |
 | --- | --- |
-| `unix` | `run`: parse, open the log, start, serve, record how the run ended. |
+| `run` | `run`: parse, open the log, start, serve, record how the run ended, and restart for an upgrade through the hand-over seam. |
 | `start` | Everything that can refuse the start, checked in order: the terminal, a nested session, the configuration, the home's lock, the pairing store and the listener. |
 | `links` | The listener's connections, each run over the link code on a thread, the remembered hub monitors with their one writer, each established link's advertisement and its session streams. |
 | `upgrade` | The watch on `current`: when a restart for an upgrade is due, and what the screen says of it. |
@@ -342,7 +377,6 @@ for macOS and Linux only.
 | `dashboard` | Pure: what each key does, given the box open and what the screen shows. |
 | `moments` | Spans of time, as the screen gives them, and days in UTC, as `climon2-core`'s `calendar` works them out; and event lines' local stamps. |
 | `keys` | The relay's keys: one letter per action, and Escape, Enter and the arrows. |
-| `windows` | The refusal on Windows. |
 
 ## Rules
 
@@ -360,7 +394,7 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   listed and forgotten by a stand-in hub monitor, and that nothing but its
   screen controls it.
 - Unit tests in `start.rs`, `host.rs`, `keys.rs`, `screen.rs`, `panes.rs`,
-  `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `unix.rs`,
+  `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `run.rs`,
   `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs`, `stop.rs`,
   `authority.rs`, `upgrade.rs` and `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
   code with the relay over loopback, feeds each link's discovery to check
@@ -380,7 +414,6 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   `climon2-e2e/tests/upgrade.rs`, and its dashboard scenarios while
   linked in `climon2-e2e/tests/dashboard.rs`. `climon2-e2e/tests/relay_stop.rs`
   stops and restarts a relay whose library load never returns (Linux).
-- `tests/windows.rs` checks the refusal on Windows.
 - The CLI's hand-off is tested in `climon2-cli/tests/relay.rs`.
 
 ## Relay-layer scenarios of monitor links
@@ -409,6 +442,7 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | LIM-08 Relay: `relay.limits` is read once at the start and logged, and invalid limits are a start failure | `lim_08_relay_limits_are_read_once_at_the_start_and_logged`, `lim_08_invalid_relay_limits_are_a_start_failure` |
 | LOSS-01, the relay's part: a library slow to load does not silence the link, and a silence of the link is recorded once with what its thread was doing | `links::tests::slow::loss_01_a_slow_library_load_does_not_silence_the_link`, `links::tests::slow::a_silence_is_recorded_once_with_what_the_thread_was_doing`, the tests of `streams::tests::loading` (unit) |
 | LOSS-03 Relay: when the link ends every client is asked to leave at once, so a slow one delays no other | `streams::tests::loss_03_a_slow_leave_delays_no_other` (unit) |
+| LIM-15 Relay (#2127, ADR 0019): a controlled stream that falls behind is sent a Yield before its client is shut down, and leaves on the answer or `deadlines.operation_ms` later; another stream is served meanwhile; without the link capability, the family or control it leaves at once; nothing more the hub monitor asks on it is submitted; a link that ends meanwhile asks for no second Yield | `streams::tests::falling::lim_15_*` (unit); with a real session daemon in `climon2-e2e/tests/behind_yields.rs` |
 | LOG-02 Relay: the events pane keeps 200 local lines and the log stays UTC; a line from an earlier day shows its date, which the unit tests prove because no packaged test can wait for a midnight | `log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc`; `links::tests::log_02_an_event_line_of_an_earlier_day_shows_its_date`, `authority::shown::tests::event_lines_are_stamped_in_local_time_when_shown`, `moments::tests::an_event_line_shows_its_local_time_and_its_date_once_a_day_has_passed` (unit) |
 | LOG-04 Relay: unauthenticated connections are counted, not recorded | `log_04_unauthenticated_connections_are_counted_not_recorded` |
 | #1275: one limit for a whole stop or restart, what the warning counts, and how a relay that gave up ends | `stop::tests`, `links::tests::slow::{a_load_that_never_returns_holds_up_no_stop, clients_that_never_leave_hold_up_no_restart, an_acceptor_that_never_stops_holds_up_no_restart}` (unit); `climon2-e2e`'s `relay_stop.rs` |
@@ -423,4 +457,4 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | STO-02 Relay (#787): an unreadable store refuses the start with the operating system's error, naming the file, and is neither called damaged nor replaced | `start::tests::an_unreadable_store_refuses_the_start_and_is_not_damaged` (unit, every platform) |
 | STO-09 Relay (#787): a refused link-up write keeps the link, with one event line and one warning; a refused write while pairing fails the pairing | `links::tests::refused::sto_09_a_refused_link_up_write_keeps_the_link_and_is_logged`, `links::tests::refused::sto_09_a_refused_write_while_pairing_fails_the_pairing` (unit) |
 | STO-07 Relay: a paired hub monitor is listed, then forgotten once the user is sure | `sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure` |
-| WLNK-05 Relay: the screen warns of the firewall only for a listener off loopback | `screen::tests::wlnk_05_a_listener_the_firewall_may_block_is_warned_of`, `native::tests::wlnk_05_only_a_listener_off_loopback_may_be_blocked` (unit, Windows) |
+| WLNK-05 Relay: the screen warns of the firewall only for a listener off loopback | `screen::tests::wlnk_05_a_listener_the_firewall_may_block_is_warned_of`, `climon2-platform`'s `link_socket::windows::tests::wlnk_05_only_a_listener_off_loopback_may_be_blocked` (unit, Windows) |

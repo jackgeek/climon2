@@ -6,8 +6,12 @@ use super::*;
 impl Linking {
     /// The relay's record says it waits for a reconnect or a new
     /// pairing: the monitor hears that it is not dialled, once for each
-    /// wait, however its record came to say so (#789).
+    /// wait, however its record came to say so (#789). A test's clock
+    /// hears of every such turn, at the reading the thread takes then, so
+    /// that a scenario knows the thread looked at its record at a time
+    /// past any backoff and still did not dial (#1797).
     pub(super) fn waiting_for(&self) {
+        self.clock.kept("record wait", self.clock.now());
         if self.told.replace(Some(Told::NotDialling)) == Some(Told::NotDialling) {
             return;
         }
@@ -61,8 +65,9 @@ impl Linking {
     pub(super) fn due(&self, next: Instant) -> bool {
         let now = self.clock.now();
         let due = now >= next;
-        #[cfg(feature = "test-hooks")]
-        crate::hooks::redial_evaluated(now, due);
+        if !due {
+            self.clock.kept("redial wait", now);
+        }
         due
     }
 

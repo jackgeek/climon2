@@ -1,19 +1,28 @@
+//! Connecting to a session socket, waiting for it, and the client library's
+//! sends, which never raise `SIGPIPE` in its embedder (#312, #318): Linux
+//! sends with `MSG_NOSIGNAL` (`connection.linux.rs`), macOS sets
+//! `SO_NOSIGPIPE` once per socket (`connection.macos.rs`), and Windows has
+//! no `SIGPIPE` (`connection.windows.rs`).
+
 pub use crate::waiting::Interest;
 use crate::{runtime::SocketStream, waiting::Watch};
 use std::{io, path::Path, time::Duration};
 
-#[cfg(target_os = "linux")]
-#[path = "connection/linux.rs"]
-mod native;
-#[cfg(target_os = "macos")]
-#[path = "connection/macos.rs"]
-mod native;
-#[cfg(windows)]
-#[path = "connection/windows.rs"]
-mod native;
+/// Sends what the socket takes now and returns how many bytes that was. A
+/// closed peer fails the send with an error (`BrokenPipe` on Unix) and
+/// never raises `SIGPIPE` in the embedder's process, whose signal handling
+/// the library never changes, provided [`quiet`] was called on the socket
+/// once first.
+pub fn send(socket: &SocketStream, bytes: &[u8]) -> io::Result<usize> {
+    os::send(socket, bytes)
+}
 
-/// The client library's sends, which never raise `SIGPIPE` in its embedder.
-pub use native::{quiet, send};
+/// Readies a socket for [`send`], once before its first send. macOS sets
+/// `SO_NOSIGPIPE` on it and fails if the system refuses; Linux and Windows
+/// need nothing and always succeed.
+pub fn quiet(socket: &SocketStream) -> io::Result<()> {
+    os::quiet(socket)
+}
 
 pub fn connect(path: &Path, timeout: Duration) -> io::Result<SocketStream> {
     let address = socket2::SockAddr::unix(path)?;
@@ -25,7 +34,7 @@ pub fn connect(path: &Path, timeout: Duration) -> io::Result<SocketStream> {
 pub fn wait(stream: &SocketStream, interest: Interest, timeout: Duration) -> io::Result<()> {
     let millis = timeout.as_millis().saturating_add(1);
     let timeout = Duration::from_millis(u64::try_from(millis).unwrap_or(u64::MAX));
-    let mut watches = [Watch::stream(stream, interest)];
+    let mut watches = [Watch::new(stream, interest)];
     poll_outcome(crate::waiting::wait(&mut watches, timeout)?)
 }
 
@@ -49,3 +58,19 @@ pub fn nobody_listening(error: &io::Error) -> bool {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
     )
 }
+
+#[cfg(target_os = "linux")]
+#[path = "connection.linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as os;
+#[cfg(target_os = "macos")]
+#[path = "connection.macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as os;
+#[cfg(windows)]
+#[path = "connection.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;

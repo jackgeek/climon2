@@ -168,7 +168,7 @@ mod tests {
     /// and its dates in UTC.
     #[test]
     fn a_relay_is_listed_with_its_record_and_its_link() {
-        let now = Instant::now();
+        let now = climon2_platform::clock::epoch();
         let mut known = known();
         let linked = view(&known, Standing::Linked, now);
         assert_eq!(
@@ -266,7 +266,7 @@ mod tests {
     /// once the relay forgot this hub monitor.
     #[test]
     fn each_relay_offers_the_actions_that_apply() {
-        let soon = Some(Instant::now());
+        let soon = Some(climon2_platform::clock::epoch());
         let mut known = known();
         let offered = |known: &Known, standing| {
             let Offers {

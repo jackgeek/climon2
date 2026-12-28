@@ -13,14 +13,11 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{HostModel, Terminal};
+use climon2_test_term::{HostModel, Terminal, release_timing};
 use serde_json::json;
-use std::{
-    env, fs, thread,
-    time::{Duration, Instant},
-};
+use std::{env, fs};
 use support::{
-    Home, TIMEOUT,
+    Home,
     hub::{Hub, escape, lists, names},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, logged, outside, says},
     remote::{enter, watched},
@@ -228,10 +225,11 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
         // The redials go on 200 to 400 ms apart, but Windows takes about
         // two seconds to give up on a refused loopback connection: three
         // have failed, the INFO one and two at DEBUG in a test build,
-        // which logs each. An archive logs the first only, so it waits
-        // as long as three take.
+        // which logs each. An archive logs the first only, so there the
+        // release-timing suite holds the scenario here for 8 seconds, as
+        // long as three take (#1820); elsewhere it goes straight on.
         if archive() {
-            thread::sleep(Duration::from_secs(8));
+            release_timing::hold("log-06 dials failing");
         } else {
             says(&hub.home, "monitor", "relay dial failed", 3);
         }
@@ -245,7 +243,11 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
         assert_eq!(at(" DEBUG ") == 0, archive(), "{log}");
         let linked = lines(&log, "relay linked")[0];
         let dials: u32 = linked.split("dials=").nth(1).unwrap().parse().unwrap();
-        assert!(dials >= 4, "{linked}");
+        // An archive's dials are counted only where the release-timing
+        // suite held the scenario above; elsewhere its hold returns at once
+        // and real time decides how many there were (#1820).
+        let counted = !archive() || release_timing::active();
+        assert!(dials >= 4 || !counted, "{linked}");
 
         relay.kill();
         says(&hub.home, "monitor", "relay link counters", 1);
@@ -280,27 +282,23 @@ const INSTANCE: &str = "monitor instance monitor=\"";
 /// them.
 fn of(home: &Home, role: &str, text: &str, monitor: &str, count: usize) -> Vec<String> {
     let named = format!("monitor=\"{monitor}\"");
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let log = logged(home, role);
         let said = lines(&log, text).into_iter();
         let about: Vec<_> = said.filter(|line| line.contains(&named)).collect();
         if about.len() >= count {
-            return about.into_iter().map(str::to_owned).collect();
+            return Some(about.into_iter().map(str::to_owned).collect());
         }
-        assert!(
-            Instant::now() < deadline,
-            "{text:?} {named} x{count}:\n{log}"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "{text:?} {named} x{count}:\n{log}");
+        None
+    })
 }
 
 /// Waits until `monitor`'s top row satisfies `done`, saying `what` if it
 /// never does.
 fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
     let held = |screen: &str| done(screen.lines().next().unwrap_or_default());
-    if monitor.wait_for_screen(TIMEOUT, held).is_err() {
+    if monitor.wait_for_screen(held).is_err() {
         panic!("{what}:\n{}", monitor.screen());
     }
 }

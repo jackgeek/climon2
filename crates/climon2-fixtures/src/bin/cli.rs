@@ -45,9 +45,9 @@ fn main() {
             io::stdout().flush().unwrap();
             // The test creates the release file when it is done, instead of typing.
             if let Some(release) = std::env::var_os("FIXTURE_REPORT_RELEASE") {
-                while !std::path::Path::new(&release).exists() {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
+                let release = std::path::Path::new(&release);
+                climon2_fixtures::poll_for(|| release.exists().then_some(()))
+                    .expect("the test releases the fixture");
             }
         }
         Some("exit") => std::process::exit(args[1].to_str().unwrap().parse().unwrap()),

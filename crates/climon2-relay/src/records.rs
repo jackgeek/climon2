@@ -42,7 +42,7 @@ type DataReader = unsafe fn(&native::RecordData) -> Option<Data>;
 /// The data of each record kind the client interface defines, by tag.
 // SAFETY (every reader): its caller holds a record whose tag is the one
 // beside it, so it reads the active member, whose counted data is readable.
-const DATA: [(u32, DataReader); 16] = [
+const DATA: [(u32, DataReader); 17] = [
     (native::RESPONSE, |data| unsafe {
         Some(Data::Response(response(&data.response)?))
     }),
@@ -90,6 +90,10 @@ const DATA: [(u32, DataReader); 16] = [
     }),
     (native::ANNOTATIONS, |data| unsafe {
         Some(Data::Annotations(annotations(&data.annotations)))
+    }),
+    // The beginning of a last screen (#1913) has a restoration's layout.
+    (native::LAST_SCREEN_BEGIN, |data| unsafe {
+        Some(Data::LastScreenStart(restoration(data.restoration)))
     }),
 ];
 
@@ -604,6 +608,25 @@ mod tests {
                 }),
             ),
             (
+                // #1913: a last screen begins as a restoration does, under
+                // its own tag.
+                record(
+                    native::LAST_SCREEN_BEGIN,
+                    native::RecordData {
+                        restoration: native::Restoration {
+                            period: 16,
+                            restoration_id: 17,
+                            geometry,
+                        },
+                    },
+                ),
+                Data::LastScreenStart(Restoration {
+                    period: 16,
+                    restoration_id: 17,
+                    geometry: link_geometry.clone(),
+                }),
+            ),
+            (
                 record(
                     native::DISPLAY,
                     native::RecordData {
@@ -803,13 +826,16 @@ mod tests {
     #[test]
     fn an_unknown_record_kind_or_result_carries_nothing() {
         let unknown = record(
-            17,
+            native::LAST_SCREEN_BEGIN + 1,
             native::RecordData {
                 diagnostic: native_error(),
             },
         );
         assert_eq!(event(&unknown), None);
-        let unknown = response(15, native::ResponseResult { changed: 0 });
+        let unknown = response(
+            native::RETAKE_DECLINED + 1,
+            native::ResponseResult { changed: 0 },
+        );
         assert_eq!(event(&unknown), None);
     }
 }

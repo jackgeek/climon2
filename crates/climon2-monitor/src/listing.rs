@@ -84,7 +84,7 @@ pub struct Monitored {
 /// every monitor running now shows of it; none, and no `links/` folder
 /// made, in a home that never paired.
 pub fn list(home: &HomeLayout) -> io::Result<Vec<Listed>> {
-    list_at(home, SystemTime::now())
+    list_at(home, crate::Clock::wall(&crate::System))
 }
 
 /// [`list`], the time being `now`.

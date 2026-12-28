@@ -13,14 +13,14 @@ use climon2_link_peers::{
     EndReason, RelayStream, Session,
     reader::{self, Reading, STARVING},
 };
-use climon2_test_term::HostModel;
+use climon2_test_term::{HostModel, give_up, hook_clock::StillClock, release_timing};
 use serde_json::{Value, json};
-use std::{env, thread, time::Duration};
+use std::env;
 use support::{
-    TIMEOUT,
     hub::{Hub, hub_size, lists, rows},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
     remote::*,
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
@@ -109,14 +109,14 @@ const LINK: u64 = 16_384 + MIB;
 #[test]
 fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
     outside(|| {
-        let Some(mut relay) = RelayHome::start(MODEL) else {
+        let still = StillLinks::new(archive());
+        let Some(mut relay) = still.relay(MODEL) else {
             return;
         };
         watched(&relay, "Alpha");
         watched(&relay, "Beta");
         let reading = paired(&mut relay, json!({}));
-        let (own, relay_key) = keys(&reading);
-        let advertised = reader::snapshot(relay.listen(), own, relay_key, TIMEOUT);
+        let advertised = reader::snapshot(relay.listen(), keys(&reading), relay.link_clock());
         assert_eq!(advertised.len(), 3);
         let listed: u64 = advertised.iter().map(listing).sum();
         let memory = json!({
@@ -132,16 +132,16 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
             "retry": {"admission_ms": 100},
         });
         let hub = paired(&mut relay, json!({"limits": limits}));
-        let mut monitor = hub.monitor(MODEL);
+        let mut monitor = hub.monitor_with(MODEL, &still.monitor());
         let admitted_two = |screen: &str| {
             let rows = rows(screen).unwrap_or_default();
             let awaiting = rows.iter().filter(|row| row.contains("Awaiting resources"));
             let started = rows
                 .iter()
-                .filter(|row| row.starts_with("Running") || row.starts_with("Idle"));
+                .filter(|row| row.ends_with("Running") || row.ends_with("Idle"));
             rows.len() == 3 && awaiting.count() == 1 && started.count() == 2
         };
-        if monitor.wait_for_screen(TIMEOUT, admitted_two).is_err() {
+        if monitor.wait_for_screen(admitted_two).is_err() {
             panic!("{}", monitor.screen());
         }
         let short = format!(
@@ -204,7 +204,7 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
         monitor.send("through the flood").unwrap();
         received_by(&relay, "Beta", "through the flood");
         watched(&relay, "Gamma");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         lists(
             &mut monitor,
             &[
@@ -259,7 +259,7 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
             let rows = rows(screen).unwrap_or_default();
             let (awaiting, started): (Vec<_>, Vec<_>) = rows
                 .into_iter()
-                .partition(|row| row.starts_with("Awaiting resources"));
+                .partition(|row| row.ends_with("Awaiting resources"));
             match (&awaiting[..], &started[..]) {
                 ([_], [started]) => Some(started.clone()),
                 _ => None,
@@ -281,48 +281,155 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     });
 }
 
+/// The relay's `deadlines.delivery_stall_ms` in the LIM-11 scenarios.
+const STALL_MS: u64 = 2000;
+/// How long, three quarters of [`STALL_MS`], a stream's events wait before
+/// it falls behind.
+const BEHIND_MS: u64 = STALL_MS * 3 / 4;
+
+/// A relay configured for LIM-11, in a test build on a clock that stands
+/// still (its file in `folder`) for its links, its long timers and its
+/// streams' waits, and the clock; against a release archive, whose
+/// binaries read no hook, a relay on real time and no clock.
+fn still_relay(folder: &std::path::Path) -> Option<(RelayHome, Option<StillClock>)> {
+    let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": STALL_MS}}));
+    if archive() {
+        return Some((RelayHome::start_configured(MODEL, &config, &[])?, None));
+    }
+    let clock = StillClock::stopped(folder.join("relay-clock"));
+    let file = clock.file().to_str().unwrap();
+    let relay = RelayHome::start_configured(MODEL, &config, &[("CLIMON2_RELAY_CLOCK", file)])?;
+    Some((relay, Some(clock)))
+}
+
+/// The readings, past the relay clock's origin, the relay last said it
+/// kept the stream of `flood` at and that its events have waited since, in
+/// its `log`: of the waits that last with a stand-in that reads what comes
+/// and grants no credit, which are those for credit, or, if it `stalls`,
+/// of any.
+fn last_kept(log: &str, flood: &str, stalls: bool) -> Option<(u64, u64)> {
+    let named = format!(" session={flood} ");
+    let line = log.lines().rfind(|line| {
+        line.contains("test hook: session stream kept at ")
+            && line.contains(&named)
+            && (stalls || line.contains(" waiting for credit "))
+    })?;
+    let (_, said) = line.split_once("session stream kept at ")?;
+    let (at, said) = said.split_once(" ms, waiting for ")?;
+    let (_, said) = said.split_once(" since ")?;
+    let (since, _) = said.split_once(" ms")?;
+    Some((at.parse().unwrap(), since.parse().unwrap()))
+}
+
+/// How long the stream is to have waited next, once the relay kept it
+/// `waited` milliseconds into its wait: twice as long, up to the
+/// millisecond before [`BEHIND_MS`], and from there that millisecond. A
+/// wait that ends early, as bytes or credit already on their way arrive,
+/// so moves the clock little.
+fn next_wait(waited: u64) -> u64 {
+    match waited {
+        0 => 1,
+        waited if waited < BEHIND_MS - 1 => (2 * waited).min(BEHIND_MS - 1),
+        _ => BEHIND_MS,
+    }
+}
+
+/// LIM-11 on the relay's still `clock`: once the events of the stream of
+/// `flood` wait, from some reading on, in a wait that lasts with a stand-in
+/// that `stalls` or does not, the clock moves by steps ([`next_wait`]) to
+/// the millisecond before they have waited [`BEHIND_MS`], where the relay
+/// keeps the stream, then to that millisecond, where it falls behind. The
+/// clock stands during any other wait: moved on for each wait for room of a flood on its way, it
+/// would run out the link's 15 seconds of silence (#2180). However slow the
+/// machine, the stream falls behind at that millisecond of waiting, not
+/// before and not later.
+fn falls_behind(relay: &RelayHome, clock: &StillClock, flood: &str, stalls: bool) {
+    let fell = format!("session stream fell behind session={flood} ");
+    let mut set = 0;
+    give_up::wait_for("the stream to fall behind", || {
+        let log = logged(&relay.home, "relay-");
+        if log.contains(&fell) {
+            return Some(());
+        }
+        let (at, since) = last_kept(&log, flood, stalls)?;
+        let next = since + next_wait(at - since);
+        if next != set {
+            clock.set(next);
+            set = next;
+        }
+        None
+    });
+    let log = logged(&relay.home, "relay-");
+    let (at, since) = last_kept(&log, flood, stalls).unwrap();
+    assert_eq!(
+        at,
+        since + BEHIND_MS - 1,
+        "not kept just short of the wait: {log}"
+    );
+    assert_eq!(set, since + BEHIND_MS, "fell behind before the wait: {log}");
+}
+
+/// What a stand-in that reads as `reading` heard on the stream of `flood`,
+/// paired as `hub`, while [`falls_behind`] moves the relay's `clock`, if it
+/// has one. A stand-in that stalls is released once the relay's log says
+/// the stream fell behind.
+fn stand_in(
+    relay: &RelayHome,
+    clock: Option<&StillClock>,
+    (hub, flood): (&Hub, &str),
+    reading: Reading,
+) -> reader::Heard {
+    let general = relay.home.home().join(r"logs\general");
+    let fell = format!("session stream fell behind session={flood} ");
+    let released = move || {
+        let logs = std::fs::read_dir(&general).into_iter().flatten();
+        logs.map(|log| std::fs::read_to_string(log.unwrap().path()).unwrap_or_default())
+            .any(|log| log.contains(&fell))
+    };
+    let stalls = reading.stalls;
+    let reading = (reading, relay.link_clock());
+    std::thread::scope(|scope| {
+        if let Some(clock) = clock {
+            scope.spawn(move || falls_behind(relay, clock, flood, stalls));
+        }
+        reader::read(
+            relay.listen(),
+            keys(hub),
+            id(flood),
+            reading,
+            Box::new(released),
+        )
+    })
+}
+
 /// LIM-11 and the relay's sending rule at the Fault layer (LM11): a
 /// stand-in credits the flooding session's stream its whole 1 MiB event
-/// queue and grants back what it reads, as a hub monitor does, but reads
-/// only 64 KiB a second. The stream ends as fallen behind, its Leave
-/// confirmed and a passive retry offered, and the session runs on: what the
-/// spec's no-credit rule promises. On Windows the end is bound by the
-/// credit plus the stall deadline, not by the credit alone (see below).
+/// queue and grants back what it reads, as a hub monitor does, but once
+/// the stream has opened it reads nothing, as over a link too slow to
+/// carry anything, until the relay's log says the stream fell behind. The
+/// stream ends as fallen behind, at the millisecond its events have waited
+/// three quarters of `deadlines.delivery_stall_ms` on the relay's still
+/// clock, its Leave confirmed and a passive retry offered, and the session
+/// runs on: what the spec's no-credit rule promises. Windows' send
+/// autotuning can hold about a mebibyte, so the relay may feel no
+/// backpressure before the credit is spent (#659): what crossed before the
+/// end is bound by the credit, as nothing read is granted back while the
+/// stand-in stalls.
 #[test]
 fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     outside(|| {
-        let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
-        let Some(mut relay) = RelayHome::start_configured(MODEL, &config, &[]) else {
+        let folder = tempfile::tempdir().unwrap();
+        let Some((mut relay, clock)) = still_relay(folder.path()) else {
             return;
         };
         let flood = flooding(&relay);
         let hub = paired(&mut relay, json!({}));
-        let (own, relay_key) = keys(&hub);
         let slow = Reading {
             credit: 1_048_576,
             grants: true,
-            rate: Some(65_536),
+            stalls: true,
         };
-        let heard = reader::read(
-            relay.listen(),
-            own,
-            relay_key,
-            id(&flood),
-            slow,
-            TIMEOUT * 2,
-        );
-        // What the stand-in read in each second after the stream opened:
-        // a slow end tells a relay that never felt the link's
-        // backpressure from a session that wrote too little to cause it.
-        let mut read = std::collections::BTreeMap::<u64, usize>::new();
-        for (at, bytes) in &heard.arrived {
-            *read.entry(at.as_secs()).or_default() += bytes;
-        }
-        // Printed on every run, so a slow one that passes says why too.
-        eprintln!(
-            "ended after {:?}; bytes read in each second: {read:?}",
-            heard.after
-        );
+        let heard = stand_in(&relay, clock.as_ref(), (&hub, &flood), slow);
         let Some(RelayStream::Ended(ended)) = heard.said.last() else {
             panic!("{:?}", heard.said);
         };
@@ -333,23 +440,15 @@ fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
             climon2_core::native::RETRY_PASSIVE,
             "{ended:?}"
         );
-        // Windows' send autotuning can hold about a mebibyte, so the relay
-        // may feel no backpressure before the reader's credit is spent:
-        // the end can then come only once the credit has crossed the
-        // slow link and the events have waited out the stall deadline.
-        // The owner accepted that end (#659), so the bound is the credit
-        // plus what the reader takes during the stall deadline, with a
-        // second's slack; a relay that never ended the stream would read
-        // on until the reader's deadline.
-        let stall_seconds = 2;
-        let rate = slow.rate.unwrap() as usize;
-        let bound = slow.credit as usize + rate * (stall_seconds + 1);
-        let total: usize = read.values().sum();
+        let events = heard
+            .said
+            .iter()
+            .filter(|record| matches!(record, RelayStream::Event(_)));
+        let total: usize = events.map(RelayStream::length).sum();
         assert!(
-            total <= bound,
-            "read {total} bytes, past the credit and the stall deadline ({bound}), \
-                 before the end after {:?}; bytes read in each second: {read:?}",
-            heard.after
+            total <= slow.credit as usize,
+            "read {total} bytes, past the credit ({})",
+            slow.credit
         );
         let still = c2(&relay, &["list"]);
         assert!(
@@ -364,31 +463,21 @@ fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
 /// monitor and takes control of a flooding session, reading everything but
 /// granting no credit past the stream's first 16 KiB. Once its events have
 /// waited for credit for three quarters of `deadlines.delivery_stall_ms`,
-/// the relay ends the stream as fallen behind, not before. Its Leave was
-/// confirmed, so the session keeps running.
+/// the relay ends the stream as fallen behind, not before: in a test build
+/// at that millisecond on the relay's still clock ([`falls_behind`]);
+/// against an archive the release-timing suite holds the end to no sooner
+/// than 1.5 s after the stream opened. Its Leave was confirmed, so the
+/// session keeps running.
 #[test]
 fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
     outside(|| {
-        let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
-        let Some(mut relay) = RelayHome::start_configured(MODEL, &config, &[]) else {
+        let folder = tempfile::tempdir().unwrap();
+        let Some((mut relay, clock)) = still_relay(folder.path()) else {
             return;
         };
         let flood = flooding(&relay);
         let hub = paired(&mut relay, json!({}));
-        let (own, relay_key) = keys(&hub);
-        let heard = reader::read(
-            relay.listen(),
-            own,
-            relay_key,
-            id(&flood),
-            STARVING,
-            TIMEOUT,
-        );
-        assert!(
-            heard.after >= Duration::from_millis(1500),
-            "{:?}",
-            heard.after
-        );
+        let heard = stand_in(&relay, clock.as_ref(), (&hub, &flood), STARVING);
         let Some(RelayStream::Ended(ended)) = heard.said.last() else {
             panic!("{:?}", heard.said);
         };
@@ -423,12 +512,13 @@ fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
 /// (`CLIMON2_RELAY_SESSIONS_MOST`), the relay advertises 8 and says on its
 /// screen that 2 are not served, and the hub monitor lists the 8. A release
 /// archive has no test hook: there all 10 are listed, and the screen says
-/// nothing of sessions not served.
+/// nothing of sessions not served, which the release-timing suite holds
+/// for 2 seconds after the listing (#1820).
 #[test]
 fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
     outside(|| {
         let hook = [("CLIMON2_RELAY_SESSIONS_MOST", "8")];
-        let Some(mut relay) = RelayHome::start_configured(MODEL, "", &hook) else {
+        let Some(mut relay) = RelayHome::start_hooked(MODEL, &hook) else {
             return;
         };
         for at in 0..9 {
@@ -438,11 +528,11 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
         let mut monitor = hub.monitor(MODEL);
         let listed = [8, 10][usize::from(archive())];
         let served = |screen: &str| rows(screen).is_some_and(|rows| rows.len() == listed);
-        if monitor.wait_for_screen(TIMEOUT, served).is_err() {
+        if monitor.wait_for_screen(served).is_err() {
             panic!("{}", monitor.screen());
         }
         if archive() {
-            thread::sleep(Duration::from_secs(2));
+            release_timing::hold("adv-06 listed");
             let screen = relay.screen();
             assert!(!screen.contains("not served"), "{screen}");
         } else {
@@ -462,12 +552,12 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
 #[test]
 fn adv_02_each_advertised_session_carries_what_it_ran_and_nothing_private() {
     outside(|| {
-        let Some(mut relay) = RelayHome::start(MODEL) else {
+        let still = StillLinks::new(archive());
+        let Some(mut relay) = still.relay(MODEL) else {
             return;
         };
         let hub = paired(&mut relay, json!({}));
-        let (own, relay_key) = keys(&hub);
-        let advertised = reader::snapshot(relay.listen(), own, relay_key, TIMEOUT);
+        let advertised = reader::snapshot(relay.listen(), keys(&hub), relay.link_clock());
         let [session] = &advertised[..] else {
             panic!("{} sessions", advertised.len());
         };

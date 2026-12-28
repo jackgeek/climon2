@@ -3,7 +3,7 @@
 //! NUL, with unpaired surrogates preserved (native revision 1, `cm1_path`).
 #![cfg(windows)]
 use climon2_core::native;
-use climon2_platform::native_path::{ENCODING, NativePath, parse};
+use climon2_platform::native_path::{ENCODING, NativePath, RULE, parse};
 use std::{
     ffi::OsString,
     os::windows::ffi::{OsStrExt, OsStringExt},
@@ -80,4 +80,13 @@ fn a_path_holds_at_most_32767_code_units() {
     assert!(parse(native::NATIVE_WINDOWS, &le(&units(&longest))).is_some());
     let longer = format!("{longest}a");
     assert_eq!(parse(native::NATIVE_WINDOWS, &le(&units(&longer))), None);
+}
+
+#[test]
+fn the_rule_names_the_windows_limits() {
+    assert_eq!(
+        RULE,
+        "paths must be absolute native Windows paths of UTF-16LE code units without NUL, at \
+         most 32767 of them"
+    );
 }

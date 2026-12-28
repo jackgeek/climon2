@@ -261,7 +261,7 @@ fn installed_library_rejects_an_open_the_session_cannot_honour_before_any_role()
         (
             case(
                 "silent",
-                json!({ "hello": "hold" }),
+                json!({ "hello": { "hold_past": 300 } }),
                 json!({ "limits": { "start_ms": 300 } }),
                 &request,
             ),
@@ -812,7 +812,7 @@ fn installed_library_reports_lost_and_late_answers_truthfully_without_replay() {
         Scenario {
             name: "open-held",
             steps: submitted(
-                json!({ "open": ["hold"] }),
+                json!({ "open": [{ "hold_past": 300 }] }),
                 json!({ "limits": { "start_ms": 300 } }),
                 &alone,
             ),
@@ -837,7 +837,7 @@ fn installed_library_reports_lost_and_late_answers_truthfully_without_replay() {
         Scenario {
             name: "leave-held",
             steps: submitted(
-                passive_peer(json!(["hold"])),
+                passive_peer(json!([{ "hold_past": 300 }])),
                 json!({ "limits": { "leave_ms": 300 } }),
                 &both,
             ),
@@ -1090,7 +1090,7 @@ fn installed_library_shutdown_leaves_once_and_reports_unconfirmed_departures() {
         Scenario {
             name: "held",
             steps: shut(
-                passive_peer(json!(["hold"])),
+                passive_peer(json!([{ "hold_past": 300 }])),
                 json!({ "limits": { "leave_ms": 300 } }),
             ),
             drained: Some(3),

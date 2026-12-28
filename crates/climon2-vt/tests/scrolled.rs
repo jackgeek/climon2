@@ -231,3 +231,23 @@ fn a_synchronized_update_is_open_from_its_begin_to_its_end() {
         assert_eq!(model.view().synchronizing(), open, "{bytes:?}");
     }
 }
+
+/// TRM-05 (crate case, #1315): a reader's own position. A view scrolled
+/// elsewhere stops where the model's own scrolling does, at the oldest row
+/// or at the notice above it once older rows were discarded, never on the
+/// alternate screen, and leaves the model's position as it is.
+#[test]
+fn a_view_is_scrolled_elsewhere_without_moving_the_model() {
+    let mut whole = printed(100, 6);
+    whole.scroll(2);
+    let at = |model: &Model, rows| model.view().scrolled_to(rows).scrolled();
+    assert_eq!([0, 4, 5, 6].map(|rows| at(&whole, rows)), [0, 4, 5, 5]);
+    assert_eq!(whole.view().scrolled(), 2);
+
+    let cut = printed(3, 9);
+    assert!(truncated(&cut.view()));
+    assert_eq!([3, 4, 5].map(|rows| at(&cut, rows)), [3, 4, 4]);
+
+    feed(&mut whole, "\x1b[?1049h");
+    assert_eq!(at(&whole, 3), 0);
+}

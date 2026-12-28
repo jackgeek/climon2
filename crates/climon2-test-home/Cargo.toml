@@ -1,0 +1,21 @@
+[package]
+name = "climon2-test-home"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Test-only. Below every package that starts something in a climon2 home, so
+# that the monitor library's and the relay's own tests can use it, which
+# `climon2-test-term` depends on (#2246). It asks for no test hooks: a
+# package's plain binary stays plain beside it (ADR 0004).
+[dependencies]
+climon2-core = { path = "../climon2-core" }
+climon2-platform = { path = "../climon2-platform" }
+tempfile = "3.27.0"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["user"] }

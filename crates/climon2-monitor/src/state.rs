@@ -88,7 +88,41 @@ impl SessionState {
     pub(crate) fn text(self) -> &'static str {
         TEXTS[self as usize]
     }
+
+    /// Its status letter, which stands for the label where a session shows
+    /// as one block, such as the collapsed sessions drawer
+    /// (docs/for-humans/behaviour/monitor/sessions-drawer.md, "The collapsed
+    /// drawer"). None for `Pair again`, which no session's row shows.
+    pub fn letter(self) -> Option<char> {
+        LETTERS[self as usize]
+    }
 }
+
+/// Each state's letter, in the order of their IDs. States a reader need not
+/// tell apart in a block share one: both `Failed`, both `Disconnected`, and
+/// `Link lost` with `Dialling`.
+const LETTERS: [Option<char>; 20] = [
+    Some('N'),
+    Some('A'),
+    Some('R'),
+    Some('I'),
+    Some('F'),
+    Some('F'),
+    Some('S'),
+    Some('B'),
+    Some('W'),
+    Some('U'),
+    Some('D'),
+    Some('L'),
+    Some('H'),
+    Some('G'),
+    Some('D'),
+    Some('L'),
+    Some('T'),
+    Some('X'),
+    Some('Q'),
+    None,
+];
 
 /// Each state's label, or its prefix for the failed states, in the order
 /// of their IDs.
@@ -192,6 +226,43 @@ mod tests {
         assert!(!labels(SessionState::FailedSignal, "Failed (0xC000013A)"));
         assert!(!labels(SessionState::FailedExit, "Failed (signal 9)"));
         assert!(!labels(SessionState::FailedSignal, "Failed (signal 9"));
+    }
+
+    /// DRW-12 (Library, #1478): every state has the letter the collapsed
+    /// drawer's table gives its status, and `Pair again` has none.
+    #[test]
+    fn drw_12_each_state_has_its_statuss_letter() {
+        use SessionState as S;
+        let table = [
+            (S::NeedsAttention, 'N'),
+            (S::Running, 'R'),
+            (S::Idle, 'I'),
+            (S::Succeeded, 'S'),
+            (S::FailedExit, 'F'),
+            (S::FailedSignal, 'F'),
+            (S::Acknowledged, 'A'),
+            (S::Starting, 'B'),
+            (S::LinkLost, 'L'),
+            (S::Dialling, 'L'),
+            (S::Disconnected, 'D'),
+            (S::LinkDisconnected, 'D'),
+            (S::Terminating, 'T'),
+            (S::Removing, 'X'),
+            (S::AwaitingResources, 'W'),
+            (S::OnHold, 'H'),
+            (S::Unavailable, 'U'),
+            (S::RelayFull, 'Q'),
+            (S::Upgrade, 'G'),
+        ];
+        for state in S::ALL {
+            let listed = table.iter().find(|(each, _)| *each == state);
+            assert_eq!(
+                state.letter(),
+                listed.map(|(_, letter)| *letter),
+                "{state:?}"
+            );
+        }
+        assert_eq!(S::PairAgain.letter(), None);
     }
 
     /// Every state has its own ID, in table order.

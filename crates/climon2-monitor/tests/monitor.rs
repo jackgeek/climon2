@@ -2,6 +2,12 @@
 //! whole monitor on a climon2 home of its own, given the time, a client
 //! library loader and a configuration, stepped by a consumer that is no
 //! terminal.
+#[path = "common/give_up.rs"]
+#[allow(dead_code)]
+mod give_up;
+#[path = "common/leaving.rs"]
+mod leaving;
+
 use climon2_core::{
     SessionId,
     config::MonitorConfig,
@@ -11,8 +17,10 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Consumer, Drive, Event, Inputs, Look, Monitor, NO_ATTENTION, Paste,
-    Presence, SessionAt, System, Toasting, Verdict, load, toast::Toast,
+    Presence, SessionAt, SessionState, System, Toasting, Verdict, load, toast::Toast,
 };
+use climon2_test_home::{TempHome, temp_home};
+use leaving::leave;
 use std::{
     fs, io,
     path::Path,
@@ -72,37 +80,35 @@ fn started_with(root: &Path, config: &str) -> io::Result<Monitor> {
         dispatch: log.dispatch(Some("info")).unwrap(),
         link_clock: std::sync::Arc::new(climon2_monitor::System),
         look_clock: std::sync::Arc::new(climon2_monitor::System),
+        schedule_clock: std::sync::Arc::new(climon2_monitor::System),
+        shutdown_clock: std::sync::Arc::new(leaving::Standing),
         toasts: climon2_monitor::toast::Timings::default(),
     })
 }
 
 /// A canonical climon2 home of its own.
-fn home() -> (tempfile::TempDir, std::path::PathBuf) {
-    let directory = tempfile::tempdir().unwrap();
+fn home() -> (TempHome, std::path::PathBuf) {
+    let directory = temp_home();
     let root = fs::canonicalize(directory.path()).unwrap();
     (directory, root)
 }
 
-/// Shuts `monitor` down, a round at a time, and returns its verdict.
-fn leave(monitor: &mut Monitor) -> Verdict {
-    monitor.shut_down();
-    while monitor.waiting(Instant::now()).is_some() {
-        std::thread::sleep(Duration::from_millis(10));
-        monitor.waited();
-    }
-    monitor.left()
+/// The time on the monitor's own clock, which these monitors run on.
+fn now() -> Instant {
+    climon2_monitor::Clock::now(&System)
 }
 
-/// Steps `monitor` until `done` holds of it, at most 10 s, gathering the
-/// events each step returned.
+/// Steps `monitor` until `done` holds of it, gathering the events each
+/// step returned.
 fn until(monitor: &mut Monitor, consumer: &Fake, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
-    let deadline = Instant::now() + Duration::from_secs(10);
     let mut events = Vec::new();
-    while !done(monitor) {
-        assert!(Instant::now() < deadline, "the monitor never got there");
+    give_up::wait_for("the monitor to get there", || {
+        if done(monitor) {
+            return Some(());
+        }
         events.extend(monitor.step(&System, consumer));
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        None
+    });
     events
 }
 
@@ -116,10 +122,11 @@ fn a_monitor_with_no_session_reports_no_attention_and_leaves_cleanly() {
     let mut monitor = started(&root);
     let consumer = Fake;
     assert_eq!(monitor.step(&System, &consumer), []);
-    monitor.frame(Instant::now(), &consumer);
-    assert_eq!(monitor.painted(&consumer), [Event::Attention(false)]);
+    monitor.frame(now(), &consumer);
+    let none = [Event::Attention(false), Event::AttentionCount(0)];
+    assert_eq!(monitor.painted(&consumer), none);
     assert_eq!(monitor.painted(&consumer), []);
-    let at = Instant::now() + Duration::from_secs(60);
+    let at = now() + Duration::from_secs(60);
     assert_eq!(monitor.act(Action::Choose(Choice::Jump), at, &consumer), []);
     assert_eq!(monitor.selected(), None);
     assert_eq!(monitor.notice(at), Some(NO_ATTENTION));
@@ -141,6 +148,23 @@ fn a_chosen_runtime_directory_that_cannot_be_made_refuses_the_start() {
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
     let named = format!("cannot use runtime.directory {folder}: ");
     assert!(error.to_string().starts_with(&named), "{error}");
+}
+
+/// #134 and #439: a monitor says which runtime directory it uses: the
+/// folder `runtime.directory` names, else climon2's own for its home.
+#[test]
+fn a_monitor_names_the_runtime_directory_it_uses() {
+    let (_directory, root) = home();
+    let chosen = root.join("run");
+    let config = format!("runtime.directory = '{}'", chosen.display());
+    let mut monitor = started_with(&root, &config).unwrap();
+    assert_eq!(monitor.runtime(), chosen);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    let mut monitor = started(&root);
+    let own = climon2_platform::runtime::RuntimeDirectory::prepare(&root).unwrap();
+    assert_eq!(monitor.runtime(), own.path());
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    fs::remove_dir(own.path()).unwrap();
 }
 
 /// Session metadata in `home` that discovery cannot judge: nothing listens
@@ -187,11 +211,7 @@ fn a_discovered_session_is_listed_and_selected_through_the_library() {
         .collect();
     assert_eq!(shown, [(&id, "Unavailable", "bash")]);
     assert_eq!(monitor.selected(), None);
-    let events = monitor.act(
-        Action::Choose(Choice::Select(id.clone())),
-        Instant::now(),
-        &consumer,
-    );
+    let events = monitor.act(Action::Choose(Choice::Select(id.clone())), now(), &consumer);
     assert_eq!(events, [Event::Selected]);
     assert_eq!(monitor.selected(), Some(&id));
     let rows = monitor.rows();
@@ -204,6 +224,88 @@ fn a_discovered_session_is_listed_and_selected_through_the_library() {
     ));
     assert!(monitor.taking(&consumer).is_none());
     assert!(monitor.history(&consumer).is_none());
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// LNK-08, STA-10 (Library, #1474): a consumer's link toast is a notice
+/// about its relay, whose name the toast carries apart from its text, and
+/// a notice that says the same of no relay is a toast of its own, with no
+/// machine. A requeued toast shows again as it was.
+#[test]
+fn a_link_toast_names_its_relay_apart_from_its_text() {
+    use climon2_monitor::toast::Kind;
+    let (_directory, root) = home();
+    let mut monitor = started(&root);
+    let (consumer, now) = (Fake, now());
+    let ask = |monitor: &mut Monitor, toasting| {
+        let events = monitor.act(Action::Look(Look::Toast(toasting)), now, &consumer);
+        assert_eq!(events, []);
+        monitor.frame(now, &consumer);
+    };
+    let shown = |monitor: &Monitor| {
+        let toast = monitor.toasts().shown().expect("a toast shows");
+        assert_eq!(toast.session, None);
+        (toast.kind, toast.machine.clone(), toast.label.clone())
+    };
+    let state = SessionState::LinkLost;
+    let link = Toasting::Link("buildbox".to_owned(), state);
+    ask(&mut monitor, link);
+    let lost = (
+        Kind::Link(state),
+        Some("buildbox".to_owned()),
+        "Link lost".to_owned(),
+    );
+    assert_eq!(shown(&monitor), lost);
+    ask(
+        &mut monitor,
+        Toasting::Notice(Kind::Notice, "Link lost".to_owned()),
+    );
+    ask(&mut monitor, Toasting::Requeue);
+    assert_eq!(shown(&monitor), lost, "shown again");
+    ask(&mut monitor, Toasting::Dismiss);
+    let notice = (Kind::Notice, None, "Link lost".to_owned());
+    assert_eq!(shown(&monitor), notice);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// TST-11 (Library, #2114): a toast about input that may not have arrived
+/// is about its session, by its label, once while an identical one shows
+/// or waits; one about a session without a row is not raised.
+#[test]
+fn tst_11_input_in_doubt_is_toasted_by_its_sessions_label() {
+    use climon2_monitor::toast::{Kind, unconfirmed};
+    let (_directory, root) = home();
+    let session: SessionId = "0d5c0000-0000-4000-8000-0000000004a1".parse().unwrap();
+    uncertain(&root, &session);
+    let id = SessionAt::local(session);
+    let mut monitor = started(&root);
+    let consumer = Fake;
+    until(&mut monitor, &consumer, |monitor| monitor.listed(&id));
+    let now = now();
+    let doubt = |monitor: &mut Monitor, id: &SessionAt| {
+        let toasting = Toasting::Unconfirmed(id.clone());
+        let events = monitor.act(Action::Look(Look::Toast(toasting)), now, &consumer);
+        assert_eq!(events, []);
+    };
+    let gone = "0d5c0000-0000-4000-8000-0000000004a2".parse().unwrap();
+    doubt(&mut monitor, &SessionAt::local(gone));
+    assert_eq!(monitor.toasts().waiting().count(), 0, "no row to name");
+    doubt(&mut monitor, &id);
+    doubt(&mut monitor, &id);
+    let label = monitor.rows()[0].label.clone();
+    let waiting: Vec<_> = monitor.toasts().waiting().cloned().collect();
+    assert_eq!(waiting.len(), 1, "once");
+    assert_eq!(waiting[0].kind, Kind::Unconfirmed);
+    assert_eq!(waiting[0].session, Some(id.clone()));
+    assert_eq!(waiting[0].label, label);
+    assert!(!label.is_empty());
+    monitor.frame(now, &consumer);
+    doubt(&mut monitor, &id);
+    assert_eq!(monitor.toasts().waiting().count(), 0, "it shows already");
+    assert_eq!(
+        unconfirmed("build"),
+        "Some keys may not have reached build. Check before typing them again."
+    );
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
@@ -220,7 +322,7 @@ fn an_uncontrolled_session_takes_no_input_and_its_delete_goes_under_way() {
     let mut monitor = started(&root);
     let consumer = Fake;
     until(&mut monitor, &consumer, |monitor| monitor.listed(&id));
-    let now = Instant::now();
+    let now = now();
     let select = Action::Choose(Choice::Select(id.clone()));
     assert_eq!(monitor.act(select, now, &consumer), [Event::Selected]);
     let paste = Paste {

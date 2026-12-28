@@ -1,49 +1,11 @@
+mod give_up;
 pub mod second_release;
 pub mod stand_in;
 
-use std::{
-    fs::{self, File},
-    io::{self, Read},
-    os::fd::AsRawFd,
-    path::Path,
-    process::{Command, Stdio},
-    thread,
-    time::{Duration, Instant},
-};
-
-/// The longest a fixture waits, for its test or for itself: longer than any
-/// test waits on a fixture under load, and short enough that a fixture left by
-/// a killed test ends soon.
-pub const BOUND: Duration = Duration::from_secs(60);
-
-/// Runs `command` with its output in `log`, waiting at most `BOUND`; a
-/// command still running then is killed and reaped. A failure carries the
-/// output.
-pub fn run(command: &mut Command, log: &Path) -> io::Result<()> {
-    let output = File::create(log)?;
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(output.try_clone()?)
-        .stderr(output)
-        .spawn()?;
-    let deadline = Instant::now() + BOUND;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            child.wait()?;
-            return Err(io::Error::other(format!("{command:?} outlived {BOUND:?}")));
-        }
-        thread::sleep(Duration::from_millis(10));
-    };
-    if !status.success() {
-        let output = fs::read_to_string(log)?;
-        return Err(io::Error::other(format!("{command:?}: {status}\n{output}")));
-    }
-    Ok(())
-}
+pub use give_up::{BOUND, poll_for, read_until, received, run, spin_until, until};
+#[cfg(unix)]
+pub use give_up::{limit_reads, readable, step_until_done};
+use std::{fs, io, path::Path};
 
 /// Records this process's ID in `path` all at once: written under a temporary
 /// name, then renamed into place, so a test that sees the file never reads it
@@ -56,7 +18,9 @@ pub fn write_pid(path: impl AsRef<Path>) -> io::Result<()> {
     fs::rename(&temporary, path)
 }
 
+#[cfg(unix)]
 pub fn size() -> io::Result<[u16; 2]> {
+    use std::os::fd::AsRawFd;
     let mut size = nix::libc::winsize {
         ws_row: 0,
         ws_col: 0,
@@ -71,6 +35,7 @@ pub fn size() -> io::Result<[u16; 2]> {
     Ok([size.ws_row, size.ws_col])
 }
 
+#[cfg(unix)]
 pub fn report(args: &[String]) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     Ok(serde_json::json!({
         "argv": args,
@@ -83,29 +48,10 @@ pub fn report(args: &[String]) -> Result<serde_json::Value, Box<dyn std::error::
     }))
 }
 
-/// Reads input in raw mode (see [`RawTerminal`]) until `done` holds for all of
-/// it so far, asking before the first read and after every read, for at most
-/// [`BOUND`].
-pub fn read_until(mut done: impl FnMut(&[u8]) -> io::Result<bool>) -> io::Result<Vec<u8>> {
-    let deadline = Instant::now() + BOUND;
-    let mut input = Vec::new();
-    while !done(&input)? {
-        if Instant::now() >= deadline {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "input deadline exceeded",
-            ));
-        }
-        // Raw mode returns from a read after at most 0.1 s without input.
-        let mut buffer = [0; 1024];
-        let count = io::stdin().read(&mut buffer)?;
-        input.extend_from_slice(&buffer[..count]);
-    }
-    Ok(input)
-}
-
+#[cfg(unix)]
 pub struct RawTerminal(nix::sys::termios::Termios);
 
+#[cfg(unix)]
 impl RawTerminal {
     pub fn enter() -> Result<Self, nix::Error> {
         use nix::sys::termios::{self, SetArg, SpecialCharacterIndices};
@@ -119,6 +65,7 @@ impl RawTerminal {
     }
 }
 
+#[cfg(unix)]
 impl Drop for RawTerminal {
     fn drop(&mut self) {
         if let Err(error) =

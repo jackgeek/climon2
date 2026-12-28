@@ -113,6 +113,9 @@ impl Advertiser {
                 self.live(*live)
             }
             Found::Uncertain(id) => {
+                // Only proof withdraws a session: a daemon that does not
+                // answer keeps its advertisement, which the log says.
+                tracing::debug!(session = %id, "session uncertain, kept advertised");
                 self.listed.insert(id);
                 None
             }

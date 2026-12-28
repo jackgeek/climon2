@@ -4,7 +4,7 @@
 //! (docs/for-humans/behaviour/monitor/keys.md, "Command palette").
 
 use climon2_monitor::{
-    command::{Command, Ranked, ranked},
+    command::{Command, Group, Ranked, grouped, ranked},
     search::matched,
 };
 
@@ -121,4 +121,36 @@ fn key_07_an_empty_query_lists_recent_commands_first() {
         .filter(|each| !recent.contains(each))
         .collect();
     assert_eq!(rest, expected);
+}
+
+/// KEY-08 (Library, #1501): the key bindings screen's list has the groups in
+/// their order, without those the query leaves no command in, and within
+/// each the palette's order: best match first, or with no query the
+/// table's.
+#[test]
+fn key_08_the_best_match_comes_first_in_its_group() {
+    let all: Vec<Command> = Command::all().collect();
+    let groups = |found: &[Ranked]| {
+        let mut groups: Vec<Group> = found.iter().map(|each| each.command.group()).collect();
+        groups.dedup();
+        groups
+    };
+    let whole = grouped("", &all);
+    assert_eq!(whole.len(), all.len());
+    assert_eq!(groups(&whole), Group::ALL);
+    let within = |found: &[Ranked], group| -> Vec<Ranked> {
+        let each = found.iter().filter(|each| each.command.group() == group);
+        each.cloned().collect()
+    };
+    for query in ["", "session", "keys", "relay"] {
+        let (found, ranked) = (grouped(query, &all), ranked(query, &all, &[]));
+        for group in Group::ALL {
+            assert_eq!(within(&found, group), within(&ranked, group), "{query}");
+        }
+    }
+    // The table has Direct keys mode before Key bindings.
+    let found = grouped("key", &all);
+    assert_eq!(ids(&found)[..2], ["keys.list", "mode.direct"]);
+    assert_eq!(groups(&grouped("relay", &all)), [Group::LinksDialog]);
+    assert_eq!(grouped("zzzz", &all), []);
 }

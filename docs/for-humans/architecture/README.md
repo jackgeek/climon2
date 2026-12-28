@@ -1,7 +1,8 @@
 # Architecture
 
 Diagrams of what climon2 is built from: the executables and dynamic libraries
-that run, and the workspace crates that build them.
+that run, and the workspace crates that build them; and where its
+platform-specific code lives.
 
 **Audience:** Contributors.
 
@@ -20,3 +21,4 @@ same change updates the matching diagram.
 |---|---|
 | [runtime-artifacts.md](runtime-artifacts.md) | The executables and dynamic libraries a `c2` command runs, and what each loads or starts. |
 | [crate-relationships.md](crate-relationships.md) | Every workspace crate and its dependencies, split into shipped and development views. |
+| [platform-files.md](platform-files.md) | Where code that calls one operating system goes, how it is included and tested, and the `platform_files` test that checks it. |

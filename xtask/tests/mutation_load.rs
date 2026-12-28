@@ -10,8 +10,6 @@ use std::{
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    thread,
-    time::Duration,
 };
 
 /// The timeout of a stage or suite that must end within it: minutes, which no machine is
@@ -512,12 +510,16 @@ fn a_measurement_started_under_nohup_survives_a_hangup() {
     nohup.arg(python());
     let (mut measurement, suites) = start_blocked(&fixture, fixture.configure(nohup, 2, 1, "1000"));
     measurement.signal("SIGHUP");
-    thread::sleep(Duration::from_secs(1));
-    let survived = measurement.running();
+    // Sent once the hangup was, SIGTERM ends the measurement with 143 only if the
+    // hangup did not end it first, with 129: Python runs pending handlers in signal order.
     measurement.signal("SIGTERM");
-    measurement.ended();
+    let status = measurement.ended();
     assert_exited(&suites);
-    assert!(survived, "a hangup ended a measurement started under nohup");
+    assert_eq!(
+        status.code(),
+        Some(143),
+        "a hangup ended a measurement started under nohup: {status:?}"
+    );
 }
 
 #[test]
@@ -801,9 +803,16 @@ fn the_measured_suite_timeout_is_the_mutation_timeout_and_no_unloaded_run_is_mad
     assert_eq!(orders(&fixture), ["unit\nslow\n"], "{output}");
 }
 
+/// The programs' timeouts as a measurement would write them: two seconds for the
+/// integration test `slow`, minutes for the library's.
+const SLOW_IN_TWO_SECONDS: &str =
+    r#"{"load-fixture tests/slow.rs": 2.0, "load-fixture unittests src/lib.rs": 600.0}"#;
+
 /// Gate speed-up (2026-12-02): workers run each test program under its own measured
-/// timeout, so the load suites do too. A program that load pushes past its timeout would
-/// be a killed mutant in a worker; here it fails the measurement, named.
+/// timeout, so the load suites do too. #1568: a program past its timeout is held to ten
+/// times its twin's run in the warm build, as in a worker. One that load makes ten times
+/// slower than that twin would be a killed mutant in a worker; here it fails the
+/// measurement, named.
 #[test]
 fn a_program_that_outlives_its_own_timeout_under_load_fails_the_measurement() {
     let fixture = Staged {
@@ -814,10 +823,11 @@ fn a_program_that_outlives_its_own_timeout_under_load_fails_the_measurement() {
     .at_once(Some("2"));
     fs::write(
         fixture.root().join("stage-timeouts.json.programs"),
-        r#"{"load-fixture tests/slow.rs": 2.0, "load-fixture unittests src/lib.rs": 600.0}"#,
+        SLOW_IN_TWO_SECONDS,
     )
     .unwrap();
-    let (success, output) = fixture.measure(1, 1);
+    // Unloaded, in the warm build, the twin returns at once.
+    let (success, output) = fixture.measure_with_timeout_factor(1, 1, "10");
     assert!(!success, "{output}");
     assert!(output.contains("--test slow"), "{output}");
     let logs = fixture.logs();
@@ -826,9 +836,39 @@ fn a_program_that_outlives_its_own_timeout_under_load_fails_the_measurement() {
         .find(|log| log.file_name().unwrap() == "r1-worker-1.log")
         .unwrap();
     let text = fs::read_to_string(suite).unwrap();
+    for said in [
+        "`load-fixture tests/slow.rs` outlived its 2.0s program timeout, so its unmutated twin \
+         ran under the same load: it took ",
+        "Killed `load-fixture tests/slow.rs`: it outlived its 2.0s program timeout",
+    ] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+}
+
+/// #1568: a program that load alone pushes past its timeout, measured unloaded, is as slow
+/// as its twin in the warm build, which runs under the same load. Held to ten times the
+/// twin's run, it passes, and the measurement names it as held: load came that close to
+/// killing a mutant.
+#[test]
+fn a_program_its_twin_shows_load_alone_slowed_passes_the_measurement_named_as_held() {
+    let fixture = PASSING.fixture().at_once(Some("2"));
+    // Slow in every build, the warm one too.
+    let slow =
+        "#[test]\nfn slow() {\n    std::thread::sleep(std::time::Duration::from_secs(3));\n}\n";
+    fs::write(fixture.root().join("tests/slow.rs"), slow).unwrap();
+    fs::write(
+        fixture.root().join("stage-timeouts.json.programs"),
+        SLOW_IN_TWO_SECONDS,
+    )
+    .unwrap();
+    let (success, output) = fixture.measure_with_timeout_factor(1, 1, "10");
+    assert!(success, "{output}");
     assert!(
-        text.contains("Killed `load-fixture tests/slow.rs`: it outlived its 2.0s program timeout"),
-        "{text}"
+        output.contains(
+            "Programs held past their timeouts for their twins (suites):\n    1  \
+             load-fixture tests/slow.rs\n"
+        ),
+        "{output}"
     );
 }
 
@@ -1009,4 +1049,24 @@ fn a_worker_build_that_cannot_be_copied_fails_the_measurement() {
         .count();
     assert_eq!(rounds, 0, "{output}");
     assert_eq!(fixture.target_entries(), ["flake-logs", "mutation-tests"]);
+}
+
+/// #1568: a twin that fails is the unchanged test failing under load, the finding a load
+/// round looks for, so it fails the measurement even though the program it ran for passed.
+#[test]
+fn a_twin_that_fails_under_load_fails_the_measurement() {
+    let fixture = PASSING.fixture().at_once(Some("2"));
+    // Slow in a worker's build; in the warm build, where only a twin runs, it fails.
+    let slow = "#[test]\nfn slow() {\n    assert!(load_fixture::under_load(), \"twin failure\");\n    \
+                std::thread::sleep(std::time::Duration::from_secs(3));\n}\n";
+    fs::write(fixture.root().join("tests/slow.rs"), slow).unwrap();
+    fs::write(
+        fixture.root().join("stage-timeouts.json.programs"),
+        SLOW_IN_TWO_SECONDS,
+    )
+    .unwrap();
+    let (success, output) = fixture.measure_with_timeout_factor(1, 1, "10");
+    assert!(!success, "{output}");
+    assert!(output.contains("1/1 suites failed"), "{output}");
+    assert!(output.contains("r1-worker-1.log"), "{output}");
 }

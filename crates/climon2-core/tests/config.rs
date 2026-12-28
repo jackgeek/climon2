@@ -84,6 +84,8 @@ fn missing_tables_and_fields_mean_defaults() {
             (key(0x1B), Some(0x00)),
         ),
         ("client.escape_prefix = 'Ctrl+\\'", (key(0x1C), Some(b't'))),
+        // KEY-12: the spelling the monitor shows is the same key.
+        ("client.escape_prefix = 'Ctrl+6'", (key(0x1E), Some(b't'))),
         (
             "client = { take_control_key = \"Ctrl+A\" }",
             (key(0x1D), Some(0x01)),
@@ -215,6 +217,10 @@ fn known_tables_reject_wrong_types_bad_keys_and_conflicts() {
         ),
         (
             "client = { escape_prefix = \"Ctrl+T\", take_control_key = \"ctrl+t\" }",
+            "client: escape_prefix and take_control_key are the same key",
+        ),
+        (
+            "client = { escape_prefix = \"Ctrl+5\", take_control_key = \"Ctrl+]\" }",
             "client: escape_prefix and take_control_key are the same key",
         ),
         (

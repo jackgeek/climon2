@@ -97,7 +97,7 @@ mod tests {
     use std::time::Duration;
 
     fn cache(key: char, retained: bool, selected: bool, inspected: Option<u64>) -> Cache<char> {
-        let start = Instant::now();
+        let start = climon2_platform::clock::epoch();
         Cache {
             key,
             retained,

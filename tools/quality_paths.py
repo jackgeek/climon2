@@ -1,11 +1,11 @@
 """Select own-hardware gates before asking for the machines."""
 
-from pathlib import Path
 import re
 import subprocess
 import sys
 
-REGISTRY = "xtask/src/native-sources.txt"
+from affected import REGISTRY, affected, mutates
+
 GATES = (
     ("linux", "Linux CRAP and mutation / own hardware"),
     ("windows", "Windows-only CRAP and mutation / own hardware"),
@@ -20,11 +20,36 @@ TESTED_MARKDOWN = re.compile(
 )
 
 
+PAGES_WORKFLOW = ".github/workflows/pages.yml"
+
+
+def website(path):
+    """The website and its test, which nothing of the product reads: only pages.yml
+    tests them (#2463)."""
+    return path.startswith("site/") or path == "tools/test-pages.py"
+
+
+def needs_pages(paths):
+    """Whether pages.yml's paths filter lists a path: merge-ready then waits for it."""
+    return any(website(path) or path == PAGES_WORKFLOW for path in paths)
+
+
 def needs_checks(paths):
     return any(
-        path != "LICENSE" and (not path.endswith(".md") or TESTED_MARKDOWN.fullmatch(path))
+        path != "LICENSE"
+        and not website(path)
+        and (not path.endswith(".md") or TESTED_MARKDOWN.fullmatch(path))
         for path in paths
     )
+
+
+# What dependencies.yml's paths filter lists: a change to any of them runs
+# cargo-deny, and merge-ready then waits for it.
+DEPENDENCY_FILES = ("Cargo.lock", "deny.toml", ".github/workflows/dependencies.yml")
+
+
+def needs_dependency_check(paths):
+    return any(path in DEPENDENCY_FILES or path.rsplit("/", 1)[-1] == "Cargo.toml" for path in paths)
 
 
 def required_gates(own_runners, selected):
@@ -34,7 +59,7 @@ def required_gates(own_runners, selected):
 
 def gated(path):
     """Only changes outside the product and its tests can bypass Linux coverage."""
-    if path.startswith(("docs/research/", "probes/")):
+    if path.startswith(("docs/research/", "probes/")) or website(path):
         return False
     if path.startswith("docs/for-humans/protocol/") and path.endswith(".md"):
         return True
@@ -45,25 +70,25 @@ def gates_for(paths):
     paths = set(paths)
     if not any(map(gated, paths)):
         return []
-    gates = ["linux"]
     # The reporter on main and the selector on a branch can have different
     # registries. Only a concurrent crate source change could need either one.
     if REGISTRY in paths and any(
         p.startswith("crates/") and "/src/" in p and p.endswith(".rs") for p in paths
     ):
         return [key for key, _ in GATES]
-    registry = Path(__file__).resolve().parents[1] / REGISTRY
-    entries = [line.split(" ", 1) for line in registry.read_text(encoding="utf-8").splitlines()]
-    changed = {os for os, path in entries if path in paths}
-    for os in ("windows", "macos"):
-        if os in changed:
-            gates.append(os)
-    return gates
+    machines = affected(paths, mutates)
+    return ["linux"] + [os for os in ("windows", "macos") if os in machines]
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--checks"]:
         print("true" if needs_checks(sys.stdin.read().splitlines()) else "false")
+        sys.exit(0)
+    if sys.argv[1:] == ["--pages"]:
+        print("true" if needs_pages(sys.stdin.read().splitlines()) else "false")
+        sys.exit(0)
+    if sys.argv[1:] == ["--dependencies"]:
+        print("true" if needs_dependency_check(sys.stdin.read().splitlines()) else "false")
         sys.exit(0)
     # A move to an ignored directory must still count at its old path.
     diff = subprocess.check_output(

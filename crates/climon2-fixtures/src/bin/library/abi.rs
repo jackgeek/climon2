@@ -256,7 +256,7 @@ fn response(response: &native::Response) -> Value {
         native::INPUT_ACCEPTED => {
             json!({ "accepted_bytes": unsafe { response.result.accepted_bytes } })
         }
-        native::ACQUIRED | native::READY_RESULT => {
+        native::ACQUIRED | native::READY_RESULT | native::RETAKEN => {
             let authority = unsafe { response.result.authority };
             json!({
                 "changed": authority.changed,
@@ -274,7 +274,7 @@ fn response(response: &native::Response) -> Value {
                 "size": copy.size,
             })
         }
-        native::ACKNOWLEDGEMENT | native::ANNOTATIONS_RESULT => {
+        native::ACKNOWLEDGEMENT | native::ANNOTATIONS_RESULT | native::YIELDED => {
             json!({ "changed": unsafe { response.result.changed } })
         }
         native::FOCUS_RESULT | native::VIEWING_RESULT => {
@@ -338,7 +338,7 @@ fn presentation(record: &Record) -> Option<Value> {
                 "reserved": revoked.reserved,
             })
         }
-        native::RESTORATION_BEGIN => {
+        native::RESTORATION_BEGIN | native::LAST_SCREEN_BEGIN => {
             let begin = unsafe { record.data.restoration };
             json!({
                 "period": begin.period,

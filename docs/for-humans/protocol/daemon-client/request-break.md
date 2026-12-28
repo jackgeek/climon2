@@ -75,9 +75,11 @@ asks for it. It answers a Break that passes its checks by starting a
 short-lived helper that attaches to the console of the command's first process
 and generates `CTRL_BREAK_EVENT` there, as the
 [Windows lifecycle contract](../../windows/lifecycle.md#ctrlc-and-ctrlbreak)
-describes, then answers `break_sent` without waiting for the helper. A helper
-that cannot start is `io_error`. Every program on the command's console
-receives the event; one with the default handler ends with `0xC000013A`.
+describes, then answers `break_sent` without waiting for the helper. A Break
+sent as soon as the command starts is not lost: the helper waits until that
+process has joined its console. A helper that cannot start is `io_error`.
+Every program on the command's console receives the event; one with the
+default handler ends with `0xC000013A`.
 
 A session daemon on Linux or macOS does not advertise `break-v1`, so it never
 selects it, and answers every Break with `unsupported_capability`.

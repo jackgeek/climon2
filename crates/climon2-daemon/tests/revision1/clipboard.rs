@@ -17,7 +17,7 @@ use climon2_core::wire::{
     Success,
 };
 use climon2_test_term::give_up;
-use std::{num::NonZeroU64, os::unix::net::UnixStream};
+use std::{io::Read, num::NonZeroU64, os::unix::net::UnixStream};
 
 /// A session whose daemon holds a copy of up to `kib` units of 1,024 bytes.
 fn limited(kib: &str) -> Session {
@@ -26,7 +26,7 @@ fn limited(kib: &str) -> Session {
     })
 }
 
-fn held(number: u64, size: u64) -> HeldCopy {
+pub(super) fn held(number: u64, size: u64) -> HeldCopy {
     HeldCopy {
         number: counter(number),
         size: NonZeroU64::new(size).unwrap(),
@@ -34,7 +34,7 @@ fn held(number: u64, size: u64) -> HeldCopy {
 }
 
 /// The notice of the new copy `number`, of `size` bytes.
-fn copied(number: u64, size: u64) -> ServerMessage {
+pub(super) fn copied(number: u64, size: u64) -> ServerMessage {
     ServerMessage::Clipboard(Clipboard::Notice(CopyNotice::Copied(held(number, size))))
 }
 
@@ -77,7 +77,7 @@ fn write(text: &[u8]) -> String {
     format!(r"\e]52;c;{}\e\", encoded(text))
 }
 
-fn pull(stream: &mut UnixStream, request_id: u64) {
+pub(super) fn pull(stream: &mut UnixStream, request_id: u64) {
     let request_id = counter(request_id);
     request(stream, &PullClipboard { request_id });
 }
@@ -90,11 +90,17 @@ fn pulled(request_id: u64, copy: Option<HeldCopy>) -> ServerMessage {
     })
 }
 
-/// Pulls with `request_id` and returns the bytes that arrive: the answer
-/// names `copy`, each chunk holds at most 65,535 bytes, and an end record
-/// closes them.
+/// Pulls with `request_id` and returns the bytes that arrive
+/// ([`pulled_bytes`]).
 fn pull_bytes(stream: &mut UnixStream, request_id: u64, copy: HeldCopy) -> Vec<u8> {
     pull(stream, request_id);
+    pulled_bytes(stream, request_id, copy)
+}
+
+/// The bytes of pull `request_id`, read from `stream`: the answer names
+/// `copy`, each chunk holds at most 65,535 bytes, and an end record closes
+/// them.
+pub(super) fn pulled_bytes(stream: &mut impl Read, request_id: u64, copy: HeldCopy) -> Vec<u8> {
     assert_eq!(message(stream), pulled(request_id, Some(copy)));
     let mut bytes = Vec::new();
     loop {
@@ -304,7 +310,7 @@ fn a_pull_carries_one_snapshot_and_a_connection_has_one_pull_in_flight() {
 
 /// Has the fixture of `session` follow `command`, and waits until it has,
 /// for as long as a hung test is given.
-fn followed(session: &Session, command: &str) {
+pub(super) fn followed(session: &Session, command: &str) {
     let issued = crate::issue(session, command);
     let acks = session.directory.path().join("acks");
     give_up::wait_for("the fixture to follow its script", || {

@@ -9,7 +9,7 @@
 
 mod name;
 
-use crate::Greeting;
+use crate::{Clock, Greeting};
 use climon2_core::{
     layout::HomeLayout,
     pairing::{self, Pairings, PrivateKey, PublicKey as StoredKey, Relay},
@@ -24,7 +24,11 @@ use climon2_platform::{
     link_socket::{self, LinkStream},
     randomness,
 };
-use std::{fmt, io, time::Duration};
+use std::{
+    fmt, io,
+    path::Path,
+    time::{Duration, UNIX_EPOCH},
+};
 
 /// The PIN a user types for a relay's link invitation.
 pub use climon2_link::Pin;
@@ -172,7 +176,8 @@ impl fmt::Display for Unnamed {
 /// `name`, else under the user's name for it, else under the name it
 /// suggested, with the first free suffix if another relay has that (CM12).
 /// `greeting` is what its Hello states: an ordinary Hello, with this
-/// process's own monitor instance ID.
+/// process's own monitor instance ID. The record is dated by `clock`'s
+/// date: a consumer gives the system's clock.
 /// The result is logged, with the relay's name and fingerprint when it
 /// paired (R14); the PIN never is.
 pub fn pair(
@@ -181,8 +186,9 @@ pub fn pair(
     name: Option<&str>,
     pin: Pin,
     greeting: Greeting,
+    clock: &dyn Clock,
 ) -> Result<Paired, Unpaired> {
-    let paired = paired(home, relay, name, pin, greeting);
+    let paired = paired(home, relay, name, pin, (greeting, clock));
     match &paired {
         Ok(paired) => tracing::info!(
             relay = paired.name,
@@ -200,16 +206,17 @@ fn paired(
     relay: &str,
     name: Option<&str>,
     pin: Pin,
-    greeting: Greeting,
+    meeting: (Greeting, &dyn Clock),
 ) -> Result<Paired, Unpaired> {
     let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
     let (target, name) = targeted(&store, relay, name)?;
-    paired_at(&store, &target.address, name.as_deref(), pin, greeting)
+    paired_at(&store, &target.address, name.as_deref(), pin, meeting)
 }
 
 /// Pairs with the relay at `address`, as the user typed it or a remembered
 /// relay's, by the `pin` of its link invitation, as [`pair`] does with no
-/// name; a store already full fails before anything is dialled.
+/// name; a store already full fails before anything is dialled. The
+/// record is dated by the system's clock.
 pub fn pair_at(
     home: &HomeLayout,
     address: &str,
@@ -218,20 +225,27 @@ pub fn pair_at(
 ) -> Result<Paired, Unpaired> {
     let store = KeyStore::open(&home.links()).map_err(Unpaired::Store)?;
     let (target, _) = targeted(&store, address, None)?;
-    paired_at(&store, &target.address, None, pin, greeting)
+    paired_at(
+        &store,
+        &target.address,
+        None,
+        pin,
+        (greeting, &crate::System),
+    )
 }
 
 /// Pairs with the relay at `address`, then records it in `store` as
-/// `name` or as [`record`] names it.
+/// `name` or as [`record`] names it, dated by `clock`.
 fn paired_at(
     store: &KeyStore,
     address: &str,
     name: Option<&str>,
     pin: Pin,
-    greeting: Greeting,
+    (greeting, clock): (Greeting, &dyn Clock),
 ) -> Result<Paired, Unpaired> {
     let met = meet(address, pin, greeting)?;
-    remember(store, address, name, met).map_err(Unpaired::Store)
+    let now = clock.wall().duration_since(UNIX_EPOCH).unwrap_or_default();
+    remember(store, address, (name, now.as_secs()), met).map_err(Unpaired::Store)
 }
 
 /// The record of the remembered relay with key `relay` in `home`, if it is
@@ -408,23 +422,29 @@ fn meet(address: &str, pin: Pin, greeting: Greeting) -> Result<Met, Unpaired> {
     })
 }
 
-/// Records the relay `met` at `address`, connected and linked now, in the
-/// relays `store` keeps, as `name` or as [`record`] names it.
-fn remember(store: &KeyStore, address: &str, name: Option<&str>, met: Met) -> io::Result<Paired> {
-    change_relays(store, |relays| record(relays, address, name, met))
+/// Records the relay `met` at `address`, connected and linked `now`, in
+/// seconds since the Unix epoch, in the relays `store` keeps, as `name` or
+/// as [`record`] names it.
+fn remember(
+    store: &KeyStore,
+    address: &str,
+    named: (Option<&str>, u64),
+    met: Met,
+) -> io::Result<Paired> {
+    change_relays(store, |relays| record(relays, address, named, met))
 }
 
 /// Records the relay `met` at `address` in `relays`, and says so: as
 /// `name` when given, else under the user's name for it when it is already
 /// remembered, else under the name it suggested, made usable, with the first
-/// free suffix when another relay has that (CM12).
+/// free suffix when another relay has that (CM12); paired and linked
+/// `now`.
 fn record(
     relays: &mut Pairings<Relay>,
     address: &str,
-    name: Option<&str>,
+    (name, now): (Option<&str>, u64),
     met: Met,
 ) -> io::Result<Paired> {
-    let now = clock::wall().as_secs();
     let relay_key = PublicKey::from_bytes(*met.relay.key());
     let suggested = name::suggested(met.relay.name());
     let before = find(relays.records(), &relay_key);
@@ -669,11 +689,23 @@ pub(crate) fn change_relays<T, E: From<io::Error>>(
 ) -> Result<T, E> {
     // Nothing is written until the change is whole, so a panic elsewhere
     // leaves nothing half-done.
-    let _alone = home_lock::wait(&store.directory().join(RELAYS_LOCK))?;
+    let _alone = alone(&store.directory().join(RELAYS_LOCK))?;
     let mut relays = pairing::load_relays(store)?;
     let changed = change(&mut relays)?;
     pairing::save_relays(store, &relays)?;
     Ok(changed)
+}
+
+/// Holds the store's lock, the file at `path`: at once when it is free,
+/// else once its holder lets it go, after saying that it waits.
+fn alone(path: &Path) -> io::Result<home_lock::Held> {
+    match home_lock::take(path)? {
+        home_lock::Taken::Held(held) => Ok(held),
+        home_lock::Taken::Busy(_) => {
+            tracing::debug!("the pairing store is busy: waiting for its lock");
+            home_lock::wait(path)
+        }
+    }
 }
 
 fn full() -> io::Error {

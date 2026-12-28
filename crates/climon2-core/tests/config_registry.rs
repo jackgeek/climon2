@@ -22,7 +22,9 @@
 use climon2_core::{
     config::{
         AttachConfig, ConfigError, ExecConfig, MonitorConfig, RelayConfig,
-        registry::{self, Artefact, Kind, Read, Replacement, Retired, Setting, SettingDefault},
+        registry::{
+            self, Artefact, Example, Kind, Read, Replacement, Retired, Setting, SettingDefault,
+        },
     },
     startup_envelope::StartupEnvelope,
 };
@@ -134,13 +136,26 @@ fn every_setting_the_registry_lists_is_unique_and_found_by_its_path() {
     assert!(registry::find("scrollback.max_rows.x").is_none());
 }
 
+/// `example` written as TOML: the platform's folder as an absolute path
+/// on this system, whose root is the current directory's.
+fn example_value(example: Example) -> String {
+    match example {
+        Example::Toml(example) => example.to_owned(),
+        Example::Folder => {
+            let current = std::env::current_dir().unwrap();
+            let root = current.ancestors().last().unwrap().join("c2-run");
+            toml::Value::String(root.display().to_string()).to_string()
+        }
+    }
+}
+
 /// Values of `setting`'s type other than its default, each written as
 /// TOML, in the order they are tried.
 fn others(setting: &Setting) -> Vec<String> {
     let quoted = |text: &str| format!("\"{text}\"");
     let default = match &setting.default {
         SettingDefault::Value(value) => serde_json::to_value(value).unwrap(),
-        SettingDefault::Unset { example, .. } => return vec![(*example).to_owned()],
+        SettingDefault::Unset { example, .. } => return vec![example_value(*example)],
     };
     match setting.kind {
         Kind::Integer { min, max } => {

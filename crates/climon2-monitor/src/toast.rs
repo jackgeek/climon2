@@ -7,6 +7,8 @@
 //! no session, join the same queue. The queue holds three toasts, the one
 //! shown among them (owner decision on #115, 2026-11-16), then one more
 //! toast stands for everything after them.
+//! A consumer with several views has the one queue for all of them, each
+//! toast for the views it is meant for (`views`, #1319).
 //! One toast shows at a time: drawn, its label held, faded, and erased, at
 //! the timings its consumer gives. The hold, and the bell of a toast that
 //! rings, start once the frame showing its full title has been written to
@@ -15,51 +17,58 @@
 //! (ADR 0011): the queue asks, and never places one. A consumer whose
 //! layout no longer has room for the shown toast hands it back
 //! ([`Toasts::requeue`]), to show again later without a second bell.
-use crate::machine::SessionAt;
-use crate::registry::News;
+//! A tip ([`Toasts::tip`], #2082) is outside that queue: it takes none of
+//! its places, shows only when nothing in it waits, for a hold of its own,
+//! and leaves for good once another toast can show.
+use crate::{SessionState, machine::SessionAt, registry::News};
 use std::{
     collections::{BTreeSet, VecDeque},
     time::{Duration, Instant},
 };
 
+mod shown;
+mod timing;
+mod views;
+
+use crate::HolderId;
+use shown::{Queued, Shown};
+pub use timing::{Schedule, Text, Timings, schedule, text};
+use views::Views;
+
 /// The toast that follows a full queue (owner decision on #115).
 pub const MORE: &str = "More events occurred. Check sessions list";
+/// What a [`Kind::Unconfirmed`] toast says about the session called `name`:
+/// its name, or its label without one (owner's wording on #2114).
+pub fn unconfirmed(name: &str) -> String {
+    format!("Some keys may not have reached {name}. Check before typing them again.")
+}
+
 /// How many toasts the queue holds, the one shown among them.
 const QUEUED: usize = 3;
-
-/// How long a toast's border takes to draw, and to erase, how long its text
-/// holds and how long it fades (`tui.animation_ms`, #859). A zero step is
-/// immediate.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Timings {
-    pub border: Duration,
-    pub hold: Duration,
-    pub fade: Duration,
-}
-
-impl Default for Timings {
-    /// The accepted timings (selector document, "Toasts and bell").
-    fn default() -> Self {
-        Self {
-            border: Duration::from_millis(400),
-            hold: Duration::from_millis(2000),
-            fade: Duration::from_millis(300),
-        }
-    }
-}
 
 /// What raised a toast, which its consumer shows by its border's colour
 /// (toasts.md, "Border colour").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
+    /// What every view meant to see it is shown ahead of any other toast,
+    /// as who was paired or revoked (#1137): no overflow toast stands for
+    /// it, and a dismissal keeps it from no view that has yet to show it.
+    /// The terminal interface raises none.
+    Announcement,
     Attention,
     Failed,
     Succeeded,
     Copy,
     Overflow,
     Notice,
-    /// The first-run toast.
+    /// A link toast: a relay's link is now in this state, whose label the
+    /// toast says (#1492).
+    Link(SessionState),
+    /// The first-run toast, or a tip.
     Hint,
+    /// Keys typed into its session, or text pasted, may not have arrived
+    /// (#2114). Its label is the session's; [`unconfirmed`] says the rest.
+    Unconfirmed,
 }
 
 impl Kind {
@@ -86,27 +95,13 @@ impl Kind {
 pub struct Toast {
     pub kind: Kind,
     pub session: Option<SessionAt>,
+    /// The relay the toast names, by the name this monitor remembers it
+    /// by: a remote session's copy, or a link toast's relay (#1474). Its
+    /// consumer shows it apart from the label, never as part of that text;
+    /// the machine of any other toast about a session is its row's.
+    pub machine: Option<String>,
     pub label: String,
     pub detail: Option<String>,
-}
-
-/// A toast waiting to show, and whether its bell already rang: one handed
-/// back by its consumer's layout never rings twice.
-struct Queued {
-    toast: Toast,
-    rang: bool,
-}
-
-/// The toast on screen.
-struct Shown {
-    content: Toast,
-    rang: bool,
-    began: Instant,
-    /// How long after it began the frame showing its full title finished
-    /// writing to the host: its hold starts then.
-    titled: Option<Duration>,
-    /// How long after it began it was dismissed.
-    dismissed: Option<Duration>,
 }
 
 /// The toasts of one monitor run.
@@ -118,6 +113,14 @@ pub struct Toasts {
     waiting: VecDeque<Queued>,
     /// The [`MORE`] toast follows the waiting ones.
     more: bool,
+    /// The views the [`MORE`] toast is for: none while it does not follow.
+    left_out: Views,
+    /// The announcements waiting to show, before every other toast.
+    announcements: VecDeque<Queued>,
+    /// The tip waiting for a moment when nothing else does.
+    tip: Option<Queued>,
+    /// Every view there is.
+    views: Views,
     shown: Option<Shown>,
 }
 
@@ -137,13 +140,18 @@ impl Default for Toasts {
 }
 
 impl Toasts {
-    /// No toasts yet, each to show at `timings`.
+    /// No toasts yet, each to show at `timings`, in the one view of
+    /// [`HolderId::SOLE`].
     pub fn new(timings: Timings) -> Self {
         Self {
             timings,
             ledger: BTreeSet::new(),
             waiting: VecDeque::new(),
             more: false,
+            left_out: Views::new(),
+            announcements: VecDeque::new(),
+            tip: None,
+            views: Views::from([HolderId::SOLE]),
             shown: None,
         }
     }
@@ -152,30 +160,53 @@ impl Toasts {
     /// it or not. Each is toasted at most once per run. A final outcome
     /// learned while viewed is never toasted; an episode first seen while
     /// viewed stays eligible, to be announced again unviewed once a menu
-    /// opens.
+    /// opens. For a consumer with one view.
     pub fn announce(&mut self, id: &SessionAt, news: News, label: String, viewed: bool) {
+        self.announced(id, news, label, viewed.then_some(HolderId::SOLE));
+    }
+
+    /// [`Toasts::announce`] of news that `viewer` viewed as it arrived, if
+    /// any view did: the toast is for every other view.
+    pub(crate) fn announced(
+        &mut self,
+        id: &SessionAt,
+        news: News,
+        label: String,
+        viewer: Option<HolderId>,
+    ) {
+        let views = self.all_but(viewer);
+        let viewed = views.is_empty();
         let kind = Kind::of(news);
         let quiet = viewed && kind == Kind::Attention;
         if quiet || !self.ledger.insert((id.clone(), news)) {
             return;
         }
         if !viewed {
-            self.queue(Toast {
+            let toast = Toast {
                 kind,
                 session: Some(id.clone()),
+                machine: None,
                 label,
                 detail: None,
-            });
+            };
+            self.queue_for(toast, views);
         }
     }
 
     /// `id`'s clipboard copy's toast (#476): `label`, with `detail` below
-    /// it if any. Each copy toasts, whatever the ledger holds or the
-    /// monitor views, within the queue's bound.
-    pub(crate) fn copied(&mut self, id: &SessionAt, label: String, detail: Option<String>) {
+    /// it if any, naming `machine` for a remote session. Each copy toasts,
+    /// whatever the ledger holds or the monitor views, within the queue's
+    /// bound.
+    pub(crate) fn copied(
+        &mut self,
+        id: &SessionAt,
+        machine: Option<String>,
+        (label, detail): (String, Option<String>),
+    ) {
         self.queue(Toast {
             kind: Kind::Copy,
             session: Some(id.clone()),
+            machine,
             label,
             detail,
         });
@@ -184,109 +215,49 @@ impl Toasts {
     /// A notice of `kind` saying `text`, about no session (#859): one the
     /// same as a toast queued or shown is dropped.
     pub fn notice(&mut self, kind: Kind, text: String) {
+        self.noticed(kind, None, text);
+    }
+
+    /// A notice saying the label of `state`, the state the link of the relay
+    /// this monitor remembers as `machine` is now in (toasts.md, "Link
+    /// toasts"): merged as any notice is.
+    pub fn link(&mut self, machine: String, state: SessionState) {
+        self.noticed(Kind::Link(state), Some(machine), state.text().to_owned());
+    }
+
+    /// A tip saying `text`, about no session, to hold for `hold` whatever
+    /// the timings say (#2082). It waits outside the queue, so it takes none
+    /// of its places, and begins only once nothing in the queue waits. When
+    /// another toast can show, a tip on screen leaves at once and does not
+    /// come back.
+    pub fn tip(&mut self, text: String, hold: Duration) {
         let toast = Toast {
-            kind,
+            kind: Kind::Hint,
             session: None,
+            machine: None,
             label: text,
             detail: None,
         };
-        let shown = self.shown.iter().map(|shown| &shown.content);
-        let mut queued = shown.chain(self.waiting.iter().map(|queued| &queued.toast));
-        if !queued.any(|other| *other == toast) {
-            self.queue(toast);
-        }
+        self.tip = Some(Queued {
+            tip: Some(hold),
+            ..Queued::new(toast, self.views.clone())
+        });
     }
 
-    /// A toast queues behind at most two others, the shown one included,
-    /// so however frames batch arrivals the same toasts show; past them,
-    /// and until it shows, the [`MORE`] toast stands for every later one.
+    fn noticed(&mut self, kind: Kind, machine: Option<String>, text: String) {
+        let toast = Toast {
+            kind,
+            session: None,
+            machine,
+            label: text,
+            detail: None,
+        };
+        self.merge(toast, self.views.clone());
+    }
+
+    /// `toast` queues for every view.
     fn queue(&mut self, toast: Toast) {
-        let queued = self.waiting.len() + usize::from(self.shown.is_some());
-        if self.more || queued == QUEUED {
-            self.more = true;
-        } else {
-            self.waiting.push_back(Queued { toast, rang: false });
-        }
-    }
-
-    /// Advances to `now`: a toast that has disappeared goes, and the next
-    /// one begins drawing if none shows and its consumer says it `fits`.
-    pub fn advance(&mut self, now: Instant, fits: impl Fn(&Toast) -> bool) {
-        let timings = self.timings;
-        self.shown = self.shown.take().filter(|shown| !shown.ended(now, timings));
-        if self.shown.is_some() {
-            return;
-        }
-        let next = self.waiting.front().map(|queued| &queued.toast);
-        let more = more();
-        let next = next.or_else(|| self.more.then_some(&more));
-        if !next.is_some_and(fits) {
-            return;
-        }
-        let Queued { toast, rang } = self.waiting.pop_front().unwrap_or_else(|| {
-            self.more = false;
-            Queued {
-                toast: more,
-                rang: false,
-            }
-        });
-        self.shown = Some(Shown {
-            content: toast,
-            rang,
-            began: now,
-            titled: None,
-            dismissed: None,
-        });
-    }
-
-    /// Its consumer's layout no longer has room for the shown toast at
-    /// `now` (TST-04): erased at once, it goes back to the front of the
-    /// queue to show again in full later, never ringing twice. One already
-    /// disappearing, dismissed or fading, just goes.
-    pub fn requeue(&mut self, now: Instant) {
-        let Some(shown) = self.shown.take() else {
-            return;
-        };
-        let schedule = shown.schedule(self.timings);
-        if shown.dismissed.is_none() && shown.elapsed(now) < schedule.fade {
-            self.waiting.push_front(Queued {
-                toast: shown.content,
-                rang: shown.rang,
-            });
-        }
-    }
-
-    /// The shown toast, by when it began, while the frame drawn at `now`
-    /// shows its full title for the first time, which only a frame it is
-    /// `placed` in can: once that frame has been written to the host, the
-    /// hold starts and any bell rings ([`Toasts::titled`]).
-    pub fn titling(&self, now: Instant, placed: bool) -> Option<Instant> {
-        let shown = self.shown.as_ref().filter(|_| placed);
-        let titling = shown
-            .filter(|shown| shown.titled.is_none() && shown.text(now, self.timings) == Text::Shown);
-        titling.map(|shown| shown.began)
-    }
-
-    /// A frame showing the full title of the toast that began at `toast`
-    /// finished writing to the host at `at`: its hold starts then, once,
-    /// unless it was dismissed first. Whether its bell rings: only for an
-    /// attention or final outcome toast whose bell has not rung before.
-    /// The monitor's log records each time a toast's title is shown, by its
-    /// kind and the session it is about, never by its text (#1173): a toast
-    /// is on screen for under three seconds, its record lasts.
-    pub fn titled(&mut self, toast: Instant, at: Instant) -> bool {
-        let shown = self.shown.as_mut().filter(|shown| shown.began == toast);
-        let Some(shown) = shown.filter(|shown| shown.titled.is_none() && shown.dismissed.is_none())
-        else {
-            return false;
-        };
-        shown.titled = Some(at.saturating_duration_since(shown.began));
-        let content = &shown.content;
-        let session = content.session.as_ref().map(tracing::field::display);
-        tracing::info!(kind = ?content.kind, session, "toast shown");
-        let rings = shown.content.kind.rings() && !shown.rang;
-        shown.rang |= rings;
-        rings
+        self.queue_for(toast, self.views.clone());
     }
 
     /// The toasts waiting to show, in turn, before any [`MORE`] toast.
@@ -305,36 +276,8 @@ impl Toasts {
             toast: &shown.content,
             elapsed: shown.elapsed(now),
             schedule: shown.schedule(self.timings),
-            timings: self.timings,
+            timings: shown.timings(self.timings),
         })
-    }
-
-    /// Dismisses the shown toast at `now`: its text fades, or, before its
-    /// title has been shown, what was drawn is erased at once.
-    pub fn dismiss(&mut self, now: Instant) {
-        if let Some(shown) = &mut self.shown {
-            let at = now.saturating_duration_since(shown.began);
-            shown.dismissed.get_or_insert(at);
-        }
-    }
-}
-
-impl Shown {
-    fn elapsed(&self, now: Instant) -> Duration {
-        now.saturating_duration_since(self.began)
-    }
-
-    fn schedule(&self, timings: Timings) -> Schedule {
-        schedule(timings, self.titled, self.dismissed)
-    }
-
-    fn ended(&self, now: Instant, timings: Timings) -> bool {
-        self.elapsed(now) >= self.schedule(timings).end
-    }
-
-    /// How its text shows at `now`.
-    fn text(&self, now: Instant, timings: Timings) -> Text {
-        text(self.elapsed(now), &self.schedule(timings))
     }
 }
 
@@ -342,83 +285,15 @@ fn more() -> Toast {
     Toast {
         kind: Kind::Overflow,
         session: None,
+        machine: None,
         label: MORE.to_owned(),
         detail: None,
     }
 }
 
-/// When a toast's border is drawn, its text fades, its border starts
-/// erasing, and it has gone, after it began.
-#[derive(Debug, Eq, PartialEq)]
-pub struct Schedule {
-    pub drawn: Duration,
-    pub fade: Duration,
-    pub erase: Duration,
-    pub end: Duration,
-}
-
-/// The schedule at `timings` of a toast whose full title was shown when
-/// `titled` says and that was dismissed when `dismissed` says: drawn, its
-/// title shown until it has been, held from then, faded and erased in
-/// turn. Dismissed before its title was shown, it erases what was drawn at
-/// once, as fast as it drew it; dismissed while held, its text fades at
-/// once. Dismissed later, it was already disappearing.
-pub fn schedule(
-    timings: Timings,
-    titled: Option<Duration>,
-    dismissed: Option<Duration>,
-) -> Schedule {
-    let drawn = timings.border;
-    match (titled, dismissed) {
-        (Some(titled), dismissed) => {
-            let fade = dismissed
-                .unwrap_or(Duration::MAX)
-                .min(titled + timings.hold);
-            Schedule {
-                drawn,
-                fade,
-                erase: fade + timings.fade,
-                end: fade + timings.fade + timings.border,
-            }
-        }
-        (None, Some(at)) => Schedule {
-            drawn,
-            fade: at,
-            erase: at,
-            end: at + at.min(drawn),
-        },
-        (None, None) => Schedule {
-            drawn,
-            fade: Duration::MAX,
-            erase: Duration::MAX,
-            end: Duration::MAX,
-        },
-    }
-}
-
-/// How a toast's text shows.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Text {
-    Hidden,
-    Shown,
-    Faded,
-}
-
-/// How a toast's text shows `elapsed` after it began, by `schedule`: from
-/// when its border is drawn until it fades, then faded until its border
-/// starts erasing.
-pub fn text(elapsed: Duration, schedule: &Schedule) -> Text {
-    if !(schedule.drawn..schedule.erase).contains(&elapsed) {
-        Text::Hidden
-    } else if elapsed < schedule.fade {
-        Text::Shown
-    } else {
-        Text::Faded
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::timing::tests::{DRAW, HOLD, T, at_default, fading, ms};
     use super::*;
 
     fn id(suffix: u8) -> SessionAt {
@@ -429,35 +304,7 @@ mod tests {
     /// An arbitrary instant the tests' clock starts from: they move it on
     /// with durations and never wait for real time to pass.
     fn epoch() -> Instant {
-        Instant::now()
-    }
-
-    fn ms(millis: u64) -> Duration {
-        Duration::from_millis(millis)
-    }
-
-    const DRAW: Duration = Duration::from_millis(400);
-    const HOLD: Duration = Duration::from_millis(2000);
-    const T: Timings = Timings {
-        border: DRAW,
-        hold: HOLD,
-        fade: Duration::from_millis(300),
-    };
-
-    /// The default schedule of a toast titled and dismissed as given.
-    fn at_default(titled: Option<Duration>, dismissed: Option<Duration>) -> Schedule {
-        schedule(Timings::default(), titled, dismissed)
-    }
-
-    /// The schedule of a toast titled as it was drawn whose text fades at
-    /// `fade`.
-    fn fading(fade: Duration) -> Schedule {
-        Schedule {
-            drawn: DRAW,
-            fade,
-            erase: fade + ms(300),
-            end: fade + ms(700),
-        }
+        climon2_platform::clock::epoch()
     }
 
     /// More toasts than any test queues: the waiting ones, then [`MORE`].
@@ -517,6 +364,7 @@ mod tests {
         let attention = |label: &str, id: &SessionAt| Toast {
             kind: Kind::Attention,
             session: Some(id.clone()),
+            machine: None,
             label: label.to_owned(),
             detail: None,
         };
@@ -708,61 +556,6 @@ mod tests {
         assert_eq!(toasts.shown.as_ref().unwrap().content.label, "E2");
     }
 
-    /// NOT-02 (pure supplement): the accepted timings, at each boundary and
-    /// one before it, for a title written as soon as it is drawn: no text
-    /// while the border draws for 400 ms, the text then holds for 2,000 ms,
-    /// fades for 300 ms, and is hidden while the border erases for 400 ms.
-    #[test]
-    fn a_toast_shows_holds_and_fades_its_text_on_time() {
-        let at = |millis| text(ms(millis), &at_default(Some(DRAW), None));
-        assert_eq!(at(0), Text::Hidden);
-        assert_eq!(at(399), Text::Hidden);
-        assert_eq!(at(400), Text::Shown);
-        assert_eq!(at(2399), Text::Shown);
-        assert_eq!(at(2400), Text::Faded);
-        assert_eq!(at(2699), Text::Faded);
-        assert_eq!(at(2700), Text::Hidden);
-        assert_eq!(
-            at_default(Some(DRAW), None),
-            Schedule {
-                drawn: ms(400),
-                fade: ms(2400),
-                erase: ms(2700),
-                end: ms(3100),
-            }
-        );
-    }
-
-    /// NOT-02 (pure supplement): an early dismissal while the border draws
-    /// erases only what was drawn, from then, as fast as it drew; one while
-    /// the text holds fades it at once, then erases; one while it fades or
-    /// erases changes nothing.
-    #[test]
-    fn an_early_dismissal_ends_a_toast_early() {
-        let drawing = at_default(None, Some(ms(200)));
-        assert_eq!(
-            drawing,
-            Schedule {
-                drawn: ms(400),
-                fade: ms(200),
-                erase: ms(200),
-                end: ms(400),
-            }
-        );
-        let titled = |dismissed| at_default(Some(DRAW), Some(ms(dismissed)));
-        assert_eq!(at_default(None, Some(ms(399))).end, ms(798));
-        assert_eq!(titled(400), fading(ms(400)));
-        assert_eq!(titled(1000).end, ms(1700));
-        let held = |millis| text(ms(millis), &titled(1000));
-        assert_eq!(held(999), Text::Shown);
-        assert_eq!(held(1000), Text::Faded);
-        assert_eq!(held(1300), Text::Hidden);
-        assert_eq!(titled(2399).end, ms(3099));
-        for late in [2400, 2900, 5000] {
-            assert_eq!(titled(late), at_default(Some(DRAW), None));
-        }
-    }
-
     /// What a consumer draws: the shown toast, how long ago it began and
     /// its schedule, and nothing while none shows; a toast its consumer
     /// has no room for waits.
@@ -805,6 +598,42 @@ mod tests {
         kinds
     }
 
+    /// STA-10, CLP-01 (pure supplement, #1474): a remote session's copy and
+    /// a link toast name their relay apart from their text, which never
+    /// holds it; a link toast merges with one the same, and not with a
+    /// notice that says the same of no relay or of another.
+    #[test]
+    fn a_toast_names_its_relay_apart_from_its_text() {
+        let mut toasts = Toasts::default();
+        let copy = ("vim: copied 2 B".to_owned(), None);
+        toasts.copied(&id(1), Some("laptop".to_owned()), copy);
+        toasts.link("laptop".to_owned(), SessionState::LinkLost);
+        toasts.link("laptop".to_owned(), SessionState::LinkLost);
+        toasts.notice(Kind::Notice, "Link lost".to_owned());
+        let queued: Vec<_> = toasts.waiting.iter().map(|q| q.toast.clone()).collect();
+        let named = |toast: &Toast| (toast.kind, toast.machine.clone(), toast.label.clone());
+        assert_eq!(
+            queued.iter().map(named).collect::<Vec<_>>(),
+            [
+                (
+                    Kind::Copy,
+                    Some("laptop".to_owned()),
+                    "vim: copied 2 B".to_owned()
+                ),
+                (
+                    Kind::Link(SessionState::LinkLost),
+                    Some("laptop".to_owned()),
+                    "Link lost".to_owned()
+                ),
+                (Kind::Notice, None, "Link lost".to_owned()),
+            ]
+        );
+        let mut others = Toasts::default();
+        others.link("laptop".to_owned(), SessionState::LinkLost);
+        others.link("yak".to_owned(), SessionState::LinkLost);
+        assert_eq!(others.waiting.len(), 2);
+    }
+
     /// TST-06, TST-07 (Library, #859): every toast carries its kind and
     /// session; attention and final outcomes ring, once each, and copies,
     /// notices, the first-run toast and the overflow toast never do. All
@@ -819,7 +648,7 @@ mod tests {
             "a".to_owned(),
             false,
         );
-        toasts.copied(&beta, "b: copied 2 B".to_owned(), None);
+        toasts.copied(&beta, None, ("b: copied 2 B".to_owned(), None));
         toasts.notice(Kind::Hint, "Press Ctrl+P for commands".to_owned());
         toasts.notice(Kind::Notice, "Bell off".to_owned());
         toasts.announce(
@@ -1006,5 +835,111 @@ mod tests {
         title(&mut toasts, start);
         assert!(!begins(&mut toasts, start));
         assert!(toasts.shown().is_none());
+    }
+
+    const TIP: Duration = Duration::from_millis(8000);
+
+    /// What shows after a frame at `now`.
+    fn showing_at(toasts: &mut Toasts, now: Instant) -> Option<String> {
+        toasts.advance(now, |_| true);
+        toasts.shown().map(|toast| toast.label.clone())
+    }
+
+    /// The default timings with a hold of none, which a tip's own outlasts.
+    fn tipping() -> Toasts {
+        let mut toasts = Toasts::new(Timings {
+            hold: Duration::ZERO,
+            ..Timings::default()
+        });
+        toasts.tip("a tip".to_owned(), TIP);
+        toasts
+    }
+
+    /// TST-09 (Library, #2082): a tip is a silent hint that holds for its
+    /// own time from when its text was written, whatever the timings' hold
+    /// is, and shows once; the toast after it holds as they say.
+    #[test]
+    fn tst_09_a_tip_holds_for_its_own_time_in_silence() {
+        let start = epoch();
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        assert_eq!(toasts.shown().unwrap().kind, Kind::Hint);
+        assert!(!title(&mut toasts, start + DRAW));
+        let showing = toasts.showing(start).unwrap();
+        assert_eq!(showing.timings, Timings { hold: TIP, ..T });
+        assert_eq!(showing.schedule.fade, DRAW + TIP);
+        let end = DRAW + TIP + ms(300) + DRAW;
+        let shown = |toasts: &mut Toasts, at| showing_at(toasts, start + at);
+        assert_eq!(shown(&mut toasts, end - ms(1)).as_deref(), Some("a tip"));
+        assert_eq!(shown(&mut toasts, end), None);
+        toasts.notice(Kind::Notice, "Bell on".to_owned());
+        assert!(begins(&mut toasts, start + end));
+        title(&mut toasts, start + end + DRAW);
+        assert_eq!(toasts.showing(start).unwrap().schedule.fade, DRAW);
+    }
+
+    /// TST-09 (Library, #2082): a tip shows after every toast that waits,
+    /// the overflow toast included, and until it has room.
+    #[test]
+    fn tst_09_a_tip_shows_after_every_other_toast() {
+        let start = epoch();
+        let mut toasts = tipping();
+        for number in 1..=4 {
+            episode(&mut toasts, number);
+        }
+        let shown = shown_in_turn(&mut toasts, start);
+        assert_eq!(shown.len(), 5, "{shown:?}");
+        assert_eq!(shown[3..], [MORE, "a tip"]);
+
+        let mut toasts = tipping();
+        episode(&mut toasts, 1);
+        toasts.advance(start, |toast| toast.label == "a tip");
+        assert_eq!(toasts.shown(), None, "the first waits, so the tip does");
+        let mut toasts = tipping();
+        toasts.advance(start, |_| false);
+        assert_eq!(toasts.shown(), None);
+        assert!(begins(&mut toasts, start));
+    }
+
+    /// TST-09 (Library, #2082): a tip on screen takes no place in the queue,
+    /// so three toasts still queue without the overflow toast. It leaves in
+    /// the frame that has room for one of them, not before, and never comes
+    /// back.
+    #[test]
+    fn tst_09_a_tip_gives_way_for_good() {
+        let start = epoch();
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        for number in 1..=3 {
+            episode(&mut toasts, number);
+        }
+        toasts.advance(start + ms(1), |_| false);
+        assert_eq!(toasts.shown().unwrap().label, "a tip");
+        let shown = shown_in_turn(&mut toasts, start + ms(2));
+        assert_eq!(shown.len(), 3, "{shown:?}");
+        let ours = |label: &String| label == "a tip" || label == MORE;
+        assert!(!shown.iter().any(ours), "{shown:?}");
+    }
+
+    /// TST-04 and TST-09 (Library, #2082): a tip its consumer has no more
+    /// room for waits as it did before, behind any other toast, and shows
+    /// again in full with its own hold.
+    #[test]
+    fn tst_09_a_requeued_tip_waits_behind_the_others() {
+        let start = epoch();
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        title(&mut toasts, start + DRAW);
+        toasts.requeue(start + ms(1000));
+        assert_eq!(toasts.shown(), None);
+        episode(&mut toasts, 1);
+        let shown = shown_in_turn(&mut toasts, start + ms(1000));
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert_eq!(shown[1], "a tip");
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        toasts.requeue(start);
+        assert!(begins(&mut toasts, start + ms(1)));
+        assert_eq!(toasts.showing(start).unwrap().timings.hold, TIP);
     }
 }

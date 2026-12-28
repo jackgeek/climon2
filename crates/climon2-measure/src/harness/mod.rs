@@ -13,6 +13,7 @@
 //! packaged suites find them (`drawer`, `links`).
 
 pub mod candidate;
+mod departure;
 mod drawer;
 mod environment;
 mod fades;
@@ -26,6 +27,7 @@ mod qualify;
 pub mod remote;
 pub mod sampler;
 mod standalone;
+mod within;
 
 use crate::{
     args,
@@ -33,6 +35,7 @@ use crate::{
     evaluate::Probe,
     fades::Fades,
     gaps::Gaps,
+    harness::within::Within,
     matrix::{Case, Population, Releases, Scenario, selected},
     relay::Relayed,
     report::{Mode, Outcome, Qualification, Record, Report, Run, outcome},
@@ -116,6 +119,7 @@ fn options(colours: Replies) -> Options {
         colours,
         kitty: false,
         alt_sends_escape_reset: false,
+        title_stack: true,
         history: 0,
         recent: 1 << 20,
     }
@@ -161,7 +165,7 @@ fn input(terminal: &mut Terminal, token: &str, bound: Duration) -> Option<Durati
     let mark = terminal.received_total();
     let start = Instant::now();
     terminal.send(token).ok()?;
-    let echoed = terminal.wait_for_bytes_since(mark, token.as_bytes(), bound);
+    let echoed = terminal.wait_for_bytes_since_within(mark, token.as_bytes(), bound);
     let elapsed = start.elapsed();
     let _ = terminal.send("\r");
     echoed.ok().map(|()| elapsed)
@@ -221,16 +225,20 @@ fn connected(
     }
 }
 
-/// Polls until no client is connected to any of `daemons`.
-fn disconnected(baseline: &Baseline, daemons: &[i32]) -> io::Result<()> {
+/// Polls until no client is connected to any of `daemons`; `stayed` says
+/// which clients had not exited.
+fn disconnected(baseline: &Baseline, daemons: &[i32], stayed: &[String]) -> io::Result<()> {
     let deadline = Instant::now() + SETUP;
-    while baseline.count(daemons) > 0 {
+    loop {
+        let attached = baseline.attached(daemons);
+        if attached.is_empty() {
+            return Ok(());
+        }
         if Instant::now() >= deadline {
-            return Err(io::Error::other("clients stayed connected after exiting"));
+            return Err(departure::never_left(baseline, &attached, stayed));
         }
         thread::sleep(Duration::from_millis(20));
     }
-    Ok(())
 }
 
 /// Every log below `home`'s `logs` whose file name starts with `prefix`,
@@ -423,7 +431,7 @@ impl Bench {
                 host::STOP
             ));
         }
-        fleet.baseline = Baseline::of(&fleet.daemons());
+        fleet.baseline = Baseline::settled(&fleet.daemons(), SETUP)?;
         host::stop(&fleet.stalled);
         Ok(fleet)
     }

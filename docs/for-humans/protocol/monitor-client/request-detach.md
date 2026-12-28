@@ -32,8 +32,9 @@ return api->submit(communication, &request);
 ```
 
 Atomic Leave removes passive registration and any attachment before succession,
-including promotion racing with shutdown. Switching away retains control and
-is not Leave. Local admission proves only queuing. Success `CM1_LEFT` reports
+including promotion racing with shutdown. Switching away is not Leave: it is
+a [Yield](request-yield.md) where the session daemon offers `yield-v1`, and
+otherwise retains control. Local admission proves only queuing. Success `CM1_LEFT` reports
 attachment_detached 0 for passive deregistration, 1 for confirmed attachment
 detach. Response loss remains indeterminate; closure/final/worker cleanup/join
 never retroactively confirms it.

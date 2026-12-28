@@ -1,6 +1,6 @@
 # Stream opened — `0x21`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480); the Controlled field was added by the owner's decision on [#505](https://github.com/jackgeek/climon2/issues/505) before link revision 1 shipped, and the Largest input field by [#1281](https://github.com/jackgeek/climon2/issues/1281). The `climon2-link` crate implements its layout and its order; the relay sends it once a stream's client exists, saying what its latest discovery pass found of the session's controller, and the hub monitor then sends monitor Open, asking for the families a local monitor asks for (#503), and uses Controlled to decide whether to take control back after a reconnect (#505); no released program speaks it yet.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480); the Controlled field was added by the owner's decision on [#505](https://github.com/jackgeek/climon2/issues/505) before link revision 1 shipped, and the Largest input field by [#1281](https://github.com/jackgeek/climon2/issues/1281). The `climon2-link` crate implements its layout and its order; the relay sends it once a stream's client exists, saying what its latest discovery pass found of the session's controller, and the hub monitor then sends monitor Open, asking for the families a local monitor asks for (#503), and reads Controlled without acting on it: by the owner's decision of 2026-12-22 ([#1310](https://github.com/jackgeek/climon2/issues/1310)) it no longer decides whether to take control back after a reconnect (#505); no released program speaks it yet.**
 The [relay](../../../../GLOSSARY.md#monitor-links) reports that the client
 asked for by [Open stream](stream-open.md) has started. See the
 [overview](../README.md), [glossary](../../../../GLOSSARY.md),
@@ -57,16 +57,19 @@ Largest input 65,536.
 - Controlled says nothing about which client controls the session, and
   nothing about the time before the pass: a client that took control and
   left again before it leaves no trace.
-- After a reconnect the hub monitor takes control of a session again by
-  itself only when it controlled the session when the link ended, the
-  session is still its selected one, and Controlled is 0
-  ([lifecycle](../../behaviour/monitor/lifecycle.md#remote-sessions-and-link-loss)).
-  Otherwise its recovery is passive.
+- As the session's client opens, after a reconnect too, the hub monitor
+  takes control of it by itself when it is the selected one, whatever
+  Controlled says (owner decision, 2026-12-22; the cases in which it does
+  not are in the
+  [lifecycle](../../behaviour/monitor/lifecycle.md#taking-control-as-a-client-opens)).
+  The field stays in the record.
 - The hub monitor never puts more than Largest input bytes in one Input on
   this stream. It splits longer input into ordered Inputs, by this number or
   by its own limits, whichever is less. The relay takes the number from its
   own `relay.limits`
-  ([operational limits](../../behaviour/monitor/operational-limits.md#queues-and-transfers)).
+  ([operational limits](../../behaviour/monitor/operational-limits.md#queues-and-transfers)),
+  less where the client's chunk limit is lowered to fit the link
+  ([event rules](event.md#rules)).
   An Input that is too long is not a violation: the library refuses it, and
   the relay answers [Request refused](request-refused.md).
 - Largest input says what one Input may hold. It does not promise that the

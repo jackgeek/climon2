@@ -20,14 +20,12 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT,
+    Package,
     pair::{
-        HUB_COLS, HUB_ROWS, RelayHome, hub_monitor, hub_monitor_with, hub_size, leave, lists, pair,
-        rename, rows,
+        HUB_COLS, HUB_ROWS, RelayHome, StillLinks, hub_monitor, hub_monitor_in, hub_monitor_with,
+        hub_size, leave, lists, pair, rename, rows,
     },
     proxy::{Direction, Proxy},
     remote::*,
@@ -62,7 +60,7 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
     shows(&mut monitor, &hub_size());
 
     report_state(&relay.package, "Alpha", "idle");
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     monitor.send("\x7f\x7f\x7f\x7f\x7f").unwrap();
     lists(
         &mut monitor,
@@ -158,14 +156,10 @@ fn str_02_a_reconnect_means_new_instances_and_new_streams() {
     );
 
     relay.restart(|_| {});
-    let deadline = Instant::now() + TIMEOUT;
-    let logs = loop {
+    let logs = climon2_test_term::give_up::until(|gave_up| {
         let logs = library_logs(&relay.package, &id);
-        if logs.len() == 2 || Instant::now() > deadline {
-            break logs;
-        }
-        thread::sleep(Duration::from_millis(50));
-    };
+        (logs.len() == 2 || gave_up).then_some(logs)
+    });
     assert!(
         matches!(&logs[..], [first, second] if first.ends_with("-1.log") && second.ends_with("-2.log")),
         "{logs:?}"
@@ -218,11 +212,10 @@ fn str_04_a_library_that_fails_to_load_is_a_failed_start() {
     let mut monitor = hub_monitor(&hub);
     lists(&mut monitor, &[&["Unavailable", "yak", RELAYED]]);
     let cause = "the relay cannot load the session's client library";
-    let deadline = Instant::now() + TIMEOUT;
-    while !logged(&hub, "monitor-").contains(cause) {
-        assert!(Instant::now() < deadline, "{}", logged(&hub, "monitor-"));
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (logged(&hub, "monitor-").contains(cause)).then_some(())
+    });
+    assert!(reached.is_some(), "{}", logged(&hub, "monitor-"));
     let id = relay.session().to_owned();
     assert!(library_logs(&relay.package, &id).is_empty(), "no instance");
 
@@ -244,13 +237,20 @@ fn client_library(package: &Package) -> PathBuf {
 /// STR-06 at the Pair and Fault layers (U14, and the standing requirement
 /// of #198): while the hub monitor controls a remote session, `c2 attach`
 /// and a local monitor on the relay's machine each take it; the hub
-/// monitor shows the placeholder, and a local client that loses control to
+/// monitor shows the take control screen, and a local client that loses control to
 /// the hub monitor sees the ordinary viewed-elsewhere screen, naming no
 /// remote controller. With the on-path proxy silently carrying nothing,
-/// the link not yet declared lost, a local client still takes it at once.
+/// the link not yet declared lost, a local client still takes it at once:
+/// both ends' links' clocks stand still in a test build, and the clients'
+/// too, so the link is never found silent and no client's deadline runs
+/// out, and the take comes without waiting for either.
 #[test]
 fn str_06_a_local_client_always_takes_a_remote_session_back() {
-    let (hub, relay) = linked(&["yak"]);
+    let hub = Package::new();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
+    pair(&hub, &mut relay);
+    rename(&hub, &["yak"]);
     let alpha = watched(&relay.package, "Alpha");
     let silent = Arc::new(AtomicBool::new(false));
     let cut = Arc::clone(&silent);
@@ -267,13 +267,18 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         std::mem::take(waiting)
     });
     readdress(&hub, &proxy.address().to_string());
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
     lists(
         &mut monitor,
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
     );
     enter(&mut monitor, "Alpha");
-    shows(&mut monitor, &hub_size());
+    settled(
+        &relay.package,
+        &mut monitor,
+        ("Alpha", &hub_size()),
+        ("k", b"k"),
+    );
 
     let mut attach = relay.package.command("c2");
     attach.args(["attach", &alpha]);
@@ -292,7 +297,12 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     // Enter closes the large drawer: no Escape is needed, and one typed
     // now would reach the session.
     enter(&mut local, "Alpha");
-    shows(&mut local, "SIZE 27 110");
+    settled(
+        &relay.package,
+        &mut local,
+        ("Alpha", "SIZE 27 110"),
+        ("l", b"kl"),
+    );
     shows(&mut monitor, VIEWED_ELSEWHERE);
     monitor.send(TAKE_CONTROL).unwrap();
     shows(&mut monitor, &hub_size());
@@ -300,20 +310,23 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
 
     silent.store(true, Ordering::Relaxed);
     attach.send(TAKE_CONTROL).unwrap();
-    let taken = Instant::now();
+    // Against a release archive, with no hooks, only the take is waited
+    // for: the release-timing suite holds it to under 10 s between these
+    // marks (#1820).
+    climon2_test_term::release_timing::mark("str-06 take sent");
     shows(&mut attach, "SIZE 24 80");
-    assert!(taken.elapsed() < Duration::from_secs(10), "taken at once");
+    climon2_test_term::release_timing::mark("str-06 taken");
     past_restoration(&relay.package, &mut attach, "Alpha", "LIVE-attach");
     attach.send("from the relay's machine").unwrap();
-    received_by(&relay.package, "Alpha", b"from the relay's machine");
+    received_by(&relay.package, "Alpha", b"klfrom the relay's machine");
 
     local.send("\x1dx").unwrap();
-    assert_eq!(local.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(local.wait_exit().unwrap(), 0);
     // Carrying again, the hub monitor's client leaves through its stream.
     silent.store(false, Ordering::Relaxed);
     leave(monitor);
     finish(&relay.package);
-    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(attach.wait_exit().unwrap(), 0);
     drop(proxy);
     relay.stop();
     hub.assert_clean();
@@ -385,10 +398,10 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
         let awaiting = rows.iter().filter(|row| row.contains("Awaiting resources"));
         let started = rows
             .iter()
-            .filter(|row| row.starts_with("Running") || row.starts_with("Idle"));
+            .filter(|row| row.ends_with("Running") || row.ends_with("Idle"));
         rows.len() == 3 && awaiting.count() == 1 && started.count() == 2
     };
-    if monitor.wait_for_screen(TIMEOUT, admitted_two).is_err() {
+    if monitor.wait_for_screen(admitted_two).is_err() {
         panic!("{:?}", rows(&monitor.screen()));
     }
     let short = format!(
@@ -434,7 +447,7 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
     monitor.send("through the flood").unwrap();
     received_by(&relay.package, "Beta", b"through the flood");
     watched(&relay.package, "Gamma");
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     lists(
         &mut monitor,
         &[
@@ -453,5 +466,43 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
     leave(monitor);
     finish(&relay.package);
     relay.stop();
+    hub.assert_clean();
+}
+
+/// LIM-14 at the Pair layer (#2203): a session whose screen takes more
+/// bytes to restore than the least a link allows is shown whole. Its cells
+/// each have a colour of their own, so the session daemon restores them in
+/// Displays of far more than 16,384 bytes. The hub monitor accepts records
+/// of at most that, and then, with records of any size accepted, has room
+/// for only that much in its event queue. The session writes nothing once
+/// it is shown, so what the relay did not send would never come.
+#[test]
+fn lim_14_a_screen_longer_than_the_least_ceilings_is_shown_whole() {
+    let (hub, relay) = linked(&["yak"]);
+    kept(
+        &relay.package,
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Colours\\007'; \
+         for ((n = 0; n < 1600; n++)); do \
+         printf '\\033[38;2;%d;%d;200mx' $((100 + n % 100)) $((100 + n / 100)); done; \
+         printf '\\033[m\\r\\nTHE LAST LINE'; \
+         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done",
+    );
+    let queues = json!({"event_bytes": 16384, "progress_bytes": 8192});
+    let transfer = json!({"chunk_bytes": 4096});
+    for payload in [
+        json!({"wire_frame_bytes": 16384, "metadata_record_bytes": 4096}),
+        json!({"metadata_record_bytes": 4096}),
+    ] {
+        let least = json!({"payload": payload, "queues": queues, "transfer": transfer});
+        let mut monitor = hub_monitor_with(&hub, json!({"limits": least}));
+        enter(&mut monitor, "Colours");
+        shows(&mut monitor, "THE LAST LINE");
+        leave(monitor);
+    }
+    finish(&relay.package);
+    let relay = relay.stopped();
+    let log = logged(&relay, "relay-");
+    assert!(!log.contains("too long to relay"), "{log}");
+    assert!(!log.contains("fell behind"), "{log}");
     hub.assert_clean();
 }

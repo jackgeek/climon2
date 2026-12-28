@@ -606,11 +606,7 @@ mod tests {
         clock.advance(LOOK - Duration::from_millis(1));
         assert!(!rest.is_finished(), "rested before its clock moved on");
         clock.advance(Duration::from_millis(1));
-        let deadline = std::time::Instant::now() + Duration::from_secs(300);
-        while !rest.is_finished() {
-            assert!(std::time::Instant::now() < deadline, "still resting");
-            thread::sleep(TICK);
-        }
+        crate::give_up::wait_for("the end of the rest", || rest.is_finished().then_some(()));
         rest.join().unwrap();
     }
 
@@ -631,18 +627,12 @@ mod tests {
 
         snapshots.look_now();
         // A rest asked to end already ends at once, however long it is.
-        snapshots.rest(
-            &crate::monitor::System,
-            Instant::now() + Duration::from_secs(3600),
-        );
+        let clock = super::super::tests::Still::new();
+        let hour = clock.now() + Duration::from_secs(3600);
+        snapshots.rest(&*clock, hour);
         assert!(!*snapshots.asked.lock().unwrap(), "the ask was used up");
         let waiting = Arc::clone(&snapshots);
-        let rest = thread::spawn(move || {
-            waiting.rest(
-                &crate::monitor::System,
-                Instant::now() + Duration::from_secs(3600),
-            )
-        });
+        let rest = thread::spawn(move || waiting.rest(&*clock, hour));
         while !rest.is_finished() {
             snapshots.look_now();
             thread::yield_now();
@@ -670,6 +660,63 @@ mod tests {
             snapshots.look_now();
             thread::yield_now();
         }
+        stopping.store(true, Ordering::Relaxed);
+        snapshots.look_now();
+        thread.join().unwrap();
+    }
+
+    /// A clock that stands still until the test moves it, counting its
+    /// readings.
+    struct Counted {
+        still: Arc<super::super::tests::Still>,
+        readings: std::sync::atomic::AtomicU64,
+    }
+
+    impl Clock for Counted {
+        fn now(&self) -> Instant {
+            self.readings.fetch_add(1, Ordering::SeqCst);
+            self.still.now()
+        }
+
+        fn wall(&self) -> std::time::SystemTime {
+            self.still.wall()
+        }
+    }
+
+    /// #790: the watcher's thread rests a whole [`LOOK`] on its clock
+    /// after each look. While its clock stands still it reads the clock
+    /// again and again and looks no more; once the clock moves on by the
+    /// rest, it looks again.
+    #[test]
+    fn the_watchers_thread_rests_a_look_on_its_clock_between_looks() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = HomeLayout::at(folder.path()).unwrap();
+        let snapshots = Arc::new(Snapshots::default());
+        let stopping = Arc::new(AtomicBool::new(false));
+        let still = super::super::tests::Still::new();
+        let clock = Arc::new(Counted {
+            still: Arc::clone(&still),
+            readings: Default::default(),
+        });
+        let watcher = Watcher::new(
+            home.links(),
+            Arc::clone(&snapshots),
+            Arc::clone(&stopping),
+            Arc::clone(&clock) as LinkClock,
+        );
+        let thread = watcher.spawn(tracing::Dispatch::none()).unwrap();
+        snapshots.look_now();
+        let looked = || Some(snapshots.latest().look).filter(|&look| look > 0);
+        let seen = crate::give_up::wait_for("the look asked for", looked);
+        // Every look comes between two readings: three more readings
+        // hold one more look, unless the watcher rests.
+        let read = clock.readings.load(Ordering::SeqCst);
+        let rested = || (clock.readings.load(Ordering::SeqCst) >= read + 3).then_some(());
+        crate::give_up::wait_for("three more readings", rested);
+        assert_eq!(snapshots.latest().look, seen, "looked before its rest");
+        still.advance(LOOK);
+        let again = || (snapshots.latest().look > seen).then_some(());
+        crate::give_up::wait_for("the look after the rest", again);
         stopping.store(true, Ordering::Relaxed);
         snapshots.look_now();
         thread.join().unwrap();

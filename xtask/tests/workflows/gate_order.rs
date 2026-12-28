@@ -1,7 +1,7 @@
-//! #1262 (owner decision, 2026-12-17): the Linux and Windows gates of quality.yml
-//! share one PC, so a run's Windows gate starts only once its Linux gate has
-//! passed. These tests evaluate the two jobs' `if:` conditions as GitHub does,
-//! for the conditions' own small set of operators.
+//! #1789 (owner decision, 2026-12-21): every gate of quality.yml starts at
+//! once. The Windows gate no longer waits for the Linux gate (#1262, retired),
+//! so each passes or fails on its own. These tests evaluate the two jobs' `if:`
+//! conditions as GitHub does, for the conditions' own small set of operators.
 
 use super::{condition, job, workflow};
 
@@ -28,24 +28,23 @@ const RUN: Run = Run {
 };
 
 impl Run {
-    /// Whether `condition` holds, with the Linux job's result being `linux`.
-    fn holds(&self, condition: &str, linux: &str) -> bool {
+    /// Whether `condition` holds.
+    fn holds(&self, condition: &str) -> bool {
         condition.split(" && ").all(|clause| {
             let group = clause
                 .strip_prefix('(')
                 .and_then(|clause| clause.strip_suffix(')'))
                 .unwrap_or(clause);
-            group.split(" || ").any(|term| self.term(term, linux))
+            group.split(" || ").any(|term| self.term(term))
         })
     }
 
-    fn term(&self, term: &str, linux: &str) -> bool {
+    fn term(&self, term: &str) -> bool {
         let value = |name: &str| match name {
             "needs.base.result" => self.base,
             "needs.base.outputs.gates" => self.gates,
             "vars.CLIMON2_OWN_RUNNERS" => self.own_runners,
             "needs.prior.outputs.run" => self.prior,
-            "needs.linux.result" => linux,
             _ => panic!("unknown value {name}"),
         };
         if term == "!cancelled()" {
@@ -63,26 +62,32 @@ impl Run {
         value(name).contains(text.trim_matches('\''))
     }
 
-    /// Whether the run's Linux and Windows gates run, when a Linux gate that
-    /// runs ends with `outcome`.
-    fn gates(&self, outcome: &str) -> (bool, bool) {
+    /// Whether the run's Linux and Windows gates run.
+    fn gates(&self) -> (bool, bool) {
         let quality = workflow("quality.yml");
-        let linux = self.holds(&condition(&job(&quality, "linux")), "");
-        let result = if linux { outcome } else { "skipped" };
-        let windows = condition(&job(&quality, "windows"));
-        (linux, self.holds(&windows, result))
+        let linux = self.holds(&condition(&job(&quality, "linux")));
+        let windows = self.holds(&condition(&job(&quality, "windows")));
+        (linux, windows)
     }
 }
 
+/// The Windows gate's job waits for no other gate, so it starts with them and
+/// runs whatever the Linux gate does.
 #[test]
-fn the_windows_gate_runs_only_after_a_linux_gate_that_passed() {
-    for (outcome, windows) in [("success", true), ("failure", false), ("cancelled", false)] {
-        assert_eq!(RUN.gates(outcome), (true, windows), "{outcome}");
-    }
+fn the_windows_gate_waits_for_no_other_gate() {
+    let quality = workflow("quality.yml");
+    let windows = job(&quality, "windows");
+    assert!(
+        windows.contains(&"    needs: [base, prior]"),
+        "{windows:#?}"
+    );
+    assert!(!condition(&windows).contains("needs.linux"));
+    assert!(!condition(&windows).contains("needs.macos"));
+    assert_eq!(RUN.gates(), (true, true));
 }
 
 #[test]
-fn a_run_with_only_a_windows_gate_waits_for_no_linux_gate() {
+fn a_run_with_only_a_windows_gate_runs_it() {
     for run in [
         Run {
             gates: "windows",
@@ -93,12 +98,12 @@ fn a_run_with_only_a_windows_gate_waits_for_no_linux_gate() {
             ..RUN
         },
     ] {
-        assert_eq!(run.gates("never ran"), (false, true));
+        assert_eq!(run.gates(), (false, true));
     }
 }
 
 /// What skips the Linux gate for any reason but having none skips the Windows
-/// gate with it, so a skipped Linux gate is never one that was owed.
+/// gate with it: the two share every condition but their platform's name.
 #[test]
 fn what_stops_the_linux_gate_stops_the_windows_gate() {
     for run in [
@@ -120,7 +125,7 @@ fn what_stops_the_linux_gate_stops_the_windows_gate() {
             ..RUN
         },
     ] {
-        assert_eq!(run.gates("never ran"), (false, false));
+        assert_eq!(run.gates(), (false, false));
     }
 }
 
@@ -136,7 +141,7 @@ fn a_run_that_selects_no_windows_gate_runs_none() {
             ..RUN
         },
     ] {
-        assert_eq!(run.gates("success"), (true, false));
+        assert_eq!(run.gates(), (true, false));
     }
 }
 

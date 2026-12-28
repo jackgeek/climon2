@@ -177,7 +177,7 @@ fn numbered(name: &str, prefix: &str, suffix: &str) -> bool {
 
 /// Whether `name` is `climon2-<uid>-<hash8>`, a runtime directory's, and not
 /// `climon2-<uid>-pty`, the lock every PTY allocation of the account shares.
-fn runtime_name(name: &str) -> bool {
+pub(super) fn runtime_name(name: &str) -> bool {
     let Some((uid, hash)) = name
         .strip_prefix("climon2-")
         .and_then(|rest| rest.split_once('-'))

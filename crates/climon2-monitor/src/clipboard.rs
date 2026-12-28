@@ -254,15 +254,6 @@ fn too_large_here(subject: &str, bytes: u64, limit: u64) -> String {
     format!("{subject} too large for this monitor ({bytes}, limit {limit})")
 }
 
-/// `label` as a toast names a session on `machine`: a remote session's
-/// is followed by the name of its machine (#476 item 5).
-pub(crate) fn named(label: &str, machine: Option<&str>) -> String {
-    match machine {
-        Some(machine) => format!("{label} on {machine}"),
-        None => label.to_owned(),
-    }
-}
-
 /// A size as a toast or a notice shows it: bytes below 1 KiB, then KiB at
 /// every size, to the nearest tenth and without it for a whole number.
 fn size(bytes: u64) -> String {
@@ -513,12 +504,5 @@ pub(crate) mod tests {
         assert_eq!(shown(1_025, 1023), "1.1 KiB");
         assert_eq!(shown(1_024, 1023), "1 KiB");
         assert_eq!(shown(1_023, 1023), "1023 B");
-    }
-
-    /// #476 item 5 (pure): a remote session's toast names its machine.
-    #[test]
-    fn a_remote_session_is_named_with_its_machine() {
-        assert_eq!(named("vim", None), "vim");
-        assert_eq!(named("vim", Some("buildbox")), "vim on buildbox");
     }
 }

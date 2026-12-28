@@ -6,7 +6,15 @@
 //! a `role` file that says what it does; a binary with no `role` beside it runs
 //! the tests. Console events are tested in a pseudoconsole of their own, so
 //! they never reach the process running the tests.
+//!
+//! Waiting is give-up code only: the launcher's own clocked behaviour, the
+//! `current` retry and the three-second close wait, is unit-tested in
+//! `src/handoff/windows.rs` on a clock the test moves.
 #![cfg_attr(not(windows), allow(dead_code))]
+
+#[cfg(windows)]
+#[path = "support/give_up.rs"]
+mod give_up;
 
 #[cfg(not(windows))]
 fn main() {}
@@ -25,16 +33,8 @@ fn main() {
             tests::arguments_stdio_and_raw_statuses_round_trip,
         ),
         (
-            "a_missing_current_is_retried",
-            tests::a_missing_current_is_retried,
-        ),
-        (
-            "a_denied_current_is_retried",
-            tests::a_denied_current_is_retried,
-        ),
-        (
-            "a_current_missing_for_a_second_fails",
-            tests::a_current_missing_for_a_second_fails,
+            "a_missing_current_is_an_own_failure",
+            tests::a_missing_current_is_an_own_failure,
         ),
         (
             "malformed_current_and_missing_cli_are_own_failures",
@@ -49,8 +49,8 @@ fn main() {
             tests::on_close_the_launcher_exits_with_the_cli_status,
         ),
         (
-            "on_close_the_launcher_gives_up_after_three_seconds",
-            tests::on_close_the_launcher_gives_up_after_three_seconds,
+            "on_close_the_launcher_gives_up_with_129",
+            tests::on_close_the_launcher_gives_up_with_129,
         ),
     ]);
 }
@@ -172,13 +172,12 @@ mod win32 {
 /// What the companion CLI does, read from the `role` file beside it.
 #[cfg(windows)]
 mod companion {
-    use crate::win32::*;
+    use crate::{give_up::wait_for, win32::*};
     use std::{
         fs,
         io::{Read, Write},
         path::PathBuf,
         sync::atomic::{AtomicU32, Ordering},
-        time::{Duration, Instant},
     };
 
     fn folder() -> PathBuf {
@@ -233,9 +232,9 @@ mod companion {
         1
     }
 
-    /// Raises Ctrl+C and Ctrl+Break on its console, then outlives the
-    /// launcher's three-second close wait, so a launcher that took either for
-    /// a close would exit 129 first. Exits 42 when both reached it.
+    /// Raises Ctrl+C and Ctrl+Break on its console and exits 42 once both
+    /// have reached it, so the launcher exits 42 only if it survived both.
+    /// That the launcher does not take either for a close is unit-tested.
     fn ctrl() -> u32 {
         let both = 1 << CTRL_C_EVENT | 1 << CTRL_BREAK_EVENT;
         unsafe {
@@ -243,19 +242,26 @@ mod companion {
             assert_ne!(GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0), 0);
             assert_ne!(GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0), 0);
         }
-        let deadline = Instant::now() + Duration::from_secs(120);
-        while SEEN.load(Ordering::SeqCst) != both && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        std::thread::sleep(Duration::from_millis(3500));
-        let seen = SEEN.load(Ordering::SeqCst);
-        fs::write(folder().join("seen"), seen.to_string()).unwrap();
-        if seen == both { 42 } else { 43 }
+        wait_for("Ctrl+C and Ctrl+Break", || {
+            (SEEN.load(Ordering::SeqCst) == both).then_some(())
+        });
+        fs::write(folder().join("seen"), both.to_string()).unwrap();
+        42
     }
 
+    /// Runs until the test ends this process.
+    fn until_ended() -> ! {
+        loop {
+            std::thread::park();
+        }
+    }
+
+    /// Holds the close event until the test ends this process, after
+    /// writing `closed`.
     unsafe extern "system" fn hold(event: u32) -> Bool {
         if event == CTRL_CLOSE_EVENT {
-            std::thread::sleep(Duration::from_secs(30));
+            fs::write(folder().join("closed"), "").unwrap();
+            until_ended();
         }
         1
     }
@@ -265,8 +271,7 @@ mod companion {
     fn linger() -> u32 {
         unsafe { assert_ne!(SetConsoleCtrlHandler(Some(hold), 1), 0) };
         fs::write(folder().join("ready"), std::process::id().to_string()).unwrap();
-        std::thread::sleep(Duration::from_secs(60));
-        0
+        until_ended()
     }
 
     /// Leaves its console, so no console event reaches it, and runs until it
@@ -274,8 +279,7 @@ mod companion {
     fn detached() -> u32 {
         unsafe { assert_ne!(FreeConsole(), 0) };
         fs::write(folder().join("ready"), std::process::id().to_string()).unwrap();
-        std::thread::sleep(Duration::from_secs(60));
-        0
+        until_ended()
     }
 }
 
@@ -313,7 +317,7 @@ mod harness {
 
 #[cfg(windows)]
 mod tests {
-    use crate::win32::*;
+    use crate::{give_up::wait_for, win32::*};
     use std::{
         ffi::c_void,
         fs,
@@ -322,7 +326,6 @@ mod tests {
         path::{Path, PathBuf},
         process::{Child, Command, ExitStatus, Stdio},
         sync::atomic::{AtomicU64, Ordering},
-        time::{Duration, Instant},
     };
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -394,25 +397,21 @@ mod tests {
 
     impl Drop for Layout {
         fn drop(&mut self) {
-            // A companion ended at the close can hold its folder for a moment.
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while fs::remove_dir_all(&self.0).is_err() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(50));
+            // A failing test leaves its layout to be looked at.
+            if std::thread::panicking() {
+                return;
             }
+            // A companion ended at the close can hold its folder for a moment.
+            wait_for("the test layout to be removed", || {
+                fs::remove_dir_all(&self.0).ok()
+            });
         }
     }
 
-    /// The child's output, or a panic once `limit` passes, so a launcher that
-    /// never exits fails the test instead of hanging it.
-    fn finish(mut child: Child, limit: Duration) -> (ExitStatus, Vec<u8>, Vec<u8>) {
-        let deadline = Instant::now() + limit;
-        while child.try_wait().unwrap().is_none() {
-            if Instant::now() > deadline {
-                child.kill().unwrap();
-                panic!("the launcher did not exit within {limit:?}");
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+    /// The child's output, or a panic if it never exits, so a launcher that
+    /// hangs fails the test instead of hanging it.
+    fn finish(mut child: Child) -> (ExitStatus, Vec<u8>, Vec<u8>) {
+        wait_for("the launcher to exit", || child.try_wait().unwrap());
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         child
@@ -462,7 +461,7 @@ mod tests {
                 .unwrap()
                 .write_all(b"input\0bytes")
                 .unwrap();
-            let (exit, stdout, stderr) = finish(child, Duration::from_secs(300));
+            let (exit, stdout, stderr) = finish(child);
             assert_eq!(raw(exit), status);
             assert_eq!(stdout, b"input\0bytes");
             assert_eq!(stderr, b"err");
@@ -472,50 +471,12 @@ mod tests {
         }
     }
 
-    /// Replaces a `current` that cannot be read with a valid one after a
-    /// moment, as an installer renaming a new `current` over the old one does.
-    fn replaced_later(
-        layout: &Layout,
-        unreadable: impl FnOnce(&Path),
-        readable: impl FnOnce(&Path),
-    ) {
-        layout.companion("1.0.0", "report 7");
-        let current = layout.0.join("current");
-        unreadable(&current);
-        let child = layout.launch().spawn().unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        readable(&current);
-        fs::write(&current, "1.0.0").unwrap();
-        let (exit, _, stderr) = finish(child, Duration::from_secs(300));
-        assert_eq!(raw(exit), 7, "{}", String::from_utf8_lossy(&stderr));
-    }
-
-    /// docs/for-humans/windows/distribution.md: a reader can find `current` missing
-    /// while an installer renames a new one over it.
-    pub fn a_missing_current_is_retried() {
-        replaced_later(&Layout::new(), |_| {}, |_| {});
-    }
-
-    /// ADR 0002: access denied is retried too. Reading a directory is denied.
-    pub fn a_denied_current_is_retried() {
-        replaced_later(
-            &Layout::new(),
-            |current| fs::create_dir(current).unwrap(),
-            |current| fs::remove_dir(current).unwrap(),
-        );
-    }
-
-    pub fn a_current_missing_for_a_second_fails() {
+    /// docs/for-humans/windows/distribution.md: a `current` still missing
+    /// once the launcher's retry is up is the launcher's own failure.
+    pub fn a_missing_current_is_an_own_failure() {
         let layout = Layout::new();
         layout.companion("1.0.0", "report 7");
-        let started = Instant::now();
-        let (exit, stdout, stderr) =
-            finish(layout.launch().spawn().unwrap(), Duration::from_secs(300));
-        assert!(
-            started.elapsed() >= Duration::from_secs(1),
-            "{:?}",
-            started.elapsed()
-        );
+        let (exit, stdout, stderr) = finish(layout.launch().spawn().unwrap());
         assert_own_failure(exit, &stdout, &stderr, "current");
     }
 
@@ -524,13 +485,11 @@ mod tests {
         let layout = Layout::new();
         for contents in [&b"1.2"[..], b"1.2.3\r", b"..\\1.2.3", &[0xff]] {
             layout.current(contents);
-            let (exit, stdout, stderr) =
-                finish(layout.launch().spawn().unwrap(), Duration::from_secs(300));
+            let (exit, stdout, stderr) = finish(layout.launch().spawn().unwrap());
             assert_own_failure(exit, &stdout, &stderr, "current");
         }
         layout.current(b"1.2.3\n");
-        let (exit, stdout, stderr) =
-            finish(layout.launch().spawn().unwrap(), Duration::from_secs(300));
+        let (exit, stdout, stderr) = finish(layout.launch().spawn().unwrap());
         assert_own_failure(exit, &stdout, &stderr, "climon2-cli");
     }
 
@@ -590,13 +549,12 @@ mod tests {
             std::thread::spawn(move || unsafe { ClosePseudoConsole(console as Handle) });
         }
 
-        /// The launcher's raw status, or a panic once `limit` passes.
-        fn status(&self, limit: Duration) -> u32 {
-            let waited = unsafe { WaitForSingleObject(self.process, limit.as_millis() as u32) };
-            if waited != 0 {
-                unsafe { TerminateProcess(self.process, 1) };
-                panic!("the launcher did not exit within {limit:?}");
-            }
+        /// The launcher's raw status, or a panic if it never exits.
+        fn status(&self) -> u32 {
+            wait_for("the launcher to exit", || {
+                // A zero timeout only asks whether the process has ended.
+                (unsafe { WaitForSingleObject(self.process, 0) } == 0).then_some(())
+            });
             let mut code = 0;
             assert_ne!(unsafe { GetExitCodeProcess(self.process, &mut code) }, 0);
             code
@@ -658,16 +616,11 @@ mod tests {
 
     /// The companion's process ID, once it has written it.
     fn ready(folder: &Path) -> u32 {
-        let deadline = Instant::now() + Duration::from_secs(300);
-        loop {
-            if let Ok(pid) = fs::read_to_string(folder.join("ready"))
-                && let Ok(pid) = pid.parse()
-            {
-                return pid;
-            }
-            assert!(Instant::now() < deadline, "the companion never started");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_for("the companion to start", || {
+            fs::read_to_string(folder.join("ready"))
+                .ok()
+                .and_then(|pid| pid.parse().ok())
+        })
     }
 
     /// Ends the companion with `status`; false if it had already gone.
@@ -691,15 +644,15 @@ mod tests {
         layout.companion("1.0.0", "ctrl");
         layout.current(b"1.0.0");
         let console = Console::start(&layout.launcher());
-        let status = console.status(Duration::from_secs(300));
+        let status = console.status();
         let seen = fs::read_to_string(layout.0.join("1.0.0").join("seen"));
         assert_eq!(status, 42, "{seen:?}");
     }
 
     /// On close the launcher waits for the CLI and exits with its status. The
-    /// CLI here holds its close event until the test ends it, which is when
-    /// this pseudoconsole tells the launcher: the launcher's status must not
-    /// lose that race to the close.
+    /// CLI here holds its close event until the test ends it, once the close
+    /// has reached it: the launcher's status must not lose that race to the
+    /// close.
     pub fn on_close_the_launcher_exits_with_the_cli_status() {
         let layout = Layout::new();
         let folder = layout.companion("1.0.0", "linger");
@@ -707,24 +660,24 @@ mod tests {
         let console = Console::start(&layout.launcher());
         let companion = ready(&folder);
         console.close();
-        std::thread::sleep(Duration::from_millis(500));
+        wait_for("the close to reach the companion", || {
+            folder.join("closed").exists().then_some(())
+        });
         assert!(end(companion, 7), "the companion ended before the launcher");
-        assert_eq!(console.status(Duration::from_secs(300)), 7);
+        assert_eq!(console.status(), 7);
     }
 
-    /// On close the launcher waits three seconds for the CLI, then exits 129.
-    pub fn on_close_the_launcher_gives_up_after_three_seconds() {
+    /// On close the launcher waits for the CLI, which here never hears of
+    /// the close, then exits 129. How long it waits is unit-tested.
+    pub fn on_close_the_launcher_gives_up_with_129() {
         let layout = Layout::new();
         let folder = layout.companion("1.0.0", "detached");
         layout.current(b"1.0.0");
         let console = Console::start(&layout.launcher());
         let companion = ready(&folder);
-        let closed = Instant::now();
         console.close();
-        let status = console.status(Duration::from_secs(300));
-        let waited = closed.elapsed();
+        let status = console.status();
         end(companion, 0);
-        assert_eq!(status, 129, "{waited:?}");
-        assert!(waited >= Duration::from_secs(3), "{waited:?}");
+        assert_eq!(status, 129);
     }
 }

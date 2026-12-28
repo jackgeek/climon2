@@ -93,6 +93,12 @@ pub const SET_ANNOTATIONS: u32 = 12;
 /// Fetches the copy the session daemon holds (ADR 0023): it has no
 /// argument.
 pub const PULL_CLIPBOARD: u32 = 13;
+/// Gives up control of a session the monitor stops showing (`yield-v1`,
+/// ADR 0019): `args.generation`.
+pub const YIELD: u32 = 14;
+/// Takes back control the monitor yielded, by the period it last held
+/// (`yield-v1`, ADR 0019): `args.retake`.
+pub const RETAKE: u32 = 15;
 
 pub const RESULT_NONE: u32 = 0;
 pub const OPENED: u32 = 1;
@@ -109,6 +115,13 @@ pub const KNOWN_FINAL: u32 = 11;
 pub const BREAK_SENT: u32 = 12;
 pub const ANNOTATIONS_RESULT: u32 = 13;
 pub const CLIPBOARD_RESULT: u32 = 14;
+/// Yield's result: `result.changed`, whether the connection was an
+/// attachment until then.
+pub const YIELDED: u32 = 15;
+/// A granted Retake's result: `result.authority`, the authority now held.
+pub const RETAKEN: u32 = 16;
+/// A declined Retake's result, with no active member: it had no effect.
+pub const RETAKE_DECLINED: u32 = 17;
 
 pub const RESPONSE: u32 = 1;
 pub const INITIAL_METADATA: u32 = 2;
@@ -126,11 +139,17 @@ pub const GEOMETRY: u32 = 13;
 pub const DIAGNOSTIC: u32 = 14;
 pub const CLIPBOARD: u32 = 15;
 pub const ANNOTATIONS: u32 = 16;
+/// The beginning of a session's last screen (#1913): `data.restoration`,
+/// as a restoration's beginning, but with no grant before it and no
+/// control with it. Its Display and its complete follow.
+pub const LAST_SCREEN_BEGIN: u32 = 17;
 
 pub const ATTACH: u32 = 1;
 pub const TAKE_CONTROL: u32 = 2;
 pub const HAND_BACK: u32 = 3;
 pub const SUCCESSOR: u32 = 4;
+/// A grant for the connection's own granted Retake (`yield-v1`).
+pub const RETAKE_CONTROL: u32 = 5;
 pub const TAKEOVER: u32 = 1;
 pub const SESSION_ENDING: u32 = 2;
 pub const OSC9: u32 = 1;
@@ -508,6 +527,16 @@ pub struct SetAnnotations {
     pub note: Bytes,
 }
 
+/// Retake's arguments (`yield-v1`, ADR 0019): the opened generation it
+/// goes to, and the control period the monitor last held there or on an
+/// earlier connection.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Retake {
+    pub generation: u64,
+    pub period: u64,
+}
+
 /// The active argument member named by [`Request::tag`].
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -520,6 +549,7 @@ pub union RequestArgs {
     pub flag: Flag,
     pub required: Tokens,
     pub set_annotations: SetAnnotations,
+    pub retake: Retake,
 }
 
 #[repr(C)]

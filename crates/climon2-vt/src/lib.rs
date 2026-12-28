@@ -2,6 +2,7 @@
 //! around upstream Alacritty that keeps every engine type private.
 
 mod bounded;
+mod carried;
 mod classify;
 mod cost;
 mod derive;
@@ -10,6 +11,7 @@ mod geometry;
 mod history;
 mod model;
 mod modes;
+mod onward;
 mod presentation;
 mod printed;
 mod redraw;

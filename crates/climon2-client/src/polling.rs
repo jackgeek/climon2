@@ -1,6 +1,8 @@
 //! Nonblocking I/O helpers the bridge, the attachment and kill mode share:
 //! polling, retryable reads and writes, and pending output.
 
+#[cfg(feature = "test-hooks")]
+use crate::library::clock::resting;
 use climon2_platform::{
     terminal::Signals,
     waiting::{self, Watch},
@@ -38,9 +40,16 @@ fn retryable(error: &io::Error) -> bool {
 }
 
 /// Waits through the platform seam. A signal only ends the wait early: the
-/// caller checks signals before waiting again.
+/// caller checks signals before waiting again. A test build's log says when
+/// the wait ran its course with nothing to do (`clock::resting`).
 pub fn wait(watches: &mut [Watch<'_>], timeout: Duration) -> io::Result<()> {
-    uninterrupted(waiting::wait(watches, timeout))
+    uninterrupted(resting(timeout, || waiting::wait(watches, timeout)))
+}
+
+/// Runs `wait`; only a test build's log says how it went.
+#[cfg(not(feature = "test-hooks"))]
+fn resting(_timeout: Duration, wait: impl FnOnce() -> io::Result<usize>) -> io::Result<usize> {
+    wait()
 }
 
 /// A wait's outcome, where a signal only ended it early.

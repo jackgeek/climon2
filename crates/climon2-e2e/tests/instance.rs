@@ -1722,14 +1722,18 @@ fn installed_library_reports_worker_completion_apart_from_terminal_evidence() {
     package.assert_clean();
 }
 
-/// LIB-06 Fault (the `stall-cleanup` hook; LIB-06 Library needs a real
-/// worker, and none starts without the hook, since Open, #93, runs an
-/// instance's connection on its owner thread inside `run`): a worker whose
-/// cleanup stalls is reported as incomplete, never complete: `run` returns `CM1_TIMEOUT` once `cleanup_ms` passes,
+/// LIB-06 Fault (the `stall-cleanup` hook; the scenario names no Library
+/// layer, as that needs a real worker, and none starts without the hook,
+/// since Open, #93, runs an instance's connection on its owner thread inside
+/// `run`): a worker whose cleanup stalls is reported as incomplete, never
+/// complete: `run` returns `CM1_TIMEOUT` once `cleanup_ms` passes,
 /// with the stalled worker still counted, while terminal evidence was
 /// published regardless. Handles can be released, but the instance can never
 /// be destroyed; the host never claims the worker joined, and ends with it
-/// (whole-process fail-stop).
+/// (whole-process fail-stop). That `run` waited `cleanup_ms` first is a
+/// real-time bound: the library waits for its workers on the system's
+/// clock, not its hook clock, so the release-timing suite keeps it
+/// (#1820), not this one.
 #[test]
 fn installed_library_reports_stalled_worker_cleanup_as_incomplete_and_never_destroys() {
     let package = Package::new();
@@ -1743,7 +1747,6 @@ fn installed_library_reports_stalled_worker_cleanup_as_incomplete_and_never_dest
     assert_failure(&owner["run"][0], TIMEOUT, "timeout");
     assert_eq!(owner["run"][1]["workers_cleanup"], CLEANUP_INCOMPLETE);
     assert_eq!(&owner["run"][1]["terminal"], terminal);
-    assert!(owner["elapsed_ms"].as_u64().unwrap() >= 200, "{owner}");
     assert_failure(&owner["destroy_after_run"], BUSY, "busy");
     assert_eq!(report["snapshot_after_run"][1]["workers"], 1);
     assert_success(&report["release_communication"]);

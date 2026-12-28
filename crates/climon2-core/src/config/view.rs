@@ -51,6 +51,9 @@ pub struct Request<'a> {
     /// The monitor's terminal model check, which only the monitor library
     /// can make: its read of the file passes through it.
     pub held: Held,
+    /// The platform's example runtime folder, an absolute path, which
+    /// `runtime.directory`'s example shows.
+    pub folder: &'a str,
 }
 
 /// How a view is written.
@@ -133,7 +136,7 @@ fn shown(request: &Request<'_>, found: &Found, chosen: Chosen) -> Vec<&'static S
 fn page(request: &Request<'_>, found: &Found, shown: Vec<&Setting>) -> String {
     let blocks = [header(request, found)]
         .into_iter()
-        .chain(text::blocks(&shown, found))
+        .chain(text::blocks(&shown, found, request.folder))
         .chain([
             retired_list(found, request.path),
             unknown_list(found, request.path),

@@ -5,7 +5,8 @@
 //! sends every key as console key records, `CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`
 //! (microsoft/terminal spec #4999): virtual-key code, scan code, UTF-16
 //! character, 1 for key down or 0 for up, control-key state and repeat count.
-//! Otherwise it sends plain VT, as xterm documents it. The key table is a US
+//! Otherwise it sends plain VT, as xterm documents it, or the kitty keyboard
+//! protocol's keys once a program asks for them. The key table is a US
 //! keyboard's, so the records are the same on every machine.
 
 /// Modifier keys held while a key is pressed.
@@ -56,6 +57,9 @@ pub enum Key {
     Right,
     Home,
     End,
+    PageUp,
+    PageDown,
+    Delete,
     /// The Break key, pressed with Ctrl: Windows reports Ctrl+Break as
     /// `VK_CANCEL` (0x03) with scan code 0x46, typing ETX (0x03).
     Break,
@@ -128,6 +132,9 @@ impl Key {
             Self::Right => (enhanced(0x27, 0x4D), false, 0),
             Self::Home => (enhanced(0x24, 0x47), false, 0),
             Self::End => (enhanced(0x23, 0x4F), false, 0),
+            Self::PageUp => (enhanced(0x21, 0x49), false, 0),
+            Self::PageDown => (enhanced(0x22, 0x51), false, 0),
+            Self::Delete => (enhanced(0x2E, 0x53), false, 0),
             Self::Break => (key(0x03, 0x46), false, 0),
             Self::F(number @ 1..=12) => (function(number), false, 0),
             Self::F(_) => return None,
@@ -286,6 +293,9 @@ pub(crate) fn vt(key: Key, modifiers: Modifiers, application_cursor: bool) -> Ve
         Key::Left => return cursor(b'D'),
         Key::Home => return cursor(b'H'),
         Key::End => return cursor(b'F'),
+        Key::PageUp => return tilde(5, modifiers),
+        Key::PageDown => return tilde(6, modifiers),
+        Key::Delete => return tilde(3, modifiers),
         // VT has no Break: a plain-VT host such as the VS Code terminal
         // sends nothing for it.
         Key::Break => return Vec::new(),
@@ -306,6 +316,58 @@ pub(crate) fn vt(key: Key, modifiers: Modifiers, application_cursor: bool) -> Ve
         [b"\x1b".as_slice(), &plain].concat()
     } else {
         plain
+    }
+}
+
+/// The keys a host sends for `key` with `modifiers` held once a program has
+/// pushed the kitty keyboard protocol's disambiguate flag (`CSI > 1 u`), as
+/// xterm.js does: Escape, and a key held with Ctrl or Alt, is a sequence of
+/// its own, `CSI code ; m u`, that no byte after it can change. Other keys
+/// are [`vt`]'s, cursor keys always as CSI.
+pub(crate) fn kitty(key: Key, modifiers: Modifiers) -> Vec<u8> {
+    let parameter = modifiers.parameter();
+    let (code, disambiguated) = match key {
+        Key::Escape => (27, true),
+        Key::Enter => (13, parameter > 1),
+        Key::Tab => (9, parameter > 1),
+        Key::Backspace => (127, parameter > 1),
+        Key::Char(c) => (
+            u32::from(c.to_ascii_lowercase()),
+            modifiers.ctrl || modifiers.alt,
+        ),
+        _ => (0, false),
+    };
+    match (disambiguated, parameter) {
+        (false, _) => vt(key, modifiers, false),
+        (true, 1) => format!("\x1b[{code}u").into_bytes(),
+        (true, _) => format!("\x1b[{code};{parameter}u").into_bytes(),
+    }
+}
+
+/// The keys Windows Terminal sends once a program has pushed the kitty
+/// keyboard protocol's disambiguate flag, in place of its key records and
+/// with Num Lock off (docs/research/windows-terminal-keys.md): [`kitty`]'s,
+/// but for F1 to F4, which are the protocol's own (`CSI P`, and `CSI 13 ~`
+/// for F3), Ctrl+Break, which is `CSI 3 ; 5 u`, and Shift+Enter, which
+/// Windows Terminal's default settings bind to Alt+Enter's bytes.
+pub(crate) fn windows_terminal(key: Key, modifiers: Modifiers) -> Vec<u8> {
+    match key {
+        Key::Enter if modifiers == Modifiers::SHIFT => b"\x1b\r".to_vec(),
+        Key::Break => format!("\x1b[3;{}u", modifiers.parameter()).into_bytes(),
+        Key::F(3) => tilde(13, modifiers),
+        Key::F(number @ (1 | 2 | 4)) if modifiers == Modifiers::NONE => {
+            vec![0x1b, b'[', b"PQRS"[usize::from(number - 1)]]
+        }
+        _ => kitty(key, modifiers),
+    }
+}
+
+/// An editing key as xterm sends it: `CSI n ~`, or `CSI n ; m ~` with
+/// modifiers.
+fn tilde(number: u8, modifiers: Modifiers) -> Vec<u8> {
+    match modifiers.parameter() {
+        1 => format!("\x1b[{number}~").into_bytes(),
+        parameter => format!("\x1b[{number};{parameter}~").into_bytes(),
     }
 }
 
@@ -449,6 +511,14 @@ mod tests {
             text(win32(Key::Up, Modifiers::NONE)),
             "\x1b[38;72;0;1;256;1_\x1b[38;72;0;0;256;1_"
         );
+        for (key, vk, scan) in [
+            (Key::PageUp, 33, 73),
+            (Key::PageDown, 34, 81),
+            (Key::Delete, 46, 83),
+        ] {
+            let records = format!("\x1b[{vk};{scan};0;1;256;1_\x1b[{vk};{scan};0;0;256;1_");
+            assert_eq!(text(win32(key, Modifiers::NONE)), records);
+        }
     }
 
     #[test]
@@ -479,6 +549,93 @@ mod tests {
         assert_eq!(vt(Key::F(5), Modifiers::NONE, false), b"\x1b[15~");
         assert_eq!(vt(Key::F(12), Modifiers::CTRL, false), b"\x1b[24;5~");
         assert!(vt(Key::F(13), Modifiers::NONE, false).is_empty());
+        assert_eq!(vt(Key::PageUp, Modifiers::NONE, true), b"\x1b[5~");
+        assert_eq!(vt(Key::PageDown, Modifiers::SHIFT, false), b"\x1b[6;2~");
+        assert_eq!(vt(Key::Delete, Modifiers::NONE, false), b"\x1b[3~");
+    }
+
+    #[test]
+    fn disambiguated_keys_are_sequences_of_their_own() {
+        assert_eq!(kitty(Key::Escape, Modifiers::NONE), b"\x1b[27u");
+        assert_eq!(kitty(Key::Escape, Modifiers::ALT), b"\x1b[27;3u");
+        assert_eq!(kitty(Key::Char('c'), Modifiers::CTRL), b"\x1b[99;5u");
+        assert_eq!(kitty(Key::Char('x'), Modifiers::ALT), b"\x1b[120;3u");
+        assert_eq!(kitty(Key::Char('X'), Modifiers::SHIFT), b"X");
+        assert_eq!(kitty(Key::Enter, Modifiers::NONE), b"\r");
+        assert_eq!(kitty(Key::Enter, Modifiers::SHIFT), b"\x1b[13;2u");
+        assert_eq!(kitty(Key::Tab, Modifiers::SHIFT), b"\x1b[9;2u");
+        assert_eq!(kitty(Key::Backspace, Modifiers::CTRL), b"\x1b[127;5u");
+        assert_eq!(kitty(Key::Up, Modifiers::NONE), b"\x1b[A");
+        assert_eq!(kitty(Key::Up, Modifiers::CTRL), b"\x1b[1;5A");
+        assert_eq!(kitty(Key::F(5), Modifiers::NONE), b"\x1b[15~");
+    }
+
+    /// The keys the real Windows Terminal 1.25 sent, as recorded.
+    const RECORDED: &str =
+        include_str!("../../../../probes/terminal-keys/results/wt-20261225-231457/keys.jsonl");
+
+    /// The key and modifiers a recorded chord names; none for Insert, which
+    /// the harness has no key for.
+    fn chord(name: &str) -> Option<(Key, Modifiers)> {
+        const NAMED: [(&str, Key); 15] = [
+            ("Space", Key::Char(' ')),
+            ("Enter", Key::Enter),
+            ("Tab", Key::Tab),
+            ("Backspace", Key::Backspace),
+            ("Escape", Key::Escape),
+            ("Up", Key::Up),
+            ("Down", Key::Down),
+            ("Left", Key::Left),
+            ("Right", Key::Right),
+            ("Home", Key::Home),
+            ("End", Key::End),
+            ("PageUp", Key::PageUp),
+            ("PageDown", Key::PageDown),
+            ("Delete", Key::Delete),
+            ("Break", Key::Break),
+        ];
+        let mut parts: Vec<&str> = name.split('+').collect();
+        let last = parts.pop()?;
+        let modifiers = Modifiers {
+            shift: parts.contains(&"Shift"),
+            ctrl: parts.contains(&"Ctrl"),
+            alt: parts.contains(&"Alt"),
+        };
+        let mut characters = last.chars();
+        let key = match (characters.next()?, characters.as_str()) {
+            (character, "") => Key::Char(character),
+            ('F', number) => Key::F(number.parse().ok()?),
+            _ => NAMED.iter().find(|(name, _)| *name == last)?.1,
+        };
+        Some((key, modifiers))
+    }
+
+    /// #2109: the Windows Terminal model sends each key as the real
+    /// application was recorded to, with the kitty flag pushed.
+    #[test]
+    fn windows_terminals_keys_are_the_recorded_ones() {
+        let mut checked = 0;
+        for line in RECORDED.trim_start_matches('\u{feff}').lines() {
+            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            if entry["phase"] != "kitty vt other num lock" {
+                continue;
+            }
+            let name = entry["chord"].as_str().unwrap();
+            let Some((key, modifiers)) = chord(name) else {
+                assert_eq!(name, "Insert");
+                continue;
+            };
+            let sent = text(windows_terminal(key, modifiers));
+            let sent: String = (sent.chars())
+                .map(|c| match c {
+                    ' '..='~' => c.to_string(),
+                    _ => format!("\\x{:02x}", u32::from(c)),
+                })
+                .collect();
+            assert_eq!(sent, entry["text"].as_str().unwrap(), "{name}");
+            checked += 1;
+        }
+        assert_eq!(checked, 87, "every recorded key but Insert");
     }
 
     #[test]

@@ -3,8 +3,10 @@
 //! forgotten by the relay, and its link ends only with the relay's own
 //! Close. A link peer stand-in plays the relay, so the test decides when
 //! that Close comes; the test plays the monitor of the home that was told
-//! "not paired", and marks the record as that monitor does. No wait here
-//! has a bound on real time, so a release archive runs it as it is.
+//! "not paired", and marks the record as that monitor does. In a test
+//! build the monitor's links stand still with the stand-in's ([`Still`]), so
+//! no silence ends the link. No wait here has a bound on real time, so a
+//! release archive runs it too.
 use super::*;
 use climon2_link::{Link, Next, RelayClose, RelayEnd};
 use std::sync::{
@@ -65,12 +67,18 @@ fn home_09_a_linked_monitor_keeps_its_link_through_the_mark_until_the_relays_clo
     let output = pair_piped(&hub, &relay.address().to_string(), &pin, &[]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     rename(&hub, &["yak"]);
-    let mut monitor = framed_monitor_in(&hub, json!({}), &[]);
-    dialog_says(&mut monitor, "yak", "Linked", "P Pair  D Disconnect");
+    let still = Still::new();
+    let mut monitor = framed_monitor_in(&hub, json!({}), &still.hook());
+    dialog_says(&mut monitor, "yak", "Linked", LINKED_BUTTONS);
     says(&hub, "monitor", "relay linked", 1);
 
     mark(&hub);
-    dialog_says(&mut monitor, "yak", "Pair again", "P Pair again  E Edit");
+    dialog_says(
+        &mut monitor,
+        "yak",
+        "Pair again",
+        "[ P Pair again ] [ E Edit ]",
+    );
     says(&hub, "monitor", KEPT, 1);
     assert_eq!(
         times(&hub, "monitor", "relay link ended"),
@@ -86,7 +94,12 @@ fn home_09_a_linked_monitor_keeps_its_link_through_the_mark_until_the_relays_clo
         why("the relay no longer remembers this monitor")
     );
     says(&hub, "monitor", &ended, 1);
-    dialog_says(&mut monitor, "yak", "Pair again", "P Pair again  E Edit");
+    dialog_says(
+        &mut monitor,
+        "yak",
+        "Pair again",
+        "[ P Pair again ] [ E Edit ]",
+    );
     assert_eq!(times(&hub, "monitor", KEPT), 1, "one warning");
     assert_eq!(relay.dials(), dials, "dialled again");
     assert_eq!(record(&hub)["forgotten_by_relay"], true);

@@ -19,13 +19,12 @@ use std::{
     io::{Read, Write},
     mem::{align_of, offset_of, size_of},
     path::PathBuf,
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Command, Stdio},
     thread,
-    time::{Duration, Instant},
 };
 
-/// Bounds a clang run, which takes well under a second unloaded.
-const CLANG_TIMEOUT: Duration = Duration::from_secs(60);
+#[path = "support/give_up.rs"]
+mod give_up;
 
 fn header_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/for-humans/protocol/monitor-client")
@@ -278,6 +277,7 @@ fn assertions() -> Assertions {
     record!(checks, Resize, [authority, geometry]);
     record!(checks, Flag, [authority, value, reserved]);
     record!(checks, SetAnnotations, [fields, color, name, note]);
+    record!(checks, Retake, [generation, period]);
     record!(checks, Request, [tag, reserved, request_id, args]);
     union_member!(
         checks,
@@ -291,7 +291,8 @@ fn assertions() -> Assertions {
             authority,
             flag,
             required,
-            set_annotations
+            set_annotations,
+            retake
         ]
     );
     record!(checks, Opened, [connection_id, selected]);
@@ -510,6 +511,8 @@ fn assertions() -> Assertions {
         BREAK,
         SET_ANNOTATIONS,
         PULL_CLIPBOARD,
+        YIELD,
+        RETAKE,
         RESULT_NONE,
         OPENED,
         INPUT_ACCEPTED,
@@ -525,6 +528,9 @@ fn assertions() -> Assertions {
         BREAK_SENT,
         ANNOTATIONS_RESULT,
         CLIPBOARD_RESULT,
+        YIELDED,
+        RETAKEN,
+        RETAKE_DECLINED,
         RESPONSE,
         INITIAL_METADATA,
         TITLE,
@@ -541,10 +547,12 @@ fn assertions() -> Assertions {
         DIAGNOSTIC,
         CLIPBOARD,
         ANNOTATIONS,
+        LAST_SCREEN_BEGIN,
         ATTACH,
         TAKE_CONTROL,
         HAND_BACK,
         SUCCESSOR,
+        RETAKE_CONTROL,
         TAKEOVER,
         SESSION_ENDING,
         OSC9,
@@ -622,7 +630,7 @@ fn compile(source: &str) -> Result<(), String> {
         let mut diagnostics = String::new();
         errors.read_to_string(&mut diagnostics).map(|_| diagnostics)
     });
-    let status = wait_within(&mut clang, CLANG_TIMEOUT);
+    let status = give_up::exited("clang", &mut clang);
     let written = writer.join().unwrap();
     let diagnostics = reader.join().unwrap().unwrap();
     if status.success() {
@@ -630,22 +638,6 @@ fn compile(source: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(diagnostics)
-    }
-}
-
-/// Waits for `child` until `timeout`; then kills and reaps it and fails.
-fn wait_within(child: &mut Child, timeout: Duration) -> ExitStatus {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            return status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("clang did not finish within {timeout:?}");
-        }
-        thread::sleep(Duration::from_millis(10));
     }
 }
 
