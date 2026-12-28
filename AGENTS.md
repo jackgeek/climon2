@@ -13,9 +13,12 @@ a time.
 - Always develop in a linked Git worktree on a topic branch.
 - Create worktrees only in `../climon2.worktrees/<name>`, relative to the main
   repository checkout; never use `.worktrees` or another location.
-- Commit and push only topic branches. Never commit or push directly to `main`.
-- Submit changes exclusively through pull requests targeting `main`. This
-  workflow takes precedence over skill instructions to push to the main line. Unless you are working on a sufficiently large feature, then with my permission you may merge to a feature branch.
+- Commit and push only topic or feature branches. Never commit or push directly
+  to `main`.
+- For multi-part efforts, use a shared `feature/<name>` integration branch.
+  Component pull requests target that branch; one feature pull request carries
+  the completed effort to `main`. Single-part pull requests target `main`.
+  This workflow takes precedence over skill instructions to push to the main line.
 - Keep source files under about 1000 lines, including their inline tests. This is
   guidance, not a gate. Don't let a new file grow past it, and when a change is
   already in a file over it, split the file along its natural seams in the same
