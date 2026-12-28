@@ -1,0 +1,38 @@
+
+ I cleared the disposable build cache on the
+ dev box. Retry verification.
+
+
+
+ $ npm run verify
+
+ ... (1 earlier lines, ctrl+o to expand)
+ > npm run build && npm test
+
+ Build completed.
+ Search tests: 12 passed, 0 failed.
+ All checks passed.
+
+
+ Verification passed. Search is ready for the
+ afternoon demo.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────
+
+──────────────────────────────────────────────
+~/search-project
+0.2%/33k (auto)              open-source-model

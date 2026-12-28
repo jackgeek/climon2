@@ -1,0 +1,38 @@
+
+ Finish the search feature and run
+ verification for the afternoon demo.
+
+
+
+ $ npm run verify
+
+ ... (1 earlier lines, ctrl+o to expand)
+ > npm run build && npm test
+
+ Error: ENOSPC: no space left on device,
+ write
+ Verification failed.
+
+
+ Verification is blocked: the dev box has no
+ free disk space. Please inspect it before
+ removing anything, then ask me to retry.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────
+
+──────────────────────────────────────────────
+~/search-project
+0.3%/33k (auto)              open-source-model
